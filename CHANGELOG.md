@@ -10,6 +10,8 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.15] - 2026-10-31
 
+- Added a temporary operator-only `/tacz rangetest` command for measuring native actor replication range.
+
 ### Production default — every5 + always-on client drive
 
 - Server placement is now fixed at spawn, ages 5/10/15/… and the final endpoint;

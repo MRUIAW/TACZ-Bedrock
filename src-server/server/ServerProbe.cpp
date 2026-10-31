@@ -4,6 +4,8 @@
 #include <memory>
 #include <string>
 #include <set>
+#include <unordered_map>
+#include <type_traits>
 
 #include "ll/api/command/CommandHandle.h"
 #include "ll/api/command/CommandRegistrar.h"
@@ -15,13 +17,22 @@
 #include "ll/api/service/Bedrock.h"
 
 #include "mc/deps/nbt/CompoundTag.h"
+#include "mc/deps/ecs/gamerefs_entity/GameRefsEntity.h"
+#include "mc/entity/components/AutonomousActorComponent.h"
+#include "mc/entity/components/GlobalActorComponent.h"
 #include "mc/network/ServerNetworkHandler.h"
 #include "mc/server/ServerPlayer.h"
 #include "mc/server/commands/CommandOrigin.h"
 #include "mc/server/commands/CommandOutput.h"
 #include "mc/server/commands/CommandPermissionLevel.h"
+#include "mc/world/actor/ActorDefinitionIdentifier.h"
+#include "mc/world/actor/ActorFactory.h"
+#include "mc/world/level/Level.h"
+#include "mc/world/level/dimension/Dimension.h"
 #include "mc/world/actor/player/Player.h"
 #include "mc/world/item/ItemStack.h"
+#include "mc/world/actor/Actor.h"
+#include "ll/api/event/server/ServerStoppingEvent.h"
 
 #include "debug/RenderDebug.h"
 #include "debug/AmmoSyncDebug.h"
@@ -73,6 +84,32 @@ struct AnimationParams {
     std::string name;
 };
 
+// TEMPORARY: operator-only replication-range experiment; remove after measurement.
+struct RangeTestSpawnParams {
+    std::string type;
+    float dx;
+    float dy;
+    float dz;
+    std::string flags;
+};
+
+struct RangeTestActor {
+    ActorUniqueID id;
+    Level* level;
+    std::string type;
+    std::string requestedFlags;
+    std::string managerRoute;
+};
+
+std::unordered_map<int64, RangeTestActor> rangeTestActors;
+ll::event::ListenerPtr rangeTestStopListener;
+
+static_assert(std::is_same_v<decltype(&ActorFactory::createSpawnedActor), OwnerPtr<EntityContext> (ActorFactory::*)(ActorDefinitionIdentifier const&, Actor*, Vec3 const&, Vec2 const&)>);
+static_assert(std::is_same_v<decltype(&ILevel::addGlobalEntity), Actor* (ILevel::*)(BlockSource&, OwnerPtr<EntityContext>)>);
+static_assert(std::is_same_v<decltype(&ILevel::addAutonomousEntity), Actor* (ILevel::*)(BlockSource&, OwnerPtr<EntityContext>)>);
+static_assert(std::is_same_v<decltype(&Actor::save), bool (Actor::*)(CompoundTag&) const>);
+static_assert(std::is_same_v<decltype(&Actor::getOrCreateUniqueID), ActorUniqueID const& (Actor::*)() const>);
+
 namespace {
 
 void registerCommands() {
@@ -81,6 +118,115 @@ void registerCommands() {
         "TACZ items and diagnostics",
         CommandPermissionLevel::GameDirectors
     );
+    command.overload<RangeTestSpawnParams>().text("rangetest").text("spawn")
+        .required("type").required("dx").required("dy").required("dz").required("flags")
+        .execute([](CommandOrigin const& origin, CommandOutput& output, RangeTestSpawnParams const& params) {
+            auto* player = originPlayer(origin);
+            if (!player) return output.error("Player only");
+            bool global = params.flags == "global" || params.flags == "both";
+            bool autonomous = params.flags == "autonomous" || params.flags == "both";
+            if (params.flags != "none" && params.flags != "global" && params.flags != "autonomous" && params.flags != "both")
+                return output.error("flags must be none, global, autonomous or both");
+
+            auto& level = player->getLevel();
+            auto& dimension = player->getDimension();
+            auto position = player->getPosition() + Vec3{params.dx, params.dy, params.dz};
+            ActorDefinitionIdentifier identifier{params.type};
+            auto entity = level.getActorFactory().createSpawnedActor(identifier, player, position, player->getRotation());
+            if (!entity) return output.error("ActorFactory could not create " + params.type);
+            if (global) entity->getRegistry().emplace<GlobalActorComponent>(entity->mEntity);
+            if (autonomous) entity->getRegistry().emplace<AutonomousActorComponent>(entity->mEntity);
+
+            Actor* actor = nullptr;
+            auto& region = dimension.getBlockSourceFromMainChunkSource();
+            std::string managerRoute = "normal";
+            if (autonomous && !global) {
+                actor = level.addAutonomousEntity(dimension.getBlockSourceFromMainChunkSource(), std::move(entity));
+                managerRoute = "autonomous";
+            } else if (global) {
+                actor = level.addGlobalEntity(region, std::move(entity));
+                managerRoute = "global";
+            } else {
+                actor = level.addEntity(region, std::move(entity));
+            }
+            if (!actor) return output.error("Level rejected actor " + params.type);
+            auto const id = actor->getOrCreateUniqueID();
+            rangeTestActors[id.rawID] = RangeTestActor{id, &level, params.type, params.flags, managerRoute};
+            auto message = "rangetest spawned " + params.type + " id=" + std::to_string(id.rawID)
+                + " requested=" + params.flags + " path=" + (autonomous ? "autonomous" : global ? "global" : "normal");
+            if (global && autonomous) {
+                auto autonomousEntity = level.getActorFactory().createSpawnedActor(identifier, player, position, player->getRotation());
+                if (!autonomousEntity) return output.error("Created global actor but could not create autonomous comparison actor");
+                autonomousEntity->getRegistry().emplace<GlobalActorComponent>(autonomousEntity->mEntity);
+                autonomousEntity->getRegistry().emplace<AutonomousActorComponent>(autonomousEntity->mEntity);
+                auto* autonomousActor = level.addAutonomousEntity(region, std::move(autonomousEntity));
+                if (!autonomousActor) return output.error("Created global actor but Level rejected autonomous comparison actor");
+                auto const autonomousId = autonomousActor->getOrCreateUniqueID();
+                rangeTestActors[autonomousId.rawID] = RangeTestActor{autonomousId, &level, params.type, params.flags, "autonomous"};
+                message += "; autonomous comparison id=" + std::to_string(autonomousId.rawID);
+            }
+            logger().info("[rangetest] {} at ({:.2f}, {:.2f}, {:.2f})", message, position.x, position.y, position.z);
+            player->sendMessage("[TACZ] " + message);
+            output.success(message);
+        });
+    command.overload().text("rangetest").text("list").execute([](CommandOrigin const& origin, CommandOutput& output) {
+        auto* player = originPlayer(origin);
+        if (!player) return output.error("Player only");
+        if (rangeTestActors.empty()) {
+            player->sendMessage("[TACZ] rangetest: no tracked actors");
+            return output.success("No tracked range-test actors");
+        }
+        auto& level = player->getLevel();
+        for (auto it = rangeTestActors.begin(); it != rangeTestActors.end();) {
+            auto const tracked = it->second;
+            if (tracked.level != &level) {
+                ++it;
+                continue;
+            }
+            auto* actor = level.fetchEntity(tracked.id, false);
+            if (!actor) {
+                it = rangeTestActors.erase(it);
+                continue;
+            }
+            CompoundTag saved;
+            actor->save(saved);
+            auto tagValue = [&](char const* key) {
+                auto const* tag = saved.get(key);
+                return tag ? tag->toString() : std::string{"<absent>"};
+            };
+            bool const hasGlobal = actor->getEntityContext().hasComponent<GlobalActorComponent>();
+            bool const hasAutonomous = actor->getEntityContext().hasComponent<AutonomousActorComponent>();
+            auto const& p = actor->getPosition();
+            auto line = "id=" + std::to_string(tracked.id.rawID) + " type=" + tracked.type
+                + " pos=(" + std::to_string(p.x) + "," + std::to_string(p.y) + "," + std::to_string(p.z) + ")"
+                + " requested=" + tracked.requestedFlags + " route=" + tracked.managerRoute
+                + " NBT(IsGlobal=" + tagValue("IsGlobal")
+                + ",IsAutonomous=" + tagValue("IsAutonomous") + ") components(Global="
+                + (hasGlobal ? "yes" : "no") + ",Autonomous=" + (hasAutonomous ? "yes" : "no") + ")";
+            logger().info("[rangetest] {}", line);
+            player->sendMessage("[TACZ] " + line);
+            ++it;
+        }
+        output.success("Range-test actors listed in chat and log");
+    });
+    command.overload().text("rangetest").text("clear").execute([](CommandOrigin const& origin, CommandOutput& output) {
+        auto* player = originPlayer(origin);
+        if (!player) return output.error("Player only");
+        int removed = 0;
+        auto& level = player->getLevel();
+        for (auto const& [rawId, tracked] : rangeTestActors) {
+            (void)rawId;
+            if (tracked.level != &level) continue;
+            if (auto* actor = level.fetchEntity(tracked.id, false)) {
+                actor->remove();
+                ++removed;
+            }
+        }
+        std::erase_if(rangeTestActors, [&](auto const& entry) { return entry.second.level == &level; });
+        auto message = "rangetest removed " + std::to_string(removed) + " actor(s)";
+        player->sendMessage("[TACZ] " + message);
+        output.success(message);
+    });
     // /tacz nbt : dump the selected item's user data
     command.overload().text("nbt").execute([](CommandOrigin const& origin, CommandOutput& output) {
         auto* player = originPlayer(origin);
@@ -335,6 +481,18 @@ ll::event::ListenerPtr commandListener;
 } // namespace
 
 void enable() {
+    rangeTestStopListener = ll::event::EventBus::getInstance().emplaceListener<ll::event::ServerStoppingEvent>(
+        [](ll::event::ServerStoppingEvent&) {
+            for (auto const& [rawId, tracked] : rangeTestActors) {
+                auto* actor = tracked.level ? tracked.level->fetchEntity(tracked.id, false) : nullptr;
+                if (!actor) continue;
+                auto const& p = actor->getPosition();
+                logger().warn("[rangetest] survivor at server stop id={} type={} pos=({:.2f}, {:.2f}, {:.2f}) requested={} route={}; not removing after level teardown",
+                    rawId, tracked.type, p.x, p.y, p.z, tracked.requestedFlags, tracked.managerRoute);
+            }
+            rangeTestActors.clear();
+        }
+    );
     // Single-player worlds create a fresh server command registry on each world load.
     commandListener = ll::event::EventBus::getInstance().emplaceListener<ll::event::ServerCommandRegisterEvent>(
         [](ll::event::ServerCommandRegisterEvent&) { registerCommands(); }
@@ -346,6 +504,9 @@ void enable() {
 void disable() {
     if (commandListener) ll::event::EventBus::getInstance().removeListener(commandListener);
     commandListener = nullptr;
+    if (rangeTestStopListener) ll::event::EventBus::getInstance().removeListener(rangeTestStopListener);
+    rangeTestStopListener = nullptr;
+    rangeTestActors.clear();
 }
 
 } // namespace tacz::server::probe
