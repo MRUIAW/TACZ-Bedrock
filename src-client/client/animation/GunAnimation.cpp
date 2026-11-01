@@ -100,6 +100,9 @@ Snapshot published;
 std::optional<pack::ResourceId> publishedGun;
 model::shell::Mailbox shellMailbox;
 model::shell::DiagnosticBudget shellDiagnostics;
+model::muzzle::Mailbox muzzleMailbox;
+model::shell::DiagnosticBudget muzzleDiagnostics;
+uint64_t muzzleSerial=0;
 uint64_t shellEpoch=1;
 std::optional<int> shellDimension;
 std::set<pack::ResourceId> missingShellSettings,missingShellLocators;
@@ -107,6 +110,7 @@ void resetShells() {
     std::lock_guard lock(mutex);
     ++shellEpoch; shellMailbox.clear();
     shellDiagnostics={};
+    muzzleMailbox.clear(); muzzleDiagnostics={};
 }
 
 nlohmann::json readNbt(std::vector<std::string> const& path, std::string const& key, int mode) {
@@ -463,10 +467,42 @@ std::optional<std::vector<model::shell::Request>> takeShellRequests(uint64_t wor
     if (!world || world!=shooter::worldToken() || epoch!=shellEpoch) return std::nullopt;
     return shellMailbox.take();
 }
-void discardShellRequests() { std::lock_guard lock(mutex); shellMailbox.clear(); }
+void discardShellRequests() {
+    std::lock_guard lock(mutex);
+    shellMailbox.clear(); muzzleMailbox.clear(); // resource reload invalidates both effects
+}
 void armShellDiagnostics(int count) {
     std::lock_guard lock(mutex);
     shellDiagnostics.arm(shooter::worldToken(),count,timestamp());
+}
+uint64_t presentedShot(pack::ResourceId const& gun,uint64_t expectedEpoch) {
+    if (!shooter::worldToken() || hand.puttingAway || currentGun!=gun) return 0;
+    // Java timestamps first, then samples rotation; do not use the cadence/packet clock.
+    auto at=timestamp();
+    static std::mt19937_64 rng{std::random_device{}()}; // presentation/frame thread only
+    static std::uniform_real_distribution<double> unit(0.,1.);
+    float rotation=static_cast<float>(unit(rng)*360.);
+    std::lock_guard lock(mutex);
+    if (expectedEpoch && expectedEpoch!=shellEpoch) return 0; // no old-dimension scheduled burst flash
+    bool diagnostic=muzzleDiagnostics.take(shooter::worldToken(),at);
+    model::muzzle::Request shot{++muzzleSerial,at,rotation,diagnostic};
+    muzzleMailbox.event(model::muzzle::Mailbox::Event::Shot,shot); // Java's shared onShoot mark
+    if (diagnostic) logger().info("[muzzle-request] gun={} serial={} triggerMs={} rotation={} origin=awaiting-first-render",
+        gun.toString(),shot.serial,at,rotation);
+    return shellEpoch;
+}
+bool effectScopeCurrent(uint64_t world,uint64_t epoch) {
+    std::lock_guard lock(mutex);
+    return world && world==shooter::worldToken() && epoch==shellEpoch;
+}
+std::optional<model::muzzle::Request> takeMuzzleRequest(uint64_t world,uint64_t epoch) {
+    std::lock_guard lock(mutex);
+    if (!world || world!=shooter::worldToken() || epoch!=shellEpoch) return {};
+    return muzzleMailbox.take();
+}
+void armMuzzleDiagnostics(int count) {
+    std::lock_guard lock(mutex);
+    muzzleDiagnostics.arm(shooter::worldToken(),count,timestamp());
 }
 HudState hudState() {
     std::lock_guard lock(mutex);
@@ -494,6 +530,7 @@ void clear() {
     std::lock_guard lock(mutex);
     ++shellEpoch; shellMailbox.clear(); shellDimension.reset();
     shellDiagnostics={};
+    muzzleMailbox.clear(); muzzleDiagnostics={};
     missingShellSettings.clear(); missingShellLocators.clear();
     request.reset();
     published.pose.clear();

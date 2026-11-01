@@ -104,9 +104,11 @@
 #include "nbt/GunNbt.h"
 #include "pack/GunPackParser.h"
 #include "pack/ShellAssets.h"
+#include "pack/MuzzleAssets.h"
 
 namespace tacz::client::render {
 struct ShellDiagnosticParams { int count; }; // external linkage for command reflection
+struct MuzzleDiagnosticParams { int count; };
 namespace {
 
 using TextureVariant = std::variant<std::monostate, mce::TexturePtr, mce::ClientTexture, mce::ServerTexture>;
@@ -184,6 +186,11 @@ struct GunVisual {
     std::vector<int> shellWindows;
     std::optional<pack::ShellEjection> shellSettings;
     model::shell::Queue shells;
+    std::optional<pack::MuzzleFlash> muzzleSettings;
+    int muzzleBone=-1;
+    model::muzzle::State muzzle;
+    std::unique_ptr<GunVisual> muzzleAsset;
+    bool muzzleAssetAttempted=false,muzzleMissingLogged=false,muzzleBackendWarning=false;
 };
 
 // Render diagnostics (/tacz rdebug). Materials:
@@ -236,8 +243,12 @@ struct RenderCounters {
 bool waitingForResources = false;
 uint64_t boundPackGeneration=0;
 ll::event::ListenerPtr shellCommandListener;
+model::muzzle::OffsetCache muzzleOffsetCache; // guarded by cacheMutex, read-only public accessor
+auto& muzzleMaterials=*new std::array<std::optional<mce::MaterialPtr>,2>;
 
 void releaseVisual(GunVisual& visual) {
+    if (visual.muzzleAsset) releaseVisual(*visual.muzzleAsset);
+    visual.muzzleAsset.reset(); visual.muzzle.clear();
     if (visual.shellAsset) releaseVisual(*visual.shellAsset);
     visual.shellAsset.reset(); visual.shells.clear();
     visual.mesh.reset();
@@ -251,6 +262,8 @@ void releaseVisual(GunVisual& visual) {
 // Caller holds cacheMutex. TexturePtr is released before asking its ORIGINAL group to
 // unload our Raw resource. Never query a new world's group to release an old name.
 void releaseResources(char const* reason) {
+    muzzleOffsetCache.clear();
+    for (auto& material:muzzleMaterials) material.reset();
     releasePlayerArms(reason);
     for (auto& [id, visual] : cache) {
         releaseVisual(visual);
@@ -461,6 +474,8 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId) {
         visual.model     = model::parseGeoModel(pack::parseJsonText(*modelText));
         visual.shellWindows=model::shell::windows(visual.model);
         visual.shellSettings=display->shell;
+        visual.muzzleSettings=display->muzzleFlash;
+        visual.muzzleBone=visual.model.find("muzzle_flash");
         visual.enableTransparency=display->enableTransparency;
         auto const& geo  = visual.model;
         visual.armPaths = {geo.path(geo.find("lefthand_pos")), geo.path(geo.find("righthand_pos"))};
@@ -638,6 +653,106 @@ void drawShells(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
     }
 }
 
+GunVisual* muzzleAssetFor(ScreenContext& screen,IClientInstance& client,GunVisual& gun,pack::ResourceId const& gunId) {
+    if (gun.muzzleAssetAttempted) return gun.muzzleAsset && !gun.muzzleAsset->failed ? gun.muzzleAsset.get() : nullptr;
+    gun.muzzleAssetAttempted=true;
+    bool gpuStarted=false;
+    try {
+        auto loaded=pack::loadMuzzleAssets(TaczMod::getInstance().gunPacks(),gunId);
+        gun.muzzleAsset=std::make_unique<GunVisual>();
+        auto& asset=*gun.muzzleAsset;
+        asset.vertices=model::muzzle::slotVertices();
+        asset.enableTransparency=true;
+        asset.rigid.groups.push_back({-1,true,asset.vertices});
+        gpuStarted=true;
+        if (!uploadTexture(client,loaded.png,"muzzle/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset))
+            throw std::runtime_error("muzzle texture upload failed");
+        buildMesh(screen,asset,false);
+        if (!asset.mesh || !asset.mesh->isValid()) throw std::runtime_error("muzzle GPU mesh invalid");
+        return &asset;
+    } catch (std::exception const& e) {
+        if (gun.muzzleAsset) gun.muzzleAsset->failed=true;
+        if (gpuStarted) logger().error("[muzzle-backend-open] gun={} {}; backend acceptance blocked",gunId.toString(),e.what());
+        else logger().info("[muzzle-unavailable] gun={} {}; no substitute texture",gunId.toString(),e.what());
+        return nullptr;
+    }
+}
+
+mce::MaterialPtr const* muzzleMaterial(bool glow) {
+    auto& material=muzzleMaterials[glow ? 1 : 0];
+    if (!material) {
+        // Native translucent + charged-creeper additive energy pass. Never substitute
+        // cutout, two ordinary alpha passes or the gun's opaque material on failure.
+        material.emplace(mce::RenderMaterialGroup::common(),HashedString{glow ? "charged_creeper" : "entity_alphablend"});
+        auto* info=material->mRenderMaterialInfoPtr.get();
+        auto* native=info ? info->mPtr.get() : nullptr;
+        if (native) logger().info("[muzzle-material] layer={} material={} src={} dst={} blend={} depthWrite={} (native descriptor only; normal/deferred/RTX GPU acceptance pending)",
+            glow ? "energy" : "background",native->mFullMaterialName.get(),
+            static_cast<int>(native->blendStateDescription->blendSource),static_cast<int>(native->blendStateDescription->blendDestination),
+            native->blendStateDescription->enableBlend,static_cast<int>(native->depthStencilStateDescription->depthWriteMask));
+    }
+    auto* info=material->mRenderMaterialInfoPtr.get();
+    return info && info->mPtr ? &*material : nullptr;
+}
+
+void drawMuzzle(BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot const& pose,
+    glm::mat4 const& base,glm::mat4 const& correction) {
+    auto& state=gun.muzzle;
+    state.begin({pose.world,pose.shellEpoch,resourceSerial,pose.dimension});
+    if (!anim::effectScopeCurrent(pose.world,pose.shellEpoch) || pose.puttingAway) { state.clear(); return; }
+    auto request=anim::takeMuzzleRequest(pose.world,pose.shellEpoch);
+    bool available=model::muzzle::available(gun.muzzleSettings,gun.muzzleBone);
+    if (request) {
+        state.trigger(*request,available && !model::muzzle::suppressedByAttachment());
+        if (!available && !gun.muzzleMissingLogged) {
+            logger().info("[muzzle-unavailable] gun={} missing texture/locator or invalid scale; no substitute flash",pose.gun->toString());
+            gun.muzzleMissingLogged=true;
+        }
+    }
+    if (!state.expire(shellWallMillis()) || !available) return;
+    int bone=gun.muzzleBone;
+    // Functional locator cubes are hidden by gunVisibility; only ancestors gate it.
+    if (!gun.frame.parentVisible[bone]) return;
+    auto& screen=context.mScreenContext;
+    auto* asset=muzzleAssetFor(screen,context.mClientInstance,gun,*pose.gun);
+    auto* background=muzzleMaterial(false);
+    auto* energy=muzzleMaterial(true);
+    auto* light=context.mClientInstance.getLightTexture();
+    if (!asset || !background || !energy || !light) {
+        if (asset && !gun.muzzleBackendWarning) logger().error("[muzzle-backend-open] gun={} required translucent/additive material or light constants unavailable; no cutout fallback",pose.gun->toString());
+        gun.muzzleBackendWarning=true; return;
+    }
+    auto now=shellWallMillis();
+    if (!state.expire(now)) return; // first asset upload does not extend/restart 50 ms
+    bool captured=state.capture(gun.modelView*gun.frame.world[bone]);
+    auto const& shot=*state.shot;
+    auto const& settings=*gun.muzzleSettings;
+    if (captured && shot.diagnostic) {
+        auto origin=glm::vec3((*state.captured)[3]);
+        logger().info("[muzzle-capture] gun={} serial={} triggerMs={} captureMs={} locator=muzzle_flash viewOrigin=({:.6f},{:.6f},{:.6f}) configuredScale={} renderScale={} texture={}",
+            pose.gun->toString(),shot.serial,shot.at,now,origin.x,origin.y,origin.z,settings.scale,
+            model::muzzle::scale(settings.scale,now-shot.at),settings.texture->toString());
+    }
+    // SlotModel(true) supplies maximum sky AND block light in both Java layers.
+    // These are draw constants, not a light actor or an environmental light source.
+    BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
+    auto* player=context.mClientInstance.getLocalPlayer();
+    if (!player) return;
+    for (int layer=0;layer<2;++layer) {
+        // energySwirl(texture,1,1) has a fixed whole-tile UV shift, NOT animated
+        // time scrolling. Repeat sampling makes it equivalent to unshifted UVs.
+        ActorShaderManager::setupShaderParameters(screen,player->getDimensionBlockSource(),full,
+            glm::vec4{1,1,1,1},1.f,true,*light,Vec2{1,1},Vec4{0,0,1,1});
+        auto matrix=screen.camera.worldMatrixStack->push(false);
+        matrix.stack->_isDirty=true;
+        matrix.mat->_m=base*correction*(*state.captured)
+            *model::muzzle::layerTransform(settings.scale,now-shot.at,shot.rotation,layer==1);
+        try { asset->mesh->renderMesh(screen,layer==1 ? *energy : *background,asset->texture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr); }
+        catch (...) { pop(matrix); throw; }
+        pop(matrix);
+    }
+}
+
 bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, HandTurnBase const& handBase) {
     auto callStart=std::chrono::steady_clock::now();
     auto session = shooter::worldToken();
@@ -660,6 +775,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         reinterpret_cast<uintptr_t>(textures.get()), reinterpret_cast<uintptr_t>(buffers.get()),
         reinterpret_cast<uintptr_t>(frameBuilder), lighting};
     std::lock_guard lock(cacheMutex); // also keeps returned GunVisual alive for the whole draw
+    muzzleOffsetCache.clear(); // only a successfully prepared current frame may republish it
     if (!key.ready()) {
         // Live world, but a graphics/pipeline transition can temporarily withdraw services.
         // Do not create a failed cache entry or submit through absent native services.
@@ -873,6 +989,12 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         visual->capturedDepthMode = debug::gunDepthMode;
     }
     visual->frozen = debug::freezePose;
+    if (!pose.puttingAway && pose.dimension==static_cast<int>(player->getDimensionId())
+        && anim::effectScopeCurrent(pose.world,pose.shellEpoch) && visual->muzzleBone>=0) {
+        if (auto worldFov=aim::worldRenderFov()) muzzleOffsetCache.publish(
+            {pose.world,pose.shellEpoch,resourceSerial,pose.dimension},pose.frame,*gunId,
+            visual->modelView*visual->frame.world[visual->muzzleBone],fov,*worldFov);
+    }
     if (debug::meshDiagnostics && path==0) {
         auto& d=visual->diagnostics;
         auto clip=nativeProjection*camera.viewMatrixStack->top()._m.get()*selectedBase*visual->transform;
@@ -964,8 +1086,10 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         }
         // TACZ delegates skin draws until AFTER the gun's draw, on the same captured pose
         // stack. Arms keep their own texture/material and append only their bone matrices.
-        if (pose.dimension==static_cast<int>(player->getDimensionId()))
+        if (pose.dimension==static_cast<int>(player->getDimensionId())) {
             drawShells(renderer,context,*visual,pose,selectedBase,projectionCorrection,materialIndex);
+            drawMuzzle(context,*visual,pose,selectedBase,projectionCorrection);
+        }
         armCalls=drawPlayerArms(screen, client, *player, visual->model, visual->armPaths, visual->frame,
             session, resourceSerial, lighting == 1);
     } catch (...) {
@@ -1074,6 +1198,14 @@ void enable() {
                 anim::armShellDiagnostics(params.count);
                 output.success("Shell diagnostic armed: "+std::to_string(params.count));
             });
+        auto& muzzle=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczmuzzle","TACZ local muzzle diagnostics");
+        muzzle.overload<MuzzleDiagnosticParams>().text("diag").required("count")
+            .execute([](CommandOrigin const&,CommandOutput& output,MuzzleDiagnosticParams const& params) {
+                if (!shooter::worldToken()) return output.error("No world session");
+                if (params.count<0 || params.count>64) return output.error("diag: 0 stops; 1..64 flashes, 20 seconds");
+                anim::armMuzzleDiagnostics(params.count);
+                output.success("Muzzle diagnostic armed: "+std::to_string(params.count));
+            });
     });
     enableCameraBones();
     enableSkinTextureSource(); // idempotent, including mod re-enable
@@ -1099,6 +1231,14 @@ void disable() {
 void releaseWorld(IClientInstance const* client) {
     std::lock_guard lock(cacheMutex);
     if (resourceKey && resourceKey->client == reinterpret_cast<uintptr_t>(client)) releaseResources("world exit");
+}
+
+std::optional<model::muzzle::Offset> muzzleOffset() {
+    auto pose=anim::snapshot();
+    if (!pose.gun || pose.puttingAway || !anim::effectScopeCurrent(pose.world,pose.shellEpoch)) return {};
+    std::lock_guard lock(cacheMutex);
+    if (!resourceKey || boundPackGeneration!=TaczMod::getInstance().gunPacks().generation()) return {};
+    return muzzleOffsetCache.get({pose.world,pose.shellEpoch,resourceSerial,pose.dimension},pose.frame,*pose.gun);
 }
 
 void diagnoseFrame() {

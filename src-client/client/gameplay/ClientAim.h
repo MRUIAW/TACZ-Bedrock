@@ -27,4 +27,5 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     pack::GunData const* data, pack::GunDisplay const* display, bool selectionChanged, bool allowed, bool stopSprint);
 void tick(); // real client tick; no render-frame-dependent progression
 Snapshot snapshot(); // mutex-protected, rejected automatically outside the matching world
+std::optional<float> worldRenderFov(); // read-only last result of the existing variable-FOV hook
 } // namespace tacz::client::aim

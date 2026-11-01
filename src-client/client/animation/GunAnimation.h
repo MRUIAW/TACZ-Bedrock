@@ -7,6 +7,7 @@
 #include "model/Animation.h"
 #include "model/GunModelRules.h"
 #include "model/ShellEjection.h"
+#include "model/MuzzleFlash.h"
 #include "pack/ResourceId.h"
 
 // Client adapter for TACZ's Lua animation state machine. All VM/controller logic is shared.
@@ -44,8 +45,12 @@ struct Snapshot {
 };
 Snapshot snapshot();
 std::optional<std::vector<model::shell::Request>> takeShellRequests(uint64_t world,uint64_t epoch);
-void discardShellRequests(); // resource/pipeline reload; leaves animation and sounds alone
+void discardShellRequests(); // resource/pipeline reload: clears shell AND muzzle transit; leaves animation/sounds alone
 void armShellDiagnostics(int count); // next 0..64 requests, 20 seconds, current world only
+uint64_t presentedShot(pack::ResourceId const& gun,uint64_t expectedEpoch=0); // successful round; returns effect scope for burst follow-ups
+bool effectScopeCurrent(uint64_t world,uint64_t epoch);
+std::optional<model::muzzle::Request> takeMuzzleRequest(uint64_t world,uint64_t epoch);
+void armMuzzleDiagnostics(int count);
 struct HudState {
     uint64_t world=0;
     uintptr_t client=0;

@@ -67,6 +67,9 @@ uint64_t cameraWorld = 0;
 model::AimDynamics worldFov(.5f, 1.2f, .5f);
 std::optional<Clock::time_point> fovAt;
 float lastBaseFov = 70;
+std::optional<float> lastRenderedFov;
+uintptr_t fovClient=0;
+std::optional<pack::ResourceId> fovGun;
 bool fovHooked = false, turnHooked = false, focusHooked = false;
 bool loggedFov = false;
 
@@ -106,7 +109,9 @@ LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendere
             state.world, base, state.ironZoom, desired, value, variable);
         loggedFov = true;
     }
-    return std::clamp(value, 1.f, 179.f);
+    lastRenderedFov=std::clamp(value,1.f,179.f);
+    fovClient=state.client; fovGun=state.gun;
+    return *lastRenderedFov;
 }
 LL_TYPE_INSTANCE_HOOK(AimSensitivityHook, ll::memory::HookPriority::Normal, LocalPlayer,
     &LocalPlayer::_applyTurnDelta, void, Vec2 const& delta) {
@@ -310,6 +315,12 @@ Snapshot snapshot() {
     std::lock_guard lock(publishMutex);
     return published.world == world ? published : Snapshot{};
 }
+std::optional<float> worldRenderFov() {
+    auto state=snapshot();
+    std::lock_guard lock(cameraMutex);
+    if (!state.world || state.world!=cameraWorld || state.client!=fovClient || state.gun!=fovGun || !fovAt) return {};
+    return lastRenderedFov;
+}
 void clear() {
     // clear() may run after teardown: never send into a retired world; server cleanup
     // covers disconnect/world stop. Active-session selection/life changes publish releases above.
@@ -328,7 +339,8 @@ void clear() {
     lastTick.reset(); lastFrame.reset();
     view.reset();
     { std::lock_guard lock(publishMutex); published = {}; }
-    { std::lock_guard lock(cameraMutex); cameraWorld = 0; fovAt.reset(); lastBaseFov = 70; }
+    { std::lock_guard lock(cameraMutex); cameraWorld = 0; fovAt.reset(); lastBaseFov = 70;
+        lastRenderedFov.reset(); fovClient=0; fovGun.reset(); }
 }
 void enable() {
     clear();

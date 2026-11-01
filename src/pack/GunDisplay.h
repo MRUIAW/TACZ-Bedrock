@@ -23,6 +23,10 @@ struct ShellEjection {
 struct ShellDisplay {
     std::optional<ResourceId> model, texture;
 };
+struct MuzzleFlash {
+    std::optional<ResourceId> texture;
+    float scale=1.f;
+};
 
 struct GunDisplay {
     std::optional<ResourceId> model;      // geo_models/<path>.json
@@ -41,6 +45,7 @@ struct GunDisplay {
     // "shoot", "reload_tactical", ... -> sound id; the file is tacz_sounds/<path>.ogg
     std::map<std::string, ResourceId> sounds;
     std::optional<ShellEjection>      shell;
+    std::optional<MuzzleFlash>        muzzleFlash;
     nlohmann::json                    raw;
 };
 

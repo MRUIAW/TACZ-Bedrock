@@ -163,6 +163,7 @@ struct PendingShot {
     std::optional<pack::ResourceId> sound;
     float             pitch;
     int64_t triggerTimestamp;
+    uint64_t muzzleEpoch=0; // cosmetic scope only; no effect on authoritative rounds
 };
 std::vector<PendingShot> pendingShots;
 
@@ -321,6 +322,7 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     net::ShootPacket{shotAt, inputTick}.sendToServer();
     recoil::shot(data.recoil, gun.state.gunId, shotAt);
     anim::shoot();
+    auto muzzleEpoch=anim::presentedShot(gun.state.gunId);
 
     // Burst: one packet, `count` authoritative rounds; client follow-ups predict only
     // presentation (animation, sound and camera recoil), not damage/ammo consumption.
@@ -329,7 +331,7 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     if (shootSound) sound::play(*shootSound, 0.8f, soundPitch(), sound::Category::HighFrequency);
     int  burst  = mode == pack::FireMode::Burst ? std::min(std::max(data.burst.count, 1), rounds) : 1;
     auto period = std::chrono::milliseconds(gun::burstShootIntervalMs(data));
-    for (int i = 1; i < burst; ++i) pendingShots.push_back({Clock::now() + period * i, shootSound, soundPitch(), shotAt});
+    for (int i = 1; i < burst; ++i) pendingShots.push_back({Clock::now() + period * i, shootSound, soundPitch(), shotAt,muzzleEpoch});
     return true;
 }
 
@@ -470,6 +472,7 @@ void frame() {
         if (pendingShots[i].sound) sound::play(*pendingShots[i].sound, 0.8f, pendingShots[i].pitch, sound::Category::HighFrequency);
         if (gun) recoil::shot(gun->entry->data.recoil, gun->state.gunId, pendingShots[i].triggerTimestamp, true);
         anim::shoot();
+        if (gun && pendingShots[i].muzzleEpoch) anim::presentedShot(gun->state.gunId,pendingShots[i].muzzleEpoch);
         pendingShots.erase(pendingShots.begin() + static_cast<std::ptrdiff_t>(i));
     }
 

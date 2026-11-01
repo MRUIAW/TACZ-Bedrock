@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.17] - 2026-11-01
+
+### Added — local first-person muzzle flash
+
+- Parse gun display `muzzle_flash.texture` / `scale`; load the actual pack PNG, with
+  no substituted texture or locator. Trigger one last-shot mark per presented local
+  round, including burst/AUTO; none on dry fire, reload, bolt or server pellet spawns.
+- Java ramp, random per-shot Z rotation, translucent background and half-size energy
+  layer, both full-bright without a world light. Capture the first rendered muzzle pose
+  and hold it fixed; render at exactly 50 ms, expire only at age > 50 ms (51 ms test).
+- Reuse the existing first-person hook/GPU cache and shell lifecycle scopes. Native
+  `entity_alphablend` / `charged_creeper` materials have no cutout/single-layer fallback;
+  normal/deferred/RTX shader equivalence remains open until live acceptance.
+- Read-only per-frame `client::render::muzzleOffset()` foundation: current posed muzzle,
+  x/y unchanged, z multiplied by tan(itemFov/2)/tan(worldFov/2); not used for gameplay.
+- `/taczmuzzle diag 0..64` bounded request/capture diagnostics. Silencer suppression is
+  explicitly deferred to Stage 7 behind `suppressedByAttachment()`; third-person and
+  remote effects remain Stages 7/8. Details/checklist: `docs/MUZZLE-0.4.17.md`.
+- Awaiting live acceptance; no new native hook, IDA, push, deployment or game launch.
+- Validation: server/client x64 Release builds passed; **398 test cases / 939,368
+  assertions** passed, including eight synthetic muzzle cases. Client configuration active.
+
 ## [0.4.16] - 2026-11-01
 
 ### Accepted — user-tested, 2026-11-01

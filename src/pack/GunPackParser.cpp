@@ -434,6 +434,12 @@ GunIndexData parseGunIndex(nlohmann::json const& j) {
 GunDisplay parseGunDisplay(nlohmann::json const& j) {
     requireObject(j, "gun display");
     GunDisplay display;
+    if (auto* flash=object(j,"muzzle_flash")) {
+        MuzzleFlash settings;
+        read(*flash,"texture",settings.texture);
+        read(*flash,"scale",settings.scale);
+        display.muzzleFlash=settings;
+    }
     if (auto* shell=object(j,"shell")) {
         ShellEjection settings;
         auto vector=[&](char const* name,std::array<float,3>& out) {
