@@ -10,7 +10,26 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.17] - 2026-11-01
 
-### Experiment — RTX muzzle material options (2026-11-02, live check pending)
+### Fixed — use cutout muzzle flash under RTX (2026-11-02)
+
+- RTX now always draws both flash layers with moving-block `RenderlayerAlphatest`
+  and the Java-0.1 cutout-mask texture, exactly as the live-tested cutout option.
+  **Known limitation accepted for now: hard edges, no additive glow.** Normal/deferred
+  retain the existing entity materials/constants; timing, capture and lifecycle unchanged.
+- Removed `/taczmuzzle rtx` and its blend/entity branches, selection state, experimental
+  diagnostics/tests. `diag` and `layer` remain. Missing RTX cutout material logs an
+  explicit error and draws nothing, never silently falls back; one material-use line/world.
+- Vanilla translucent held items use `RenderItemInHandDescription` variant 6 (Windows
+  1.26.51: `0x1447b4a90 → 0x145e9db80 → 0x1447b5814`); our typed mesh draw uses
+  fallback variant 2, where both entity and moving-block blend flash tests blacken
+  transparent texels. Real RTX translucency via variant 6 is deferred; see
+  `docs/MUZZLE-0.4.17.md` and its link to `muzzle-material-findings.md`.
+- No version bump, new hook, push, deployment or game launch.
+- Validation: server/client x64 Release and test builds passed; **407 cases / 939,456
+  assertions**, zero failures/skips. Removed four experiment cases and added one
+  fixed-route regression case. Client Release remains active; final-build live retest pending.
+
+### Historical experiment — RTX muzzle material options (removed, 2026-11-02)
 
 - User live result on `c1b1c48`: both isolated entity flash layers show black transparent
   texels under RTX; normal/deferred are correct. Gun/shell block-material alpha works.
@@ -30,7 +49,8 @@ round, the minor number goes up by 1 for each finished feature or phase.
 - No version bump, new hook, push, deployment or game launch.
 - Validation: server/client x64 Release and test builds passed; **410 cases / 939,559
   assertions**, zero failures/skips, including four new RTX-selection/diagnostic cases.
-  Client Release remains active. Live GPU acceptance is pending.
+  These historical results belong to `dd901c2`; the selector was subsequently removed
+  after blend/entity failed live and the user chose cutout for now.
 
 ### Added — muzzle layer debug toggle (2026-11-02)
 

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -46,70 +45,13 @@ struct LayerDiagnostic {
         return changed;
     }
 };
-enum class RtxMaterial { Blend,Cutout,Entity };
-inline std::optional<RtxMaterial> parseRtxMaterial(std::string_view value) {
-    if (value=="blend") return RtxMaterial::Blend;
-    if (value=="cutout") return RtxMaterial::Cutout;
-    if (value=="entity") return RtxMaterial::Entity;
-    return {};
+inline constexpr int RtxCutoutMaterialIndex=6; // moving-block RenderlayerAlphatest
+inline bool usesRtxCutout(int lighting) { return lighting==1; }
+inline std::array<float,4> drawUvAnimation(int lighting,bool glow) {
+    // RTX uses the accepted block-cutout setup on both layers. Other backends
+    // retain the original entity background/energy constants.
+    return uvAnimation(!usesRtxCutout(lighting) && glow);
 }
-inline std::string_view rtxMaterialName(RtxMaterial material) {
-    switch (material) {
-    case RtxMaterial::Blend: return "blend";
-    case RtxMaterial::Cutout: return "cutout";
-    case RtxMaterial::Entity: return "entity";
-    }
-    return "invalid";
-}
-struct RtxMaterialSelection {
-    RtxMaterial material=RtxMaterial::Blend;
-    bool reset() {
-        bool changed=material!=RtxMaterial::Blend;
-        material=RtxMaterial::Blend;
-        return changed;
-    }
-};
-struct MaterialChoice {
-    int blockIndex=-1; // -1: the original per-layer entity materials
-    bool cutoutTexture() const { return blockIndex==6; }
-    std::array<float,4> uv(bool glow) const {
-        // Block materials follow the gun's unshifted UV setup for BOTH layers.
-        return uvAnimation(blockIndex<0 && glow);
-    }
-};
-inline MaterialChoice selectMaterial(int lighting,RtxMaterial material) {
-    if (lighting!=1 || material==RtxMaterial::Entity) return {};
-    return {material==RtxMaterial::Cutout ? 6 : 7};
-}
-// Bounded actual-draw evidence: once per world/option/layer, including when the
-// options are compared in one world. Not reset by gun or GPU-resource changes.
-class RtxMaterialDiagnostic {
-    uint64_t world=0;
-    std::array<uint8_t,3> drawn{};
-    uint8_t failed=0;
-    bool begin(uint64_t current) {
-        if (!current) return false;
-        if (current!=world) { clear(); world=current; }
-        return true;
-    }
-public:
-    void clear() { world=0; drawn={}; failed=0; }
-    bool takeDraw(uint64_t current,RtxMaterial material,bool glow) {
-        if (!begin(current)) return false;
-        auto& mask=drawn[static_cast<std::size_t>(material)];
-        uint8_t bit=glow ? 2 : 1;
-        if (mask&bit) return false;
-        mask|=bit;
-        return true;
-    }
-    bool takeFailure(uint64_t current,RtxMaterial material) {
-        if (!begin(current)) return false;
-        uint8_t bit=static_cast<uint8_t>(1u<<static_cast<unsigned>(material));
-        if (failed&bit) return false;
-        failed|=bit;
-        return true;
-    }
-};
 enum class MaterialResolution { MissingInfo,MissingNative,Resolved };
 inline MaterialResolution materialResolution(bool info,bool native) {
     return !info ? MaterialResolution::MissingInfo : !native ? MaterialResolution::MissingNative : MaterialResolution::Resolved;
