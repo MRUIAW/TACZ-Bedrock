@@ -685,14 +685,18 @@ mce::MaterialPtr const* muzzleMaterial(bool glow) {
     if (!material) {
         // Native translucent + charged-creeper additive energy pass. Never substitute
         // cutout, two ordinary alpha passes or the gun's opaque material on failure.
-        material.emplace(mce::RenderMaterialGroup::common(),HashedString{
-            glow ? model::muzzle::EnergyMaterial : model::muzzle::BackgroundMaterial});
+        // User-approved native culling/alpha-test differences; do not mutate a
+        // shared material or resolve these entity names from common.json again.
+        material.emplace(model::muzzle::materialGroup<mce::RenderMaterialGroup>(),
+            HashedString{model::muzzle::materialName(glow)});
         auto* info=material->mRenderMaterialInfoPtr.get();
         auto* native=info ? info->mPtr.get() : nullptr;
-        if (native) logger().info("[muzzle-material] layer={} material={} src={} dst={} blend={} depthWrite={} (native descriptor only; normal/deferred/RTX GPU acceptance pending)",
+        auto uv=model::muzzle::uvAnimation(glow);
+        if (native) logger().info("[muzzle-material] layer={} material={} src={} dst={} blend={} depthWrite={} uvAnim=({},{},{},{}) (native descriptor only; normal/deferred/RTX GPU acceptance pending)",
             glow ? "energy" : "background",native->mFullMaterialName.get(),
             static_cast<int>(native->blendStateDescription->blendSource),static_cast<int>(native->blendStateDescription->blendDestination),
-            native->blendStateDescription->enableBlend,static_cast<int>(native->depthStencilStateDescription->depthWriteMask));
+            native->blendStateDescription->enableBlend,static_cast<int>(native->depthStencilStateDescription->depthWriteMask),
+            uv[0],uv[1],uv[2],uv[3]);
     }
     auto* info=material->mRenderMaterialInfoPtr.get();
     return info && info->mPtr ? &*material : nullptr;
@@ -725,18 +729,18 @@ void drawMuzzle(BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot co
         for (int layer=0;layer<2;++layer) {
             auto* info=muzzleMaterials[layer]->mRenderMaterialInfoPtr.get();
             auto resolution=model::muzzle::materialResolution(info!=nullptr,info && info->mPtr);
-            logger().info("[muzzle-resolution] world={} serial={} backend={} component={} group=common name={} status={}",
+            logger().info("[muzzle-resolution] world={} serial={} backend={} component={} group={} name={} status={}",
                 pose.world,resourceSerial,resourceKey ? resourceKey->lighting : -1,
-                layer ? "energy" : "background",layer ? model::muzzle::EnergyMaterial : model::muzzle::BackgroundMaterial,
+                layer ? "energy" : "background",model::muzzle::MaterialGroupName,model::muzzle::materialName(layer==1),
                 model::muzzle::resolutionName(resolution));
         }
         logger().info("[muzzle-resolution] world={} serial={} backend={} component=light source=IClientInstance::getLightTexture status={}",
             pose.world,resourceSerial,resourceKey ? resourceKey->lighting : -1,light ? "resolved" : "missing");
     }
     if (!asset || !background || !energy || !light) {
-        if (asset && !gun.muzzleBackendWarning) logger().error("[muzzle-backend-open] gun={} backend={} background={} energy={} light={} names=common:{}/{}; no cutout fallback",
+        if (asset && !gun.muzzleBackendWarning) logger().error("[muzzle-backend-open] gun={} backend={} background={} energy={} light={} group={} names={}/{}; no cutout/opaque fallback",
             pose.gun->toString(),resourceKey ? resourceKey->lighting : -1,background!=nullptr,energy!=nullptr,light!=nullptr,
-            model::muzzle::BackgroundMaterial,model::muzzle::EnergyMaterial);
+            model::muzzle::MaterialGroupName,model::muzzle::BackgroundMaterial,model::muzzle::EnergyMaterial);
         gun.muzzleBackendWarning=true; return;
     }
     auto now=shellWallMillis();
@@ -757,9 +761,11 @@ void drawMuzzle(BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot co
     if (!player) return;
     for (int layer=0;layer<2;++layer) {
         // energySwirl(texture,1,1) has a fixed whole-tile UV shift, NOT animated
-        // time scrolling. Repeat sampling makes it equivalent to unshifted UVs.
+        // time scrolling. Set UV_ANIM explicitly every draw so no previous entity's
+        // offset/scale can leak in. The glow's Repeat sampler repeats a whole tile.
+        auto uv=model::muzzle::uvAnimation(layer==1);
         ActorShaderManager::setupShaderParameters(screen,player->getDimensionBlockSource(),full,
-            glm::vec4{1,1,1,1},1.f,true,*light,Vec2{1,1},Vec4{0,0,1,1});
+            glm::vec4{1,1,1,1},1.f,true,*light,Vec2{1,1},Vec4{uv[0],uv[1],uv[2],uv[3]});
         auto matrix=screen.camera.worldMatrixStack->push(false);
         matrix.stack->_isDirty=true;
         matrix.mat->_m=base*correction*(*state.captured)

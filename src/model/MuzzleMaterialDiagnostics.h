@@ -1,11 +1,22 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 
 namespace tacz::model::muzzle {
 inline constexpr char BackgroundMaterial[]="entity_alphablend";
 inline constexpr char EnergyMaterial[]="charged_creeper";
+inline constexpr char MaterialGroupName[]="switchable";
+// Entity definitions are in fancy/sad.json, not common.json. Share the actual
+// group selection with synthetic tests without depending on native SDK types.
+template<class Groups> decltype(auto) materialGroup() { return Groups::switchable(); }
+inline char const* materialName(bool glow) { return glow ? EnergyMaterial : BackgroundMaterial; }
+// Native UV_ANIM = (offsetU,offsetV,scaleU,scaleV). TACZ requests Java's fixed
+// energySwirl(texture,1,1), not the vanilla creeper's time-scrolling animation.
+inline std::array<float,4> uvAnimation(bool glow) {
+    return {glow ? 1.f : 0.f,glow ? 1.f : 0.f,1.f,1.f};
+}
 enum class MaterialResolution { MissingInfo,MissingNative,Resolved };
 inline MaterialResolution materialResolution(bool info,bool native) {
     return !info ? MaterialResolution::MissingInfo : !native ? MaterialResolution::MissingNative : MaterialResolution::Resolved;

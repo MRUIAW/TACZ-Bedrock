@@ -10,7 +10,26 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.17] - 2026-11-01
 
-### Live failure — diagnostic follow-up, rendering fix blocked
+### Fixed — muzzle material group (2026-11-02, awaiting live retest)
+
+- Resolve `entity_alphablend` / `charged_creeper` through `RenderMaterialGroup::switchable()`,
+  not `common()`. Education-copy IDA and Windows 1.26.51 loader/material definitions
+  confirm entity materials live in the switchable group; the old group yielded empty
+  native material placeholders. Keep separate once-per-world background/energy/light
+  diagnostics and explicit per-backend errors, with no cutout/opaque fallback.
+- Explicit per-draw UV constants: background `(0,0,1,1)`, glow `(1,1,1,1)`
+  (offsetU/V, scaleU/V), matching TACZ's fixed Java `energySwirl(texture,1,1)` request.
+  No time scrolling. Both layers retain sky/block `(15,15)` and full-bright setup.
+- **User-approved differences:** native background culls back faces and does not
+  discard alpha < 0.1 (so near-transparent edges still write depth). Native glow
+  uses charged-creeper alpha testing/shader behavior, not a claimed exact Java cutoff
+  or shader match. Details: `docs/MUZZLE-0.4.17.md`. Normal should resolve; deferred/RTX
+  try the same materials. All three await live validation; **0.4.17 is not yet accepted**.
+- No version bump, new hook, push, deployment or game launch.
+- Validation: server/client x64 Release and tests built; **403 cases / 939,406
+  assertions** passed (two new group/UV cases); client Release configuration active.
+
+### Live failure — earlier diagnostic-only follow-up
 
 - User live test: no flash on AK47, M870 or HK416D. PNG uploads succeeded; both
   attempted materials lacked a native `mPtr` at the descriptor log. Light texture
@@ -20,7 +39,7 @@ round, the minor number goes up by 1 for each finished feature or phase.
   errors also list all three results. No material replacement or rendering claim.
 - Windows strings/native callers confirm candidate names exist, not Java parity.
   Required Education-copy IDA MCP access failed (connection reset / GUI registration
-  timeout); investigation remains blocked. Existing explicit failures remain on
+  timeout); investigation was blocked at that time. Existing explicit failures remained on
   normal/deferred/RTX; no new hook, opaque/cutout fallback or version bump.
 - Diagnostic follow-up validation: server/client x64 Release builds passed; **401
   cases / 939,393 assertions** passed (three new diagnostic cases); client active.

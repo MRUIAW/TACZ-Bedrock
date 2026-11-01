@@ -25,7 +25,30 @@ TEST_CASE("Muzzle resolution diagnostic is once per world, not per gun or backen
     CHECK_FALSE(diagnostic.take(4));
 }
 
-TEST_CASE("Muzzle diagnostic names identify unchanged attempts, not unverified replacements") {
+TEST_CASE("Muzzle diagnostic names identify the approved native entity layers") {
     CHECK(std::string_view(BackgroundMaterial)=="entity_alphablend");
     CHECK(std::string_view(EnergyMaterial)=="charged_creeper");
+    CHECK(std::string_view(materialName(false))=="entity_alphablend");
+    CHECK(std::string_view(materialName(true))=="charged_creeper");
+}
+
+TEST_CASE("Muzzle entity materials select switchable group rather than unresolved common placeholders") {
+    struct Groups {
+        static int& common() { static int value=1; return value; }
+        static int& switchable() { static int value=2; return value; }
+    };
+    CHECK(&materialGroup<Groups>()==&Groups::switchable());
+    CHECK(&materialGroup<Groups>()!=&Groups::common());
+    CHECK(std::string_view(MaterialGroupName)=="switchable");
+}
+
+TEST_CASE("Muzzle energy UV animation is Java's fixed whole-tile offset, never a time scroll") {
+    auto background=uvAnimation(false),energy=uvAnimation(true);
+    CHECK(background==std::array<float,4>{0,0,1,1});
+    CHECK(energy==std::array<float,4>{1,1,1,1});
+    // Both scales stay one: full texture, not UV collapse or a second size ramp.
+    for (float u:{0.f,.25f,.75f}) {
+        CHECK(u*energy[2]+energy[0]==u+1.f);
+        CHECK(u*background[2]+background[0]==u);
+    }
 }

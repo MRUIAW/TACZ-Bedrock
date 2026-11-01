@@ -1,6 +1,6 @@
 # 0.4.17 — local first-person muzzle flash
 
-Initial implementation **failed live acceptance: no flash drawn**. No new hook,
+Initial implementation failed live acceptance; **material-group fix now awaits live retest**. No new hook,
 game launch, deployment or push. Third-person and remote flashes remain Stages 7/8. Suppressor attachment
 handling remains Stage 7 by user decision.
 
@@ -101,20 +101,74 @@ once per gun/resource scope; there is no substituted texture or alternate origin
 ## Full-bright layers and backend acceptance
 
 Native material adapter: `entity_alphablend` for the background, `charged_creeper`
-for the energy layer, via the same native material lookup and typed mesh draw path.
+for the energy layer, both from **`mce::RenderMaterialGroup::switchable()`**, via
+the same native material lookup and typed mesh draw path.
 Both receive maximum sky/block light and `ignoreLighting=true` draw constants;
 no light actor, PBR environment-light injection or global material/depth mutation.
 The two layers are drawn before arms, after the gun and shells. Arms establish their
 own shader constants; shell lighting and Lua ejection remain unchanged.
 
-**Failed live / unresolved:** normal, deferred and RTX material/shader equivalence,
+**Awaiting retest:** normal, deferred and RTX rendering,
 alpha edges, additive energy response, depth and full-bright appearance. Native material
 names/descriptors and a successful compile are **not** proof of GPU shader parity.
 `[muzzle-material]` reports the selected native blend/depth descriptor once per resource
 scope; `[muzzle-backend-open]` reports unavailable materials, constants, texture upload
 or mesh as an acceptance blocker. No backend is intentionally skipped; there is no
-cutout, single-layer or ordinary-alpha glow fallback. Any observed mismatch must stay
-open rather than be accepted as an approximation.
+cutout, single-layer or ordinary-alpha glow fallback. Differences explicitly approved
+below are intentional; any additional observed backend failure remains open.
+
+### Material-group fix and user-approved differences (2026-11-02)
+
+The fresh, fully analysed **Education copy** opened successfully in IDA MCP.
+Its native material loader (`0x1024660d0`) loads `materials/common.json` into the
+common group and `materials/fancy.json` / `sad.json` into the switchable group.
+Windows 1.26.51 confirms the same split in loader `0x1407e67f0`: common object
+`0x151e3b2e8`, switchable object `0x151e3b468`. Entity/beam consumers pass the
+switchable interface (`0x151e3b488`) to the material-pointer constructor.
+
+Installed Windows evidence is under `data/resource_packs/vanilla/materials/`:
+`common.json` excludes `entity.material`; `fancy.json` includes it. The actual
+definitions are `entity_alphablend:entity` (`entity.material:284–309`) and
+`charged_creeper:entity_static` (`:478–489`). Looking them up through `common()`
+created unresolved placeholders, explaining **both** original material failures.
+The fix uses switchable for both, without bypassing the native-pointer check.
+
+User-approved native-versus-Java differences:
+
+- **Background culling:** native `entity_alphablend` culls back faces; Java
+  `entityTranslucent` uses `NO_CULL`.
+- **Background edge/depth behavior:** native background has no alpha < 0.1 discard;
+  Java discards those texels. Native near-transparent edge texels still write depth.
+  We retain the original RGBA image, not a cutout-mask texture. Neither chosen
+  native definition disables depth writes; do not substitute the beacon's different
+  depth/alpha-write policy or mutate shared render states.
+- **Glow shader:** `charged_creeper` uses textured **One/One additive blending**,
+  no culling, repeat addressing, `USE_UV_ANIM` and native `ALPHA_TEST`. Its exact
+  shader cutoff/filtering/lighting details are **not asserted equal** to Java
+  `energySwirl` (which discards alpha < 0.1). These native shader differences are
+  accepted; no invented native cutoff value or exact GPU-parity claim.
+  `entity_beam_additive` is not used: it has `NO_TEXTURE` and SourceAlpha/One blending.
+
+**UV constants:** Java TACZ calls `energySwirl(texture,1,1)` with fixed offsets.
+Before each native layer draw, the existing typed `ActorShaderManager` overload
+receives `uvScale=(1,1)` and `uvAnim=(offsetU,offsetV,scaleU,scaleV)`:
+background **`(0,0,1,1)`**, glow **`(1,1,1,1)`**. The glow's whole-tile offset repeats
+the same texture through its Repeat sampler. No elapsed-time scrolling, random UV
+offset, UV rotation, native creeper animation or UV scale ramp is added. Per-draw
+publication avoids inheriting another entity's UV constants. `[muzzle-material]`
+also reports the chosen UV tuple once per resource scope.
+
+**Lighting:** retain sky/block `(15,15)`, white block-light color and
+`ignoreLighting=true`, through the same `getLightTexture()` + full-bright shader
+setup used by the gun's block-compatible path and arms. No new evidence identifies
+a null light texture; its independent diagnostic remains authoritative for the retest.
+Do not replace full-bright with player/environment lighting or invent a dummy light.
+
+**Expected backends:** normal should now resolve both vanilla entity materials;
+deferred and RTX attempt the **same switchable materials**, with cache invalidation
+on pipeline/resource changes. All three still require user live validation; failures
+retain `[muzzle-backend-open]` with individual booleans and no cutout/opaque fallback.
+No new hook, version bump, probe command, deployment or game launch.
 
 ### Live failure and diagnostic follow-up (2026-11-01)
 
@@ -124,7 +178,7 @@ Both material calls execute unconditionally, and neither reached its native desc
 log. Thus both attempted materials lacked a native `RenderMaterialInfo::mPtr` at that
 site. The old combined error does **not** establish whether the light texture was null.
 
-The follow-up is **diagnostic-only, not a rendering fix**. On the first eligible flash
+The first follow-up (`91692ef`) was **diagnostic-only, not a rendering fix**. On the first eligible flash
 attempt in each world, three `[muzzle-resolution]` lines independently report background,
 energy and light. Material lines include group/name and distinguish `missing-info`,
 `missing-native` and `resolved`; the light line names `IClientInstance::getLightTexture`.
@@ -142,17 +196,17 @@ Read-only static evidence in the Windows 1.26.51 EXE:
   These strings do not prove that a replacement resolves through `common()` or has
   Java's required blend/depth/shader behavior. No replacement is selected on that basis.
 
-Required Education-copy IDA MCP investigation is blocked: `idb_open` loses its
+At that time Education-copy IDA MCP investigation was blocked: `idb_open` lost its
 connection (`WinError 10054`); the GUI attempt did not register within 30 seconds,
-and `idb_list` exposes no session. Only the five explicitly authorized stale unpacked
+and `idb_list` exposed no session. Only the five explicitly authorized stale unpacked
 Education files were removed; the `.i64` was preserved. No Windows IDB was opened
 in IDA. Intermediate evidence is recorded in
 `C:\Users\MRUIAW\AppData\Local\Temp\opencode\muzzle-material-findings.md`.
 
-Material selection, full-bright setup, capture/timing and rendering remain unchanged;
+That diagnostic-only commit left material selection, full-bright setup, capture/timing and rendering unchanged;
 no guard bypass, new hook, shared-state mutation or opaque/cutout fallback was added.
-Normal remains blocked, and deferred/RTX remain explicitly unsupported until the
-material investigation and live validation succeed. **0.4.17 is not accepted.**
+The later fresh-copy investigation and approved group fix above supersede the
+investigation blocker. **0.4.17 remains unaccepted until live retest.**
 
 ## Suppressor seam — deliberate difference
 
@@ -207,10 +261,20 @@ checks passed. Those original synthetic/build results did not validate native ma
 resolution; the subsequent live test failed. Diagnostic follow-up: server/client x64
 Release builds passed; **401 cases / 939,393 assertions** passed, no failures/skips,
 including three new diagnostic cases. Client Release configuration remains active.
-No material-selection parity test is claimed: selection remains unchanged and blocked.
+Those diagnostic-only results did not claim material-selection/GPU parity. The group
+fix adds synthetic coverage of the actual switchable-group adapter and fixed per-layer
+UV tuples; native GPU output still requires live testing.
+Final material-group-fix validation: server/client x64 Release builds and test build
+passed; **403 cases / 939,406 assertions** passed, zero failures/skips. Client Release
+configuration remains active. No version files changed.
 
 ## Live checklist — user-run, pending
 
+- [ ] First eligible shot in a fresh world: three `[muzzle-resolution]` lines show
+  background `group=switchable name=entity_alphablend status=resolved`, energy
+  `group=switchable name=charged_creeper status=resolved`, and light `status=resolved`.
+  These lines occur once per world, not once per backend switch. Any backend error
+  still includes its current results (`0=normal`, `1=RTX`, `2=deferred`).
 - [ ] AK47 single/AUTO and burst on a burst-capable fixture: brief visible flashes.
 - [ ] Hip versus ADS: flash stays at the muzzle without an obvious FOV/scale jump.
 - [ ] Fast turns: no flash streak or visibly detached persistent flash.
