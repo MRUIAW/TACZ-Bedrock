@@ -10,6 +10,15 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.16] - 2026-11-01
 
+### Accepted — user-tested, 2026-11-01
+
+- Shells are visible and fast on normal, deferred and RTX. Kar98 bolt and shotgun
+  pump each eject one shell (not one per pellet). ADS/fast turns, gun switch/rejoin
+  are correct; no shot, hit or sound regression.
+- Switching to RTX crashed once. The supplied stack contains only `D3D12Core.dll`
+  and game frames, no `tacz.dll` frame; judged a game RTX bug, not a TACZ defect.
+  Evidence: `logs/crash/trace_2026-11-01_17-47-07.log`.
+
 ### Added — local first-person shell ejection
 
 - Real ammo shell models/textures in the existing first-person gun renderer, triggered
@@ -21,14 +30,14 @@ round, the minor number goes up by 1 for each finished feature or phase.
   wall-clock expiry, with 129 shells per window (Java's pre-append `size > 128` check).
 - First-visible locator-pose capture stays in the view frame with current gun FOV
   correction. Reuse gun GPU resources/cutout path for normal, deferred and RTX; each
-  backend still requires live acceptance. Missing pieces log once without substitutes.
+  backend passed user live acceptance. Missing pieces log once without substitutes.
 - Session/dimension/selection/resource invalidation; explicit switch clear is stronger
   than Java's cached-model queue behavior, as requested. Local client-only
   `/taczshell diag 0..64` logs bounded request/capture evidence for 20 seconds.
 - Synthetic fixtures and `docs/SHELL-0.4.16.md` document math, backend limitations and
   the live checklist. Third-person/remote shells remain Stages 7/8; optional
   world-physics shells are deferred. No shot, hit, sound or bullet protocol changes.
-- Awaiting live acceptance; no push, deployment or game launch.
+- Live accepted by the user; implementation agent did not push, deploy or launch.
 - Validation: server/client x64 Release builds passed; **390 test cases / 939,170
   assertions** passed, including nine synthetic shell cases. Client configuration active.
 

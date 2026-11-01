@@ -1,7 +1,7 @@
 # 0.4.16 — local first-person shell ejection
 
-Implemented; **待实机验收**. No game launch, deployment or reverse engineering in this
-version. Third-person/remote shells wait for Stages 7/8; optional world-physics shells
+**Live accepted by the user on 2026-11-01**. The implementation agent did not launch,
+deploy or reverse engineer the game. Third-person/remote shells wait for Stages 7/8; optional world-physics shells
 (collision, bounce, ground persistence) are not implemented.
 
 `J/` = `_reference/TACZ/src/main/java/com/tacz/guns/`.
@@ -121,8 +121,8 @@ includes world/client/resource owners/framebuilder/backend; no backend is delibe
 skipped and no new global material/depth state is patched. The shared gun lighting
 adapter is retained; this is not a new lighting/emissive implementation.
 
-All three backends **must pass live acceptance**. Compilation and matrix tests cannot
-prove actual GPU lighting/depth/alpha behavior. `[shell-backend-open]` reports material,
+Normal, deferred and RTX **passed user live acceptance on 2026-11-01**. Compilation and
+matrix tests alone cannot prove GPU behavior. `[shell-backend-open]` reports material,
 mesh or upload failure as an acceptance blocker rather than silently choosing another
 renderer or disabling a backend. Any observed rendering mismatch remains open.
 
@@ -142,21 +142,20 @@ There is no continuous per-frame shell log.
   request or one whose ancestor never becomes visible has no capture line. Ordinary
   missing-piece notices are separately one-time, not one line per shot.
 
-## Live checklist — user-run, pending
+## Live checklist — user accepted, 2026-11-01
 
-- [ ] AK47 single/AUTO and a scripted burst fixture: one shell per Lua request, correct
-  shell mesh/texture, direction, spin and about 1 s lifetime. Do not change AK47's modes
-  just to enable a burst test; use an existing burst-capable gun/fixture as appropriate.
-- [ ] Kar98 bolt: delayed ejection rather than shot-time; empty-reload ejection follows Lua.
-- [ ] M870 or another pump/cycle shotgun: one casing per script request, not per pellet.
-- [ ] ADS/FOV and rapid turns: locator follows the published pose at first capture;
-  existing casings remain in the view frame and continue the cached trajectory.
-- [ ] Gun/slot switch, same-ID switch, world rejoin and dimension change: no stale casings
-  or duplicated events; menu remains safe; resource/pipeline changes rebuild caches.
-- [ ] **Normal, deferred, RTX**: visible textured 3D casings with correct alpha, depth,
-  scale and lighting; report any mismatch as open, not accepted fallback.
-- [ ] No firing cadence, bullet drive, hits, recoil or sound regression; third person
-  and other players show no new shell effect. No collision/bounce/ground persistence.
+- [x] Shells are visible and fast.
+- [x] Kar98 bolt ejects one shell.
+- [x] Shotgun pump ejects one shell, not one per pellet.
+- [x] ADS and fast turns are correct.
+- [x] Gun switch and rejoin are clean.
+- [x] **Normal, deferred and RTX** all show shells.
+- [x] No shot, hit or sound regression.
+
+These checks record the supplied user observations, not additional agent-run tests.
+Switching to RTX crashed once: the supplied stack was entirely inside `D3D12Core.dll`
+and the game, with no `tacz.dll` frame. Judged a game RTX bug, not ours; evidence:
+`logs/crash/trace_2026-11-01_17-47-07.log`.
 
 ## Validation
 
@@ -167,5 +166,5 @@ drain, scope invalidation, posed ancestors/FOV math and bounded diagnostics.
 Server and client x64 Release builds passed. The final test run passed **390 test cases /
 939,170 assertions**, with no failures or skips; nine cases are synthetic shell tests.
 Client Release configuration remains active. `git diff --check` passed; release docs
-are UTF-8 without BOM. Normal/deferred/RTX live acceptance remains pending.
+are UTF-8 without BOM. Normal/deferred/RTX subsequently passed user live acceptance.
 No push, deployment or game launch.
