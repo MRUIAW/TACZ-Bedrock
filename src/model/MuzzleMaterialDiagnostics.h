@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace tacz::model::muzzle {
@@ -17,6 +18,33 @@ inline char const* materialName(bool glow) { return glow ? EnergyMaterial : Back
 inline std::array<float,4> uvAnimation(bool glow) {
     return {glow ? 1.f : 0.f,glow ? 1.f : 0.f,1.f,1.f};
 }
+enum class DiagnosticLayer { Both,Background,Energy };
+inline std::optional<DiagnosticLayer> parseDiagnosticLayer(std::string_view value) {
+    if (value=="both") return DiagnosticLayer::Both;
+    if (value=="background") return DiagnosticLayer::Background;
+    if (value=="energy") return DiagnosticLayer::Energy;
+    return {};
+}
+inline std::string_view diagnosticLayerName(DiagnosticLayer layer) {
+    switch (layer) {
+    case DiagnosticLayer::Both: return "both";
+    case DiagnosticLayer::Background: return "background";
+    case DiagnosticLayer::Energy: return "energy";
+    }
+    return "invalid";
+}
+// Client-local draw selection only; independent of shot state and GPU-resource reloads.
+struct LayerDiagnostic {
+    DiagnosticLayer layer=DiagnosticLayer::Both;
+    bool draws(bool glow) const {
+        return layer==DiagnosticLayer::Both || layer==(glow ? DiagnosticLayer::Energy : DiagnosticLayer::Background);
+    }
+    bool reset() {
+        bool changed=layer!=DiagnosticLayer::Both;
+        layer=DiagnosticLayer::Both;
+        return changed;
+    }
+};
 enum class MaterialResolution { MissingInfo,MissingNative,Resolved };
 inline MaterialResolution materialResolution(bool info,bool native) {
     return !info ? MaterialResolution::MissingInfo : !native ? MaterialResolution::MissingNative : MaterialResolution::Resolved;

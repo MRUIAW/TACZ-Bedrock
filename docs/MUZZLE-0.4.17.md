@@ -1,6 +1,7 @@
 # 0.4.17 — local first-person muzzle flash
 
-Initial implementation failed live acceptance; **material-group fix now awaits live retest**. No new hook,
+Initial implementation failed live acceptance; the material-group fix is user-accepted on normal/deferred,
+but **RTX transparent texels still appear black; the offending layer/root cause remains open**. No new hook,
 game launch, deployment or push. Third-person and remote flashes remain Stages 7/8. Suppressor attachment
 handling remains Stage 7 by user decision.
 
@@ -248,6 +249,25 @@ unprojected view origin, configured/current scale and actual texture ID. No reca
 or per-frame logs. A replaced, expired, cleared, invisible or unavailable request may
 have no capture line; origins are not invented before first render.
 
+### Per-layer RTX debug aid (2026-11-02)
+
+Client-only `/taczmuzzle layer <both|background|energy>` selects which muzzle layer
+draws. `both` is the default/current two-layer behaviour; use `background` and `energy`
+under RTX to report which isolated layer shows black transparent texels, then restore
+`both`. This is diagnostic isolation, **not an RTX fix or an approved visual fallback**.
+Normal/deferred remain unchanged at the default; an explicit selection applies to all
+backends so the same layers can be compared.
+
+The setting is client-local, in memory only, and resets to `both` on world exit (even
+if no gun/render resources were loaded) or mod disable. Gun selection, resource reloads
+and backend switches do not reset it. Each command gives feedback; each actual change
+emits one `[muzzle-layer]` log line, including an automatic reset if needed. Invalid
+values are rejected without changing the selection. No server setting or gameplay effect.
+
+Only the deselected layer's `renderMesh` call is skipped. Both materials still resolve;
+textures, full-bright/UV constants, transforms, timing, first-render pose capture, expiry
+and lifecycle are unchanged. Live RTX per-layer results remain user-run/pending.
+
 ## Validation
 
 Eight synthetic cases cover typed defaults/nulls, missing texture/locator, resolution,
@@ -268,6 +288,12 @@ Final material-group-fix validation: server/client x64 Release builds and test b
 passed; **403 cases / 939,406 assertions** passed, zero failures/skips. Client Release
 configuration remains active. No version files changed.
 
+Layer-toggle validation (2026-11-02): server/client x64 Release builds and test build
+passed; **406 cases / 939,443 assertions**, zero failures/skips. Three new synthetic
+cases exercise the production parser, default/draw selection and idempotent reset
+without render resources. They do not simulate native command registration or GPU
+output. Client Release remains active; no push, deployment or game launch.
+
 ## Live checklist — user-run, pending
 
 - [ ] First eligible shot in a fresh world: three `[muzzle-resolution]` lines show
@@ -280,4 +306,8 @@ configuration remains active. No version files changed.
 - [ ] Fast turns: no flash streak or visibly detached persistent flash.
 - [ ] Dry fire and reload: no new flash.
 - [ ] Normal, deferred and RTX: visible flash/glow, not an opaque square or dark sprite.
+- [ ] RTX isolation: compare `/taczmuzzle layer background` and `/taczmuzzle layer energy`,
+  report which shows black transparent texels, then `/taczmuzzle layer both`. Exit/rejoin
+  restores both without needing an earlier gun draw; repeated identical commands give
+  feedback without another change log.
 - [ ] No shot, hit, sound or shell regression.

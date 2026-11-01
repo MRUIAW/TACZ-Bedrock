@@ -10,6 +10,20 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.17] - 2026-11-01
 
+### Added — muzzle layer debug toggle (2026-11-02)
+
+- Client-only `/taczmuzzle layer <both|background|energy>` isolates muzzle draws for
+  the open RTX black-transparent-texel issue. Normal/deferred appearance on the material
+  group fix is user-accepted; the RTX offending layer/root cause remains unconfirmed.
+- Default `both` preserves current rendering. In-memory/client-local only; reset on
+  world exit or mod disable, with command feedback and one log line per actual change.
+  Only deselected draw calls are skipped; materials, constants, timing, capture,
+  lifecycle and gameplay are unchanged. Not an RTX fix or visual fallback.
+- Synthetic parse/default/draw-selection/reset coverage; live per-layer check pending.
+  No version bump, new hook, push, deployment or game launch.
+- Validation: server/client x64 Release builds and test build passed; **406 cases /
+  939,443 assertions** passed, zero failures/skips. Client Release remains active.
+
 ### Fixed — muzzle material group (2026-11-02, awaiting live retest)
 
 - Resolve `entity_alphablend` / `charged_creeper` through `RenderMaterialGroup::switchable()`,

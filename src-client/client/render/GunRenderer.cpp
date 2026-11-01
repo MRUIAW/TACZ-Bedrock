@@ -110,6 +110,7 @@
 namespace tacz::client::render {
 struct ShellDiagnosticParams { int count; }; // external linkage for command reflection
 struct MuzzleDiagnosticParams { int count; };
+struct MuzzleLayerParams { std::string layer; };
 namespace {
 
 using TextureVariant = std::variant<std::monostate, mce::TexturePtr, mce::ClientTexture, mce::ServerTexture>;
@@ -247,6 +248,7 @@ ll::event::ListenerPtr shellCommandListener;
 model::muzzle::OffsetCache muzzleOffsetCache; // guarded by cacheMutex, read-only public accessor
 auto& muzzleMaterials=*new std::array<std::optional<mce::MaterialPtr>,2>;
 model::muzzle::ResolutionDiagnostic muzzleResolutionDiagnostic; // guarded by cacheMutex
+model::muzzle::LayerDiagnostic muzzleLayerDiagnostic; // guarded by cacheMutex; not persisted
 
 void releaseVisual(GunVisual& visual) {
     if (visual.muzzleAsset) releaseVisual(*visual.muzzleAsset);
@@ -770,7 +772,10 @@ void drawMuzzle(BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot co
         matrix.stack->_isDirty=true;
         matrix.mat->_m=base*correction*(*state.captured)
             *model::muzzle::layerTransform(settings.scale,now-shot.at,shot.rotation,layer==1);
-        try { asset->mesh->renderMesh(screen,layer==1 ? *energy : *background,asset->texture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr); }
+        try {
+            if (muzzleLayerDiagnostic.draws(layer==1))
+                asset->mesh->renderMesh(screen,layer==1 ? *energy : *background,asset->texture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr);
+        }
         catch (...) { pop(matrix); throw; }
         pop(matrix);
     }
@@ -1229,6 +1234,18 @@ void enable() {
                 anim::armMuzzleDiagnostics(params.count);
                 output.success("Muzzle diagnostic armed: "+std::to_string(params.count));
             });
+        muzzle.overload<MuzzleLayerParams>().text("layer").required("layer")
+            .execute([](CommandOrigin const&,CommandOutput& output,MuzzleLayerParams const& params) {
+                std::lock_guard lock(cacheMutex);
+                if (!shooter::worldToken()) return output.error("No world session");
+                auto layer=model::muzzle::parseDiagnosticLayer(params.layer);
+                if (!layer) return output.error("layer: both|background|energy");
+                if (muzzleLayerDiagnostic.layer!=*layer) {
+                    muzzleLayerDiagnostic.layer=*layer;
+                    logger().info("[muzzle-layer] {} (client-local debug draw selection)",model::muzzle::diagnosticLayerName(*layer));
+                }
+                output.success("Muzzle debug layer: "+std::string(model::muzzle::diagnosticLayerName(*layer)));
+            });
     });
     enableCameraBones();
     enableSkinTextureSource(); // idempotent, including mod re-enable
@@ -1248,11 +1265,14 @@ void disable() {
     if (bobHooked) HandViewBobHook::unhook();
     bobHooked = false;
     std::lock_guard lock(cacheMutex);
+    if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (mod disable)");
     releaseResources("mod disable");
 }
 
 void releaseWorld(IClientInstance const* client) {
     std::lock_guard lock(cacheMutex);
+    // endWorld validates the owning client before calling, even if no gun was drawn.
+    if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (world exit)");
     if (resourceKey && resourceKey->client == reinterpret_cast<uintptr_t>(client)) releaseResources("world exit");
 }
 

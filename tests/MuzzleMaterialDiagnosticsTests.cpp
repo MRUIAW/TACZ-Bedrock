@@ -4,6 +4,43 @@
 
 using namespace tacz::model::muzzle;
 
+TEST_CASE("Muzzle debug layer parser accepts only the documented values") {
+    CHECK(parseDiagnosticLayer("both")==DiagnosticLayer::Both);
+    CHECK(parseDiagnosticLayer("background")==DiagnosticLayer::Background);
+    CHECK(parseDiagnosticLayer("energy")==DiagnosticLayer::Energy);
+    for (auto value:{"","Both","BACKGROUND","glow","all","none","energy "," background"})
+        CHECK_FALSE(parseDiagnosticLayer(value));
+    for (auto layer:{DiagnosticLayer::Both,DiagnosticLayer::Background,DiagnosticLayer::Energy})
+        CHECK(parseDiagnosticLayer(diagnosticLayerName(layer))==layer);
+}
+
+TEST_CASE("Muzzle debug layer defaults to both and only gates the selected draw") {
+    LayerDiagnostic diagnostic;
+    CHECK(diagnostic.layer==DiagnosticLayer::Both);
+    CHECK(diagnostic.draws(false));
+    CHECK(diagnostic.draws(true));
+    for (auto value:{"background","energy","both"}) {
+        auto parsed=parseDiagnosticLayer(value);
+        REQUIRE(parsed);
+        diagnostic.layer=*parsed;
+        CHECK(diagnostic.draws(false)==(value!=std::string_view("energy")));
+        CHECK(diagnostic.draws(true)==(value!=std::string_view("background")));
+    }
+}
+
+TEST_CASE("Muzzle debug layer resets on world exit even without render resources") {
+    LayerDiagnostic diagnostic;
+    CHECK_FALSE(diagnostic.reset());
+    for (auto layer:{DiagnosticLayer::Background,DiagnosticLayer::Energy}) {
+        diagnostic.layer=layer;
+        CHECK(diagnostic.reset());
+        CHECK(diagnostic.layer==DiagnosticLayer::Both);
+        CHECK(diagnostic.draws(false));
+        CHECK(diagnostic.draws(true));
+        CHECK_FALSE(diagnostic.reset());
+    }
+}
+
 TEST_CASE("Muzzle material resolution distinguishes absent info from absent native material") {
     CHECK(materialResolution(false,false)==MaterialResolution::MissingInfo);
     CHECK(materialResolution(false,true)==MaterialResolution::MissingInfo);
