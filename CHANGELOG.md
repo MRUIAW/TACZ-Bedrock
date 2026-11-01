@@ -10,6 +10,21 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.17] - 2026-11-01
 
+### Live failure — diagnostic follow-up, rendering fix blocked
+
+- User live test: no flash on AK47, M870 or HK416D. PNG uploads succeeded; both
+  attempted materials lacked a native `mPtr` at the descriptor log. Light texture
+  status cannot be determined from the old combined error. **0.4.17 is not accepted.**
+- Split background/energy/light resolution diagnostics, once per world, including
+  attempted group/names and distinct missing-info/missing-native results. Backend
+  errors also list all three results. No material replacement or rendering claim.
+- Windows strings/native callers confirm candidate names exist, not Java parity.
+  Required Education-copy IDA MCP access failed (connection reset / GUI registration
+  timeout); investigation remains blocked. Existing explicit failures remain on
+  normal/deferred/RTX; no new hook, opaque/cutout fallback or version bump.
+- Diagnostic follow-up validation: server/client x64 Release builds passed; **401
+  cases / 939,393 assertions** passed (three new diagnostic cases); client active.
+
 ### Added — local first-person muzzle flash
 
 - Parse gun display `muzzle_flash.texture` / `scale`; load the actual pack PNG, with

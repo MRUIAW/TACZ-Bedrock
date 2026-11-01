@@ -105,6 +105,7 @@
 #include "pack/GunPackParser.h"
 #include "pack/ShellAssets.h"
 #include "pack/MuzzleAssets.h"
+#include "model/MuzzleMaterialDiagnostics.h"
 
 namespace tacz::client::render {
 struct ShellDiagnosticParams { int count; }; // external linkage for command reflection
@@ -245,6 +246,7 @@ uint64_t boundPackGeneration=0;
 ll::event::ListenerPtr shellCommandListener;
 model::muzzle::OffsetCache muzzleOffsetCache; // guarded by cacheMutex, read-only public accessor
 auto& muzzleMaterials=*new std::array<std::optional<mce::MaterialPtr>,2>;
+model::muzzle::ResolutionDiagnostic muzzleResolutionDiagnostic; // guarded by cacheMutex
 
 void releaseVisual(GunVisual& visual) {
     if (visual.muzzleAsset) releaseVisual(*visual.muzzleAsset);
@@ -683,7 +685,8 @@ mce::MaterialPtr const* muzzleMaterial(bool glow) {
     if (!material) {
         // Native translucent + charged-creeper additive energy pass. Never substitute
         // cutout, two ordinary alpha passes or the gun's opaque material on failure.
-        material.emplace(mce::RenderMaterialGroup::common(),HashedString{glow ? "charged_creeper" : "entity_alphablend"});
+        material.emplace(mce::RenderMaterialGroup::common(),HashedString{
+            glow ? model::muzzle::EnergyMaterial : model::muzzle::BackgroundMaterial});
         auto* info=material->mRenderMaterialInfoPtr.get();
         auto* native=info ? info->mPtr.get() : nullptr;
         if (native) logger().info("[muzzle-material] layer={} material={} src={} dst={} blend={} depthWrite={} (native descriptor only; normal/deferred/RTX GPU acceptance pending)",
@@ -718,8 +721,22 @@ void drawMuzzle(BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot co
     auto* background=muzzleMaterial(false);
     auto* energy=muzzleMaterial(true);
     auto* light=context.mClientInstance.getLightTexture();
+    if (muzzleResolutionDiagnostic.take(pose.world)) {
+        for (int layer=0;layer<2;++layer) {
+            auto* info=muzzleMaterials[layer]->mRenderMaterialInfoPtr.get();
+            auto resolution=model::muzzle::materialResolution(info!=nullptr,info && info->mPtr);
+            logger().info("[muzzle-resolution] world={} serial={} backend={} component={} group=common name={} status={}",
+                pose.world,resourceSerial,resourceKey ? resourceKey->lighting : -1,
+                layer ? "energy" : "background",layer ? model::muzzle::EnergyMaterial : model::muzzle::BackgroundMaterial,
+                model::muzzle::resolutionName(resolution));
+        }
+        logger().info("[muzzle-resolution] world={} serial={} backend={} component=light source=IClientInstance::getLightTexture status={}",
+            pose.world,resourceSerial,resourceKey ? resourceKey->lighting : -1,light ? "resolved" : "missing");
+    }
     if (!asset || !background || !energy || !light) {
-        if (asset && !gun.muzzleBackendWarning) logger().error("[muzzle-backend-open] gun={} required translucent/additive material or light constants unavailable; no cutout fallback",pose.gun->toString());
+        if (asset && !gun.muzzleBackendWarning) logger().error("[muzzle-backend-open] gun={} backend={} background={} energy={} light={} names=common:{}/{}; no cutout fallback",
+            pose.gun->toString(),resourceKey ? resourceKey->lighting : -1,background!=nullptr,energy!=nullptr,light!=nullptr,
+            model::muzzle::BackgroundMaterial,model::muzzle::EnergyMaterial);
         gun.muzzleBackendWarning=true; return;
     }
     auto now=shellWallMillis();

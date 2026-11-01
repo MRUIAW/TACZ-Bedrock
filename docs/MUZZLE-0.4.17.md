@@ -1,7 +1,7 @@
 # 0.4.17 — local first-person muzzle flash
 
-Implemented; **待实机验收**. No new hook, reverse engineering, game launch, deployment
-or push. Third-person and remote flashes remain Stages 7/8. Suppressor attachment
+Initial implementation **failed live acceptance: no flash drawn**. No new hook,
+game launch, deployment or push. Third-person and remote flashes remain Stages 7/8. Suppressor attachment
 handling remains Stage 7 by user decision.
 
 `J/` = `_reference/TACZ/src/main/java/com/tacz/guns/`.
@@ -107,7 +107,7 @@ no light actor, PBR environment-light injection or global material/depth mutatio
 The two layers are drawn before arms, after the gun and shells. Arms establish their
 own shader constants; shell lighting and Lua ejection remain unchanged.
 
-**Open until live-tested:** normal, deferred and RTX material/shader equivalence,
+**Failed live / unresolved:** normal, deferred and RTX material/shader equivalence,
 alpha edges, additive energy response, depth and full-bright appearance. Native material
 names/descriptors and a successful compile are **not** proof of GPU shader parity.
 `[muzzle-material]` reports the selected native blend/depth descriptor once per resource
@@ -115,6 +115,44 @@ scope; `[muzzle-backend-open]` reports unavailable materials, constants, texture
 or mesh as an acceptance blocker. No backend is intentionally skipped; there is no
 cutout, single-layer or ordinary-alpha glow fallback. Any observed mismatch must stay
 open rather than be accepted as an approximation.
+
+### Live failure and diagnostic follow-up (2026-11-01)
+
+The hi2 `logs/2026-11-01.3.log` records successful flash PNG uploads for AK47,
+M870 and HK416D, followed by `[muzzle-backend-open]` and no `[muzzle-material]`.
+Both material calls execute unconditionally, and neither reached its native descriptor
+log. Thus both attempted materials lacked a native `RenderMaterialInfo::mPtr` at that
+site. The old combined error does **not** establish whether the light texture was null.
+
+The follow-up is **diagnostic-only, not a rendering fix**. On the first eligible flash
+attempt in each world, three `[muzzle-resolution]` lines independently report background,
+energy and light. Material lines include group/name and distinguish `missing-info`,
+`missing-native` and `resolved`; the light line names `IClientInstance::getLightTexture`.
+The existing per-gun/resource backend error now also lists all three booleans and the
+backend (`0=normal`, `1=RTX`, `2=deferred`). These diagnostics do not require `/taczmuzzle`.
+They are intentionally not reset by gun switches or same-world resource reloads.
+
+Read-only static evidence in the Windows 1.26.51 EXE:
+
+- `entity_alphablend`: file offset `0xec8352d`, VA `0x14ec8452d`.
+- `entity_beam_additive`: file offset `0xec53202`, VA `0x14ec54202`.
+- `beacon_beam_transparent`: VA `0x14ebd1570`.
+- Native callers pass these names through the material-pointer constructor at
+  `0x1452f1d30`, which delegates to the supplied group's virtual `getMaterialInfo`.
+  These strings do not prove that a replacement resolves through `common()` or has
+  Java's required blend/depth/shader behavior. No replacement is selected on that basis.
+
+Required Education-copy IDA MCP investigation is blocked: `idb_open` loses its
+connection (`WinError 10054`); the GUI attempt did not register within 30 seconds,
+and `idb_list` exposes no session. Only the five explicitly authorized stale unpacked
+Education files were removed; the `.i64` was preserved. No Windows IDB was opened
+in IDA. Intermediate evidence is recorded in
+`C:\Users\MRUIAW\AppData\Local\Temp\opencode\muzzle-material-findings.md`.
+
+Material selection, full-bright setup, capture/timing and rendering remain unchanged;
+no guard bypass, new hook, shared-state mutation or opaque/cutout fallback was added.
+Normal remains blocked, and deferred/RTX remain explicitly unsupported until the
+material investigation and live validation succeed. **0.4.17 is not accepted.**
 
 ## Suppressor seam — deliberate difference
 
@@ -165,7 +203,11 @@ geometry/layers, all lifecycle scope changes and the per-frame tangent-offset AP
 Server and client x64 Release builds passed. The complete suite passed **398 test
 cases / 939,368 assertions**, no failures/skips (eight new synthetic muzzle cases).
 Client Release configuration remains active. `git diff --check` and UTF-8-without-BOM
-checks passed. Live normal/deferred/RTX shader/material acceptance remains pending.
+checks passed. Those original synthetic/build results did not validate native material
+resolution; the subsequent live test failed. Diagnostic follow-up: server/client x64
+Release builds passed; **401 cases / 939,393 assertions** passed, no failures/skips,
+including three new diagnostic cases. Client Release configuration remains active.
+No material-selection parity test is claimed: selection remains unchanged and blocked.
 
 ## Live checklist — user-run, pending
 
