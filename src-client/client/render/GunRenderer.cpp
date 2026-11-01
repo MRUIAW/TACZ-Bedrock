@@ -111,6 +111,7 @@ namespace tacz::client::render {
 struct ShellDiagnosticParams { int count; }; // external linkage for command reflection
 struct MuzzleDiagnosticParams { int count; };
 struct MuzzleLayerParams { std::string layer; };
+struct MuzzleRtxParams { std::string material; };
 namespace {
 
 using TextureVariant = std::variant<std::monostate, mce::TexturePtr, mce::ClientTexture, mce::ServerTexture>;
@@ -249,6 +250,8 @@ model::muzzle::OffsetCache muzzleOffsetCache; // guarded by cacheMutex, read-onl
 auto& muzzleMaterials=*new std::array<std::optional<mce::MaterialPtr>,2>;
 model::muzzle::ResolutionDiagnostic muzzleResolutionDiagnostic; // guarded by cacheMutex
 model::muzzle::LayerDiagnostic muzzleLayerDiagnostic; // guarded by cacheMutex; not persisted
+model::muzzle::RtxMaterialSelection muzzleRtxSelection; // guarded by cacheMutex; not persisted
+model::muzzle::RtxMaterialDiagnostic muzzleRtxDiagnostic; // guarded by cacheMutex; once per world/option/layer
 
 void releaseVisual(GunVisual& visual) {
     if (visual.muzzleAsset) releaseVisual(*visual.muzzleAsset);
@@ -686,7 +689,7 @@ mce::MaterialPtr const* muzzleMaterial(bool glow) {
     auto& material=muzzleMaterials[glow ? 1 : 0];
     if (!material) {
         // Native translucent + charged-creeper additive energy pass. Never substitute
-        // cutout, two ordinary alpha passes or the gun's opaque material on failure.
+        // another material on resolution failure; RTX experiments are selected separately.
         // User-approved native culling/alpha-test differences; do not mutate a
         // shared material or resolve these entity names from common.json again.
         material.emplace(model::muzzle::materialGroup<mce::RenderMaterialGroup>(),
@@ -704,7 +707,7 @@ mce::MaterialPtr const* muzzleMaterial(bool glow) {
     return info && info->mPtr ? &*material : nullptr;
 }
 
-void drawMuzzle(BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot const& pose,
+void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot const& pose,
     glm::mat4 const& base,glm::mat4 const& correction) {
     auto& state=gun.muzzle;
     state.begin({pose.world,pose.shellEpoch,resourceSerial,pose.dimension});
@@ -724,24 +727,39 @@ void drawMuzzle(BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot co
     if (!gun.frame.parentVisible[bone]) return;
     auto& screen=context.mScreenContext;
     auto* asset=muzzleAssetFor(screen,context.mClientInstance,gun,*pose.gun);
-    auto* background=muzzleMaterial(false);
-    auto* energy=muzzleMaterial(true);
+    int lighting=resourceKey ? resourceKey->lighting : -1;
+    auto choice=model::muzzle::selectMaterial(lighting,muzzleRtxSelection.material);
+    auto* background=choice.blockIndex>=0 ? gunMaterial(choice.blockIndex,renderer,context.mClientInstance) : muzzleMaterial(false);
+    auto* energy=choice.blockIndex>=0 ? background : muzzleMaterial(true);
+    auto native=[](mce::MaterialPtr const* material) {
+        auto* info=material ? material->mRenderMaterialInfoPtr.get() : nullptr;
+        return info ? info->mPtr.get() : nullptr;
+    };
+    auto group=choice.blockIndex>=0 ? "MovingBlockActorRenderer::mBlockMaterials" : model::muzzle::MaterialGroupName;
+    auto blockName=choice.blockIndex==7 ? "RenderlayerBlend" : "RenderlayerAlphatest";
     auto* light=context.mClientInstance.getLightTexture();
     if (muzzleResolutionDiagnostic.take(pose.world)) {
         for (int layer=0;layer<2;++layer) {
-            auto* info=muzzleMaterials[layer]->mRenderMaterialInfoPtr.get();
+            auto* material=layer ? energy : background;
+            auto* info=choice.blockIndex>=0 ? (material ? material->mRenderMaterialInfoPtr.get() : nullptr)
+                : muzzleMaterials[layer]->mRenderMaterialInfoPtr.get();
             auto resolution=model::muzzle::materialResolution(info!=nullptr,info && info->mPtr);
             logger().info("[muzzle-resolution] world={} serial={} backend={} component={} group={} name={} status={}",
-                pose.world,resourceSerial,resourceKey ? resourceKey->lighting : -1,
-                layer ? "energy" : "background",model::muzzle::MaterialGroupName,model::muzzle::materialName(layer==1),
+                pose.world,resourceSerial,lighting,
+                layer ? "energy" : "background",group,choice.blockIndex>=0 ? blockName : model::muzzle::materialName(layer==1),
                 model::muzzle::resolutionName(resolution));
         }
         logger().info("[muzzle-resolution] world={} serial={} backend={} component=light source=IClientInstance::getLightTexture status={}",
             pose.world,resourceSerial,resourceKey ? resourceKey->lighting : -1,light ? "resolved" : "missing");
     }
-    if (!asset || !background || !energy || !light) {
-        if (asset && !gun.muzzleBackendWarning) logger().error("[muzzle-backend-open] gun={} backend={} background={} energy={} light={} group={} names={}/{}; no cutout/opaque fallback",
-            pose.gun->toString(),resourceKey ? resourceKey->lighting : -1,background!=nullptr,energy!=nullptr,light!=nullptr,
+    if (!asset || !native(background) || !native(energy) || !light) {
+        if (lighting==1) {
+            if (muzzleRtxDiagnostic.takeFailure(pose.world,muzzleRtxSelection.material))
+                logger().error("[muzzle-rtx-open] world={} option={} blockIndex={} group={} asset={} backgroundNative={} energyNative={} light={}; no RTX flash drawn, no fallback",
+                    pose.world,model::muzzle::rtxMaterialName(muzzleRtxSelection.material),choice.blockIndex,group,
+                    asset!=nullptr,native(background)!=nullptr,native(energy)!=nullptr,light!=nullptr);
+        } else if (asset && !gun.muzzleBackendWarning) logger().error("[muzzle-backend-open] gun={} backend={} background={} energy={} light={} group={} names={}/{}; no cutout/opaque fallback",
+            pose.gun->toString(),lighting,background!=nullptr,energy!=nullptr,light!=nullptr,
             model::muzzle::MaterialGroupName,model::muzzle::BackgroundMaterial,model::muzzle::EnergyMaterial);
         gun.muzzleBackendWarning=true; return;
     }
@@ -762,10 +780,9 @@ void drawMuzzle(BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot co
     auto* player=context.mClientInstance.getLocalPlayer();
     if (!player) return;
     for (int layer=0;layer<2;++layer) {
-        // energySwirl(texture,1,1) has a fixed whole-tile UV shift, NOT animated
-        // time scrolling. Set UV_ANIM explicitly every draw so no previous entity's
-        // offset/scale can leak in. The glow's Repeat sampler repeats a whole tile.
-        auto uv=model::muzzle::uvAnimation(layer==1);
+        // Entity mode retains energySwirl's fixed whole-tile offset. RTX block
+        // modes use the gun's exact unshifted block-material constants on both layers.
+        auto uv=choice.uv(layer==1);
         ActorShaderManager::setupShaderParameters(screen,player->getDimensionBlockSource(),full,
             glm::vec4{1,1,1,1},1.f,true,*light,Vec2{1,1},Vec4{uv[0],uv[1],uv[2],uv[3]});
         auto matrix=screen.camera.worldMatrixStack->push(false);
@@ -773,8 +790,16 @@ void drawMuzzle(BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot co
         matrix.mat->_m=base*correction*(*state.captured)
             *model::muzzle::layerTransform(settings.scale,now-shot.at,shot.rotation,layer==1);
         try {
-            if (muzzleLayerDiagnostic.draws(layer==1))
-                asset->mesh->renderMesh(screen,layer==1 ? *energy : *background,asset->texture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr);
+            if (muzzleLayerDiagnostic.draws(layer==1)) {
+                auto* material=layer==1 ? energy : background;
+                auto const& texture=choice.cutoutTexture() ? asset->cutoutTexture : asset->texture;
+                asset->mesh->renderMesh(screen,*material,texture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr);
+                if (lighting==1 && muzzleRtxDiagnostic.takeDraw(pose.world,muzzleRtxSelection.material,layer==1))
+                    logger().info("[muzzle-rtx-draw] world={} serial={} layer={} option={} blockIndex={} material={} texture={} uvAnim=({},{},{},{}) (submitted; GPU appearance pending live check)",
+                        pose.world,resourceSerial,layer ? "energy" : "background",model::muzzle::rtxMaterialName(muzzleRtxSelection.material),
+                        choice.blockIndex,native(material)->mFullMaterialName.get(),choice.cutoutTexture() ? "java-cutout-.1" : "original-RGBA",
+                        uv[0],uv[1],uv[2],uv[3]);
+            }
         }
         catch (...) { pop(matrix); throw; }
         pop(matrix);
@@ -1116,7 +1141,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         // stack. Arms keep their own texture/material and append only their bone matrices.
         if (pose.dimension==static_cast<int>(player->getDimensionId())) {
             drawShells(renderer,context,*visual,pose,selectedBase,projectionCorrection,materialIndex);
-            drawMuzzle(context,*visual,pose,selectedBase,projectionCorrection);
+            drawMuzzle(renderer,context,*visual,pose,selectedBase,projectionCorrection);
         }
         armCalls=drawPlayerArms(screen, client, *player, visual->model, visual->armPaths, visual->frame,
             session, resourceSerial, lighting == 1);
@@ -1246,6 +1271,18 @@ void enable() {
                 }
                 output.success("Muzzle debug layer: "+std::string(model::muzzle::diagnosticLayerName(*layer)));
             });
+        muzzle.overload<MuzzleRtxParams>().text("rtx").required("material")
+            .execute([](CommandOrigin const&,CommandOutput& output,MuzzleRtxParams const& params) {
+                std::lock_guard lock(cacheMutex);
+                if (!shooter::worldToken()) return output.error("No world session");
+                auto material=model::muzzle::parseRtxMaterial(params.material);
+                if (!material) return output.error("rtx: blend|cutout|entity");
+                if (muzzleRtxSelection.material!=*material) {
+                    muzzleRtxSelection.material=*material;
+                    logger().info("[muzzle-rtx] {} (client-local RTX experiment)",model::muzzle::rtxMaterialName(*material));
+                }
+                output.success("Muzzle RTX experiment: "+std::string(model::muzzle::rtxMaterialName(*material)));
+            });
     });
     enableCameraBones();
     enableSkinTextureSource(); // idempotent, including mod re-enable
@@ -1266,6 +1303,8 @@ void disable() {
     bobHooked = false;
     std::lock_guard lock(cacheMutex);
     if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (mod disable)");
+    if (muzzleRtxSelection.reset()) logger().info("[muzzle-rtx] blend (mod disable)");
+    muzzleRtxDiagnostic.clear();
     releaseResources("mod disable");
 }
 
@@ -1273,6 +1312,8 @@ void releaseWorld(IClientInstance const* client) {
     std::lock_guard lock(cacheMutex);
     // endWorld validates the owning client before calling, even if no gun was drawn.
     if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (world exit)");
+    if (muzzleRtxSelection.reset()) logger().info("[muzzle-rtx] blend (world exit)");
+    muzzleRtxDiagnostic.clear();
     if (resourceKey && resourceKey->client == reinterpret_cast<uintptr_t>(client)) releaseResources("world exit");
 }
 

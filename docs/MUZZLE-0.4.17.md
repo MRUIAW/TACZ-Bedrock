@@ -1,7 +1,9 @@
 # 0.4.17 — local first-person muzzle flash
 
 Initial implementation failed live acceptance; the material-group fix is user-accepted on normal/deferred,
-but **RTX transparent texels still appear black; the offending layer/root cause remains open**. No new hook,
+but **both isolated entity layers show black transparent texels under RTX** (`c1b1c48` live result).
+The RTX-only block-material experiment below defaults to `blend`; its final choice awaits the user's eye test.
+The underlying native alpha/compositing cause remains unproven. No new hook,
 game launch, deployment or push. Third-person and remote flashes remain Stages 7/8. Suppressor attachment
 handling remains Stage 7 by user decision.
 
@@ -80,8 +82,8 @@ The production path uses arbitrary loaded gun settings, not these example IDs.
 - `src-client/client/render/GunRenderer.cpp`: existing signature-checked
   `ItemInHandRenderer::renderFirstPerson` path, `BoneFrame`, `modelView`, uploads,
   per-gun/resource GPU cache and typed `Mesh::renderMesh` call. Geometry and PNG upload
-  once per resource scope, never per flash/frame. Both draws use the original RGBA
-  texture, not the shell/gun cutout-mask compatibility image.
+  once per resource scope, never per flash/frame. Entity/blend draws use original RGBA;
+  only the user-selected RTX `cutout` experiment binds the shell/gun cutout-mask image.
 
 First rendered capture = `modelView * BoneFrame.world[muzzle_flash]`, which includes
 the complete posed ancestor chain, camera-bone rotation, hand-turn residual and gun
@@ -101,7 +103,7 @@ once per gun/resource scope; there is no substituted texture or alternate origin
 
 ## Full-bright layers and backend acceptance
 
-Native material adapter: `entity_alphablend` for the background, `charged_creeper`
+Normal/deferred (and RTX `entity`) material adapter: `entity_alphablend` for the background, `charged_creeper`
 for the energy layer, both from **`mce::RenderMaterialGroup::switchable()`**, via
 the same native material lookup and typed mesh draw path.
 Both receive maximum sky/block light and `ignoreLighting=true` draw constants;
@@ -109,14 +111,15 @@ no light actor, PBR environment-light injection or global material/depth mutatio
 The two layers are drawn before arms, after the gun and shells. Arms establish their
 own shader constants; shell lighting and Lua ejection remain unchanged.
 
-**Awaiting retest:** normal, deferred and RTX rendering,
-alpha edges, additive energy response, depth and full-bright appearance. Native material
+**Live status:** normal/deferred entity rendering is user-accepted; RTX entity transparency
+fails on both layers. RTX experiment alpha edges, depth and full-bright appearance await
+the user's live check; `blend` intentionally has no additive energy response. Native material
 names/descriptors and a successful compile are **not** proof of GPU shader parity.
 `[muzzle-material]` reports the selected native blend/depth descriptor once per resource
 scope; `[muzzle-backend-open]` reports unavailable materials, constants, texture upload
-or mesh as an acceptance blocker. No backend is intentionally skipped; there is no
-cutout, single-layer or ordinary-alpha glow fallback. Differences explicitly approved
-below are intentional; any additional observed backend failure remains open.
+or mesh as an acceptance blocker. No backend is intentionally skipped and no silent
+fallback is used. The explicit RTX experiment below is the only block-material/cutout/
+ordinary-alpha energy substitution; it is not a final rendering decision.
 
 ### Material-group fix and user-approved differences (2026-11-02)
 
@@ -165,11 +168,51 @@ setup used by the gun's block-compatible path and arms. No new evidence identifi
 a null light texture; its independent diagnostic remains authoritative for the retest.
 Do not replace full-bright with player/environment lighting or invent a dummy light.
 
-**Expected backends:** normal should now resolve both vanilla entity materials;
-deferred and RTX attempt the **same switchable materials**, with cache invalidation
-on pipeline/resource changes. All three still require user live validation; failures
-retain `[muzzle-backend-open]` with individual booleans and no cutout/opaque fallback.
-No new hook, version bump, probe command, deployment or game launch.
+**Material-group-fix stage (historical):** all backends attempted the same switchable
+entity materials, with cache invalidation on pipeline/resource changes. Normal/deferred
+were subsequently user-accepted, but both RTX layers still blackened transparent texels.
+The explicitly selected RTX experiment below supersedes that RTX material choice only.
+No new hook, version bump, deployment or game launch.
+
+### RTX-only material experiment (2026-11-02; final choice pending)
+
+User live test of `c1b1c48`: `/taczmuzzle layer background` **and** `energy` each
+show black transparent texels under RTX. The gun's block blend/cutout path and shell
+block cutout path render alpha correctly; normal/deferred flashes remain correct.
+This establishes that both entity layers fail in this setup, not the exact native
+upload/hit/compositing cause. No new native/GPU-parity claim is made.
+
+Client-local `/taczmuzzle rtx <blend|cutout|entity>` affects **only `lighting==1`**:
+
+| Option | Both layers draw with | Texture | Intentional experimental difference |
+| --- | --- | --- | --- |
+| `blend` (**default**) | `gunMaterial(7,...)`: moving-block `RenderlayerBlend` | Original RGBA | **Loses additive glow**: energy becomes ordinary alpha blending. |
+| `cutout` | `gunMaterial(6,...)`: moving-block `RenderlayerAlphatest` | Java alpha-0.1 mask, as shells | **Hard edges**, no fractional-alpha blend or additive glow. |
+| `entity` | Background `entity_alphablend`, energy `charged_creeper`, switchable group | Original RGBA | Original comparison path; both layers failed the RTX live test. |
+
+Block modes use the gun's typed full-bright `ActorShaderManager::setupShaderParameters`
+overload: sky/block `(15,15)`, white block light, alpha `1`, `ignoreLighting=true`,
+UV scale `(1,1)` and UV animation **`(0,0,1,1)` on both layers**. The existing upload
+path creates the Java-0.1 compatibility mask for fractional alpha; if the image is
+already binary, `cutoutTexture` aliases the original, just as for shells. RTX `entity`
+and normal/deferred retain the original background/energy UV tuples and entity materials.
+No shared material mutation, gun/shell path change, new shader or hook.
+
+All choices keep full-bright, pack source image/geometry, rotation, two-layer sizes,
+shot timing, first-render capture and lifecycle. `/taczmuzzle layer` works with each.
+The RTX option is memory-only; it resets to `blend` on world exit, even without GPU
+resources, and on mod disable. Gun/resource/backend changes do not reset it. Valid
+commands give feedback; one `[muzzle-rtx]` line is emitted per actual change/reset.
+Invalid values leave it unchanged. No gameplay/server/network/configuration effect.
+
+`[muzzle-rtx-draw]` records each actually submitted layer's selected/native material,
+texture and UV tuple **once per world/option/layer** (at most six lines while comparing
+all three options), not per shot, gun or resource rebuild. Skipped layers do not consume
+their log. `[muzzle-resolution]` describes the actual selected route on the first
+eligible world draw attempt. A missing selected native material (including absent
+`RenderMaterialInfo::mPtr`), asset or light emits `[muzzle-rtx-open]` once per world/option
+and draws no RTX flash: **no silent cutout/entity fallback**. A submitted draw is not
+proof of GPU appearance. The user decides which option, if any, to keep after live testing.
 
 ### Live failure and diagnostic follow-up (2026-11-01)
 
@@ -264,9 +307,10 @@ and backend switches do not reset it. Each command gives feedback; each actual c
 emits one `[muzzle-layer]` log line, including an automatic reset if needed. Invalid
 values are rejected without changing the selection. No server setting or gameplay effect.
 
-Only the deselected layer's `renderMesh` call is skipped. Both materials still resolve;
+Only the deselected layer's `renderMesh` call is skipped. Both selected materials still resolve;
 textures, full-bright/UV constants, transforms, timing, first-render pose capture, expiry
-and lifecycle are unchanged. Live RTX per-layer results remain user-run/pending.
+and lifecycle are unchanged by this layer toggle. Live result on `c1b1c48`: both isolated
+entity layers blacken transparent texels under RTX. The RTX material experiment is separate.
 
 ## Validation
 
@@ -294,9 +338,16 @@ cases exercise the production parser, default/draw selection and idempotent rese
 without render resources. They do not simulate native command registration or GPU
 output. Client Release remains active; no push, deployment or game launch.
 
+RTX-experiment validation (2026-11-02): server/client x64 Release and test builds
+passed; **410 cases / 939,559 assertions**, zero failures/skips. Four new synthetic
+cases cover parser/default/reset, RTX-only selection, material index/texture/UV routing,
+layer-toggle independence and bounded per-world/option/layer logs. These do not validate
+native GPU output; the final material choice remains pending the user's live test.
+Client Release remains active; version stays 0.4.17.
+
 ## Live checklist — user-run, pending
 
-- [ ] First eligible shot in a fresh world: three `[muzzle-resolution]` lines show
+- [ ] First eligible **normal/deferred or RTX entity** shot in a fresh world: three `[muzzle-resolution]` lines show
   background `group=switchable name=entity_alphablend status=resolved`, energy
   `group=switchable name=charged_creeper status=resolved`, and light `status=resolved`.
   These lines occur once per world, not once per backend switch. Any backend error
@@ -305,9 +356,10 @@ output. Client Release remains active; no push, deployment or game launch.
 - [ ] Hip versus ADS: flash stays at the muzzle without an obvious FOV/scale jump.
 - [ ] Fast turns: no flash streak or visibly detached persistent flash.
 - [ ] Dry fire and reload: no new flash.
-- [ ] Normal, deferred and RTX: visible flash/glow, not an opaque square or dark sprite.
-- [ ] RTX isolation: compare `/taczmuzzle layer background` and `/taczmuzzle layer energy`,
-  report which shows black transparent texels, then `/taczmuzzle layer both`. Exit/rejoin
-  restores both without needing an earlier gun draw; repeated identical commands give
-  feedback without another change log.
+- [ ] RTX experiment: compare `/taczmuzzle rtx blend`, `cutout` and `entity`, each with
+  `/taczmuzzle layer both`, `background` and `energy`. Report black texels, soft/hard edges,
+  brightness and depth; `blend` cannot retain additive glow. Check `[muzzle-rtx-draw]`.
+- [ ] Normal/deferred retain the accepted flash/glow for all RTX-option settings.
+- [ ] Exit/rejoin restores layer `both` and RTX option `blend` even without an earlier
+  gun draw; repeated identical commands give feedback without another change log.
 - [ ] No shot, hit, sound or shell regression.

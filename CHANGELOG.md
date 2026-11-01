@@ -10,6 +10,28 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.17] - 2026-11-01
 
+### Experiment — RTX muzzle material options (2026-11-02, live check pending)
+
+- User live result on `c1b1c48`: both isolated entity flash layers show black transparent
+  texels under RTX; normal/deferred are correct. Gun/shell block-material alpha works.
+  The exact native alpha/compositing cause remains unproven.
+- Client-local `/taczmuzzle rtx <blend|cutout|entity>`, RTX (`lighting==1`) only:
+  **default `blend`** uses moving-block `RenderlayerBlend` with original RGBA on both
+  layers; **loses additive glow**, energy becomes ordinary alpha blending. `cutout`
+  uses `RenderlayerAlphatest` with the shell-style Java-0.1 mask (**hard edges**).
+  `entity` restores the existing per-layer entity comparison path.
+- Block modes follow the gun's full-bright shader setup/unshifted UVs; normal/deferred
+  keep the exact entity materials/constants. Timing, capture, rotation, two-layer sizes,
+  lifecycle and gameplay unchanged. `/taczmuzzle layer` works with all options.
+- Memory only, reset to `blend` on world exit/mod disable; feedback and one log per
+  change. Once-per-world/option/layer submission logs identify actual material/texture.
+  Missing selected native material draws nothing with an explicit error, never a silent
+  fallback. Final choice pending the user's eye test; **not an accepted RTX fix**.
+- No version bump, new hook, push, deployment or game launch.
+- Validation: server/client x64 Release and test builds passed; **410 cases / 939,559
+  assertions**, zero failures/skips, including four new RTX-selection/diagnostic cases.
+  Client Release remains active. Live GPU acceptance is pending.
+
 ### Added — muzzle layer debug toggle (2026-11-02)
 
 - Client-only `/taczmuzzle layer <both|background|energy>` isolates muzzle draws for
