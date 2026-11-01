@@ -1,10 +1,10 @@
 # 0.4.15 — production-default client-driven native bullets
 
-2026-10-31. **Production = server every5 + always-on client drive.** The user visually
-accepted smoothness with F3+B after the interpolator/age fix, including temporary-pool
-water agreement. The final production-default build and rejoin fix still need live
-regression acceptance (roadmap: 待实机验收). Version remains 0.4.15. This finalization
-performs synthetic tests/builds only: no Minecraft/server launch, deploy or push.
+**Accepted by the user on 2026-11-01. Production = server every5 + always-on client drive.**
+F3+B is smooth at 0.05x; rejoining preserves drive with no muzzle stall, and hits are
+unchanged. Water agreement was verified in the experiment round, not re-tested in the
+final build because the pool was gone after a world edit. Version remains 0.4.15.
+This acceptance update is documentation only: no Minecraft/server launch, deploy or push.
 
 `J/` = `_reference/TACZ/src/main/java/com/tacz/guns/`.
 
@@ -85,7 +85,7 @@ change between bursts for comparable evidence. Marker changes affect active bull
   (which could cause double movement). `getInterpolatedPosition(.5)` is sampled for evidence.
   Existing first-person `gun-render` is unchanged; the regular native entity renderer
   renders the optional cube. The user accepted F3+B smoothness in the supplied live run;
-  the final default build remains subject to regression checks below.
+  the final default build was accepted on 2026-11-01 as recorded below.
 - Two typed, signature-asserted `LegacyClientNetworkHandler::$handle` hooks remain:
   passive `MoveActorAbsolutePacket` and `MoveActorDeltaPacket` observers. Both always call
   `origin()`; **no native packet is filtered**. They remain necessary because native
@@ -215,6 +215,35 @@ in this spawn-time protocol. Native actors can remain engine-tracked outside the
 range; cube visibility is separately distance-limited. Boundary/re-entry behavior is
 a known tracking limitation, not silently accepted Java tracking equivalence.
 
+### Native range limits
+
+- `ChunkTickOffsetManager::initialize` copies a fixed **57-offset** client-interest
+  table: `dcx²+dcz² <= 17`, radius `sqrt(17) ≈ 4.12` chunks. Height, tick-distance,
+  view-distance and client settings do not change this table. Template constructors:
+  Education 1.26.33 `0x10a733d60`, Windows 1.26.51 server `0x140a3d1f0`;
+  initializers `0x10a6dc320` / `0x1409e6bd0`. Windows
+  `ServerPlayer::addActorToReplicationList` (`0x14075dd40`) enrolls actors;
+  `postReplicationTick` (`0x14075be70`) removes unrefreshed entries.
+- `LevelRendererCamera::queueRenderEntities` (Education `0x104147020`, Windows client
+  `0x144692670`) ordinarily selects actors whose AABBs strictly overlap a camera-centred
+  **3D cube** of half-width `min(72, mCurrentDistanceFog.mEnd)` through
+  `BlockSource::fetchEntities`. Supplemental/global queue paths exist; this is not a
+  universal horizontal-only 73-block rule. The optional bullet marker additionally
+  has its authored 80-block camera-distance gate.
+- These native limits can make bullets vanish on the client even though Java tracks
+  bullets to **80 blocks horizontally**. The custom spawn packet's 80-block cutoff
+  does not extend native enrollment or model collection. No supported JSON/properties
+  radius control was found. Extending visibility is deferred to a **separate mod**
+  by user decision, not part of 0.4.15.
+- The temporary rangetest command was added in `8036408` and reverted in `45c8699`.
+  `IsGlobal` / `IsAutonomous` did not extend the tested range; the flags did activate
+  (NBT byte formatting hid their values). Global rendering requires an additional
+  client component not automatically added for `tacz:bullet`; autonomous retention
+  applies to already-enrolled actors and does not establish continuous distant updates.
+
+Evidence: `C:\Users\MRUIAW\AppData\Local\Temp\opencode\range-findings.md`
+(Education x86_64 cross-checked against Windows 1.26.51).
+
 ## Diagnostic interpretation and boundedness
 
 - Arm 1–16 **pellets**, not triggers (a shotgun consumes one sample per pellet).
@@ -297,32 +326,22 @@ The live rejoin failure was separately identified: world exit reset drive to off
 server placement remained every5. The production capability/records split fixes this;
 the final default build has not been deployed or launched by this coding agent.
 
-## Final production live regression checklist — pending, user-run later
+## Final production live acceptance — completed 2026-11-01
 
-Do not launch while the user is editing the test world. This checklist is future work,
-not an instruction to deploy/start during finalization.
+- [x] Every5 + client drive is always on.
+- [x] F3+B smooth at 0.05x; overwrites=0, unexplained=0; corrections about
+  **0.000003 blocks at ages 5/10**.
+- [x] Leave/rejoin keeps drive on without activation; bullets no longer stall at the muzzle.
+- [x] Hits are unchanged.
+- [x] Water experiment evidence recorded: snap **0.000004**. Final-build water retest
+  was **not performed** because the pool was gone after a world edit.
+- [x] User accepted 0.4.15 with unmodded every5 jumps and native range limits retained;
+  extending visibility is deferred to a separate mod.
 
-1. [ ] With matching 0.4.15 DLLs and both packs installed later, verify menu safety, then
-   enter a world without any mode commands. Status must show every5 / always-on and
-   startupReady=1. Marker is hidden by default; enable F3+B independently.
-2. [ ] Arm `/tacz bullet diag 4` and `/taczbullet diag 4` immediately before firing.
-   Compare normal `/tacz bdebug 0 1` and slow `/tacz bdebug 0 0.05` with F3+B, then repeat
-   moveTo/teleport using `bdebug 1`. Keep trajectories inside 80 blocks; restore `bdebug 0 1`.
-   Check smoothness, interpolation midpoint, no stale-target pullback, and the diagnostic
-   expectations above. Server placements must be spawn + ages 5/10/… + final endpoint;
-   authoritative simulation/collision must still run every tick.
-3. [ ] Leave/rejoin and shoot again **without activation**: no muzzle wait on a healthy
-   modded client. Repeat dimension change and exit with bullets in flight; no stale actor
-   writes/crash. Marker choice persists, diagnostics must be re-armed after scope changes.
-4. [ ] Repeat the pool test; compare water flags and move-then-.4-drag / ×.6-gravity.
-   Extend to flowing/source/shallow/waterlogged boundaries. Dry standing/strafe/turn hits,
-   near-wall removal, expiry, shotguns and automatic fire must remain unchanged by this
-   finalization; water is unchanged from the tested 0.4.15 physics, not from 0.4.14.
-5. [ ] Toggle `/taczbullet marker 1` / `0` during flight; no simulation interruption.
-   Confirm diagnostic output limits do not cap bullets. Test a second viewer, 79/81-block
-   spawn distance and loaded-chunk/range re-entry; record actorMissing/delivery limitations.
-   Unmodded/failed-drive viewers remain every5 with the accepted ~250 ms wait/jumps;
-   unavailable-drive clients must emit the warning, never request per-client tick fallback.
+This closes the acceptance checklist on the reported evidence, not every scenario in
+the earlier proposed test matrix. No additional coverage is claimed for alternate
+moveTo/teleport modes, liquid boundaries, dimension/in-flight lifecycle, marker toggles,
+second viewers or failure-path warnings.
 
 ## Synthetic validation
 

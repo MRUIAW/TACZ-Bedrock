@@ -10,6 +10,24 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.15] - 2026-10-31
 
+### Accepted 0.4.15 — user-tested, 2026-11-01
+
+- Every5 + client drive stays always on. F3+B is smooth at 0.05x:
+  overwrites=0, unexplained=0, corrections about 0.000003 blocks at ages 5/10.
+  Rejoining keeps drive on, bullets no longer stall at the muzzle, and hits are unchanged.
+- Water was verified in the experiment round (snap 0.000004); the final build was not
+  re-tested in water because the pool was gone after a world edit.
+- Known differences: clients without the mod see every5 jumps. Native Bedrock actor
+  replication uses a fixed 57-offset chunk circle, `dcx²+dcz² <= 17` (radius about
+  4.12 chunks), independent of height/settings. Ordinary native client actor collection
+  requires AABB overlap with a camera-centred cube of half-width `min(72, fog end)`.
+  Bullets beyond these native ranges vanish on the client; Java tracks bullets to
+  80 blocks horizontally. Extending visibility is deferred to a **separate mod** by
+  user decision. Key symbols and evidence are summarised in `docs/BULLET-0.4.15.md`.
+- Temporary rangetest command added/reverted in `8036408` / `45c8699`.
+  `IsGlobal` / `IsAutonomous` did not extend the tested range; autonomous retention
+  of already-enrolled actors is not a complete long-range replication solution.
+
 ### Production default — every5 + always-on client drive
 
 - Server placement is now fixed at spawn, ages 5/10/15/… and the final endpoint;
@@ -30,8 +48,8 @@ round, the minor number goes up by 1 for each finished feature or phase.
 - User's 11:31–11:33 retest: every5+drive dry overwrites/unexplained 0/0, max snap .000002;
   temporary-pool water max snap .000004. F3+B smoothness was visually accepted.
   Tick+drive-filter still had one unexplained overwrite and is not retained. The final
-  production-default build/rejoin fix still needs live regression acceptance; version stays
-  0.4.15. See `docs/BULLET-0.4.15.md` for evidence, validation and the remaining checklist.
+  production-default build/rejoin fix was subsequently accepted on 2026-11-01 above;
+  version stays 0.4.15. See `docs/BULLET-0.4.15.md` for evidence and validation limits.
 
 ### Historical live fix — native interpolator ownership and correction ages
 
