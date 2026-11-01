@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <array>
 #include <optional>
 #include <string>
 
@@ -11,6 +12,17 @@
 // assets/<ns>/display/guns/*.json (TACZ client/resource/pojo/display/gun/GunDisplay).
 // Only the fields the renderer uses so far; the rest stays in `raw`.
 namespace tacz::pack {
+
+struct ShellEjection {
+    std::array<float,3> initialVelocity{8.f,5.f,-.5f};
+    std::array<float,3> randomVelocity{2.5f,1.5f,.25f};
+    std::array<float,3> acceleration{0.f,-20.f,0.f};
+    std::array<float,3> angularVelocity{-720.f,-720.f,90.f};
+    float livingTime=1.f;
+};
+struct ShellDisplay {
+    std::optional<ResourceId> model, texture;
+};
 
 struct GunDisplay {
     std::optional<ResourceId> model;      // geo_models/<path>.json
@@ -28,6 +40,7 @@ struct GunDisplay {
     bool                      ammoPercent = false;
     // "shoot", "reload_tactical", ... -> sound id; the file is tacz_sounds/<path>.ogg
     std::map<std::string, ResourceId> sounds;
+    std::optional<ShellEjection>      shell;
     nlohmann::json                    raw;
 };
 

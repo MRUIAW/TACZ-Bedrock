@@ -27,6 +27,7 @@ struct AnimationContext {
     float aimingProgress = 0;
     bool hideCrossHair = false;
     std::vector<int> shells; // requested ejection windows; rendering deferred
+    std::function<void(int)> emitShell; // client sink at the actual Lua call; tests may inspect shells instead
     nlohmann::json params = nlohmann::json::object();
     std::function<void(int64_t)> adjustShootInterval;
     animation::LogFn print;

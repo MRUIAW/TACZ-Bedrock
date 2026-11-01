@@ -9,6 +9,10 @@
 #include <string>
 #include <variant>
 #include <type_traits>
+#include "ll/api/command/CommandHandle.h"
+#include "ll/api/command/CommandRegistrar.h"
+#include "ll/api/event/EventBus.h"
+#include "ll/api/event/command/ClientCommandRegisterEvent.h"
 
 #include <glm/glm.hpp>
 #include <stb_image.h>
@@ -99,8 +103,10 @@
 #include "mod/TaczMod.h"
 #include "nbt/GunNbt.h"
 #include "pack/GunPackParser.h"
+#include "pack/ShellAssets.h"
 
 namespace tacz::client::render {
+struct ShellDiagnosticParams { int count; }; // external linkage for command reflection
 namespace {
 
 using TextureVariant = std::variant<std::monostate, mce::TexturePtr, mce::ClientTexture, mce::ServerTexture>;
@@ -118,12 +124,16 @@ static_assert(std::is_same_v<decltype(static_cast<UploadContainer>(&mce::Texture
 static_assert(std::is_constructible_v<mce::TextureContainer,cg::ImageBuffer&&,mce::AllowDroppingMips>);
 
 ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
+int64_t shellWallMillis() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
 
 // Everything needed to draw one gun display, built on first use on the render thread.
 struct GunVisual {
     struct GroupMesh { std::optional<mce::Mesh> mesh; uint count=0; glm::vec3 origin{0}; };
     bool                              failed = false; // logged once; retry after resource-scope refresh
     glm::mat4                         transform{1.0f};
+    glm::mat4                         modelView{1.0f};
     glm::mat4                         idleView{1}, ironView{1};
     model::AimDynamics                modelFov{.5f, 1.2f, .5f};
     std::optional<std::chrono::steady_clock::time_point> modelFovAt;
@@ -169,6 +179,11 @@ struct GunVisual {
     TextureVariant                    texture;
     TextureVariant                    cutoutTexture;
     std::weak_ptr<mce::TextureGroup>   textureOwner;
+    std::unique_ptr<GunVisual>        shellAsset;
+    bool shellAssetAttempted=false, shellBackendWarning=false;
+    std::vector<int> shellWindows;
+    std::optional<pack::ShellEjection> shellSettings;
+    model::shell::Queue shells;
 };
 
 // Render diagnostics (/tacz rdebug). Materials:
@@ -197,7 +212,8 @@ std::mutex cacheMutex;
 // Meshes, textures and materials are GPU resources. They are intentionally leaked at process
 // exit: a static destructor could run after the renderer is gone. disable() empties them.
 struct VisualKey {
-    pack::ResourceId display,model,texture;
+    // Two guns may share the entire gun display yet use DIFFERENT ammo shells.
+    pack::ResourceId gun,display,model,texture;
     auto operator<=>(VisualKey const&) const = default;
 };
 auto& cache     = *new std::map<VisualKey, GunVisual>;
@@ -218,26 +234,28 @@ struct RenderCounters {
     double warmMs=0,warmMax=0,warmPrepare=0,warmDraw=0;
 } counters;
 bool waitingForResources = false;
+uint64_t boundPackGeneration=0;
+ll::event::ListenerPtr shellCommandListener;
+
+void releaseVisual(GunVisual& visual) {
+    if (visual.shellAsset) releaseVisual(*visual.shellAsset);
+    visual.shellAsset.reset(); visual.shells.clear();
+    visual.mesh.reset();
+    for (auto& variant:visual.rigidMeshes) variant.clear();
+    visual.texture={}; visual.cutoutTexture={};
+    auto owner=visual.textureOwner.lock();
+    if (owner && visual.cutoutLocation) owner->unloadTexture(*visual.cutoutLocation,false);
+    if (owner && visual.textureLocation) owner->unloadTexture(*visual.textureLocation,false);
+}
 
 // Caller holds cacheMutex. TexturePtr is released before asking its ORIGINAL group to
 // unload our Raw resource. Never query a new world's group to release an old name.
 void releaseResources(char const* reason) {
     releasePlayerArms(reason);
     for (auto& [id, visual] : cache) {
-        visual.mesh.reset();
-        for (auto& variant:visual.rigidMeshes) variant.clear();
-        visual.texture = {};
-        visual.cutoutTexture={};
-        if (visual.cutoutLocation) {
-            auto owner=visual.textureOwner.lock();
-            if (owner) owner->unloadTexture(*visual.cutoutLocation,false);
-        }
-        if (visual.textureLocation) {
-            auto owner = visual.textureOwner.lock();
-            bool unloaded = owner && owner->unloadTexture(*visual.textureLocation, false);
-            logger().info("[gun-gpu] release {} world={} serial={} reason={} textureUnloaded={}", id.display.toString(),
-                resourceKey ? resourceKey->world : 0, resourceSerial, reason, unloaded);
-        }
+        releaseVisual(visual);
+        logger().info("[gun-gpu] release {} world={} serial={} reason={}",id.display.toString(),
+            resourceKey ? resourceKey->world : 0,resourceSerial,reason);
     }
     cache.clear();
     for (auto& slot : materials) slot.reset();
@@ -429,7 +447,7 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId) {
     auto const* display = packs.gunDisplay(displayId);
     if (!display || !display->model || !display->texture) return nullptr;
 
-    auto [it, inserted] = cache.try_emplace(VisualKey{displayId,*display->model,*display->texture});
+    auto [it, inserted] = cache.try_emplace(VisualKey{gunId,displayId,*display->model,*display->texture});
     GunVisual& visual   = it->second;
     if (!inserted) { ++counters.cacheHits; return visual.failed ? nullptr : &visual; }
     ++counters.cacheMisses;
@@ -441,6 +459,8 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId) {
         if (!png) throw std::runtime_error("texture file " + display->texture->toString() + " not found");
 
         visual.model     = model::parseGeoModel(pack::parseJsonText(*modelText));
+        visual.shellWindows=model::shell::windows(visual.model);
+        visual.shellSettings=display->shell;
         visual.enableTransparency=display->enableTransparency;
         auto const& geo  = visual.model;
         visual.armPaths = {geo.path(geo.find("lefthand_pos")), geo.path(geo.find("righthand_pos"))};
@@ -465,6 +485,34 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId) {
     }
     visual.failed = true;
     return nullptr;
+}
+
+GunVisual* shellAssetFor(ScreenContext& screen,IClientInstance& client,GunVisual& gun,pack::ResourceId const& gunId) {
+    if (gun.shellAssetAttempted) return gun.shellAsset && !gun.shellAsset->failed ? gun.shellAsset.get() : nullptr;
+    gun.shellAssetAttempted=true;
+    auto const& packs=TaczMod::getInstance().gunPacks();
+    bool gpuStarted=false;
+    try {
+        auto loaded=pack::loadShellAssets(packs,gunId);
+        gun.shellAsset=std::make_unique<GunVisual>();
+        auto& asset=*gun.shellAsset;
+        asset.model=std::move(loaded.model);
+        asset.vertices=model::bake(asset.model,[](auto const&,auto const*) { return model::Visit::Draw; });
+        if (asset.vertices.empty()) throw std::runtime_error("empty shell mesh");
+        // Generic ammo geometry: no gun functional bones/additional magazine instancing.
+        asset.rigid.groups.push_back({-1,false,asset.vertices});
+        gpuStarted=true;
+        if (!uploadTexture(client,loaded.png,"shell/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset))
+            throw std::runtime_error("shell texture upload failed");
+        buildMesh(screen,asset,false); // immutable shared mesh, no per-instance/frame upload
+        if (!asset.mesh || !asset.mesh->isValid()) throw std::runtime_error("invalid shell GPU mesh");
+        return &asset;
+    } catch (std::exception const& e) {
+        if (gun.shellAsset) gun.shellAsset->failed=true;
+        if (gpuStarted) logger().error("[shell-backend-open] gun={} {}; backend acceptance blocked",gunId.toString(),e.what());
+        else logger().info("[shell-unavailable] gun={} {}; no substitute shell",gunId.toString(),e.what());
+        return nullptr;
+    }
 }
 
 MovingBlockActorRenderer* movingBlockRenderer(IClientInstance& client) {
@@ -532,6 +580,64 @@ void pop(MatrixStack::MatrixStackRef& ref) {
     ref.stack = nullptr;
 }
 
+void drawShells(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& gun,
+    anim::Snapshot const& pose,glm::mat4 const& base,glm::mat4 const& correction,int materialIndex) {
+    gun.shells.begin({pose.world,pose.shellEpoch,resourceSerial,pose.dimension});
+    auto requests=anim::takeShellRequests(pose.world,pose.shellEpoch);
+    if (!requests) { gun.shells.clear(); return; } // old published pose after a selection/session clear
+    if (!gun.shellSettings || !model::shell::valid(*gun.shellSettings)) { gun.shells.clear(); return; }
+    auto const& settings=*gun.shellSettings;
+    int64_t now=shellWallMillis();
+    gun.shells.expire(settings,now);
+    if (requests->empty() && gun.shells.entries.empty()) return;
+    auto& screen=context.mScreenContext;
+    auto* asset=shellAssetFor(screen,context.mClientInstance,gun,*pose.gun);
+    now=shellWallMillis(); // first GPU/asset preparation must not restart or pause the lifetime
+    for (auto const& request:*requests) {
+        bool locator=request.window>=0 && static_cast<size_t>(request.window)<gun.shellWindows.size();
+        int bone=locator ? gun.shellWindows[request.window] : -1;
+        // gunVisibility deliberately hides the locator's own cubes. Its PARENT
+        // visibility governs the functional renderer, not that artificial hide.
+        if (bone<0) continue;
+        bool spawned=gun.shells.enqueue(request,asset!=nullptr);
+        if (request.diagnostic && !spawned) logger().info("[shell-capture] gun={} locator={} requestMs={} status=no-assets origin=unresolved",
+            pose.gun->toString(),request.window,request.at);
+    }
+    gun.shells.expire(settings,now); // delayed first render never revives an expired request
+    if (!asset) return;
+    for (auto const& [window,queue]:gun.shells.entries) {
+        int bone=gun.shellWindows[window];
+        if (!gun.frame.parentVisible[bone]) continue;
+        auto captured=gun.modelView*gun.frame.world[bone];
+        for (auto const& shell:queue) if (!shell.captured && shell.request.diagnostic) {
+            auto projectedView=correction*captured[3];
+            auto view=glm::vec3(projectedView)/(projectedView.w!=0 ? projectedView.w : 1.f);
+            auto world=glm::vec3(base*glm::vec4(view,1))+screen.camera.mPosition.get();
+            logger().info("[shell-capture] gun={} locator={} requestMs={} captureMs={} viewOrigin=({:.6f},{:.6f},{:.6f}) worldOrigin=({:.6f},{:.6f},{:.6f}) lifetimeMs={}",
+                pose.gun->toString(),window ? "shell_"+std::to_string(window) : "shell",shell.request.at,now,
+                view.x,view.y,view.z,world.x,world.y,world.z,model::shell::lifetime(settings));
+        }
+        gun.shells.capture(window,captured);
+    }
+    // ShellRender always uses entityCutout, even for a translucent gun display.
+    int cutoutIndex=materialIndex==7 ? 6 : materialIndex;
+    auto const* material=gunMaterial(cutoutIndex,renderer,context.mClientInstance);
+    if (!material || !asset->mesh || !asset->mesh->isValid()) {
+        if (!gun.shellBackendWarning) logger().error("[shell-backend-open] gun={} shell material/mesh unavailable; backend acceptance blocked",pose.gun->toString());
+        gun.shellBackendWarning=true; return;
+    }
+    auto const& texture=(cutoutIndex==4 || cutoutIndex==5) ? TextureVariant{} : asset->cutoutTexture;
+    for (auto const& [window,queue]:gun.shells.entries) for (auto const& shell:queue) {
+        if (!shell.captured || !gun.frame.parentVisible[gun.shellWindows[window]]) continue;
+        auto matrix=screen.camera.worldMatrixStack->push(false);
+        matrix.stack->_isDirty=true;
+        matrix.mat->_m=base*model::shell::viewMatrix(correction,*shell.captured,settings,shell.request,shellWallMillis());
+        try { asset->mesh->renderMesh(screen,*material,texture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr); }
+        catch (...) { pop(matrix); throw; }
+        pop(matrix);
+    }
+}
+
 bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, HandTurnBase const& handBase) {
     auto callStart=std::chrono::steady_clock::now();
     auto session = shooter::worldToken();
@@ -563,10 +669,13 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     waitingForResources = false;
     int requestedSampler=debug::gunSampler.load();
-    if (!resourceKey || *resourceKey != key || boundSampler!=requestedSampler) {
+    auto packGeneration=TaczMod::getInstance().gunPacks().generation();
+    if (!resourceKey || *resourceKey != key || boundSampler!=requestedSampler || boundPackGeneration!=packGeneration) {
+        if (resourceKey) anim::discardShellRequests();
         releaseResources("world/pipeline/resource-owner/sampling change");
         resourceKey = key;
         boundSampler=requestedSampler;
+        boundPackGeneration=packGeneration;
         ++resourceSerial;
         logger().info("[gun-gpu] bind world={} serial={} rtx={} deferred={}", key.world, resourceSerial,
             lighting == 1, lighting == 2);
@@ -755,10 +864,12 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     // RenderDragon may already have captured the projection for this pass. A temporary
     // Camera stack edit need not reach renderMesh. P_native * correction == P_model;
     // place the correction in the consumed per-draw transform (also honored by RTX).
-    auto transform = model::modelProjectionTransform(nativeProjection,fov,debug::gunDepthMode)
-        * glm::mat4_cast(cameraRotation) * residual * placement;
+    auto projectionCorrection=model::modelProjectionTransform(nativeProjection,fov,debug::gunDepthMode);
+    auto modelView=glm::mat4_cast(cameraRotation)*residual*placement;
+    auto transform = projectionCorrection*modelView;
     if (!debug::freezePose || !visual->frozen) {
         visual->transform = transform;
+        visual->modelView = modelView;
         visual->capturedDepthMode = debug::gunDepthMode;
     }
     visual->frozen = debug::freezePose;
@@ -853,6 +964,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         }
         // TACZ delegates skin draws until AFTER the gun's draw, on the same captured pose
         // stack. Arms keep their own texture/material and append only their bone matrices.
+        if (pose.dimension==static_cast<int>(player->getDimensionId()))
+            drawShells(renderer,context,*visual,pose,selectedBase,projectionCorrection,materialIndex);
         armCalls=drawPlayerArms(screen, client, *player, visual->model, visual->armPaths, visual->frame,
             session, resourceSerial, lighting == 1);
     } catch (...) {
@@ -952,6 +1065,16 @@ bool bobHooked = false;
 } // namespace
 
 void enable() {
+    shellCommandListener=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
+        auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczshell","TACZ local shell diagnostics");
+        command.overload<ShellDiagnosticParams>().text("diag").required("count")
+            .execute([](CommandOrigin const&,CommandOutput& output,ShellDiagnosticParams const& params) {
+                if (!shooter::worldToken()) return output.error("No world session");
+                if (params.count<0 || params.count>64) return output.error("diag: 0 stops; 1..64 requests, 20 seconds");
+                anim::armShellDiagnostics(params.count);
+                output.success("Shell diagnostic armed: "+std::to_string(params.count));
+            });
+    });
     enableCameraBones();
     enableSkinTextureSource(); // idempotent, including mod re-enable
     hooked = FirstPersonGunHook::hook() == 0;
@@ -961,6 +1084,8 @@ void enable() {
 }
 
 void disable() {
+    if (shellCommandListener) ll::event::EventBus::getInstance().removeListener(shellCommandListener);
+    shellCommandListener=nullptr;
     disableCameraBones();
     disableSkinTextureSource();
     if (hooked) FirstPersonGunHook::unhook();

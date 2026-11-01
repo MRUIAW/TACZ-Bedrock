@@ -78,9 +78,13 @@ public:
     void load(std::vector<std::unique_ptr<PackSource>> packs, LogFn const& info, LogFn const& warn);
 
     void clear();
+    [[nodiscard]] uint64_t generation() const { return mGeneration; }
 
     [[nodiscard]] GunEntry const*   gun(ResourceId const& id) const;
     [[nodiscard]] AmmoEntry const*  ammo(ResourceId const& id) const;
+    [[nodiscard]] ShellDisplay const* ammoShell(ResourceId const& id) const {
+        auto it=mAmmoShells.find(id); return it==mAmmoShells.end() ? nullptr : &it->second;
+    }
     [[nodiscard]] GunDisplay const* gunDisplay(ResourceId const& id) const;
     [[nodiscard]] std::optional<ResourceId> ammoSlot(ResourceId const& id) const {
         auto it=mAmmoSlots.find(id); return it==mAmmoSlots.end() ? std::nullopt : std::optional(it->second);
@@ -110,12 +114,14 @@ public:
     [[nodiscard]] std::map<ResourceId, std::string> const& assetScripts() const { return mAssetScripts; }
 
 private:
+    uint64_t mGeneration=0;
     std::vector<std::unique_ptr<PackSource>> mSources; // packs with a valid gunpack.meta.json
     std::vector<LoadedPack>                  mPacks;
     std::map<ResourceId, GunEntry>           mGuns;
     std::map<ResourceId, AmmoEntry>          mAmmo;
     std::map<ResourceId, GunDisplay>         mGunDisplays;
     std::map<ResourceId,ResourceId>          mAmmoSlots;
+    std::map<ResourceId,ShellDisplay>        mAmmoShells;
     LanguageTable                          mLanguages;
     std::map<std::string,std::map<std::string,LanguageOrigin>> mLanguageOrigins;
     std::map<std::string,std::string>       mPackDisplayNames; // namespace -> gunpack_info.name translation key

@@ -27,5 +27,6 @@ GunData       parseGunData(nlohmann::json const& json);
 GunIndexData  parseGunIndex(nlohmann::json const& json);
 AmmoIndexData parseAmmoIndex(nlohmann::json const& json);
 GunDisplay    parseGunDisplay(nlohmann::json const& json);
+std::optional<ShellDisplay> parseAmmoShell(nlohmann::json const& json);
 
 } // namespace tacz::pack

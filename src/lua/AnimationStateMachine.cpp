@@ -297,7 +297,11 @@ struct AnimationStateMachine::Impl {
         a["isSprinting"] = [](AnimationContext& c) { return c.sprinting; };
         a["anchorWalkDist"] = [](AnimationContext& c) { c.walkAnchor = c.walkDist; };
         a["getWalkDist"] = [](AnimationContext& c) { return c.walkDist - c.walkAnchor; };
-        a["popShellFrom"] = [](AnimationContext& c, double index) { if (c.shells.size() < 4096) c.shells.push_back(integer(index)); };
+        a["popShellFrom"] = [](AnimationContext& c, double index) {
+            int window=integer(index);
+            if (c.emitShell) c.emitShell(window);
+            else if (c.shells.size() < 4096) c.shells.push_back(window);
+        };
         a["getStateMachineParams"] = [this](AnimationContext&) { return params; };
         a["getNbtAccessor"] = [](AnimationContext& c) { return NbtView{&c, {}}; };
         a["getAttachment"] = &AnimationContext::getAttachment;

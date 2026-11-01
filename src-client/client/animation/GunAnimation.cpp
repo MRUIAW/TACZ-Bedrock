@@ -7,6 +7,8 @@
 #include <mutex>
 #include <utility>
 #include <vector>
+#include <random>
+#include <set>
 
 #include "ll/api/io/Logger.h"
 #include "mc/deps/core/utility/optional_ref.h"
@@ -56,7 +58,7 @@ struct Session {
     animation::AnimationFile const* clips = nullptr;
     std::unique_ptr<lua::AnimationStateMachine> machine;
     bool loggedHidden = false;
-    bool loggedShell = false;
+    int dimension=0;
     uintptr_t renderClient = 0;
     bool cameraAllowed = false;
     float cameraZoom = 1;
@@ -96,6 +98,16 @@ struct DebugRequest {
 std::optional<DebugRequest> request;
 Snapshot published;
 std::optional<pack::ResourceId> publishedGun;
+model::shell::Mailbox shellMailbox;
+model::shell::DiagnosticBudget shellDiagnostics;
+uint64_t shellEpoch=1;
+std::optional<int> shellDimension;
+std::set<pack::ResourceId> missingShellSettings,missingShellLocators;
+void resetShells() {
+    std::lock_guard lock(mutex);
+    ++shellEpoch; shellMailbox.clear();
+    shellDiagnostics={};
+}
 
 nlohmann::json readNbt(std::vector<std::string> const& path, std::string const& key, int mode) {
     return nbt::readNbt(session ? session->itemNbt.get() : nullptr, path, key, mode);
@@ -106,6 +118,10 @@ void refresh() {
     auto client = ll::service::getClientInstance();
     auto player = client ? client->getLocalPlayer() : nullptr;
     if (!player) return;
+    int dimension=static_cast<int>(player->getDimensionId());
+    if (shellDimension && *shellDimension!=dimension) resetShells();
+    shellDimension=dimension;
+    session->dimension=dimension;
     auto gun = hand.puttingAway ? session->itemState : nbt::readGun(player->getSelectedItem());
     if (!gun || gun->gunId != currentGun) return;
     session->renderClient = reinterpret_cast<uintptr_t>(static_cast<IClientInstance*>(&*client));
@@ -226,13 +242,37 @@ void reveal() {
         packs, *session->clips, script, session->context,
         [](auto const& msg) { logger().warn("{}", msg); }, playSounds
     );
-    // Listener recovery depends on the actual constraint pivot, not a universal zero.
+    // Listener recovery and contiguous shell windows use the same CPU geometry.
+    size_t shellWindows=0;
     try {
         if (display->model) if (auto text = packs.readFile(pack::assetPath(*display->model,"geo_models",".json"),pack::ResourceLookup::Direct)) {
             auto geometry = model::parseGeoModel(pack::parseJsonText(*text));
             session->machine->controller().setInitialPose(model::functionalInitialPose(geometry));
+            shellWindows=model::shell::windows(geometry).size();
         }
     } catch (std::exception const& e) { logger().warn("[anim] functional-bone recovery defaults unavailable: {}",e.what()); }
+    // The Lua call, not a shot/pellet observer, timestamps and samples each shell.
+    session->context.emitShell=[settings=display->shell,shellWindows,gun=*gun](int window) {
+        if (hand.puttingAway) return; // selected-item switch already invalidated this model's effects
+        int64_t at=timestamp();
+        std::lock_guard lock(mutex);
+        bool diagnostic=shellDiagnostics.take(shooter::worldToken(),at);
+        if (!settings || !model::shell::valid(*settings)) {
+            if (missingShellSettings.insert(gun).second) logger().info("[shell-unavailable] gun={} missing/invalid display shell settings",gun.toString());
+            if (diagnostic) logger().info("[shell-request] gun={} locator={} origin=unresolved lifetime=unavailable status=no-settings",gun.toString(),window);
+            return;
+        }
+        static std::mt19937_64 rng{std::random_device{}()}; // animation-frame thread only
+        static std::uniform_real_distribution<double> unit(0.,1.);
+        auto offset=model::shell::randomOffset(*settings,{unit(rng),unit(rng),unit(rng)});
+        at=timestamp(); // Java samples all three random components before timestamping
+        model::shell::Request request{window,at,offset,diagnostic};
+        if (diagnostic) logger().info("[shell-request] gun={} locator={} requestMs={} lifetimeMs={} origin=awaiting-first-visible-render",
+            gun.toString(),window ? "shell_"+std::to_string(window) : "shell",at,model::shell::lifetime(*settings));
+        if (!shellMailbox.push(request,shellWindows) && missingShellLocators.insert(gun).second) {
+            logger().info("[shell-unavailable] gun={} missing shell locator index={}",gun.toString(),window);
+        }
+    };
     session->machine->initialize(nowSeconds());
     session->machine->trigger("draw");
     sound::playGunSound(*gun, "draw", 1.f, 1.f, true);
@@ -245,6 +285,7 @@ bool held(std::optional<pack::ResourceId> const& gun, int slot) {
     auto next = gun ? packs.gun(*gun) : nullptr;
     auto selection = gun::HandSelection{gun, slot};
     bool changed = selection != hand.selected;
+    if (changed) resetShells();
     auto now = static_cast<int64_t>(nowSeconds() * 1000);
     auto event = hand.select(selection, now,
         session ? gun::animationMillis(session->entry->data.putAwayTime) : 0,
@@ -310,14 +351,11 @@ void update() {
             logger().info("[anim] shouldHideCrossHair={}", c.hideCrossHair);
             session->loggedHidden = c.hideCrossHair;
         }
-        if (!c.shells.empty()) {
-            if (!session->loggedShell) logger().info("[anim] popShellFrom({}) requested (shell rendering deferred)", c.shells.front());
-            session->loggedShell = true;
-            c.shells.clear();
-        }
     }
     std::lock_guard lock(mutex);
     ++published.frame;
+    published.shellEpoch=shellEpoch;
+    published.dimension=session ? session->dimension : 0;
     published.hideCrosshair = session && session->context.hideCrossHair;
     published.client = session ? session->renderClient : 0;
     published.cameraAllowed = session && session->cameraAllowed;
@@ -420,6 +458,16 @@ Snapshot snapshot() {
     std::lock_guard lock(mutex);
     return published.world && published.world == shooter::worldToken() ? published : Snapshot{};
 }
+std::optional<std::vector<model::shell::Request>> takeShellRequests(uint64_t world,uint64_t epoch) {
+    std::lock_guard lock(mutex);
+    if (!world || world!=shooter::worldToken() || epoch!=shellEpoch) return std::nullopt;
+    return shellMailbox.take();
+}
+void discardShellRequests() { std::lock_guard lock(mutex); shellMailbox.clear(); }
+void armShellDiagnostics(int count) {
+    std::lock_guard lock(mutex);
+    shellDiagnostics.arm(shooter::worldToken(),count,timestamp());
+}
 HudState hudState() {
     std::lock_guard lock(mutex);
     if (!published.world || published.world!=shooter::worldToken()) return {};
@@ -444,6 +492,9 @@ void clear() {
     diagnosticTicks = 0;
     cache.clear();
     std::lock_guard lock(mutex);
+    ++shellEpoch; shellMailbox.clear(); shellDimension.reset();
+    shellDiagnostics={};
+    missingShellSettings.clear(); missingShellLocators.clear();
     request.reset();
     published.pose.clear();
     published.gun.reset();

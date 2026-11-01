@@ -8,6 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.16] - 2026-11-01
+
+### Added — local first-person shell ejection
+
+- Real ammo shell models/textures in the existing first-person gun renderer, triggered
+  only by Lua `popShellFrom(index)`, including delayed bolt/pump/reload requests. No
+  shot/pellet fallback, new native hook, world shell actor, collision or bounce.
+- Parse gun display `shell.initial_velocity`, `random_velocity`, `acceleration`,
+  `angular_velocity`, `living_time` and ammo display `shell.model` / `shell.texture`.
+  Use contiguous posed `shell` / `shell_N` locators, Java analytic motion/spin and
+  wall-clock expiry, with 129 shells per window (Java's pre-append `size > 128` check).
+- First-visible locator-pose capture stays in the view frame with current gun FOV
+  correction. Reuse gun GPU resources/cutout path for normal, deferred and RTX; each
+  backend still requires live acceptance. Missing pieces log once without substitutes.
+- Session/dimension/selection/resource invalidation; explicit switch clear is stronger
+  than Java's cached-model queue behavior, as requested. Local client-only
+  `/taczshell diag 0..64` logs bounded request/capture evidence for 20 seconds.
+- Synthetic fixtures and `docs/SHELL-0.4.16.md` document math, backend limitations and
+  the live checklist. Third-person/remote shells remain Stages 7/8; optional
+  world-physics shells are deferred. No shot, hit, sound or bullet protocol changes.
+- Awaiting live acceptance; no push, deployment or game launch.
+- Validation: server/client x64 Release builds passed; **390 test cases / 939,170
+  assertions** passed, including nine synthetic shell cases. Client configuration active.
+
 ## [0.4.15] - 2026-10-31
 
 ### Accepted 0.4.15 — user-tested, 2026-11-01

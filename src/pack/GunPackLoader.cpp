@@ -146,12 +146,13 @@ std::string validateGun(GunIndexData const& index, GunData& data) {
 }
 
 void GunPackRegistry::clear() {
+    ++mGeneration;
     mSources.clear();
     mPacks.clear();
     mGuns.clear();
     mAmmo.clear();
     mGunDisplays.clear();
-    mAmmoSlots.clear(); mLanguages.clear(); mLanguageOrigins.clear(); mPackDisplayNames.clear();
+    mAmmoSlots.clear(); mAmmoShells.clear(); mLanguages.clear(); mLanguageOrigins.clear(); mPackDisplayNames.clear();
     mDataScripts.clear();
     mAssetScripts.clear();
     mAssetPaths.clear();
@@ -285,8 +286,9 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
             auto text=readFile(assetPath(*entry.first.display,"display/ammo",".json"),ResourceLookup::Listed);
             if (text) { auto display=parseJsonText(*text); auto s=display.find("slot");
                 if (s!=display.end() && s->is_string()) if (auto slot=ResourceId::parse(s->get<std::string>())) mAmmoSlots[id]=*slot;
+                if (auto shell=parseAmmoShell(display)) mAmmoShells.emplace(id,std::move(*shell));
             }
-        } catch (std::exception const& e) { warn("Invalid ammo slot "+id.toString()+": "+e.what()); }
+        } catch (std::exception const& e) { warn("Invalid ammo display "+id.toString()+": "+e.what()); }
         entry.first.sort = std::clamp(entry.first.sort, 0, 65536);
         mAmmo.emplace(id, AmmoEntry{id, std::move(entry.first), std::move(entry.second)});
     }

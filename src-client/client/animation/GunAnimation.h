@@ -6,6 +6,7 @@
 
 #include "model/Animation.h"
 #include "model/GunModelRules.h"
+#include "model/ShellEjection.h"
 #include "pack/ResourceId.h"
 
 // Client adapter for TACZ's Lua animation state machine. All VM/controller logic is shared.
@@ -38,8 +39,13 @@ struct Snapshot {
     animation::Pose pose;
     model::GunRenderState renderState;
     uint64_t        revision = 0;
+    uint64_t shellEpoch=0; // changes even on switching slots with the same gun ID
+    int dimension=0;
 };
 Snapshot snapshot();
+std::optional<std::vector<model::shell::Request>> takeShellRequests(uint64_t world,uint64_t epoch);
+void discardShellRequests(); // resource/pipeline reload; leaves animation and sounds alone
+void armShellDiagnostics(int count); // next 0..64 requests, 20 seconds, current world only
 struct HudState {
     uint64_t world=0;
     uintptr_t client=0;

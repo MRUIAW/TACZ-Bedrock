@@ -434,6 +434,25 @@ GunIndexData parseGunIndex(nlohmann::json const& j) {
 GunDisplay parseGunDisplay(nlohmann::json const& j) {
     requireObject(j, "gun display");
     GunDisplay display;
+    if (auto* shell=object(j,"shell")) {
+        ShellEjection settings;
+        auto vector=[&](char const* name,std::array<float,3>& out) {
+            if (auto* values=array(*shell,name)) {
+                if (values->size()<3) fail(name,"an array with three numeric components");
+                for (size_t i=0;i<3;++i) {
+                    // Vector3fSerializer uses GsonHelper, which requires NUMBER primitives.
+                    if (!(*values)[i].is_number()) fail(name,"a numeric vector");
+                    out[i]=(*values)[i].get<float>();
+                }
+            }
+        };
+        vector("initial_velocity",settings.initialVelocity);
+        vector("random_velocity",settings.randomVelocity);
+        vector("acceleration",settings.acceleration);
+        vector("angular_velocity",settings.angularVelocity);
+        read(*shell,"living_time",settings.livingTime);
+        display.shell=settings;
+    }
     read(j, "model", display.model);
     read(j, "texture", display.texture);
     read(j, "animation", display.animation);
@@ -484,6 +503,17 @@ AmmoIndexData parseAmmoIndex(nlohmann::json const& j) {
     read(j, "tooltip", index.tooltip);
     read(j, "sort", index.sort);
     return index;
+}
+
+std::optional<ShellDisplay> parseAmmoShell(nlohmann::json const& j) {
+    requireObject(j,"ammo display");
+    if (auto* shell=object(j,"shell")) {
+        ShellDisplay result;
+        read(*shell,"model",result.model);
+        read(*shell,"texture",result.texture);
+        return result;
+    }
+    return {};
 }
 
 } // namespace tacz::pack
