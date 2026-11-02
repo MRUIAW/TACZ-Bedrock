@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -54,8 +55,18 @@
 #include "native/BulletWater.h"
 #include "net/BulletPacket.h"
 #include "mc/legacy/ActorRuntimeID.h"
+#include "server/AmmoHitBlockEvent.h"
+#include "native/BulletHole.h"
+#include "net/BulletHolePacket.h"
+#include "nbt/GunItem.h"
+#include "ll/api/command/CommandHandle.h"
+#include "ll/api/command/CommandRegistrar.h"
+#include "ll/api/event/command/ServerCommandRegisterEvent.h"
+#include "mc/server/commands/CommandOrigin.h"
+#include "mc/server/commands/CommandOutput.h"
 
 namespace tacz::server::bullet {
+struct HoleDiagnosticParams { int count; };
 namespace {
 
 using Cause = SharedTypes::Legacy::ActorDamageCause;
@@ -74,6 +85,8 @@ struct Bullet {
     int               igniteSeconds = 0;
     int               serial = 0;
     pack::ResourceId  gunId;
+    std::string ammoId,displayId;
+    bool explosive=false;
     debug::hit::Tag diagnostic;
     uint64_t runtime = 0;
     int dimension = 0;
@@ -88,7 +101,19 @@ int                 nextSerial = 1;
 gun::DisplacementHistory targetHistory;
 Level const* historyLevel = nullptr;
 
-std::array<ll::event::ListenerPtr, 2> listeners;
+std::array<ll::event::ListenerPtr, 3> listeners;
+unsigned holeDiagnostic=0;
+std::chrono::steady_clock::time_point holeDeadline;
+std::chrono::steady_clock::time_point holeRearmAfter;
+class HoleDiagnosticHandler final:public ll::network::PacketHandlerBase<HoleDiagnosticHandler,net::HoleDiagnosticPacket> {
+public:
+    void handlePacket(NetworkIdentifier const&,NetEventCallback&,net::HoleDiagnosticPacket const& p) const {
+        std::lock_guard lock(mutex);
+        if (std::chrono::steady_clock::now()<holeRearmAfter) return;
+        holeRearmAfter=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+        holeDiagnostic=std::min(p.count,64u); holeDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
+    }
+};
 uint64_t experimentTick = 0;
 struct DiagnosticArm { gun::bullet::DiagnosticBudget budget; };
 std::unordered_map<int64_t, DiagnosticArm> experimentArms;
@@ -344,6 +369,39 @@ bool tick(Level& level, Bullet& b, std::string& reason) {
         }
     }
     if (hitBlock) {
+        model::hole::Message hole;
+        hole.dimension=b.dimension; hole.block={blockHit.mBlock.x,blockHit.mBlock.y,blockHit.mBlock.z};
+        hole.hit=end; hole.face=static_cast<uint8_t>(blockHit.mFacing);
+        hole.gun=b.gunId.toString(); hole.ammo=b.ammoId; hole.display=b.displayId;
+        AmmoHitBlockEvent event{*actor,region,hole};
+        ll::event::EventBus::getInstance().publish(event);
+        // Java cancellation returns before block-hit effects and bullet discard.
+        if (event.isCancelled()) {
+            if (holeDiagnostic && std::chrono::steady_clock::now()<holeDeadline) {
+                --holeDiagnostic;
+                logger().info("[hole-server] cancelled hit=({:.6f},{:.6f},{:.6f}) face={} recipients=0",end.x,end.y,end.z,hole.face);
+            }
+            b.water=native::bulletInWater(region,b.motion.pos);
+            bool alive=b.motion.step(b.water);
+            if (alive) placeBullet(*actor,b); else { reason="lifetime"; removeActor(*actor,b); }
+            return alive;
+        }
+        auto const& struck=region.getBlock(blockHit.mBlock);
+        bool target=native::holeTarget(struck);
+        size_t recipients=0;
+        if (model::hole::eligible(true,b.explosive,false,target) && hole.face<6) {
+            level.forEachPlayer([&](Player& viewer) {
+                if (model::hole::recipient(viewer.getDimensionId(),toGlm(viewer.getFeetPos()),hole)) {
+                    net::BulletHolePacket{hole}.sendTo(viewer); ++recipients;
+                }
+                return true;
+            });
+        }
+        if (holeDiagnostic && std::chrono::steady_clock::now()<holeDeadline) {
+            --holeDiagnostic;
+            logger().info("[hole-server] hit=({:.6f},{:.6f},{:.6f}) block=({},{},{}) face={} dimension={} recipients={} explosive={} target={}",
+                end.x,end.y,end.z,hole.block.x,hole.block.y,hole.block.z,hole.face,b.dimension,recipients,b.explosive,target);
+        }
         b.motion.pos = end;
         reason = fmt::format("hit block ({}, {}, {})", blockHit.mBlock.x, blockHit.mBlock.y, blockHit.mBlock.z);
         removeActor(*actor, b);
@@ -459,6 +517,10 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         b.igniteSeconds = gun.bullet.igniteEntityTime;
         b.serial        = nextSerial++;
         b.gunId         = gunId;
+        b.ammoId=gun.ammoId ? gun.ammoId->toString() : "";
+        if (auto state=nbt::readGun(shooter.getSelectedItem());state && state->displayId)
+            b.displayId=state->displayId->toString();
+        b.explosive=gun.bullet.explosion && gun.bullet.explosion->explode;
         b.diagnostic    = diagnostic;
         b.runtime       = actor->getRuntimeID().rawID;
         b.dimension     = actor->getDimensionId();
@@ -496,6 +558,15 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
 
 void enable() {
     auto& bus    = ll::event::EventBus::getInstance();
+    listeners[2]=bus.emplaceListener<ll::event::ServerCommandRegisterEvent>([](auto&) {
+        auto& cmd=ll::command::CommandRegistrar::getServerInstance().getOrCreateCommand("taczhole","TACZ bullet-hole diagnostics");
+        cmd.overload<HoleDiagnosticParams>().text("diag").required("count").execute([](CommandOrigin const&,CommandOutput& out,HoleDiagnosticParams const& p) {
+            if (p.count<0 || p.count>64) return out.error("diag: 0 stops; 1..64 hits, 20 seconds");
+            std::lock_guard lock(mutex); holeDiagnostic=p.count;
+            holeDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
+            out.success("Server hole diagnostics armed: "+std::to_string(p.count));
+        });
+    });
     listeners[0] = bus.emplaceListener<ll::event::ServerLevelTickEvent>([](ll::event::ServerLevelTickEvent& event) {
         hitdiag::tick(event.level());
         tickAll(event.level());
@@ -505,6 +576,7 @@ void enable() {
         std::lock_guard lock(mutex);
         for (auto& b : bullets) experimentSummary(b,"server-stop");
         bullets.clear();
+        holeDiagnostic=0;
         experimentArms.clear();
         targetHistory.clear(); historyLevel = nullptr;
         hitdiag::clear();
@@ -520,6 +592,7 @@ void disable() {
     std::lock_guard lock(mutex);
     for (auto& b : bullets) experimentSummary(b,"disable");
     bullets.clear();
+    holeDiagnostic=0;
     experimentArms.clear();
     targetHistory.clear(); historyLevel = nullptr;
     hitdiag::clear();

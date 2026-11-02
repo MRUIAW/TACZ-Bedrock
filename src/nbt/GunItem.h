@@ -20,6 +20,7 @@ struct GunItemState {
     std::optional<pack::FireMode> fireMode; // nullopt = TACZ FireMode.UNKNOWN
     int                           ammo   = 0;
     bool                          barrel = false;
+    std::optional<pack::ResourceId> displayId;
 };
 
 // "AUTO" / "SEMI" / "BURST" / "UNKNOWN".

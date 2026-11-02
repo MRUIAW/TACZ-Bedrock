@@ -1,4 +1,5 @@
 #include "client/gameplay/ClientShooter.h"
+#include "client/render/BulletHoles.h"
 #include "client/BulletExperiment.h"
 
 #include <array>
@@ -584,6 +585,7 @@ void endWorld(IClientInstance const* client) {
     sound::stopAllTracked(); // SoundPlayManager:315-322, before world token closes
     hitdiag::clear();
     bullet::clear();
+    holes::clear();
     hitinput::clear();
     worldSession.close();
     clearSyncedData();
@@ -674,6 +676,7 @@ void enable() {
         endWorld(&event.self());
     });
     listeners[3] = bus.emplaceListener<ll::event::ClientLevelTickEvent>([](ll::event::ClientLevelTickEvent&) {
+        holes::tick();
         hitdiag::tick();
         aim::tick();
         tickStateLock(); // LocalPlayerMixin.java:109-113; real client tick, never frame cadence

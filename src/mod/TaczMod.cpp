@@ -13,6 +13,7 @@
 #include "client/BulletExperiment.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/render/GunRenderer.h"
+#include "client/render/BulletHoles.h"
 #include "client/render/SkinTextureSource.h"
 #include "client/ui/GunHud.h"
 #endif
@@ -59,6 +60,7 @@ bool TaczMod::enable() {
     client::shooter::enable();
     client::bullet::enable();
     client::render::enable();
+    client::holes::enable();
     client::hud::enable();
 #endif
     return true;
@@ -70,6 +72,7 @@ bool TaczMod::disable() {
     nbt::disablePackItems();
 #ifdef TACZ_CLIENT
     client::hud::disable();
+    client::holes::disable();
     client::render::disable();
     client::shooter::disable();
     client::bullet::disable();

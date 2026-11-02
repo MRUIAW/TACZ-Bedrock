@@ -46,6 +46,8 @@ std::optional<GunItemState> readGun(ItemStack const& item) {
     auto id = pack::ResourceId::parse(static_cast<std::string const&>((*tag)[GunId]));
     if (!id) return std::nullopt;
     GunItemState state{*id};
+    if (tag->contains(GunDisplayId,Tag::String))
+        state.displayId=pack::ResourceId::parse(static_cast<std::string const&>((*tag)[GunDisplayId]));
     if (tag->contains(GunFireMode, Tag::String)) {
         state.fireMode = parseFireModeName(static_cast<std::string const&>((*tag)[GunFireMode]));
     }

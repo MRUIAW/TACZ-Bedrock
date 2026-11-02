@@ -1,0 +1,172 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <glm/glm.hpp>
+
+namespace tacz::model::hole {
+inline constexpr size_t JavaLayerCapacity=16384, Capacity=JavaLayerCapacity;
+inline constexpr uint16_t NoPbr=65535;
+// SingleBlock VS 686c957338d28977: bit15 is a half-texel flag, not a UV bit.
+inline double decodeSingleBlockUV(uint16_t word) {
+    return double((uint32_t(word)<<1)&65534)/65535.
+        +double((word>>15)&1)/16384.-1./32768.;
+}
+inline uint16_t singleBlockUVWord(float uv) {
+    // low = (uv + 1/32768 - flag/16384) * 65535/2. Use flag0 except at
+    // the upper atlas edge, beyond its representable range. Arbitrary floats
+    // cannot be exact after 15-bit coordinate quantization (<=1/65535 error).
+    unsigned flag=double(uv)>decodeSingleBlockUV(32767) ? 1 : 0;
+    auto low=std::clamp<long>(std::lround((double(uv)+1./32768.-double(flag)/16384.)*65535./2.),0,32767);
+    return uint16_t(low|(flag<<15));
+}
+inline float singleBlockUV(float uv) {
+    auto word=singleBlockUVWord(uv);
+    // Native upload is ceil(float*65535). Aim inside that word's bin, rather
+    // than at an edge susceptible to a one-word float round-up.
+    return word ? (float(word)-.25f)/65535.f : 0.f;
+}
+struct Message {
+    int32_t dimension=0;
+    glm::ivec3 block{};
+    glm::dvec3 hit{};
+    uint8_t face=0; // Bedrock/Java: down, up, north, south, west, east
+    std::string ammo,gun,display;
+};
+inline bool recipient(int dimension,glm::dvec3 playerPosition,Message const& m) {
+    auto centre=glm::floor(playerPosition)+glm::dvec3(.5);
+    auto delta=centre-m.hit;
+    return dimension==m.dimension && glm::dot(delta,delta)<32.*32.;
+}
+inline bool eligible(bool blockHit,bool explosion,bool cancelled,bool target) {
+    return blockHit && !explosion && !cancelled && !target;
+}
+// Versioned, bounded LE protocol, independent of engine streams for round-trip tests.
+inline std::string encode(Message const& m) {
+    std::string out;
+    auto put=[&]<class T>(T v) { for (auto b:std::bit_cast<std::array<uint8_t,sizeof(T)>>(v)) out+=char(b); };
+    put(uint8_t{1}); put(m.dimension); put(m.face);
+    for (int i=0;i<3;++i) put(int32_t(m.block[i]));
+    for (int i=0;i<3;++i) put(m.hit[i]);
+    for (auto const* id:{&m.ammo,&m.gun,&m.display}) {
+        if (id->size()>256) return {};
+        put(uint16_t(id->size())); out+=*id;
+    }
+    return out;
+}
+inline std::optional<Message> decode(std::string_view bytes) {
+    if (bytes.size()<48 || bytes.size()>816) return {};
+    size_t at=0;
+    auto get=[&]<class T>() {
+        std::array<uint8_t,sizeof(T)> v{};
+        for (auto& b:v) b=uint8_t(bytes[at++]);
+        return std::bit_cast<T>(v);
+    };
+    if (get.operator()<uint8_t>()!=1) return {};
+    Message m; m.dimension=get.operator()<int32_t>(); m.face=get.operator()<uint8_t>();
+    if (m.face>5) return {};
+    for (int i=0;i<3;++i) m.block[i]=get.operator()<int32_t>();
+    for (int i=0;i<3;++i) {
+        m.hit[i]=get.operator()<double>();
+        if (!std::isfinite(m.hit[i]) || std::abs(m.hit[i]-double(m.block[i]))>2.) return {};
+    }
+    for (auto* id:{&m.ammo,&m.gun,&m.display}) {
+        if (at+2>bytes.size()) return {};
+        auto n=get.operator()<uint16_t>();
+        if (n>256 || at+n>bytes.size()) return {};
+        *id=bytes.substr(at,n); at+=n;
+    }
+    if (at!=bytes.size()) return {};
+    return m;
+}
+inline int64_t lifetime(int config,uint32_t random) {
+    config=std::max(config,0);
+    return config<=1 ? config : int64_t(config)+random%uint32_t(config/2);
+}
+inline int light(int64_t age) { return int(std::max<int64_t>(15-std::max<int64_t>(age,0)/2,0)); }
+inline glm::vec2 lightUV(int64_t age) {
+    auto n=light(age); return {0.f,float((n<<4)|n)/65535.f};
+}
+inline float alpha(int64_t age,int64_t life,double threshold) {
+    if (life<=0 || age>=life) return 0;
+    threshold=std::clamp(threshold,0.,1.);
+    if (threshold==1.) return .9f; // Java's endpoint produces 0/0; retain until expiry, never NaN.
+    auto start=threshold*double(life);
+    return .9f*float(1.-std::max(double(age)-start,0.)/(double(life)-start));
+}
+inline glm::vec3 colour(std::string_view text) {
+    if (text.size()!=7 || text[0]!='#') return glm::vec3(1);
+    uint32_t n=0;
+    for (char c:text.substr(1)) {
+        int v=c>='0'&&c<='9' ? c-'0' : c>='a'&&c<='f' ? c-'a'+10 : c>='A'&&c<='F' ? c-'A'+10 : -1;
+        if (v<0) return glm::vec3(1);
+        n=(n<<4)|uint32_t(v);
+    }
+    return {float((n>>16)&255)/255,float((n>>8)&255)/255,float(n&255)/255};
+}
+inline glm::vec3 tint(glm::vec3 tracer,int64_t age) { return tracer*(float(light(age))/15.f); }
+inline constexpr std::array<glm::vec3,6> normals={glm::vec3{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
+// Direction.getRotation applied to (-1,.01,-1),(-1,.01,1),(1,.01,1),(1,.01,-1).
+inline std::array<glm::vec3,4> vertices(uint8_t face) {
+    auto rotate=[&](glm::vec3 p) {
+        switch (face) {
+        case 0: return glm::vec3{p.x,-p.y,-p.z};
+        case 1: return p;
+        case 2: return glm::vec3{-p.x,-p.z,-p.y};
+        case 3: return glm::vec3{p.x,-p.z,p.y};
+        case 4: return glm::vec3{-p.y,-p.z,p.x};
+        default: return glm::vec3{p.y,-p.z,-p.x};
+        }
+    };
+    return {rotate({-.05f,.0005f,-.05f}),rotate({-.05f,.0005f,.05f}),
+        rotate({.05f,.0005f,.05f}),rotate({.05f,.0005f,-.05f})};
+}
+inline glm::vec4 patch(glm::vec4 sprite,unsigned u,unsigned v) {
+    float density=(sprite.z-sprite.x)/16.f;
+    float x=sprite.x+float(u%16)*density,y=sprite.y+float(v%16)*density;
+    return {x,y,x+density,y+density}; // Java intentionally uses U density for V too.
+}
+enum class Removal { Keep,Air,Empty,Bounds,Expired };
+inline char const* reason(Removal r) {
+    switch(r) { case Removal::Air:return "air"; case Removal::Empty:return "empty-shape";
+    case Removal::Bounds:return "bounds-miss"; case Removal::Expired:return "lifetime"; default:return "keep"; }
+}
+inline Removal removal(bool air,glm::dvec3 min,glm::dvec3 max,glm::dvec3 hit) {
+    if (air) return Removal::Air;
+    for (int i=0;i<3;++i) if (!std::isfinite(min[i]) || !std::isfinite(max[i])) return Removal::Empty;
+    if (min.x>=max.x || min.y>=max.y || min.z>=max.z) return Removal::Empty;
+    for (int i=0;i<3;++i) if (hit[i]+.1<=min[i] || hit[i]-.1>=max[i]) return Removal::Bounds;
+    return Removal::Keep;
+}
+struct Scope {
+    uint64_t world=0,resources=0; int dimension=0;
+    bool operator==(Scope const&) const=default;
+};
+template<class T> struct Pool {
+    std::deque<T> values;
+    Scope scope;
+    bool sync(Scope next) { if (scope==next) return false; values.clear(); scope=next; return true; }
+    bool push(T value) {
+        bool evicted=values.size()==Capacity;
+        if (evicted) values.pop_front();
+        values.push_back(std::move(value)); return evicted;
+    }
+};
+// Only named flags; exactly one native mesh submission, including exception unwinding.
+class SingleBlockScope {
+    bool& moving; bool& masked; bool oldMoving,oldMasked;
+public:
+    SingleBlockScope(bool& m,bool& a):moving(m),masked(a),oldMoving(m),oldMasked(a) { moving=true; masked=false; }
+    ~SingleBlockScope() { masked=oldMasked; moving=oldMoving; }
+    SingleBlockScope(SingleBlockScope const&)=delete;
+    SingleBlockScope& operator=(SingleBlockScope const&)=delete;
+};
+} // namespace tacz::model::hole

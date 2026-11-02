@@ -8,6 +8,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.18] - 2026-11-02
+
+### Added — world-space bullet holes (pending live acceptance)
+
+- One hole per eligible server pellet block hit, sent independently of shooter
+  distance/projectile trackers to same-dimension players within vanilla's strict
+  32-block impact range. Captures ammo/gun/display identities; excludes explosive,
+  cancelled, target and entity hits.
+- Java width/lift, random 1/16 texture patch, tracer-to-black cooling, two light
+  channels, alpha 0.9 and configurable lifetime/fade in `config/render.json`.
+  Uses vanilla's block-destruction particle sprite, not the hit-face texture.
+- Fresh typed world effects hook and moving-block SingleBlock blend route for
+  normal/deferred/RTX; exception-safe flags, native tangents and no-PBR index.
+  The preceding live probe verified smooth translucency in all three backends;
+  production holes and atlas sampling still require live acceptance.
+- Temporary memory-only `/taczhole uv plain|packed` compares UV encodings on
+  existing holes; default **packed** inverts the inspected SingleBlock decode
+  within native coordinate quantization. Remove the toggle after the user's
+  live choice. Bounded opt-in `/taczhole diag <n>` logs server/client evidence.
+- Oldest-first 16,384-hole cap, per-hole collision validation, and world/dimension/
+  resource clearing. Approved minor differences: wide lifetime arithmetic and
+  finite alpha at fade threshold 1. Synthetic protocol/math/lifecycle/UV tests.
+- Documented in `docs/HOLE-0.4.18.md`. Current muzzle flash implementation unchanged;
+  trying this route for RTX muzzle flash remains a later roadmap item.
+
 ## [0.4.17] - 2026-11-01
 
 ### Fixed — use cutout muzzle flash under RTX (2026-11-02)
