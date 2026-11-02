@@ -2,8 +2,9 @@
 
 Copied from the 0.4.10 acceptance helpers; the original Temp copies are unchanged.
 These scripts do not start, deploy or stop Minecraft/BDS. Start your authorized
-test instance and server separately. The client needs LeviHeadlessInput and its
-`HeadlessInput.psm1`; console reading needs a visible BDS console.
+test instance and server separately. The client needs [BeDD](https://github.com/LiteLDev/BeDD)
+v0.3.1 (`bedd-client-windows-x64.zip`) and its `mods\BeDD\BeDD.psm1`;
+console reading needs a visible BDS console.
 
 Dot-source the helpers, supplying all machine paths explicitly:
 
@@ -16,7 +17,7 @@ Since $mark; SrvSince $serverMark
 SrvConsole -after (Now)
 ```
 
-`-HeadlessPipe` overrides the original `LeviHeadlessInput-hiN` suffix convention;
+`-BeDDPipe` overrides the default `BeDD-hiN` suffix convention (`BeDD-hi2` for hi2);
 `-ServerProcessId` overrides discovery under the supplied BDS root. `Resume`
 retains the original fixed menu coordinate (377,345); adapt your window layout.
 `Give` **clears the test player's inventory** before giving the requested gun.

@@ -3,15 +3,15 @@ param(
     [Parameter(Mandatory)][string]$InstanceRoot,
     [Parameter(Mandatory)][string]$BdsRoot,
     [Parameter(Mandatory)][string]$ShotsDir,
-    [string]$HeadlessPipe,
+    [string]$BeDDPipe,
     [int]$ServerProcessId
 )
 $script:Root = (Resolve-Path $InstanceRoot).Path
 $script:BdsRoot = (Resolve-Path $BdsRoot).Path
 $Instance = Split-Path $script:Root -Leaf
-Import-Module "$script:Root\mods\LeviHeadlessInput\HeadlessInput.psm1" -Force
-if (-not $HeadlessPipe) { $HeadlessPipe = 'LeviHeadlessInput-' + ($Instance -replace '^.*-(hi\d+)$', '$1') }
-Set-HeadlessPipe $HeadlessPipe
+Import-Module "$script:Root\mods\BeDD\BeDD.psm1" -Force
+if (-not $BeDDPipe) { $BeDDPipe = 'BeDD-' + ($Instance -replace '^.*-(hi\d+)$', '$1') }
+Set-BeDDPipe $BeDDPipe
 $script:Log = Join-Path $script:Root 'logs\latest.log'
 $script:Shots = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ShotsDir)
 $script:ConsoleReader = Join-Path $PSScriptRoot 'read-console.ps1'
@@ -27,14 +27,14 @@ function Since([int]$mark, [string]$pattern = '\[(bolt|reload|shoot|hand|anim)\]
 }
 
 function Chat([string]$text) {
-    Send-HeadlessKey T; Start-Sleep -Milliseconds 700
-    Send-HeadlessText $text; Start-Sleep -Milliseconds 300
-    Send-HeadlessKey ENTER; Start-Sleep -Milliseconds 900
+    Send-BeDDKey T; Start-Sleep -Milliseconds 700
+    Send-BeDDText $text; Start-Sleep -Milliseconds 300
+    Send-BeDDKey ENTER; Start-Sleep -Milliseconds 900
 }
 
-function Shot([string]$name) { Save-HeadlessScreenshot (Join-Path $script:Shots "$name.png") | Out-Null; Join-Path $script:Shots "$name.png" }
+function Shot([string]$name) { Save-BeDDScreenshot (Join-Path $script:Shots "$name.png") | Out-Null; Join-Path $script:Shots "$name.png" }
 
-function Fire([int]$holdMs = 80) { Send-HeadlessRaw down -Button left; Start-Sleep -Milliseconds $holdMs; Send-HeadlessRaw up -Button left }
+function Fire([int]$holdMs = 80) { Send-BeDDRaw down -Button left; Start-Sleep -Milliseconds $holdMs; Send-BeDDRaw up -Button left }
 
 # Dedicated-server log (shared-read; the server keeps it open).
 $script:SrvLog = Join-Path $script:BdsRoot 'logs\latest.log'
@@ -47,7 +47,7 @@ function SrvSince([int]$mark, [string]$pattern = '\[(bolt|reload|shoot)\]|refuse
     SrvLines | Select-Object -Skip $mark | Select-String -Pattern $pattern |
         ForEach-Object { $l = $_.Line.TrimEnd(); $l.Substring(12, [Math]::Min(150, $l.Length - 12)) }
 }
-function Resume { Send-HeadlessMouse click -X 377 -Y 345; Start-Sleep -Seconds 1 }
+function Resume { Send-BeDDMouse click -X 377 -Y 345; Start-Sleep -Seconds 1 }
 
 # Live server console text (the log file is buffered). Lines after the given HH:mm:ss.fff.
 $script:SrvPid = if ($ServerProcessId) { $ServerProcessId } else {
@@ -64,5 +64,5 @@ function SrvConsole([string]$after = '00:00:00.000', [string]$pattern = '\[(bolt
 function Now { (Get-Date).ToString('HH:mm:ss.fff') }
 function Give([string]$gun) {
     Chat '/clear @s'; Chat "/tacz give gun $gun"; Start-Sleep -Seconds 2
-    Send-HeadlessKey 2; Start-Sleep -Milliseconds 400; Send-HeadlessKey 1; Start-Sleep -Seconds 2
+    Send-BeDDKey 2; Start-Sleep -Milliseconds 400; Send-BeDDKey 1; Start-Sleep -Seconds 2
 }
