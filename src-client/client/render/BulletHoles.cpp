@@ -21,6 +21,7 @@
 #include "mc/client/renderer/BaseActorRenderContext.h"
 #include "mc/client/renderer/SupplementaryFieldAutoGenerationMode.h"
 #include "mc/client/renderer/Tessellator.h"
+#include "mc/client/renderer/TextureGroup.h"
 #include "mc/client/renderer/blockactor/BlockActorRenderDispatcher.h"
 #include "mc/client/renderer/blockactor/MovingBlockActorRenderer.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
@@ -34,6 +35,8 @@
 #include "mc/deps/minecraft_renderer/framebuilder/FrameBuilder.h"
 #include "mc/deps/minecraft_renderer/renderer/Mesh.h"
 #include "mc/deps/minecraft_renderer/renderer/MeshData.h"
+#include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
+#include "mc/deps/minecraft_renderer/renderer/TexturePtr.h"
 #include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
 #include "mc/deps/minecraft_renderer/resources/ServerTexture.h"
 #include "mc/deps/renderer/Camera.h"
@@ -256,6 +259,29 @@ void draw(BaseActorRenderContext& context) {
             // Vanilla destruction-particle sprite, independent of the hit face.
             auto sprite=LevelRendererPlayer::getDestructionParticlesTexture(player->getLevel().getIRandom(),block);
             hole.uv=h::patch({sprite._u0,sprite._v0,sprite._u1,sprite._v1},hole.u,hole.v);
+            if (hole.diagnostic) {
+                // Log native metadata while the sprite is alive; never retain
+                // texture-set pointers/handles across reloads or use its block
+                // PBR handle as a substitute for per-hole emission.
+                log().info("[hole-client] source block=({},{},{}) sourceFile={} textureSetTranslation={} layer=Color(0) spritePBR={} submittedPBR={} atlasUV=({:.9f},{:.9f})..({:.9f},{:.9f}) texSize={}x{} sourceSize={}x{} offsets={}/{}",
+                    m.block.x,m.block.y,m.block.z,sprite.sourceFileLocation->mPath->value,
+                    sprite.textureSetTranslationIndex,sprite.mPBRTextureDataHandle,h::NoPbr,
+                    sprite._u0,sprite._v0,sprite._u1,sprite._v1,
+                    sprite._texSizeW,sprite._texSizeH,sprite._sourceImageWidth,sprite._sourceImageHeight,hole.u,hole.v);
+                if (auto* texture=std::get_if<mce::TexturePtr>(&atlas)) {
+                    auto const& location=texture->mResourceLocationPtr.get();
+                    auto const& data=texture->mClientTexture.get();
+                    // Resolve through the typed native layer API, not a guessed
+                    // texture-set translation layout. This comparison is CPU
+                    // resource evidence, not a GPU capture.
+                    auto color=location ? textures->getTexture(*location,false,std::nullopt,cg::TextureSetLayerType::Color)
+                                        : mce::TexturePtr{};
+                    log().info("[hole-client] atlas block=({},{},{}) resource={} requestedLayer=Color(0) colorResourceMatch={} loaded={} boundSize={}x{}",
+                        m.block.x,m.block.y,m.block.z,location ? location->mPath->value : "<unavailable>",
+                        data && data==color.mClientTexture.get(),bool(data),
+                        data ? data->mTextureDescription->mWidth : 0,data ? data->mTextureDescription->mHeight : 0);
+                }
+            }
             hole.prepared=true;
         }
         build(screen,hole);

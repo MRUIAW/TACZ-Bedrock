@@ -39,6 +39,34 @@ TEST_CASE("hole all six faces have Java width lift winding and UV density") {
         CHECK(p.z-p.x==doctest::Approx(.125/16)); CHECK(p.w-p.y==doctest::Approx(.125/16));
     }
 }
+TEST_CASE("hole colour patches use independent Bedrock destruction sprite extents") {
+    // Synthetic colour-atlas layouts, NOT measurements of the installed pack.
+    // Square texels on non-square atlases, a non-square source, and the native
+    // 14x16 destruction crop must all retain their returned sprite bounds.
+    for (auto sprite:{glm::vec4{.25f,.5f,.25f+16.f/1024,.5f+16.f/2048},
+                     glm::vec4{.25f,.5f,.25f+16.f/2048,.5f+16.f/1024},
+                     glm::vec4{.25f,.5f,.25f+32.f/1024,.5f+16.f/1024},
+                     glm::vec4{.25f,.5f,.25f+14.f/1024,.5f+16.f/1024}}) {
+        for (unsigned u=0;u<16;++u) for (unsigned v=0;v<16;++v) {
+            auto rect=patch(sprite,u,v);
+            for (int axis=0;axis<2;++axis) {
+                float step=(sprite[axis+2]-sprite[axis])/16.f;
+                CHECK(rect[axis]==doctest::Approx(sprite[axis]+float(axis ? v : u)*step));
+                CHECK(rect[axis+2]-rect[axis]==doctest::Approx(step));
+                CHECK(rect[axis]>=sprite[axis]); CHECK(rect[axis+2]<=sprite[axis+2]);
+                auto lo=decodeSingleBlockUV(nativeBiasUVWord(rect[axis],rect[axis]));
+                auto hi=decodeSingleBlockUV(nativeBiasUVWord(rect[axis+2],rect[axis]));
+                CHECK(lo>=sprite[axis]); CHECK(hi<=sprite[axis+2]); CHECK(lo<hi);
+            }
+            CHECK(patch(sprite,u+16,v+32)==rect);
+        }
+    }
+    // The former U-for-V rule demonstrably leaves this colour sprite at v=15.
+    glm::vec4 wide{.25f,.5f,.265625f,.5078125f};
+    float oldV=wide.y+16.f*(wide.z-wide.x)/16.f;
+    CHECK(oldV>wide.w);
+    CHECK(patch(wide,15,15).w==wide.w);
+}
 TEST_CASE("hole Java cooling colour light lifetime fade including config endpoints") {
     for (uint32_t r=0;r<600;++r) {
         CHECK(lifetime(400,r)>=400); CHECK(lifetime(400,r)<600);

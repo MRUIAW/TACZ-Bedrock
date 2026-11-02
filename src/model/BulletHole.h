@@ -123,9 +123,12 @@ inline std::array<glm::vec3,4> vertices(uint8_t face) {
         rotate({.05f,.0005f,.05f}),rotate({.05f,.0005f,-.05f})};
 }
 inline glm::vec4 patch(glm::vec4 sprite,unsigned u,unsigned v) {
-    float density=(sprite.z-sprite.x)/16.f;
-    float x=sprite.x+float(u%16)*density,y=sprite.y+float(v%16)*density;
-    return {x,y,x+density,y+density}; // Java intentionally uses U density for V too.
+    // Bedrock destruction sprites have independent normalized U/V extents
+    // (including native crops). Java's U-for-both shortcut assumes a square
+    // atlas/sprite and can sample a neighbouring colour tile on Bedrock.
+    glm::vec2 density{(sprite.z-sprite.x)/16.f,(sprite.w-sprite.y)/16.f};
+    glm::vec2 origin=glm::vec2(sprite)+glm::vec2{float(u%16),float(v%16)}*density;
+    return {origin,origin+density};
 }
 enum class Removal { Keep,Air,Empty,Bounds,Expired };
 inline char const* reason(Removal r) {

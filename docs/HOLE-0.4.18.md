@@ -1,8 +1,86 @@
 # Bullet holes — 0.4.18
 
-**2026-11-02: 5fbe001 live-tested, NOT accepted. Live-fix review stopped at the
-per-hole emissive/PBR interface; native UV correction is uncommitted.**
+**2026-11-02: 0.4.18 is NOT accepted. Native UVBias is committed in `a0a2aa2`;
+colour-sprite extent correction is CPU-tested but live colour attribution remains
+open. Per-hole emissive/PBR work is paused.**
 Task 1: `068597b0c283730898e7967a798cd89966918e57`.
+
+## Colour-layer investigation after a0a2aa2
+
+User reports wrong blue/red/pink/green colours in normal, deferred and RTX with
+hi2's selected pack. Normal's failure cannot be explained solely by deferred
+dielectric reflection. `2026-11-02.8.log` contains no `[hole-client]` draws, so it
+does not establish the failing sprite/atlas dimensions or actual GPU binding.
+
+### Evidence and bounded correction
+
+- Selected global pack: Mr.Atlaz's **COMPLETELY NORMAL RTX 2.1.0**, UUID
+  `e5639816-15f4-4606-ae98-2aaf1b9cdf4e`, `all_effects`; clear-water addon 1.5.0
+  is above it. Actual `Mr(1)/textures/blocks/{quartz_block_side,planks_birch}.texture_set.json`
+  maps `color` to the unsuffixed resource, `metalness_emissive_roughness` to
+  `_mer`, and `normal` to `_normal`. All six inspected PNGs are **32x32**, despite
+  the manifest's general 16x colour/32x normal description. Pale colour versus
+  blue/purple normal images are visually distinct; resemblance is not binding proof.
+- Moving renderer's `atlas.terrain` requests **Color=0** (Education constructor
+  `0x10375283b–0x1037528af`, layer helper `0x10b6f5a70`; hi2 Windows constructor
+  `0x14625f900–0x14625f9a4`, helper `0x144b0f120`). Particle static-resource init
+  Education `0x103920100`, terrain load `0x1039202cf–0x103920332`, also requests
+  layer 0. Generic particle atlas and terrain atlas are distinct.
+- Vanilla destruction helper Education `0x10416f050` / Windows `0x1446d0da0`
+  supplies sprite origin and **separate U/V extents** to destruction emission:
+  Education `0x10416fb0c` / `0x10416fc6c`, Windows `0x1446d1b34–0x1446d1b47` /
+  `0x1446d1c10–0x1446d1c2d`. The inspected emission path does not forward its PBR
+  handle. Preserve its special cropped sprite, rather than reconstruct a full tile.
+- Native packer Education `0x10b85e8f0` independently sizes width/height;
+  `0x10b85f2e0` normalizes by `(width,height,width,height)` at
+  `0x10b85f4d5–0x10b85f4f9`. This proves rectangular-atlas support, **not** that the
+  failing hi2 atlas is rectangular.
+- Demonstrated code defect: `hole::patch` used `(u1-u0)/16` for **both** axes.
+  That can escape a rectangular colour sprite or ignore part of a taller one.
+  It now divides each returned extent independently. Same random offsets, 1/16
+  per axis, geometry, native UVBias, lighting, material route, lifetime and transport.
+  Synthetic tests demonstrate the former escape and corrected containment for
+  both atlas aspects, rectangular sources and a 14x16 crop, including native
+  packed/decode containment. **This is not yet the evidenced root cause of the
+  reported live colours; square sprites are unchanged.**
+
+### Backend/PBR distinction and diagnostics
+
+Normal SingleBlock PS `eafe6e3aeb841f8c` directly samples the material colour
+texture, with no PBR-index lookup. Deferred PS `75bd0b995209e3a5` samples base
+colour before the 65535 check (line 459); valid indices then map MER/normal
+coordinates. SingleBlockPrepass PS `53b8330a949fc65c` similarly samples base colour
+at line 226 before checking PBR at line 258. These static native/shader paths
+are not a capture of the live RTX final draw. Normal VS `11432c9d87615550` applies
+UVAnimation after native UVBias decode; no shader/constants change is made here.
+ParticleForwardPBR exposes texture flags/MERS uniforms rather than the same
+SingleBlock per-sprite PBR-index contract. Copying a block's real PBR handle is
+not required merely to obtain destruction colour and would inherit block MER/
+normal/emission, **not** the hole's independent cooling/emission curve.
+
+`/taczhole diag 8` now logs (within the existing count/time bounds) native sprite
+source resource, texture-set translation index, sprite/submitted PBR indices,
+selected Color(0), full sprite UV bounds, texture/source dimensions, offsets,
+bound atlas path/dimensions, and whether its CPU resource matches a typed native
+`getTexture(..., Color)` resolution. No translation layout is fabricated and no
+GPU-binding proof is inferred from that comparison. Translation contents/pack
+provenance beyond the exposed resource/index are not available through the
+incomplete SDK translation type.
+
+For live confirmation, keep the selected pack, arm diagnostics before shots on
+quartz and birch in **each** backend (re-arm after a backend/resource change),
+compare with ordinary block-breaking particles and retain matching `source`,
+`atlas` and `draw` lines/screenshots. Verify patch bounds stay in sprite bounds,
+`colorResourceMatch=true`, correct atlas path/dimensions, and pale rather than
+normal/MER texels. Repeat a default-pack control. If square bounds or wrong
+colours persist, this extent correction does not explain the failure: capture
+the actual draw's texture/mip/UVs rather than changing PBR blindly.
+
+Verification: server Release and final client Release builds pass; full CPU
+suite **417 cases / 1,244,326 assertions**, hole-only **10 / 304,870**, zero failures.
+Client Release selected. CPU tests do not prove GPU sampling. No version bump,
+push, deployment, game/server launch, new hooks or partial emissive implementation.
+RTX birth glow and deferred exact-black cooling remain paused/unresolved.
 
 ## Live review of 5fbe001 (supersedes the original release evidence below)
 
@@ -44,7 +122,7 @@ absolute coordinate instead of quad minima and did not implement the native
 inward edge bias. That is a demonstrated encoding defect, but the small
 packed-mode difference alone does **not** establish every reported wrong colour.
 
-Prepared correction: pass ordinary UVs to `end(NormalsAndTangents | UVBias)`
+Committed correction (`a0a2aa2`): pass ordinary UVs to `end(NormalsAndTangents | UVBias)`
 in all backends, so the native encoder runs exactly once after tangent generation.
 Remove the temporary UV command, state and manual inverse. The enum values and
 end signature are asserted. Synthetic tests check quad flags, decoded patch
@@ -98,12 +176,11 @@ The remaining release sections are historical where they describe the removed
 temporary toggle or original build counts. New review/build details are appended
 to external `hole-findings.md`.
 
-Review verification: server Release build passed (30.235s), final client/test
+Historical UVBias review verification: server Release build passed (30.235s), final client/test
 build passed (31.657s), full CPU suite **416 cases / 1,228,964 assertions**, no
 failures/skips; hole-only **9 cases / 289,508 assertions** (407 unrelated filtered).
-Client Release remains active. These validate the partial correction, not RTX
-glow/deferred-black or final GPU sampling. No version bump, fix commit, push,
-deployment or launch; five repository files remain modified over 5fbe001.
+These validate the UVBias correction, not RTX glow/deferred-black or final GPU
+sampling. That correction was subsequently committed as `a0a2aa2`.
 
 ## Java contract and implementation
 
@@ -113,7 +190,7 @@ Citation root `J` = `_reference/TACZ/src/main/java/com/tacz/guns/`.
 | --- | --- |
 | `J/entity/EntityKineticBullet.java:478–513`: per-pellet block hit, cancellable `AmmoHitBlockEvent`, explosion short-circuit, one hole | `src-server/server/BulletSystem.cpp`, `AmmoHitBlockEvent.h`: authoritative block-hit branch, shot-time ammo/gun/display IDs; no hole on cancelled/explosive/target/entity hits |
 | `J/particles/BulletHoleOption.java`: face, block position, ammo/gun/display IDs | `src/net/BulletHolePacket.h`, `src/model/BulletHole.h`: bounded versioned custom payload, additionally dimension and double hit coordinates (the vanilla particle envelope normally supplies these) |
-| `J/client/particle/BulletHoleParticle.java:43–119`: width 0.1, alpha 0.9, tracer fallback, random patch and lifetime | `src/pack/HoleAssets.cpp`, `src/nbt/GunItem.*`, client `BulletHoles.cpp`: captured display tracer → default gun display → ammo tracer/default white; uniform independent offsets [0,16), U density /16 used for both axes |
+| `J/client/particle/BulletHoleParticle.java:43–119`: width 0.1, alpha 0.9, tracer fallback, random patch and lifetime | `src/pack/HoleAssets.cpp`, `src/nbt/GunItem.*`, client `BulletHoles.cpp`: captured display tracer → default gun display → ammo tracer/default white; uniform independent offsets [0,16), independent Bedrock destruction U/V extents /16 (Java's shared U density assumes square atlas/sprite) |
 | `:92–99`: model-shaper particle icon, not hit-face texture | `LevelRendererPlayer::getDestructionParticlesTexture(IRandom&, Block const&)`: vanilla Bedrock block-break/destruction particle texture, used identically for every hole face |
 | `:130–177`: six direction rotations, lift 0.0005, cooling, light and fade | `src/model/BulletHole.h`: six-face geometry; `light=max(15-floor(age/2),0)`, vertex RGB=tracer×light/15 and both native sky/block light channels; alpha 0.9 fading after threshold×life |
 | `:185–200`: air, empty shape, hit±0.1 missing collision bounds; no identity check | `src/native/BulletHole.h`: bounded per-retained-hole validation each client tick; same-shape replacement keeps the original patch; no global block-update hook |
