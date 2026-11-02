@@ -100,6 +100,7 @@
 #include <cstring>
 #include "model/GunAlpha.h"
 #include "client/render/CameraBones.h"
+#include "client/render/WorldPassProbe.h"
 #include "mod/TaczMod.h"
 #include "nbt/GunNbt.h"
 #include "pack/GunPackParser.h"
@@ -1190,6 +1191,7 @@ LL_TYPE_INSTANCE_HOOK(
     ItemContextFlags        flags
 ) {
     try {
+        worldprobe::firstPerson(context);
         auto handBase=consumeHandTurn(context.mClientInstance,context.mScreenContext); // validate PRE-push, once
         if (drawGun(*this, context, handBase)) return; // replaces the vanilla hand and held item, as TACZ does
     } catch (std::exception const& e) {
@@ -1239,6 +1241,7 @@ bool bobHooked = false;
 } // namespace
 
 void enable() {
+    worldprobe::enable();
     shellCommandListener=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
         auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczshell","TACZ local shell diagnostics");
         command.overload<ShellDiagnosticParams>().text("diag").required("count")
@@ -1278,6 +1281,7 @@ void enable() {
 }
 
 void disable() {
+    worldprobe::disable();
     if (shellCommandListener) ll::event::EventBus::getInstance().removeListener(shellCommandListener);
     shellCommandListener=nullptr;
     disableCameraBones();
@@ -1292,6 +1296,7 @@ void disable() {
 }
 
 void releaseWorld(IClientInstance const* client) {
+    worldprobe::releaseWorld(client);
     std::lock_guard lock(cacheMutex);
     // endWorld validates the owning client before calling, even if no gun was drawn.
     if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (world exit)");
@@ -1307,6 +1312,7 @@ std::optional<model::muzzle::Offset> muzzleOffset() {
 }
 
 void diagnoseFrame() {
+    worldprobe::frame();
     static auto start = std::chrono::steady_clock::now();
     static uint64_t frames = 0;
     auto session = shooter::worldToken();
