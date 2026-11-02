@@ -83,22 +83,30 @@ TEST_CASE("hole pool is bounded oldest-first and invalidates world dimension res
     p.push(1); CHECK(p.sync({2,2,1})); CHECK(p.values.empty());
     p.push(1); CHECK(p.sync({})); CHECK(p.values.empty());
 }
-TEST_CASE("hole temporary packed UV inverts SingleBlock decode through native UNORM16 upload") {
+TEST_CASE("hole native UVBias packs per-quad minima flags and keeps sampled patch inside sprite") {
     using tacz::model::packUV16;
-    for (unsigned word=0;word<32768;++word) {
-        auto intended=float(decodeSingleBlockUV(uint16_t(word)));
-        auto uploaded=packUV16(singleBlockUV(intended));
-        CHECK((uploaded==word || (word==32767 && (uploaded&32768)!=0)));
-        CHECK(std::abs(decodeSingleBlockUV(uploaded)-intended)<1.e-7);
-    }
     for (unsigned i=0;i<=65536;++i) {
         float intended=float(i)/65536;
-        auto uploaded=packUV16(singleBlockUV(intended));
-        CHECK(((uploaded&32768)!=0)==(double(intended)>decodeSingleBlockUV(32767)));
-        CHECK(std::abs(decodeSingleBlockUV(uploaded)-intended)<=1./65535.+1.e-7);
+        auto minimum=nativeBiasUVWord(intended,intended),maximum=nativeBiasUVWord(intended,0.f);
+        CHECK((minimum&32768)!=0);
+        CHECK(((maximum&32768)!=0)==(intended==0));
+        CHECK((minimum&32767)==(uint16_t(std::lround(intended*65535.f))>>1));
+        CHECK(std::abs(decodeSingleBlockUV(minimum)-intended)<1./16384.);
     }
+    // Exact live diagnostic atlas rectangles: sprite=1/64, patch=1/1024.
+    for (auto origin:{glm::vec2{.546875f,.1875f},glm::vec2{.34375f,.5625f}})
+        for (unsigned u=0;u<16;++u) for (unsigned v=0;v<16;++v) {
+            auto rect=patch({origin.x,origin.y,origin.x+1.f/64,origin.y+1.f/64},u,v);
+            for (int axis=0;axis<2;++axis) {
+                auto lo=rect[axis],hi=rect[axis+2];
+                auto decodedLo=decodeSingleBlockUV(nativeBiasUVWord(lo,lo));
+                auto decodedHi=decodeSingleBlockUV(nativeBiasUVWord(hi,lo));
+                CHECK(decodedLo>=lo); CHECK(decodedHi<=hi); CHECK(decodedLo<decodedHi);
+                CHECK(decodedHi-decodedLo<=1./1024.);
+            }
+        }
     CHECK(decodeSingleBlockUV(packUV16(.25f))==doctest::Approx(.5).epsilon(.0001));
-    CHECK(decodeSingleBlockUV(packUV16(singleBlockUV(.25f)))==doctest::Approx(.25).epsilon(.0001));
+    CHECK((nativeBiasUVWord(.25f,.25f)^nativeBiasUVWord(.25f,0.f))==32768);
 }
 TEST_CASE("hole SingleBlock flags restore prior values including exceptions") {
     for (bool a:{false,true}) for (bool b:{false,true}) {

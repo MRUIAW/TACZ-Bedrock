@@ -51,7 +51,6 @@
 
 namespace tacz::client::holes {
 struct DiagnosticParams { int count; };
-struct UVParams { std::string mode; };
 namespace {
 namespace h=model::hole;
 using Clock=std::chrono::steady_clock;
@@ -67,6 +66,12 @@ using Draw=void (mce::Mesh::*)(mce::MeshContext&,mce::MaterialPtr const&,Texture
 static_assert(std::is_same_v<decltype(static_cast<Draw>(&mce::Mesh::renderMesh)),Draw>);
 using End=mce::Mesh (Tessellator::*)(Tessellator::UploadMode,std::string_view,SupplementaryFieldAutoGenerationMode);
 static_assert(std::is_same_v<decltype(&Tessellator::end),End>);
+static_assert(static_cast<unsigned>(SupplementaryFieldAutoGenerationMode::NormalsAndTangents)==1);
+static_assert(static_cast<unsigned>(SupplementaryFieldAutoGenerationMode::UVBias)==2);
+// Native end() tests these independently as bits, normals/tangents BEFORE UVBias.
+constexpr auto HoleFields=static_cast<SupplementaryFieldAutoGenerationMode>(
+    static_cast<unsigned>(SupplementaryFieldAutoGenerationMode::NormalsAndTangents)
+    |static_cast<unsigned>(SupplementaryFieldAutoGenerationMode::UVBias));
 using ParticleSprite=TextureUVCoordinateSet (*)(IRandom&,Block const&);
 static_assert(std::is_same_v<decltype(&LevelRendererPlayer::getDestructionParticlesTexture),ParticleSprite>);
 static_assert(std::is_same_v<decltype((std::declval<ScreenContext&>().isDrawingMovingBlock)),bool&>);
@@ -95,7 +100,6 @@ struct State {
     bool enabled=false,failed=false;
     int configLife=400;
     double configFade=.98;
-    bool packedUV=true; // TEMPORARY live A/B choice, never persisted to config.
 };
 // Explicit pre-teardown release, never GPU destruction at process shutdown.
 auto& state=*new State;
@@ -192,7 +196,7 @@ void build(ScreenContext& screen,Hole& hole) {
     batch.begin({},mce::PrimitiveMode::QuadList,4,false);
     batch.color(colour.r,colour.g,colour.b,alpha);
     for (size_t i=0;i<4;++i) {
-        batch.mNextUV[0]=state.packedUV ? glm::vec2{h::singleBlockUV(tex[i].x),h::singleBlockUV(tex[i].y)} : tex[i];
+        batch.mNextUV[0]=tex[i]; // native end(UVBias) packs once, with per-quad edge flags
         batch.mNextUV[1]=h::lightUV(hole.age);
         batch.mNextNormal=glm::vec4(h::normals[hole.message.face],0);
         batch.mNextPBRTextureIdx=h::NoPbr;
@@ -201,7 +205,7 @@ void build(ScreenContext& screen,Hole& hole) {
         batch.vertex(vertices[i].x,vertices[i].y,vertices[i].z);
     }
     hole.mesh.emplace(batch.end(Tessellator::UploadMode::Buffered,"tacz bullet hole",
-        SupplementaryFieldAutoGenerationMode::NormalsAndTangents));
+        HoleFields));
     if (!hole.mesh->isValid() || hole.mesh->mMeshData->mTangents->size()!=4)
         throw std::runtime_error("SingleBlock hole mesh/tangent generation incomplete");
     hole.meshLight=light; hole.meshAlpha=alpha;
@@ -267,8 +271,8 @@ void draw(BaseActorRenderContext& context) {
         }
         if (hole.diagnostic && !hole.drawLogged) {
             hole.drawLogged=true;
-            log().info("[hole-client] draw backend={} encoding={} block=({},{},{}) particleUV=({:.9f},{:.9f})..({:.9f},{:.9f}) life={} light={} alpha={:.4f} SingleBlock=true tangents=4 PBR=65535",
-                lighting==1 ? "RTX" : lighting==2 ? "deferred" : "normal",state.packedUV ? "packed" : "plain",hole.message.block.x,hole.message.block.y,hole.message.block.z,
+            log().info("[hole-client] draw backend={} encoding=native-UVBias block=({},{},{}) particleUV=({:.9f},{:.9f})..({:.9f},{:.9f}) life={} light={} alpha={:.4f} SingleBlock=true tangents=4 PBR=65535",
+                lighting==1 ? "RTX" : lighting==2 ? "deferred" : "normal",hole.message.block.x,hole.message.block.y,hole.message.block.z,
                 hole.uv.x,hole.uv.y,hole.uv.z,hole.uv.w,hole.life,h::light(hole.age),hole.meshAlpha);
         }
     }
@@ -316,8 +320,6 @@ void tick() {
 }
 void enable() {
     configure(); state.enabled=true;
-    state.packedUV=true;
-    log().info("[hole-client] TEMPORARY UV mode=packed (inverse SingleBlock VS decode); /taczhole uv plain|packed, memory only, pending live choice");
     effectsHook=HoleEffects::hook()==0; packsHook=HolePacksChanged::hook()==0;
     if (!effectsHook || !packsHook) {
         state.enabled=false;
@@ -325,15 +327,6 @@ void enable() {
     }
     command=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
         auto& cmd=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczhole","TACZ bullet-hole diagnostics");
-        cmd.overload<UVParams>().text("uv").required("mode").execute([](CommandOrigin const&,CommandOutput& out,UVParams const& p) {
-            if (p.mode!="plain" && p.mode!="packed") return out.error("uv: plain or packed (temporary, memory only)");
-            std::lock_guard lock(mutex);
-            state.packedUV=p.mode=="packed";
-            for (auto& hole:state.pool.values) { hole->mesh.reset(); hole->drawLogged=false; }
-            state.failed=false;
-            log().info("[hole-client] TEMPORARY UV mode={} existingMeshesInvalidated={} memoryOnly=true",p.mode,state.pool.values.size());
-            out.success("Temporary bullet-hole UV mode: "+p.mode+" (memory only)");
-        });
         cmd.overload<DiagnosticParams>().text("diag").required("count").execute([](CommandOrigin const&,CommandOutput& out,DiagnosticParams const& p) {
             if (!shooter::worldToken()) return out.error("No world session");
             if (p.count<0 || p.count>64) return out.error("diag: 0 stops; 1..64 holes, 20 seconds");

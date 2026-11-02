@@ -20,19 +20,12 @@ inline double decodeSingleBlockUV(uint16_t word) {
     return double((uint32_t(word)<<1)&65534)/65535.
         +double((word>>15)&1)/16384.-1./32768.;
 }
-inline uint16_t singleBlockUVWord(float uv) {
-    // low = (uv + 1/32768 - flag/16384) * 65535/2. Use flag0 except at
-    // the upper atlas edge, beyond its representable range. Arbitrary floats
-    // cannot be exact after 15-bit coordinate quantization (<=1/65535 error).
-    unsigned flag=double(uv)>decodeSingleBlockUV(32767) ? 1 : 0;
-    auto low=std::clamp<long>(std::lround((double(uv)+1./32768.-double(flag)/16384.)*65535./2.),0,32767);
-    return uint16_t(low|(flag<<15));
-}
-inline float singleBlockUV(float uv) {
-    auto word=singleBlockUVWord(uv);
-    // Native upload is ceil(float*65535). Aim inside that word's bin, rather
-    // than at an edge susceptible to a one-word float round-up.
-    return word ? (float(word)-.25f)/65535.f : 0.f;
+// CPU specification for tests; production uses native Tessellator::end(UVBias).
+// Education 10342c9f0 / Windows 1459cbc80: flag is equality with the minimum
+// coordinate of the entire quad, NOT a function of a single coordinate alone.
+inline uint16_t nativeBiasUVWord(float uv,float quadMinimum) {
+    auto quantized=uint16_t(std::lround(std::clamp(uv,0.f,1.f)*65535.f));
+    return uint16_t((quantized>>1)|(uv==quadMinimum ? 0x8000 : 0));
 }
 struct Message {
     int32_t dimension=0;

@@ -1,9 +1,109 @@
 # Bullet holes — 0.4.18
 
-**2026-11-02: implemented; pending live acceptance and the temporary UV A/B choice.**
-The user approved releasing with `/taczhole uv plain|packed` for the live decision.
-This is not a claim that production atlas sampling has already been accepted.
+**2026-11-02: 5fbe001 live-tested, NOT accepted. Live-fix review stopped at the
+per-hole emissive/PBR interface; native UV correction is uncommitted.**
 Task 1: `068597b0c283730898e7967a798cd89966918e57`.
+
+## Live review of 5fbe001 (supersedes the original release evidence below)
+
+User reports six faces/slabs/stairs/oblique views, block removal/same-shape
+replacement, no entity holes, no regressions and rejoin clearing OK. Colours are
+wrong (plain often, packed occasionally), RTX birth has no glow, and deferred
+cools to grey rather than black. These are **not accepted limitations**.
+The separate deferred held gun/arm dark-room lighting issue is recorded in
+ROADMAP only; gun/arm code is unchanged.
+
+Read-only `2026-11-02.7.log`, 18:55:40–18:56:15, confirms 85 deferred/packed
+draws: 24 at (-81,-59,-53), 31 at (-79,-59,-53), 30 at (-21,-59,-27).
+Reported patches have width 1/1024; all use PBR=65535 and birth light=15.
+These are CPU-side coordinates, not GPU captures or proof of sampled colour.
+
+### Native UV contract now established
+
+`Tessellator::end` Education **0x10342c9f0**, Windows **0x1459cbc80**,
+independently tests generation bits 1 (normals/tangents) and 2 (**UVBias**).
+The former does NOT pack UVs. The latter computes the minimum U/V of each
+quad and, for each coordinate, writes:
+
+```text
+q = round(clamp(uv, 0, 1) * 65535)
+word = (q >> 1) | ((uv == quadMinimum) ? 0x8000 : 0)
+storedFloat = word / 65535
+```
+
+Windows **0x1459cbfb1–0x1459cc1ae** confirms bit2, min comparisons, round,
+`shrd ax,di,1`/`shrd cx,si,1`, and normalization. Constants read from both
+executables are 65535 and 1/65535. Vanilla moving-block on-demand tessellation
+Education **0x1036de040** passes UVBias at **0x1036dec9a**; Windows
+**0x1460c22f0** passes it at **0x1460c2ea0**. Block face code writes ordinary
+sprite UVs first (Education **0x103650280**, UV stores at **0x103650e25**).
+
+The release's `plain` omitted this step, explaining atlas doubling/wrapping.
+Its manual `packed` inverse was NOT vanilla encoding: it chose flag from the
+absolute coordinate instead of quad minima and did not implement the native
+inward edge bias. That is a demonstrated encoding defect, but the small
+packed-mode difference alone does **not** establish every reported wrong colour.
+
+Prepared correction: pass ordinary UVs to `end(NormalsAndTangents | UVBias)`
+in all backends, so the native encoder runs exactly once after tangent generation.
+Remove the temporary UV command, state and manual inverse. The enum values and
+end signature are asserted. Synthetic tests check quad flags, decoded patch
+containment for the logged sprite rectangles, and dense coordinate quantization.
+This correction is not live-accepted and is not claimed to solve lighting colours.
+
+### Atlas binding versus material lighting
+
+- Moving renderer construction Education **0x10375283b–0x1037528af** loads
+  **`atlas.terrain`** into the native atlas member. Windows constructor counterpart
+  **0x14625f8d4–0x14625f9a4** stores moving renderer vtable **0x14e981b40**,
+  block tessellator at +0xb8, and that same atlas at +0xc0. Its render slot is
+  **0x14628a500**, corresponding to Education **0x103774a50**.
+- Destruction sprite helper Education **0x10416f050**, Windows
+  **0x1446d0da0**, resolves custom destruction texture or weighted BlockGraphics
+  texture coordinates; it does not encode UVBias. It shares the block graphics
+  texture-coordinate source used for ordinary block tessellation. No evidence
+  supports switching to an unrelated particle atlas or a PBR UV rectangle here.
+- Normal SingleBlock fragment `eafe6e3aeb841f8c` samples `s_MatTextureTexture`
+  at t0 using decoded UV0; deferred `75bd0b995209e3a5` samples the same logical
+  material texture at t2. No-PBR=65535 skips PBR texture-set scale/bias lookups.
+  Runtime GPU binding/mip choice for the failing frames is not captured; static
+  atlas-name/source correspondence alone must not be overstated as a GPU capture.
+- Deferred fragment lines 459–460, 858–865 select default roughness=1,
+  **metalness=0, emissive=0** for 65535. Lines 1052–1063 compute dielectric
+  F0=0.04 even when base RGB=0; later specular IBL, spatial lighting and scattering
+  are not simply multiplied by the particle tint. This provides a mechanism for
+  grey and position-dependent reflected colour, **not proof of each screenshot**.
+  The CPU cooling/two-light-nibble calculation is not the final GPU shading law.
+
+### Stop boundary: RTX glow and deferred black remain unresolved
+
+Lighting UV15 is not a physical emissive material. Borrowing the struck block's
+PBR handle would borrow its metalness/normal/emissive properties, not implement
+the hole's light curve. The SingleBlock shader uses its PBR-data index/uniforms;
+there is no emissive per-vertex input in the inspected SingleBlock signature.
+Setting `mNextMERS` by name without an end-to-end binding would not prove a fix.
+SDK `PBRTextureDataManager` / `PBRTextureDataDescription` / `PBRTextureData` and
+`RenderParticleDescription` lack complete usable declarations for safe per-hole
+registration/submission. Global actor/particle MERS setters are not per-hole
+controls, and mutating them would affect unrelated draws.
+
+No change to emission, specular lighting, fog/scattering, or normal/RTX colour
+constants has been made. No shader/global-renderer patch or borrowed unrelated
+block material was substituted. Further work needs a vetted native per-hole
+PBR-registration interface, or approval for a dedicated unlit/emissive particle
+or material route (a rendering divergence). **Do not describe this as a completed
+three-part live fix; no requested fix commit is made at this boundary.**
+
+The remaining release sections are historical where they describe the removed
+temporary toggle or original build counts. New review/build details are appended
+to external `hole-findings.md`.
+
+Review verification: server Release build passed (30.235s), final client/test
+build passed (31.657s), full CPU suite **416 cases / 1,228,964 assertions**, no
+failures/skips; hole-only **9 cases / 289,508 assertions** (407 unrelated filtered).
+Client Release remains active. These validate the partial correction, not RTX
+glow/deferred-black or final GPU sampling. No version bump, fix commit, push,
+deployment or launch; five repository files remain modified over 5fbe001.
 
 ## Java contract and implementation
 
