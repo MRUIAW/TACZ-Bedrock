@@ -363,6 +363,13 @@ comparison. No shared depth buffer or material is modified by this investigation
 
 ## Attachable evaluation against fixed requirements
 
+**Correction (2026-11-02, user):** Java's gun-pack hot reload itself triggers a
+client resource reload, and Bedrock can also trigger a resource reload (like changing
+resource packs). Reload-time registration of hot-added guns is therefore not by
+itself a blocker. This corrects that implication in the “Runtime gunpacks, no converter”
+row below; the other attachable conclusions remain unchanged. Attachables are deferred,
+not re-evaluated here.
+
 Sources: [official attachables/binding][attach], [definition][definition],
 [render-controller arrays][controllers], [vanilla first-person player controller][player],
 [Bedrock Wiki's separate player-hand animation warning][wiki]. The wiki warning is not

@@ -134,7 +134,9 @@
 - 配件与改装界面
 - 枪械工作台
 - 第三人称持枪，含手持与掉落物外观（TACZ 部分弹药在物品栏是 2D 图标，手持/掉落时是 3D 模型；0.4.0 从阶段 3 并入）
-- `/tacz reload` 枪包热重载
+- ⬜ `/tacz reload`：重新加载枪包，并触发客户端资源重载（类似切换资源包）；尚未实现
+- ⬜ 创造模式物品分组/页签：列出已加载枪包的全部枪械、配件和弹药（对应 Java creative tabs）；尚未实现
+- ⬜ 后续可选：attachable-based muzzle flash experiment (RTX translucency)；用户决定暂缓
 
 ### 阶段 8：服务端 ⬜
 
