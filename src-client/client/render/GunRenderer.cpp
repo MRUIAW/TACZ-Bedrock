@@ -112,6 +112,7 @@ namespace tacz::client::render {
 struct ShellDiagnosticParams { int count; }; // external linkage for command reflection
 struct MuzzleDiagnosticParams { int count; };
 struct MuzzleLayerParams { std::string layer; };
+struct SkinDiagnosticParams { int count; };
 namespace {
 
 using TextureVariant = std::variant<std::monostate, mce::TexturePtr, mce::ClientTexture, mce::ServerTexture>;
@@ -1230,6 +1231,14 @@ bool bobHooked = false;
 
 void enable() {
     shellCommandListener=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
+        auto& skin=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczskin","TACZ classic arm skin diagnostics");
+        skin.overload<SkinDiagnosticParams>().text("diag").required("count")
+            .execute([](CommandOrigin const&,CommandOutput& output,SkinDiagnosticParams const& params) {
+                if (!shooter::worldToken()) return output.error("No world session");
+                if (params.count<0 || params.count>64) return output.error("diag: 0 stops; 1..64 decision changes, 30 seconds");
+                armSkinDiagnostics(params.count);
+                output.success("Skin diagnostic armed: "+std::to_string(params.count));
+            });
         auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczshell","TACZ local shell diagnostics");
         command.overload<ShellDiagnosticParams>().text("diag").required("count")
             .execute([](CommandOrigin const&,CommandOutput& output,ShellDiagnosticParams const& params) {
@@ -1285,6 +1294,7 @@ void releaseWorld(IClientInstance const* client) {
     std::lock_guard lock(cacheMutex);
     // endWorld validates the owning client before calling, even if no gun was drawn.
     if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (world exit)");
+    clearSkinTextureSource();
     if (resourceKey && resourceKey->client == reinterpret_cast<uintptr_t>(client)) releaseResources("world exit");
 }
 

@@ -8,6 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.20] - 2026-11-03
+
+### Added - classic first-person player skins (pending live acceptance)
+
+- Option A selects the current native skin color texture from the existing typed
+  Minecraft `ClientSkin` registry. Current local-player shared ownership and exact
+  full ID must agree with one unique referenced entry; uncertain associations use defaults.
+- Require completed geometry, valid/loaded/non-missing color data, usable typed
+  resource owners, a square 64/128 atlas, and agreeing authoritative arm-size/classic
+  geometry metadata. Keep the existing wide/slim arm and sleeve cubes and gun matrices.
+- Revalidate every arm draw; retain native data/handle only through that draw.
+  Removed the one-second skin probe and event-time weak texture selection. Pending,
+  unsupported or changed identities immediately select Steve/Alex; no old native cache.
+- Existing update observer supplies invalidation only; no new hooks or CPU skin copies.
+  `/taczskin diag 1..64` reports decision changes for at most 30 seconds; `0` stops.
+  World exit, dimension and render-resource changes clear skin diagnostic/thread state.
+- Synthetic association/readiness/layout/transition tests added. Runtime acceptance,
+  including engine render-phase ownership, remains pending; see `docs/SKIN-0.4.20.md`.
+- By user decision the original 0.4.20 tracer slot is assigned to classic skins;
+  tracers now follow in 0.4.21+.
+
 ## [0.4.19] - 2026-11-03
 
 ### Added - ammo entity models and flight particles
