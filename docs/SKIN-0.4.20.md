@@ -1,7 +1,8 @@
 # Classic player arms — 0.4.20
 
 Implemented for Minecraft Windows 1.26.51.01 / LeviLamina 26.51.9;
-**pending live acceptance**. The active client SDK is package
+**live test failed: native skins never bind; thread/publication investigation blocked**.
+The active client SDK is package
 `f04924d4f7ae4527a4fb879ce97dfc54`. No additional native hook was introduced.
 
 ## Selection and ownership
@@ -83,7 +84,8 @@ re-arm after a world/backend/dimension transition. GPU/performance messages that
 predate this feature retain their existing one-time/bounded behavior.
 
 The existing `updateSkin` observer increments atomic revision/in-progress
-markers only; it retains no menu skin, texture snapshot or image pixels, and
+markers and records only its current thread ID and a TACZ-owned update count;
+it retains no menu skin, texture snapshot or image pixels, and
 holds no TACZ lock across native engine work. Those atomics detect observed
 updates; **they are not a lock or proof of synchronization for every registry,
 geometry or texture mutation**. ThreadOwner checks are likewise prerequisites,
@@ -91,6 +93,76 @@ not a locking contract. This implementation follows the requested synchronous
 owning render-phase policy; engine phase ownership and final texture publication
 remain unproven by the static evidence. A successful build/unit test must not be
 described as proof of those contracts. No new completion hook is assumed.
+
+## Live failure and diagnostic follow-up
+
+The hi2 test of `da44262` produced only `source=default layout=wide size=0x0
+reason=skin-owner-thread-unverified revision=47`. This return precedes registry
+lookup. It proves rejection by the owner gate, not a texture or registry failure.
+Older log samples reported `skin-owner-uninitialized` while update/render Windows
+thread IDs agreed (for example both 84120). An unset marker alone therefore does
+not establish that those threads differ. Current logs lacked that distinction.
+
+The follow-up preserves the owner gate and all texture selection behavior. It
+adds `ownerScope=local|registry|none`, `ownerState=missing|uninitialized|
+different-thread|current-thread|not-checked`, and thread hashes to the existing
+bounded `/taczskin diag` log. Hashes are process-local correlation values; hash
+equality is not an ownership/synchronization proof. `lastGlobalUpdateSameRender`
+uses actual thread-ID equality. The observer is global: its last update can be
+for a menu/remote/other skin, so this is not per-player attribution. Lifecycle
+clear forgets its last thread ID; the update count is cumulative. Unchanged
+revision/count alone does not trigger another log. No new skin-object/marker
+reads are introduced in the observer, and diagnostics never inspect `mObject`.
+The guard's existing initialized/thread reads now also label its outcome; the
+owner thread hash is zero when missing/uninitialized and the ID is not read.
+
+Native evidence collected read-only in this follow-up:
+
+| Source | Observation | What remains unproven |
+| --- | --- | --- |
+| Active SDK `ThreadOwner.h` / `ThreadOwnerBase.h` | Object plus initialized/thread/check-index markers; no exposed lock/accessor; base is empty | Who sets/checks markers, whether release/lazy checking is involved, and who may access the object |
+| Windows updateSkin 0x141404DC0; Education 0x103A2FF40 | Copies serialized shared ownership and directly accesses serialized fields; no visible lock/marker check in those functions | Caller ownership contract; arbitrary render-thread access is not authorized by direct native access |
+| Education wrapper constructor 0x109A47410 and initializer 0x109A6E110 | Allocation/zero initialization and serialized-field construction; no visible thread initialization in that path | Windows wrapper marker layout/initialization or all native construction/access paths |
+| Windows helper 0x14264DD80 | Copies CPU image fields/blob into serialized skin | It is not final GPU texture publication |
+| Education valid getter 0x103A30110 | Returns a byte flag | Not a locking accessor or texture-ready boundary |
+
+`mDefaultMeshName`, ClientSkin initialization/loading/geometry fields, and the
+ClientSkinInfoData/BedrockTexture color-handle chain are outside guarded
+`mObject`. They still have no established safe publication/read phase here.
+`mDefaultMeshName` was empty in historical samples and is not authoritative
+classic admission. `GeometryPtr` is a placeholder; ActorResourceDefinition
+maps/getters do not establish the exact player's currently selected geometry,
+classic-only eligibility or resource synchronization. None can yet replace the
+guarded Slim/Wide + exact classic-geometry checks safely.
+
+A potential design needs an immutable classic-admission/identity snapshot
+published from a verified owner phase, plus a verified render-owned current GPU
+resource and readiness boundary. The existing observer is too early to prove
+final geometry/GPU publication; its atomics and a TACZ mutex cannot synchronize
+native writers. No feature fix or new hook is implemented. Further research
+must prove that contract using existing hooks, or a separately authorized hook
+at a verified publication boundary would be required. Live diagnostics can
+classify this failure but cannot themselves prove thread safety.
+
+For a diagnostic build, enter a world and hold a gun, run `/taczskin diag 16`,
+then draw the arms. Re-arm after each skin/world/backend change; `diag 0` stops.
+Inspect hi2 `logs/latest.log` lines containing `[arm-skin]`, especially
+`ownerScope`, `ownerState`, `ownerThreadHash`, `renderThreadHash`,
+`updateObserved`, `lastGlobalUpdateThreadHash` and `lastGlobalUpdateSameRender`.
+Try classic wide and slim and a skin change. Defaults remain expected while
+the contract is unresolved; a matching update/render ID does not justify
+bypassing an unset/different owner marker. No deployment or game launch was
+performed in this follow-up.
+
+Only the task-owned Education session `skinthread-own` was opened and closed
+with `save:false`; no other session was queried, saved or closed. All addresses
+are research citations, never implementation offsets. Version stays 0.4.20.
+
+Follow-up validation: server and client x64 Release builds passed; the merged
+baseline's existing suite passed **434 tests / 1,244,523 assertions**, zero
+failures/skips. No new tests were added for logging-only changes. Client Release
+configuration remains active with the required SDK hash. These checks do not
+prove native thread safety or skin binding; live diagnostic testing is pending.
 
 ## Evidence and Java comparison
 
@@ -102,7 +174,8 @@ described as proof of those contracts. No new completion hook is assumed.
 | Existing Java `RenderHelper.renderFirstPersonArm`, PlayerModelMixin and functional hand renderers | Vanilla PlayerRenderer arm+sleeve delegation under TACZ gun transforms | No blanket custom 3D layer compatibility claim |
 
 All addresses above are research citations only; implementation uses typed APIs.
-No IDA session was opened, saved or closed while finishing this implementation.
+No IDA session was opened, saved or closed while finishing the initial
+implementation; the later owned-session investigation is recorded above.
 
 The user-approved Option A is the divergence from Java: existing classic cubes
 sample the engine's current color atlas instead of invoking vanilla PlayerRenderer.
@@ -116,10 +189,11 @@ Synthetic policy tests cover shared ownership/full-ID agreement, every readiness
 gate independently, slim/wide conflicts/invalid enums, 64/128 normalized layout,
 legacy/unsupported rejection, A -> B -> A, pending transitions and withdrawn
 resources. Existing synthetic arm tests cover UV islands, sleeve inflation and
-gun transform preservation. All 432 tests / 1,244,510 assertions pass (including
+gun transform preservation. Initial validation passed 432 tests / 1,244,510 assertions (including
 five new synthetic skin-policy cases). The existing full suite uses an ignored
 local copy of the authorized read-only Java reference resources; new skin tests
-use synthetic data only. No game launch or runtime acceptance was performed.
+use synthetic data only. The initial implementation did not launch the game;
+the subsequent user live test failed as recorded above.
 Server and client x64 Release builds both pass. Client configuration is left
 active. Release metadata is synchronized at 0.4.20; changed working files retain
 CRLF line endings and documentation is UTF-8 without BOM.

@@ -10,6 +10,16 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.20] - 2026-11-03
 
+### Changed - live skin failure diagnostics (binding remains blocked)
+
+- hi2 testing of `da44262` never bound a skin: the serialized owner gate rejects
+  before registry lookup. Keep the guard; native ownership and render publication
+  remain unproven. No texture-binding fix is claimed.
+- Existing `/taczskin diag` now separates missing/uninitialized/different-thread
+  owners and correlates render/last global update threads with bounded logging.
+  Observer records only TACZ-owned thread/count data; no new hook or guarded
+  metadata read. See `docs/SKIN-0.4.20.md` for evidence and log instructions.
+
 ### Added - classic first-person player skins (pending live acceptance)
 
 - Option A selects the current native skin color texture from the existing typed

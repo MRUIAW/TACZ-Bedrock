@@ -3,6 +3,7 @@
 #include <chrono>
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <type_traits>
@@ -34,12 +35,16 @@ using Arm = SharedTypes::persona::ArmSizeType;
 static_assert(static_cast<unsigned>(Arm::Slim) == static_cast<unsigned>(model::SkinArmSize::Slim));
 static_assert(static_cast<unsigned>(Arm::Wide) == static_cast<unsigned>(model::SkinArmSize::Wide));
 
-// Observer is invalidation only. Never retain native info/texture pointers from a menu update.
+// Observer supplies invalidation and TACZ-owned thread diagnostics only.
+// Never retain native info/texture pointers or read guarded metadata from a menu update.
 std::mutex sourceMutex;
+std::mutex observerDiagnosticMutex; // Never held during native calls or logging.
 std::atomic<uint64_t> revision = 0;
 std::atomic<unsigned> updatesInProgress = 0;
 bool hooked = false;
 std::thread::id renderThread;
+std::thread::id lastUpdateThread;
+uint64_t observedUpdates = 0;
 int diagnosticRemaining = 0;
 Clock::time_point diagnosticUntil;
 std::string diagnosticKey;
@@ -53,14 +58,34 @@ LL_TYPE_INSTANCE_HOOK(ObserveClientSkinTexture, ll::memory::HookPriority::Normal
     struct EndUpdate {
         ~EndUpdate() { ++revision; --updatesInProgress; }
     } endUpdate;
+    {
+        std::lock_guard lock(observerDiagnosticMutex);
+        lastUpdateThread = std::this_thread::get_id();
+        ++observedUpdates; // Global observer, not an association with the rendered player.
+    }
     origin(skin, image, cape); // never hold a TACZ lock across native engine work
 }
 
-auto const* readable(SerializedSkinRef const& ref) {
+auto const* readable(SerializedSkinRef const& ref, RenderSkinTexture& out, char const* scope) {
+    out.ownerScope = scope;
+    out.ownerThreadHash = 0;
     auto const& owner = ref.mSkinImpl.get();
     // ThreadOwner is not a mutex. An unset/different owner marker is uncertainty, not permission.
-    if (!owner || !owner->mThreadIdInitialized || owner->mThreadId != std::this_thread::get_id())
+    if (!owner) {
+        out.ownerState = "missing";
         return static_cast<SerializedSkinImpl const*>(nullptr);
+    }
+    if (!owner->mThreadIdInitialized) {
+        out.ownerState = "uninitialized";
+        return static_cast<SerializedSkinImpl const*>(nullptr);
+    }
+    auto const ownerThread = owner->mThreadId;
+    out.ownerThreadHash = std::hash<std::thread::id>{}(ownerThread);
+    if (ownerThread != std::this_thread::get_id()) {
+        out.ownerState = "different-thread";
+        return static_cast<SerializedSkinImpl const*>(nullptr);
+    }
+    out.ownerState = "current-thread";
     return &owner->mObject;
 }
 
@@ -83,6 +108,10 @@ void clearSkinTextureSource() {
     std::lock_guard lock(sourceMutex);
     ++revision;
     renderThread = {};
+    {
+        std::lock_guard observerLock(observerDiagnosticMutex);
+        lastUpdateThread = {};
+    }
     diagnosticKey.clear();
     diagnosticOwner.reset();
     diagnosticRemaining = 0;
@@ -101,6 +130,10 @@ void disableSkinTextureSource() {
     hooked = false;
     ++revision;
     renderThread = {};
+    {
+        std::lock_guard observerLock(observerDiagnosticMutex);
+        lastUpdateThread = {};
+    }
     diagnosticRemaining = 0;
     diagnosticKey.clear();
     diagnosticOwner.reset();
@@ -120,7 +153,7 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     auto const& ref = player.mSkin.get();
     if (!ref) return out;
     out.skinOwner = ref->mSkinImpl;
-    auto const* local = readable(*ref);
+    auto const* local = readable(*ref, out, "local");
     if (!local) { out.reason = "skin-owner-thread-unverified"; return out; }
     out.fullId = local->mFullId.get();
     out.geometry = local->mDefaultGeometryName.get();
@@ -140,7 +173,7 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     // The const view also skips tombstones if the SDK component has in-place deletion.
     for (auto const [entity, entry] : registry.view<ClientSkin const>().each()) {
         (void)entity;
-        auto const* stored = readable(entry.mSkinInfoData->mSkin.get());
+        auto const* stored = readable(entry.mSkinInfoData->mSkin.get(), out, "registry");
         if (!stored) { out.reason = "registry-skin-owner-thread-unverified"; return out; }
         auto const& storedOwner = entry.mSkinInfoData->mSkin->mSkinImpl;
         bool sameOwner = !ref->mSkinImpl.owner_before(storedOwner) && !storedOwner.owner_before(ref->mSkinImpl);
@@ -208,18 +241,33 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
 void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     std::lock_guard lock(sourceMutex);
     if (!diagnosticRemaining || Clock::now() > diagnosticUntil) return;
+    std::thread::id updateThread;
+    uint64_t updateCount;
+    {
+        std::lock_guard observerLock(observerDiagnosticMutex);
+        updateThread = lastUpdateThread;
+        updateCount = observedUpdates;
+    }
+    auto const renderHash = std::hash<std::thread::id>{}(std::this_thread::get_id());
+    bool const updateObserved = updateThread != std::thread::id{};
+    auto const updateHash = updateObserved ? std::hash<std::thread::id>{}(updateThread) : 0;
     std::string key = std::to_string(world) + ':' + skin.fullId
         + ':' + skin.reason + ':' + (skin.slim ? "slim:" : "wide:")
-        + std::to_string(skin.width) + 'x' + std::to_string(skin.height);
+        + std::to_string(skin.width) + 'x' + std::to_string(skin.height)
+        + ':' + skin.ownerScope + ':' + skin.ownerState + ':' + std::to_string(skin.ownerThreadHash)
+        + ':' + std::to_string(renderHash) + ':' + std::to_string(updateObserved)
+        + ':' + std::to_string(updateHash);
     bool sameOwner = !diagnosticOwner.owner_before(skin.skinOwner) && !skin.skinOwner.owner_before(diagnosticOwner);
     if (key == diagnosticKey && sameOwner) return;
     diagnosticKey = std::move(key);
     diagnosticOwner = skin.skinOwner;
     --diagnosticRemaining;
     TaczMod::getInstance().getSelf().getLogger().info(
-        "[arm-skin] world={} source={} layout={} size={}x{} reason={} revision={} (current registry; no pixel copy)",
+        "[arm-skin] world={} source={} layout={} size={}x{} reason={} revision={} ownerScope={} ownerState={} ownerThreadHash={} renderThreadHash={} updateObserved={} lastGlobalUpdateThreadHash={} lastGlobalUpdateSameRender={} observedUpdates={} (global update may belong to another skin; hashes are correlation only)",
         world, skin.texture ? "native" : "default", skin.slim ? "slim" : "wide",
-        skin.width, skin.height, skin.reason, skin.revision);
+        skin.width, skin.height, skin.reason, skin.revision, skin.ownerScope, skin.ownerState,
+        skin.ownerThreadHash, renderHash, updateObserved, updateHash,
+        updateObserved && updateThread == std::this_thread::get_id(), updateCount);
 }
 
 } // namespace tacz::client::render

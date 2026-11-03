@@ -25,9 +25,12 @@ struct RenderSkinTexture {
     std::optional<mce::ClientTexture> handle; // owning copy for this synchronous render draw
     std::string fullId, geometry;
     uint64_t revision = 0;
+    uint64_t ownerThreadHash = 0;
     uint32_t width = 0, height = 0;
     bool slim = false;
     char const* reason = "skin-ref-missing";
+    char const* ownerState = "not-checked";
+    char const* ownerScope = "none";
 };
 
 // Only called from the authorized owning renderFirstPerson/world pass. No global/menu queries.
