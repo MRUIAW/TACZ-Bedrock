@@ -11,6 +11,8 @@ round, the minor number goes up by 1 for each finished feature or phase.
 ## [0.4.18] - 2026-11-02
 
 - Tools: e2e helpers moved to BeDD v0.3.1.
+- Fixed held gun/arms forcing full brightness: use native player-local lighting
+  in all backends and resample arms after muzzle effects; live validation pending.
 
 ### Added — world-space bullet holes (pending live acceptance)
 

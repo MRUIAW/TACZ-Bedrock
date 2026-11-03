@@ -89,6 +89,7 @@
 #include "client/render/SkinTextureSource.h"
 #include "model/GeoModel.h"
 #include "model/GunModelRules.h"
+#include "model/HeldLighting.h"
 #include "model/RenderResourceKey.h"
 #include "model/Aiming.h"
 #include "model/FunctionalBones.h"
@@ -117,6 +118,8 @@ using TextureVariant = std::variant<std::monostate, mce::TexturePtr, mce::Client
 
 using FirstPersonSignature = void (ItemInHandRenderer::*)(BaseActorRenderContext&, Matrix const&, ItemContextFlags);
 static_assert(std::is_same_v<decltype(&ItemInHandRenderer::renderFirstPerson), FirstPersonSignature>);
+using HeldLightSetup=void (ActorShaderManager::*)(ScreenContext&,BaseActorRenderContext&,Actor&,float) const;
+static_assert(std::is_same_v<decltype(static_cast<HeldLightSetup>(&ActorShaderManager::setupShaderParameters)),HeldLightSetup>);
 static_assert(std::is_same_v<decltype(&LevelRendererPlayer::bobView), void (LevelRendererPlayer::*)(Matrix&, float)>);
 using MeshRenderSignature=void (mce::Mesh::*)(mce::MeshContext&,mce::MaterialPtr const&,TextureVariant const&,
     uint,uint,OffscreenCaptureDescription const&,mce::IndexBufferContainer const*) const;
@@ -980,28 +983,10 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     if (!mat) return true; // keep vanilla hidden so a missing material is obvious in game
 
-    // Lighting: block materials need light-texture constants (Lamium's ghost blocks), entity
-    // materials the actor ones.
-    if (materialIndex == 6 || materialIndex==7) {
-        auto* lightTexture = client.getLightTexture();
-        if (!lightTexture) return true;
-        BrightnessPair full;
-        full.sky->mValue   = 15;
-        full.block->mValue = 15;
-        ActorShaderManager::setupShaderParameters(
-            screen,
-            player->getDimensionBlockSource(),
-            full,
-            glm::vec4{1, 1, 1, 1},
-            1.f,
-            true,
-            *lightTexture,
-            Vec2{1, 1},
-            Vec4{0, 0, 1, 1}
-        );
-    } else {
-        renderer.setupShaderParameters(screen, context, *player, context.mFrameAlpha);
-    }
+    // Borrowing a moving-block material does not set isDrawingMovingBlock:
+    // these held meshes use fallback actor constants, not SingleBlock UV1 light.
+    // Sample vanilla actor-local light in every backend, never force (15,15).
+    model::setupHeldLighting(renderer,screen,context,*player);
 
     // During the first-person pass the world matrix on top of the stack is the inverse view
     // rotation (logged in 0.2.2: it equals the camera basis), so multiplying onto it places the
@@ -1140,7 +1125,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             drawShells(renderer,context,*visual,pose,selectedBase,projectionCorrection,materialIndex);
             drawMuzzle(renderer,context,*visual,pose,selectedBase,projectionCorrection);
         }
-        armCalls=drawPlayerArms(screen, client, *player, visual->model, visual->armPaths, visual->frame,
+        armCalls=drawPlayerArms(screen, client, *player, renderer, context, visual->model, visual->armPaths, visual->frame,
             session, resourceSerial, lighting == 1);
     } catch (...) {
         pop(world);

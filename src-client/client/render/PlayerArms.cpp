@@ -18,6 +18,8 @@
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/gui/screens/ScreenContext.h"
 #include "mc/client/renderer/ActorShaderManager.h"
+#include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/client/renderer/game/ItemInHandRenderer.h"
 #include "mc/client/renderer/SupplementaryFieldAutoGenerationMode.h"
 #include "mc/client/renderer/Tessellator.h"
 #include "mc/client/renderer/TextureGroup.h"
@@ -49,6 +51,7 @@
 #include "mc/world/level/block/actor/BlockActorRendererId.h"
 
 #include "model/PlayerArms.h"
+#include "model/HeldLighting.h"
 #include "mod/TaczMod.h"
 
 namespace tacz::client::render {
@@ -278,6 +281,7 @@ void releasePlayerArms(char const* reason) {
 }
 
 size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlayer& player,
+    ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     model::GeoModel const& geo, ArmPaths const& paths, model::BoneFrame const& frame,
     uint64_t world, uint64_t resourceSerial, bool rtx) {
     if (paths[0].empty() && paths[1].empty()) return 0;
@@ -300,11 +304,9 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
             static_cast<bool>(a.materials[1]->mRenderMaterialInfoPtr));
         a.materialLogged = true;
     }
-    BrightnessPair full;
-    full.sky->mValue = 15;
-    full.block->mValue = 15;
-    ActorShaderManager::setupShaderParameters(screen, player.getDimensionBlockSource(), full,
-        glm::vec4{1,1,1,1}, 1, true, *light, Vec2{1,1}, Vec4{0,0,1,1});
+    // Muzzle effects deliberately set fullbright constants before this draw.
+    // Re-sample the player, even when the skin/pose meshes were cached.
+    model::setupHeldLighting(renderer,screen,context,player);
     auto drawStart = Clock::now();
     size_t drawCalls=0;
     for (int side = 0; side < 2; ++side) {
