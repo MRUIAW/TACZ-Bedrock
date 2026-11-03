@@ -10,6 +10,17 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.20] - 2026-11-03
 
+### Investigated - owner/publication hook (2026-11-04; blocked)
+
+- Reviewed the authorized hook route against the actual client SDK and the
+  supplied 00:14 diagnostics: unset/different local owner threads still reject;
+  global update/render correlation cannot establish this skin's ownership.
+- Identified missing owner access, immutable-copy ordering, geometry/GPU
+  publication and lifecycle/cancellation evidence. The sole authorized Education
+  IDB is occupied by another session, which was left untouched. No speculative
+  hook or guard removal; binding remains blocked. Evidence and resume targets
+  are recorded in `docs/SKIN-0.4.20.md`; ROADMAP is unchanged.
+
 ### Changed - live skin failure diagnostics (binding remains blocked)
 
 - hi2 testing of `da44262` never bound a skin: the serialized owner gate rejects

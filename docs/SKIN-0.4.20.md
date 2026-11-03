@@ -164,6 +164,69 @@ failures/skips. No new tests were added for logging-only changes. Client Release
 configuration remains active with the required SDK hash. These checks do not
 prove native thread safety or skin binding; live diagnostic testing is pending.
 
+## Authorized owner/publication investigation — 2026-11-04
+
+The user authorized investigating and implementing a **verified** owner-phase /
+publication hook, conditional on proving its contract. The starting worktree was
+clean at `34907cf`; no interrupted implementation was present. This continuation
+does not implement a hook or change admission: the required contract remains
+unproven, and the permitted native database is occupied by another session.
+
+The user kept holding a gun and re-armed diagnostics after every skin change;
+all arms remained Steve. The user-supplied November 4, 00:14 log samples report
+local `uninitialized` at revisions 11/77 and `different-thread` at 27/43/95.
+Render/global-update hash was `412704397966770426`; owner hashes were
+`16411426146695429603` or `15706390998025020680`. These are supplied observations,
+not a new live trace. The explicit different-thread state establishes rejection
+by the existing thread-ID comparison in those samples. Neither hash correlation
+nor the last global callback identifies the owner phase of the current skin.
+
+Re-read the real client SDK under package
+`f04924d4f7ae4527a4fb879ce97dfc54/include/mc`:
+
+| Candidate / exact SDK source | Established | Missing evidence required before a hook |
+| --- | --- | --- |
+| `util/ThreadOwner.h:10–19`; `deps/application/common/utility/ThreadOwnerBase.h:7` | Object plus thread markers; deleted construction/copy; no exposed lock/accessor, empty base | Native marker initialization/checking and exclusive access to this exact serialized owner |
+| `world/actor/player/SerializedSkinRef.h:79–123` | Assignment and separate full-ID, arm-size, resource-patch, geometry, animation and Persona setters | Freeze/copy-on-write or ordering that prevents subsequent native writes during a metadata copy; `const&` and shared ownership alone do not establish it |
+| `client/components/ClientSkinSystem.h:49–70` | Typed `_updateClientSkin` and `createOrUpdate`, with explicit client, serialized input and geometry callback | Per-player input provenance, serialized owner access, callback lifetime/cancellation, and native writer ordering |
+| `client/model/GeometryGroup.h:56–77` | Async model load, a named main-thread callback, and a separate post-load fixup | Exact callback body/caller, relation to serialized owner, final color texture publication, and cancellation on reload/shutdown |
+| `client/components/ClientSkinSystem.h:79–89`; `client/renderer/FrameUpdateContext.h:5` | `frameUpdate` takes context by reference and a client; reload/remove/shutdown exist; context is an empty SDK placeholder | Caller scheduling, exclusion of native registry/texture writers and handoff to first-person render; a method name is not a phase contract |
+| `client/components/ClientSkin.h:19–24`; `deps/minecraft_renderer/renderer/BedrockTextureData.h:16–20` | Initialized/loading/reference fields, geometry owner, color handle and load-state fields | A synchronized current-resource publication boundary and a generation that prevents late completion from reviving a prior player/world/resource |
+
+Two read-only `idb_list()` calls exposed existing session `c2b17fcc`, worker
+91640, created `2026-11-03T22:09:44.556097`, for the sole authorized file
+`C:/Users/MRUIAW/AppData/Local/Temp/opencode/ida-tacz/minecraft-edu.i64`.
+This continuation did not create that session. The tool's `owned`/`adopted`
+flags describe supervisor ownership, not ownership by this investigation.
+`idb_open` explicitly reuses an already-open path and ignores a preferred session
+ID there, so it cannot establish a separate task-owned session in this state.
+No open/decompile/read/save/close was attempted against it; no second copy or
+other IDB was used. Sessions opened/closed/saved by this continuation: **zero**.
+
+The next native evidence must connect the exact incoming skin's owner access
+through `createOrUpdate` / `_updateClientSkin` and its geometry completion closure
+to the render publication phase, including resource reload, shutdown and late
+callbacks. Previously recorded Education addresses `0x102180AD0`,
+`0x10217D5E0`, `0x103A2FF40` are research leads, not newly inspected evidence or
+Windows hook addresses. SDK signatures alone do not prove that chain. No
+callback wrapping, placeholder-by-value ABI, secondary-base cast, RVA hook,
+CPU upload or native-arm experiment was added. Existing signatures remain
+statically checked and existing menu/world/resource invalidation is unchanged.
+
+Validation: server and client x64 Release builds passed (37.891 s / 43.219 s).
+The full suite passed **434 tests / 1,244,523 assertions**, zero failures/skips;
+the focused five synthetic skin cases passed all 71 assertions. The first full
+run exceeded a 60-second tool limit and was not counted; the completed background
+rerun supplies the full result. Client Release remains active with the required
+SDK hash. These builds compile the unchanged existing signature assertions.
+No new synthetic hook tests were added without an implemented contract;
+the existing synthetic tests exercise policy, not native synchronization.
+Repeating in-game diagnostic steps cannot discharge these proof obligations.
+After a verified implementation, use the live checklist below, re-arming
+`/taczskin diag 16` after each transition and requiring `source=native` for
+supported current classic skins. This continuation has no new binding behavior
+to validate. No deployment, game start/stop, push, merge or ROADMAP edit.
+
 ## Evidence and Java comparison
 
 | Evidence | Established | Limit |
