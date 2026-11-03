@@ -69,13 +69,14 @@ inline float particleRadius(int viewDistanceChunks,float particleViewDistance) {
     return 32.f+(std::clamp(8.f*float(viewDistanceChunks),40.f,64.f)-32.f)*particleViewDistance;
 }
 struct EmissionCounts {
-    unsigned appended=0,reservation=0,distance=0,upstream=0,initializer=0;
+    unsigned candidates=0,owner=0,appended=0,reservation=0,distance=0,upstream=0,initializer=0,initializerFull=0;
     void rejected(bool entered,bool outside) {
         if (entered) ++initializer;
         else if (outside) ++distance;
         else ++upstream;
     }
     unsigned rejected() const { return reservation+distance+upstream+initializer; }
+    unsigned accounted() const { return owner+appended+rejected(); }
 };
 inline double smoothRotation(double previous,double target) {
     while (target-previous < -180.) previous-=360.;

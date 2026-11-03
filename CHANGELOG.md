@@ -10,6 +10,22 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.20] - 2026-11-03
 
+### Changed - bounded generic ammo arrival and rejection diagnostics
+
+- Reuse `/taczammo diag 0..16` to correlate driver/visual inbox arrival, metadata
+  application, first observed actor and first eligible particle tick by shot identity.
+  Record missing metadata/actor and duplicate-age counts in one bounded summary.
+- Include selected particle configuration, all candidate/owner exclusions, existing
+  rejection stages, observed initializer-full subset and actual append counts.
+  Limit each arm to 20 seconds/400 ticks, 16 shots and 64 particle lines per shot.
+- User RPG sampling confirmed radius-32 rejection at about 20 live particles with
+  maximum 200. AWP first-opportunity/radius hypotheses remain pending live sampling.
+  Keep particle behavior, native caps, range flag and hooks unchanged. Synthetic
+  fixtures and exact sampling commands are in `docs/AMMO-0.4.19.md`.
+- Validation: server/client Windows x64 Release builds and test build passed;
+  436 cases / 1,244,799 assertions passed, zero failed/skipped. Client Release
+  remains configured. No AWP live test or particle-behavior fix is claimed.
+
 ### Changed - live skin failure diagnostics (binding remains blocked)
 
 - hi2 testing of `da44262` never bound a skin: the serialized owner gate rejects

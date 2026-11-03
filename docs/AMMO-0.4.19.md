@@ -1,6 +1,6 @@
 # Ammo entity models and flight particles - 0.4.19
 
-Status: **models and gameplay checks passed by user; RPG smoke cutoff unresolved**.
+Status: **models and gameplay checks passed by user; RPG radius-32 rejection confirmed by user; AWP cause pending diagnostic sampling**.
 
 This release adds generic ammo entity models, Java-compatible flight particles,
 and an explicit JSON v1 visual companion beside the unchanged 91-byte bullet
@@ -144,6 +144,126 @@ Record visible lifetime as well as the diagnostic lines. No live retest was run
 by the agent. If distance rejection is established, deciding whether to use the
 fivefold native global radius is still required; lifting shared caps remains
 deferred under the accepted policy.
+
+## Generic fast-projectile diagnostics — 0.4.20 follow-up
+
+The later user RPG test established distance rejection with radius 32 while the
+shared tall-smoke maximum remained 200 and observed live occupancy was only about
+20. This supersedes the earlier uncertainty about that live sample's rejection
+stage; it does not establish any AWP cause or solve visible lifetime/range.
+
+The reported AWP .338 configuration is mycelium, count 25/tick, lifetime 50 ticks,
+delta zero and particle speed zero, with bullet speed around 55–60 blocks/tick.
+A missed first emission opportunity and the 32-block camera gate are hypotheses.
+No AWP/namespace branch, new hook, `isGlobal` change, cap change, physics change,
+extra random draw or retry/backfill is introduced by this diagnostic follow-up.
+
+The existing client `/taczammo diag <count>` now samples both the driver and visual
+companion inboxes. A shot is selected on its first observed packet from either
+stream. Scalar records match serial, runtime and unique identity; existing serials
+can therefore be compared with optional `/taczbullet diag` output. Packet observers
+do not resolve actors or access native level services. Actor observations occur
+in the existing tick paths, so `actor-observed` is the first sampled tick lookup
+that found the matching native actor, **not** the instant its spawn packet arrived.
+Already established visual states are skipped on rearm; a previously unobserved
+late-tracked shot can still be selected when its metadata first arrives.
+
+Records include:
+
+- `ammo-client-arrival`: `driver-inbox`, `metadata-inbox`, and `metadata-applied`,
+  with local ammo tick and server metadata age. Inbox tick is the latest completed
+  begin-tick counter, not a network latency measurement; line order also matters.
+- First `metadata-missing` driver callback, first `actor-missing` tick, first
+  `actor-observed`, and `first-eligible` with source (`driver`/`fallback`), age,
+  metadata age, speed and segment position. Eligible means actor + visual state +
+  an age not already consumed; the line separately states particle presence and
+  support. It does not assert that an append or visible rendering succeeded.
+- Resolved generic particle configuration, including declared/resolved status,
+  selected particle, count, lifetime, delta and particle speed.
+- At most 64 particle tick lines per shot, starting at the first observed emission
+  even if its age is already 64 or greater. Each line accounts for all configured
+  candidates: `candidates = ownerExcluded + particles + rejected`, and
+  `rejected = reservation + distance + upstream + initializer`. Budget rejection
+  occurs before candidate generation, as before; those slots consume no RNG.
+  Count zero still creates one candidate and bypasses owner exclusion.
+- Existing radius, attempted candidate camera-distance squared range, initializer
+  live-before/after, stored maximum, assigned lifetime and append position error.
+  `initializerFull` is a subset of `initializer`: an observed failed initializer
+  with live-before >= stored maximum. `reservationsLive` is TACZ bookkeeping,
+  **not** native occupancy. `sample=false` means native live/max are unavailable.
+  `upstream` cannot separate manual/shared-cap denial from disabled/expired effects
+  or invalid handles; no matching initializer entry means occupancy is unobserved.
+- One `ammo-client-summary` per selected shot at server removal, visual expiry,
+  window end, rearm, stop or lifecycle clear. It retains first ages/ticks, missing
+  metadata/actor callback counts, duplicate-age skips and emitted log-line count.
+  Unseen stages remain age -1. Summary counters stop at the first finish boundary.
+
+The arm window ends at 20 wall-clock seconds or 400 local ammo ticks, whichever
+comes first. At most 16 identities and 64 particle lines per identity are retained;
+arrival/gate/config/pose records are once per stage, with no per-candidate logging.
+`0` stops active samples; rearming/stop retains the existing one-second cooldown.
+World exit, dimension or pack changes clear samples. Diagnostics never retain a
+native actor, emitter or particle pointer. The ordinary unknown-asset diagnostics
+remain independent of this opt-in budget.
+
+### User sampling procedure after main-session review/deployment
+
+1. Keep the camera and particle settings fixed, record perspective/backend,
+   particle/view distance, gun/ammo, and whether the shot hits or expires. Wait at
+   least ten seconds after previous particles before the first shot.
+2. In the **client** command input run `/taczammo diag 2`, then within 20 seconds
+   fire one AWP shot along a clear unobstructed line. Fire one repeat at least ten
+   seconds later but before the arm window ends. Each pellet consumes one slot.
+   If the repeat cannot fit, use `/taczammo diag 1` for each isolated shot instead.
+3. Wait for removal/summary or the 20-second window, then run `/taczammo diag 0`
+   (at least one second after the last arm). Save all `[ammo-client` log lines from
+   the control line through summaries. Include observed trail start/end and visible
+   lifetime; an accepted append alone does not prove visibility or lifetime.
+4. Compare each serial's arrival order and first eligible age/segment, then candidate
+   counts, owner exclusion, camera probe and rejection stages. Radius 32 with
+   outside candidates and no initializer supports distance rejection for those
+   requests. A late eligible age alone does not establish why the actor/metadata
+   arrived late. Never label `upstream` as a proven cap failure.
+5. If additional movement evidence is needed, first run `/taczbullet diag 2`, then
+   `/taczammo diag 2`, and repeat the same two shots; correlate serials. Afterwards
+   run `/taczbullet diag 0` and `/taczammo diag 0`. The extra bullet diagnostic has
+   its own substantially larger 400-tick-per-pellet log budget and is optional.
+
+Synthetic fixtures cover either metadata/driver arrival order, identity mismatch,
+zero/16-shot limits, exact window expiry, finished identity retention, 64-line
+limits, owner boundaries and count-zero behavior. Deterministic 55/60-block segments
+illustrate how a late segment can fall outside radius 32; they are mathematical
+fixtures, not evidence that this occurred in an AWP game session.
+
+Validation in the isolated `awp-diag-0420` worktree based on `34907cf`:
+
+```powershell
+xmake f -y -p windows -a x64 -m release --target_type=server
+xmake build -y tacz
+xmake f -y -p windows -a x64 -m release --target_type=client
+xmake build -y tacz
+xmake build -y tacz-tests
+xmake run tacz-tests
+```
+
+Server Release passed (40.469 s); client Release passed (48.719 s), and the final
+client-only diagnostic refinement rebuilt successfully (21.375 s). Test build
+passed (25.219 s); full run passed **436 cases / 1,244,799 assertions**, zero failed
+or skipped. The pre-existing test suite's reference assets were copied read-only
+from the main checkout's `_reference/TACZ/src/main/resources` into the ignored
+worktree reference directory; the new diagnostic tests use only synthetic data.
+Expected negative Lua fixtures printed exceptions while their assertions passed.
+Build warnings include existing hook-macro unused counters, filesystem `u8path`
+deprecations and the existing GunHud function-pointer cast; no build error.
+
+`git diff --check` passed. Static comparison with `34907cf` confirmed unchanged
+native emission call/range flag, sole initializer hook, RNG expressions,
+velocity/lifetime writes and reservation checks/adds. Final xmake configuration is
+Windows x64 Release, `target_type=client`; version remains 0.4.20. The client DLL
+at `bin/tacz/tacz.dll` has SHA-256
+`AFD3604DC455F9B64A489A5D4EF04264BA66F8625F66574577336F5391CCED2B`.
+No deployment, game start/stop, push or dev merge was performed. AWP live sampling
+and causal conclusions remain pending main-session review and user testing.
 
 ## Rendering and lighting
 
