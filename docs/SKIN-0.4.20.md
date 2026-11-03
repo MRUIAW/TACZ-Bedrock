@@ -168,9 +168,10 @@ prove native thread safety or skin binding; live diagnostic testing is pending.
 
 The user authorized investigating and implementing a **verified** owner-phase /
 publication hook, conditional on proving its contract. The starting worktree was
-clean at `34907cf`; no interrupted implementation was present. This continuation
-does not implement a hook or change admission: the required contract remains
-unproven, and the permitted native database is occupied by another session.
+clean at `34907cf`; no interrupted implementation was present. That attempt did
+not implement a hook or change admission: the contract was unproven and the
+permitted native database was occupied. The authorized dedicated-copy follow-up
+below resolves database access and records newly inspected native evidence.
 
 The user kept holding a gun and re-armed diagnostics after every skin change;
 all arms remained Steve. The user-supplied November 4, 00:14 log samples report
@@ -201,7 +202,7 @@ flags describe supervisor ownership, not ownership by this investigation.
 `idb_open` explicitly reuses an already-open path and ignores a preferred session
 ID there, so it cannot establish a separate task-owned session in this state.
 No open/decompile/read/save/close was attempted against it; no second copy or
-other IDB was used. Sessions opened/closed/saved by this continuation: **zero**.
+other IDB was used in that attempt. Sessions opened/closed/saved then: **zero**.
 
 The next native evidence must connect the exact incoming skin's owner access
 through `createOrUpdate` / `_updateClientSkin` and its geometry completion closure
@@ -226,6 +227,129 @@ After a verified implementation, use the live checklist below, re-arming
 `/taczskin diag 16` after each transition and requiring `source=native` for
 supported current classic skins. This continuation has no new binding behavior
 to validate. No deployment, game start/stop, push, merge or ROADMAP edit.
+
+## Dedicated-copy native investigation — 2026-11-04
+
+**Result: contract still incomplete; no binding fix or new hook.** Database access
+is no longer the blocker. Starting from clean `af6aeca`, used the separately
+authorized `minecraft-edu-skin-publication.i64` copy in the same `ida-tacz`
+directory. Destination absence was checked before creation; source and copy were
+each 3,170,679,047 bytes with SHA-256
+`EE15637783FFBFD9B73C963122ECEAF9CEBB5BB15A2B2F7F525835F4B4B05975`.
+Opened only task session `skin-publication-own` against that copy, image base
+`0x100000000`. Closed it successfully with `save:false` after research. No existing
+session, including `c2b17fcc`, was queried, saved or closed in this follow-up.
+
+All addresses in this section are **Education 1.26.33 Mach-O research citations**,
+not Windows 1.26.51 offsets, layouts or hook contracts. Function identities below
+combine call-chain evidence with existing leads; RTTI explicitly names the
+incoming `PersonaNetworkHandlerDelegate` callbacks. Used paginated instructions
+to verify important branches; truncated decompiler output is not negative proof.
+
+### Shared lifetime does not freeze serialized metadata
+
+- `ClientSkinInfoData::updateSkin` candidate `0x103A2FF40` copies the input shared
+  owner at `0x103A2FF60–76`, then uses that same owner for skin-image mutation at
+  `0x103A30066–6D`, image processing at `0x103A30072–92`, and cape mutation at
+  `0x103A3009B–9E`. Its dirty/valid writes follow those operations. Hook return
+  alone therefore establishes neither immutable input nor GPU publication.
+- Wrapper setter `0x109A5BF70` obtains the existing owner at `0x109A5BF87`; it
+  writes arm-size at `0x109A5C085`, color at `0x109A5C08F`, then Persona data.
+  The inspected function does not clone the owner or acquire a lock before these
+  direct writes. Geometry/min-version setter `0x109A5BE50`, called at
+  `0x10217E361`, and image setters `0x109A5C2B0` / `0x109A5C3B0` likewise mutate
+  the existing owner. This establishes mutability, not actual concurrent writes;
+  caller ordering must still establish any safe metadata-copy interval.
+- Player update candidate `0x109A43270` shares the input owner into the player's
+  wrapper at `0x109A4328A–2A6` and then reads its metadata/animation. That is useful
+  provenance evidence, but does not prove exclusion of other native writers.
+
+### Incoming completion has a real request sequence check
+
+The incoming path must not be described as lacking a generation check:
+
+| Stage | Concrete Education evidence | Established / limit |
+| --- | --- | --- |
+| Sequence origin | Delegate constructor `0x1033C1510`, `0x1033C16AD`, initializes `+0x110` to zero. Enqueue `0x1033C6280` reads/increments it at `0x1033C62EA–2F5` or `0x1033C63D9–3E4` | Both input branches take the previous 32-bit value for a new request; reset/wrap behavior is not a world/resource epoch proof |
+| Request construction | RTTI string `0x10D2090CB` names `shared_ptr_emplace<SkinProcessingRequest>`; vtable address point `0x10F27F5D8`. `0x1033C63A1–3A8` / `0x1033C6483–48A` store sequence at allocation `+0x38`, request object `+0x20` (object begins at allocation `+0x18`) | Resolves the previously unknown request integer; the active Windows SDK still declares `SkinProcessingRequest` as an empty placeholder |
+| Supersession | Enqueue calls UUID queue removal `0x1033C66F0` and erases the UUID from delegate `+0xD8` map via `0x10340E480` at `0x1033C62C7–2D5`; erase unlinks/frees the node at `0x10340E6CA–6E6` | Old completion cannot pass a missing or different map sequence in the inspected path; no universal cancellation claim |
+| Start processing | `0x1033C524D` reads request `+0x20`; `0x1033C5267` obtains UUID map entry; `0x1033C526C` writes entry `+0x20` | Establishes request-to-current-map sequence propagation |
+| Repository completion | RTTI `0x10D208D41` names `_createPersonaCompleteCallback`; operator `0x10340D740` reads request sequence at `0x10340D7B1`, matches UUID/sequence at `0x10340D894–8A0`, then calls apply at `0x10340DB32` | Weak lifetime and current-request checks precede apply |
+| Apply and geometry completion | `_applyPlayerSkin` candidate `0x1033C7440` compares map sequence at `0x1033C757D`. Remote geometry closure captures sequence at `0x1033C7704–708` / `0x1033C779D–7A3`; operator `0x10340EED0` compares it at `0x10340F01D–021` before Player update `0x10340F079` | RTTI `0x10D209273` names `_applyPlayerSkin` closure. Mismatch skips assignment; this does not prove GPU/resource generation or local-player-only provenance |
+
+The remote apply path calls `createOrUpdate` with async=true at `0x1033C780C`;
+the local path uses async=false at `0x1033C7A28` and Player update at
+`0x1033C7AC2`. Those branches cannot be assumed to share callback timing.
+The unrelated `0x1033BDC4E` increment of another object's `+0xD8` was not used as
+request-generation evidence. Weak/shared control-block operations protect
+lifetime; they do not establish a metadata mutex or immutable capture.
+
+### Geometry completion precedes separate texture publication work
+
+`0x102183600` builds the geometry completion (vtable `0x10F16F428`, operator
+`0x102193570`) with weak client, full-ID and user callback captures. The operator
+compares registry full-ID at `0x10219376E–7CA`, then clears loading at
+`0x1021937CC`. A missing/failed weak lock at `0x102193584–59D` jumps to
+`0x10219387F`, where the optional user callback still runs at `0x10219388B`.
+Thus a wrapper callback must enforce its own valid context; callback invocation
+alone does not mean the registry operation succeeded. The incoming callback
+above has additional request checks; the generic geometry closure does not
+supply their complete lifecycle contract to every caller.
+
+The `tick` candidate `0x10217C7B0` is called at `0x1024FF434` from an RTTI-identified
+`MinecraftGame::_update()::$_5` closure. Its resource initialization helper
+`0x10218EA20` binds resource definitions and writes initialized=1 / dirty=0 at
+`0x10219057D–581`. These are CPU/resource initialization writes.
+
+The `frameUpdate` candidate `0x10217B230` has one direct caller, `0x1021DFEF0`
+at `0x1021E0041`, referenced by vtable slot `0x10F170EF8`. It checks native
+texture state / initialized / dirty at `0x10217B533–55C`, copies CPU image at
+`0x10217B59D`, builds upload data at `0x10217B5AD`, creates texture data through
+`0x10B6C2F10` at `0x10217B73B`, and replaces entry `+0x60` texture references
+through `0x10B6C2E10` at `0x10217B7B2`. Dirty is cleared at `0x10217C348` after
+skin/animated/cape processing. Geometry completion and initialized alone are
+therefore insufficient publication boundaries.
+
+Followed creation through `0x10B6C3370` -> `0x102B35950` -> `0x102B36210` ->
+`0x10B6F7490` -> `0x10B7EEF20` / `0x104A05C00`. The inspected creation path calls
+`0x102B36210` at `0x102B35D5B`, then updates native counter/state via
+`0x102B35E15` / `0x102B35E1D`. These atomics are not a demonstrated Windows
+`TextureLoadState::LoadedBit` handoff or proof of exclusion against first-person
+draw. Windows SDK `LoadedBit` is `1 << 1`; the Education test at `0x10217B54B`
+uses bit 0, so the constants must not be ported by appearance.
+
+Shutdown candidate `0x10217F7A0` calls unload at `0x10218044A` and clears
+initialized at `0x10218044F`. Unload `0x103A30280` releases skin/cape/animated
+texture resources and constructs a new empty serialized owner at
+`0x103A302D5–2E9`. This proves withdrawal work, not that every old callback is
+cancelled or belongs to a different resource epoch.
+
+### Remaining implementation obligations and validation
+
+1. Establish a legal access interval for the exact Windows 1.26.51 owner and
+   exclude metadata writers throughout a coherent classic wide/slim snapshot.
+   Native synchronous access may discharge this; guessed ThreadOwner marker
+   semantics, shared ownership, TACZ locks or thread-hash equality cannot.
+2. Tie a current local-player snapshot to the current registry color resource at
+   a verified Windows render handoff, including native writer ordering. The
+   Education request sequence does not by itself identify a GPU publication.
+3. Connect request replacement, delegate lifetime, world/account transitions and
+   reload/shutdown to invalidation before draw, including A -> B -> A, sequence
+   reset/wrap and callbacks still invoked after geometry context failure.
+4. Use real typed Windows signatures with static assertions and any required
+   secondary-base adjustment only after the phase is verified. Both
+   `SkinProcessingRequest` and `PersonaNetworkHandlerDelegate` are empty SDK
+   placeholders; `FrameUpdateContext` must remain reference-only. No inferred
+   Education layout, RVA hook or placeholder-by-value ABI is an implementation.
+
+Updated this document, CHANGELOG and the external findings report only. Existing
+read guards, defaults and draw-time borrowing remain; no native-arm experiment,
+hook, snapshot or new binding claim. Builds/tests were not repeated because no
+code changed; the preceding successful dual Release / 434-test / focused 5-test
+results remain historical validation of the existing implementation, not proof
+of this contract. Reviewed documentation diff/encoding and final client x64
+Release configuration. No deployment, game start/stop, push, merge, ROADMAP edit
+or interaction with hi3.
 
 ## Evidence and Java comparison
 

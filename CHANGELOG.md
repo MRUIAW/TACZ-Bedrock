@@ -15,11 +15,17 @@ round, the minor number goes up by 1 for each finished feature or phase.
 - Reviewed the authorized hook route against the actual client SDK and the
   supplied 00:14 diagnostics: unset/different local owner threads still reject;
   global update/render correlation cannot establish this skin's ownership.
-- Identified missing owner access, immutable-copy ordering, geometry/GPU
-  publication and lifecycle/cancellation evidence. The sole authorized Education
-  IDB is occupied by another session, which was left untouched. No speculative
-  hook or guard removal; binding remains blocked. Evidence and resume targets
-  are recorded in `docs/SKIN-0.4.20.md`; ROADMAP is unchanged.
+- Resolved the earlier IDB access blocker using an authorized dedicated copy;
+  the existing session remained untouched. Native update/setter instructions
+  establish that shared serialized owners remain mutable. Geometry completion,
+  resource initialization and later texture creation/replacement are distinct.
+- Traced incoming request sequence allocation, UUID-map supersession and checks
+  before apply/geometry completion. This path has stale-request rejection;
+  it does not yet prove current Windows owner access or GPU/resource publication.
+- Binding remains blocked on coherent metadata-copy exclusion and Windows
+  player/world/resource/render ordering. No speculative hook or guard removal;
+  concrete addresses, remaining obligations and validation limits are recorded
+  in `docs/SKIN-0.4.20.md`; ROADMAP is unchanged.
 
 ### Changed - live skin failure diagnostics (binding remains blocked)
 
