@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include "model/AmmoVisual.h"
+#include "model/AmmoDiagnostic.h"
 #include "pack/AmmoVisualAssets.h"
 #include "pack/GunPackParser.h"
 
@@ -103,6 +104,62 @@ TEST_CASE("ammo distance diagnostic mirrors native radius without changing candi
     auto distance=glm::length(c.position-glm::dvec3(-1,0,0));
     CHECK(distance>a::particleRadius(8,0));
     CHECK(a::outsideOwner(c,glm::dvec3(0)));
+}
+TEST_CASE("ammo diagnostic correlates either arrival order with bounded identities and lines") {
+    a::DiagnosticShots d;
+    CHECK_FALSE(d.observe(1,2,3,0));
+    d.arm(99,10);
+    auto* shot=d.observe(1,2,3,10); REQUIRE(shot);
+    shot->driverAge=0; shot->driverTick=10;
+    CHECK(d.observe(1,2,3,11)==shot); // metadata after driver consumes no second slot
+    shot->metadataAge=2; shot->metadataTick=11;
+    CHECK(shot->actor(1,10)); CHECK_FALSE(shot->actor(2,11));
+    CHECK(shot->eligible(2,11)); CHECK_FALSE(shot->eligible(3,12));
+    CHECK(shot->actorAge==1); CHECK(shot->eligibleAge==2);
+    CHECK_FALSE(d.observe(1,200,3,12)); CHECK_FALSE(d.find(1,2,300));
+    for (unsigned i=0;i<64;++i) REQUIRE(shot->line());
+    CHECK_FALSE(shot->line()); CHECK(shot->lines==64);
+    for (uint64_t serial=2;serial<=16;++serial) REQUIRE(d.observe(serial,serial+1,3,12));
+    CHECK_FALSE(d.observe(17,18,3,12)); CHECK(d.shots.size()==16);
+    shot->finished=true;
+    CHECK_FALSE(d.find(1,2,3)); CHECK_FALSE(d.observe(1,2,3,13));
+    CHECK_FALSE(d.expired(409)); CHECK(d.expired(410));
+    d.arm(1,500); CHECK(d.shots.empty());
+    shot=d.observe(20,21,22,500); REQUIRE(shot);
+    shot->metadataAge=4; // metadata may precede driver, or driver may never arrive
+    CHECK(shot->driverAge==-1); CHECK(shot->eligibleAge==-1);
+    CHECK(shot->eligible(90,501)); CHECK(shot->line()); // late first age still gets sampled
+    CHECK(d.observe(20,21,22,501)==shot);
+    d.clear(); CHECK(d.shots.empty()); CHECK_FALSE(d.observe(21,22,23,501));
+    d.arm(1,600); CHECK_FALSE(d.observe(30,31,32,1000)); // exact window boundary
+    d.arm(0,1000); CHECK_FALSE(d.observe(30,31,32,1000));
+}
+TEST_CASE("ammo synthetic fast segment can miss near camera candidates after one tick") {
+    a::ParticleConfig p{"mycelium",25,50,{0,0,0},0};
+    // Deterministic fractions illustrate the hypothesis; this is not live-shot evidence.
+    for (double speed:{55.,60.}) {
+        a::EmissionCounts first,late;
+        first.candidates=late.candidates=25;
+        for (unsigned i=0;i<25;++i) {
+            auto fraction=(double(i)+.5)/25.;
+            auto c=a::randomCandidate(p,{0,0,0},{speed,0,0},fraction,{99,99,99},{99,99,99});
+            CHECK(c.velocity==glm::dvec3(0));
+            if (!a::outsideOwner(c,glm::dvec3(0))) ++first.owner;
+            else if (glm::dot(c.position,c.position)>32.*32.) first.rejected(false,true);
+            else ++first.appended;
+            c=a::randomCandidate(p,{speed,0,0},{speed,0,0},fraction,{0,0,0},{0,0,0});
+            CHECK(a::outsideOwner(c,glm::dvec3(0)));
+            CHECK(glm::dot(c.position,c.position)>32.*32.); late.rejected(false,true);
+        }
+        CHECK(first.owner>0); CHECK(first.appended>0); CHECK(first.distance>0);
+        CHECK(first.accounted()==first.candidates); CHECK(late.accounted()==late.candidates);
+        CHECK(late.distance==25); CHECK(late.appended==0);
+    }
+    p.count=0;
+    CHECK(a::zeroCandidate(p,{0,0,0}).position==glm::dvec3(0));
+    a::EmissionCounts c; c.candidates=25; c.owner=2; c.appended=10; c.reservation=4;
+    c.distance=3; c.upstream=2; c.initializer=4; c.initializerFull=3;
+    CHECK(c.accounted()==25); CHECK(c.rejected()==13); // full is a subset, never double-counted
 }
 TEST_CASE("ammo entity selection is optional and supports shared legacy geometry") {
     auto m=visualIdentity();

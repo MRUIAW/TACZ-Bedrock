@@ -63,6 +63,7 @@
 #include "mc/world/level/block/actor/BlockActorRendererId.h"
 #include "client/gameplay/ClientShooter.h"
 #include "model/AmmoVisual.h"
+#include "model/AmmoDiagnostic.h"
 #include "model/BulletHole.h"
 #include "model/PackedUV.h"
 #include "model/RenderResourceKey.h"
@@ -164,7 +165,7 @@ struct State {
     std::optional<model::RenderResourceKey> resources;
     uint64_t world=0,tick=0,pack=0,textureSerial=0;
     int dimension=0;
-    unsigned diagnostic=0;
+    a::DiagnosticShots diagnostic;
     std::chrono::steady_clock::time_point deadline{},rearm{};
     bool enabled=false,failed=false;
 };
@@ -180,9 +181,36 @@ void release() {
     }
     state.assets.clear(); state.resources.reset();
 }
+void diagnosticSummary(uint64_t serial,a::DiagnosticShot const& d,char const* reason) {
+    log().info("[ammo-client-summary] serial={} runtime={} unique={} driverAge={} driverTick={} metadataAge={} metadataTick={} metadataApplied={} actorAge={} actorTick={} eligibleAge={} eligibleTick={} callbacks={} missingMetadata={} missingActor={} duplicateAge={} lines={} reason={}",
+        serial,d.runtime,d.unique,d.driverAge,d.driverTick,d.metadataAge,d.metadataTick,d.metadataApplied,
+        d.actorAge,d.actorTick,d.eligibleAge,d.eligibleTick,d.callbacks,d.missingMetadata,d.missingActor,d.duplicateAge,d.lines,reason);
+}
+void finishDiagnostics(char const* reason) {
+    for (auto const& [serial,d]:state.diagnostic.shots) if (!d.finished) diagnosticSummary(serial,d,reason);
+    state.diagnostic.clear();
+    for (auto& [serial,v]:state.visuals) v.diagnostic=false;
+}
+void finishDiagnostic(uint64_t serial,char const* reason) {
+    auto it=state.diagnostic.shots.find(serial); if (it==state.diagnostic.shots.end()) return;
+    if (it->second.finished) return;
+    diagnosticSummary(serial,it->second,reason);
+    it->second.finished=true;
+    // Retain bounded identity until rearm/expiry; late metadata cannot consume another slot.
+}
+bool diagnosticWindow() { return std::chrono::steady_clock::now()<state.deadline; }
+void metadataArrived(a::Message const& m) {
+    if (m.removed || !diagnosticWindow()) return;
+    if (state.visuals.contains(m.serial) && !state.diagnostic.find(m.serial,m.runtime,m.unique)) return;
+    auto* d=state.diagnostic.observe(m.serial,m.runtime,m.unique,state.tick); if (!d || d->metadataAge>=0) return;
+    d->metadataAge=m.age; d->metadataTick=state.tick;
+    log().info("[ammo-client-arrival] serial={} runtime={} unique={} phase=metadata-inbox tick={} age={} owner={} dimension={} speedPerTick={}",
+        m.serial,m.runtime,m.unique,state.tick,m.age,m.owner,m.dimension,glm::length(m.velocity));
+}
 void clearLocked() {
+    finishDiagnostics("scope-clear");
     release(); state.visuals.clear(); state.inbox.clear(); state.reservations.clear();
-    state.diagnostics.clear(); state.world=0; state.diagnostic=0; state.failed=false;
+    state.diagnostics.clear(); state.world=0; state.failed=false;
 }
 void sync(int dimension) {
     auto world=shooter::worldToken(); auto generation=TaczMod::getInstance().gunPacks().generation();
@@ -194,7 +222,10 @@ public:
     void handlePacket(NetworkIdentifier const&,NetEventCallback&,net::AmmoVisualPacket const& p) const {
         auto world=shooter::worldToken(); if (!world || !p.message) return;
         std::lock_guard lock(mutex);
-        if (state.enabled && world==shooter::worldToken()) state.inbox.emplace_back(world,*p.message);
+        if (state.enabled && world==shooter::worldToken()) {
+            metadataArrived(*p.message);
+            state.inbox.emplace_back(world,*p.message);
+        }
     }
 };
 void diagnosticOnce(std::string const& key,std::string const& message) {
@@ -217,7 +248,8 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
     std::uniform_real_distribution<double> uniform(0,1); std::normal_distribution<double> normal(0,1);
     auto gauss=[&] { return glm::dvec3(normal(random),normal(random),normal(random)); };
     a::EmissionCounts counts;
-    bool diagnostic=v.diagnostic && age<64;
+    auto* trace=state.diagnostic.find(v.message.serial,v.message.runtime,v.message.unique);
+    bool diagnostic=trace && diagnosticWindow() && trace->line();
     float radius=-1,distanceMin=std::numeric_limits<float>::max(),distanceMax=0;
     ParticleSystemInterface* particleSystem=nullptr;
     if (diagnostic) {
@@ -227,6 +259,7 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
     Emission sample{name,{},p.lifetime};
     bool sampled=false;
     auto count=std::max(1,p.count);
+    counts.candidates=unsigned(count);
     // Only actual native appends consume reservations. Once an explicit accepted
     // budget is exhausted, reject the remaining candidates without eviction.
     for (int i=0;i<count;++i) {
@@ -238,7 +271,7 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
         else {
             auto fraction=uniform(random); auto delta=gauss(); auto speed=gauss();
             c=a::randomCandidate(p,position,velocity,fraction,delta,speed);
-            if (!a::outsideOwner(c,owner)) continue;
+            if (!a::outsideOwner(c,owner)) { ++counts.owner; continue; }
         }
         Emission emission{name,c.velocity,p.lifetime};
         emission.diagnostic=diagnostic; emission.position=c.position;
@@ -254,14 +287,29 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
         }
         if (emission.appended) { ++counts.appended; state.reservations.added(v.message.serial,state.tick,p.lifetime); }
         else counts.rejected(emission.entered,outside);
+        if (diagnostic && emission.entered && !emission.appended && emission.liveBefore>=emission.maximum) ++counts.initializerFull;
         if (diagnostic && emission.entered && (!sampled || !emission.appended)) { sample=emission; sampled=true; }
     }
-    if (diagnostic) log().info("[ammo-client] serial={} age={} particles={} rejected={} reservation={} distance={} upstream={} initializer={} cameraProbe={} radius={} distanceSqr=({}, {}) sample={} live=({},{}) maximum={} lifetimeNs={} positionError={} speedPerTick={}",
-        v.message.serial,age,counts.appended,counts.rejected(),counts.reservation,counts.distance,counts.upstream,counts.initializer,
+    if (diagnostic) log().info("[ammo-client] serial={} tick={} age={} metadataAge={} candidates={} ownerExcluded={} ownerFound={} particles={} rejected={} reservation={} distance={} upstream={} initializer={} initializerFull={} cameraProbe={} radius={} distanceSqr=({}, {}) sample={} live=({},{}) maximum={} lifetimeNs={} positionError={} speedPerTick={} position=({},{},{}) segmentEnd=({},{},{}) reservationsLive={}",
+        v.message.serial,state.tick,age,v.message.age,counts.candidates,counts.owner,owner.has_value(),counts.appended,counts.rejected(),counts.reservation,counts.distance,counts.upstream,counts.initializer,counts.initializerFull,
         particleSystem!=nullptr,radius,distanceMin==std::numeric_limits<float>::max() ? -1.f : distanceMin,distanceMax,
-        sampled,sample.liveBefore,sample.liveAfter,sample.maximum,sample.lifetimeNs,sample.positionError,glm::length(velocity));
+        sampled,sample.liveBefore,sample.liveAfter,sample.maximum,sample.lifetimeNs,sample.positionError,glm::length(velocity),
+        position.x,position.y,position.z,position.x+velocity.x,position.y+velocity.y,position.z+velocity.z,state.reservations.size());
 }
-void step(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
+void observeStep(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age,char const* source) {
+    if (auto* d=state.diagnostic.find(v.message.serial,v.message.runtime,v.message.unique);d && diagnosticWindow()) {
+        if (!actor) {
+            if (++d->missingActor==1) log().info("[ammo-client-gate] serial={} tick={} age={} source={} reason=actor-missing",v.message.serial,state.tick,age,source);
+        } else {
+            if (d->actor(age,state.tick)) log().info("[ammo-client-gate] serial={} tick={} age={} source={} reason=actor-observed",v.message.serial,state.tick,age,source);
+            if (v.particleAge>=age) ++d->duplicateAge;
+            else if (d->eligible(age,state.tick)) log().info("[ammo-client-gate] serial={} tick={} age={} metadataAge={} source={} reason=first-eligible particlePresent={} particleSupported={} speedPerTick={} position=({},{},{})",
+                v.message.serial,state.tick,age,v.message.age,source,v.assets.particle.has_value(),v.assets.particle && !a::bedrockParticle(v.assets.particle->name).empty(),glm::length(velocity),position.x,position.y,position.z);
+        }
+    }
+}
+void step(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age,char const* source) {
+    observeStep(v,actor,position,velocity,age,source);
     if (v.rotationAge<age) { v.rotation.tick(velocity); v.rotationAge=age; }
     if (actor) particles(v,*actor,position,velocity,age);
 }
@@ -326,18 +374,28 @@ void beginTick(ClientLevel& level) {
     auto* player=client->getLocalPlayer(); if (!player) return;
     std::lock_guard lock(mutex); if (!state.enabled) return;
     sync(player->getDimensionId()); ++state.tick; state.reservations.retire(state.tick);
+    if (state.diagnostic.expired(state.tick) || (!diagnosticWindow() && !state.diagnostic.shots.empty())) finishDiagnostics("window-expired");
     for (auto& [world,m]:state.inbox) {
         if (world!=state.world || m.dimension!=state.dimension) continue;
-        if (m.removed) { state.visuals.erase(m.serial); continue; }
+        if (m.removed) { finishDiagnostic(m.serial,"server-remove"); state.visuals.erase(m.serial); continue; }
         auto [it,created]=state.visuals.try_emplace(m.serial); auto& v=it->second;
         if (!created && (v.message.runtime!=m.runtime || v.message.unique!=m.unique || m.age<v.message.age)) continue;
         v.message=m; v.seen=state.tick;
+        if (auto* d=state.diagnostic.find(m.serial,m.runtime,m.unique);d && !d->metadataApplied) {
+            d->metadataApplied=true;
+            log().info("[ammo-client-arrival] serial={} runtime={} unique={} phase=metadata-applied tick={} age={}",m.serial,m.runtime,m.unique,state.tick,m.age);
+        }
         if (created) {
             v.rotation.launch(m.velocity);
             try { v.assets=pack::ammoVisualAssets(TaczMod::getInstance().gunPacks(),m); }
             catch (std::exception const& e) { diagnosticOnce("display:"+m.ammo+":"+m.display,e.what()); }
-            v.diagnostic=state.diagnostic && std::chrono::steady_clock::now()<state.deadline;
-            if (v.diagnostic) { --state.diagnostic; log().info("[ammo-client] serial={} ammo={} gun={} display={} model={}",m.serial,m.ammo,m.gun,m.display,v.assets.model ? v.assets.model->toString() : "none"); }
+            v.diagnostic=state.diagnostic.find(m.serial,m.runtime,m.unique) && diagnosticWindow();
+            if (v.diagnostic) {
+                auto const& p=v.assets.particle;
+                log().info("[ammo-client] serial={} ammo={} gun={} display={} model={} gunResolved={} particleDeclared={} particle={} count={} lifetime={} delta=({},{},{}) particleSpeed={}",
+                    m.serial,m.ammo,m.gun,m.display,v.assets.model ? v.assets.model->toString() : "none",v.assets.gunResolved,v.assets.particleDeclared,
+                    p ? p->name : "none",p ? p->count : -1,p ? p->lifetime : -1,p ? p->delta.x : 0.,p ? p->delta.y : 0.,p ? p->delta.z : 0.,p ? p->speed : 0.);
+            }
             if (v.assets.entityDeclared && (!v.assets.model || !v.assets.texture)) diagnosticOnce("entity:"+m.ammo,"entity requires model and texture: "+m.ammo);
         }
     }
@@ -352,21 +410,41 @@ void endTick(ClientLevel& level) {
     sync(player->getDimensionId());
     for (auto it=state.visuals.begin();it!=state.visuals.end();) {
         auto& v=it->second;
-        if (state.tick-v.seen>uint64_t(std::max(1,v.message.life-v.message.age))+2) { it=state.visuals.erase(it); continue; }
-        if (!v.driven) if (auto* actor=resolve(level,v)) try {
-            step(v,actor,vector(actor->getPosition()),v.message.velocity,v.message.age);
-        } catch (std::exception const& e) {
-            diagnosticOnce("emission:"+v.message.ammo,e.what()); v.assets.particle.reset();
+        if (state.tick-v.seen>uint64_t(std::max(1,v.message.life-v.message.age))+2) { finishDiagnostic(it->first,"visual-expire"); it=state.visuals.erase(it); continue; }
+        if (!v.driven) {
+            if (auto* actor=resolve(level,v)) try {
+                step(v,actor,vector(actor->getPosition()),v.message.velocity,v.message.age,"fallback");
+            } catch (std::exception const& e) {
+                diagnosticOnce("emission:"+v.message.ammo,e.what()); v.assets.particle.reset();
+            }
+            else observeStep(v,nullptr,{},v.message.velocity,v.message.age,"fallback");
         }
         ++it;
     }
 }
-void beforeDrive(uint64_t serial,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
+void driverArrived(uint64_t serial,uint64_t runtime,int64_t unique,int age) {
+    if (!shooter::worldToken()) return;
+    std::lock_guard lock(mutex); if (!state.enabled || !diagnosticWindow()) return;
+    auto* d=state.diagnostic.observe(serial,runtime,unique,state.tick); if (!d || d->driverAge>=0) return;
+    d->driverAge=age; d->driverTick=state.tick;
+    log().info("[ammo-client-arrival] serial={} runtime={} unique={} phase=driver-inbox tick={} age={}",serial,runtime,unique,state.tick,age);
+}
+void beforeDrive(uint64_t serial,uint64_t runtime,int64_t unique,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
     if (!shooter::worldToken()) return;
     std::lock_guard lock(mutex); if (!state.enabled) return;
+    if (auto* d=state.diagnostic.find(serial,runtime,unique);d && diagnosticWindow()) {
+        ++d->callbacks;
+        if (actor && d->actor(age,state.tick)) log().info("[ammo-client-gate] serial={} tick={} age={} source=driver reason=actor-observed",serial,state.tick,age);
+        if (!state.visuals.contains(serial)) {
+            if (!actor && ++d->missingActor==1)
+                log().info("[ammo-client-gate] serial={} tick={} age={} source=driver reason=actor-missing",serial,state.tick,age);
+            if (++d->missingMetadata==1) log().info("[ammo-client-gate] serial={} tick={} age={} source=driver reason=metadata-missing actorPresent={} speedPerTick={} position=({},{},{})",
+                serial,state.tick,age,actor!=nullptr,glm::length(velocity),position.x,position.y,position.z);
+        }
+    }
     if (auto it=state.visuals.find(serial);it!=state.visuals.end()) {
         it->second.driven=true;
-        try { step(it->second,actor,position,velocity,age); }
+        try { step(it->second,actor,position,velocity,age,"driver"); }
         catch (std::exception const& e) {
             diagnosticOnce("emission:"+it->second.message.ammo,e.what()); it->second.assets.particle.reset();
         }
@@ -406,7 +484,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
         model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
         Texture texture=asset->texture;
         mesh.renderMesh(screen,material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
-        if (v.diagnostic && !v.drawLogged) {
+        if (v.diagnostic && diagnosticWindow() && !v.drawLogged) {
             v.drawLogged=true;
             log().info("[ammo-client] serial={} pose yaw={} pitch={} backend={} block=15 sky={} collected=true model={}",
                 serial,v.rotation.yaw,v.rotation.pitch,lighting,sky,v.assets.model->toString());
@@ -432,8 +510,9 @@ void enable() {
             if (p.count<0 || p.count>16) return out.error("diag: 0 stops; 1..16 bullets for 20 seconds");
             std::lock_guard lock(mutex); auto now=std::chrono::steady_clock::now();
             if (now<state.rearm) return out.error("Wait one second before rearming");
-            state.rearm=now+std::chrono::seconds(1); state.deadline=now+std::chrono::seconds(20); state.diagnostic=p.count;
-            for (auto& [id,v]:state.visuals) v.diagnostic=false;
+            finishDiagnostics(p.count ? "rearm" : "stop");
+            state.rearm=now+std::chrono::seconds(1); state.deadline=now+std::chrono::seconds(p.count ? 20 : 0); state.diagnostic.arm(unsigned(p.count),state.tick);
+            log().info("[ammo-client-control] diag={} tick={} seconds=20 maxShots=16 maxParticleLinesPerShot=64",p.count,state.tick);
             out.success("Ammo diagnostics armed: "+std::to_string(p.count));
         });
     });

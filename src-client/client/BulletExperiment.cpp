@@ -68,6 +68,8 @@ public:
         std::lock_guard lock(mutex);
         if (!driver.available) return;
         inbox.push_back({world,*packet.message}); // no native/world service access from packet thread
+        if (packet.message->kind==gun::bullet::Kind::Spawn)
+            ammo::driverArrived(packet.message->serial,packet.message->runtime,packet.message->unique,packet.message->motion.age);
     }
 };
 bool addPlacement(gun::bullet::Placement const& m, uint64_t world) {
@@ -215,7 +217,7 @@ void tick(ClientLevel& level) {
         }
         bool water = false;
         bool alive = b.tick([&](glm::dvec3 position) {
-            ammo::beforeDrive(b.spawn.serial,actor,position,b.motion.vel,b.motion.age);
+            ammo::beforeDrive(b.spawn.serial,b.spawn.runtime,b.spawn.unique,actor,position,b.motion.vel,b.motion.age);
             water = actor && native::bulletInWater(actor->getDimensionBlockSource(),position); return water;
         });
         bool canDrive = driver.available && static_cast<bool>(interpolator);
