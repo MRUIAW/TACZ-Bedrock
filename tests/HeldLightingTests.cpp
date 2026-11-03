@@ -38,3 +38,25 @@ TEST_CASE("held arm lighting resamples after fullbright effects without a pose r
     tacz::model::setupHeldLighting(manager,screen,context,player); // cached arms
     CHECK(screen.sky==1); CHECK(screen.block==0); CHECK(manager.calls==2);
 }
+
+TEST_CASE("held normal materials use vanilla lit cutout and blend without resolving moving blocks") {
+    struct Field { int value; int const& get() const { return value; } };
+    struct Renderer { Field mMatAlphaBlock{10},mMatBlendBlock{11}; } renderer;
+    int movingCalls=0;
+    auto unavailable=[&](bool) -> int const* { ++movingCalls; return nullptr; };
+    CHECK(tacz::model::heldMaterial(renderer,0,false,unavailable)==&renderer.mMatAlphaBlock.value);
+    CHECK(tacz::model::heldMaterial(renderer,0,true,unavailable)==&renderer.mMatBlendBlock.value);
+    CHECK(movingCalls==0);
+}
+
+TEST_CASE("held material backend transitions preserve PBR cutout and blended sources") {
+    struct Field { int value; int const& get() const { return value; } };
+    struct Renderer { Field mMatAlphaBlock{10},mMatBlendBlock{11}; } renderer;
+    int cutout=20,blend=21,movingCalls=0;
+    auto moving=[&](bool blended) -> int const* { ++movingCalls; return blended ? &blend : &cutout; };
+    for (int lighting:{0,2,1,0,1,2}) {
+        CHECK(tacz::model::heldMaterial(renderer,lighting,false,moving)==(lighting==0 ? &renderer.mMatAlphaBlock.value : &cutout));
+        CHECK(tacz::model::heldMaterial(renderer,lighting,true,moving)==(lighting==0 ? &renderer.mMatBlendBlock.value : &blend));
+    }
+    CHECK(movingCalls==8);
+}

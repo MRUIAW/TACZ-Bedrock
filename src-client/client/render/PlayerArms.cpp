@@ -283,7 +283,7 @@ void releasePlayerArms(char const* reason) {
 size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlayer& player,
     ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     model::GeoModel const& geo, ArmPaths const& paths, model::BoneFrame const& frame,
-    uint64_t world, uint64_t resourceSerial, bool rtx) {
+    uint64_t world, uint64_t resourceSerial, int lighting) {
     if (paths[0].empty() && paths[1].empty()) return 0;
     auto start = Clock::now();
     if (!cache) cache = std::make_unique<ArmCache>();
@@ -293,11 +293,18 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
     if (a.frames < 120) a.probeMs += msSince(probeStart);
     if (!a.textureReady) return 0;
     auto* light = client.getLightTexture();
-    auto& dispatch = client.getBlockEntityRenderDispatcher();
-    auto* moving = static_cast<MovingBlockActorRenderer*>(dispatch.mRenderers.get()[BlockActorRendererId::MovingBlock].get());
-    if (!light || !moving) return 0;
-    if (!a.materials[0]) a.materials[0].emplace(moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerAlphatest)].get());
-    if (!a.materials[1]) a.materials[1].emplace(moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerBlend)].get());
+    if (!light) return 0;
+    for (int layer=0;layer<2;++layer) if (!a.materials[layer]) {
+        auto* selected=model::heldMaterial(renderer,lighting,layer!=0,[&](bool blend) -> mce::MaterialPtr const* {
+            auto& dispatch=client.getBlockEntityRenderDispatcher();
+            auto* moving=static_cast<MovingBlockActorRenderer*>(dispatch.mRenderers.get()[BlockActorRendererId::MovingBlock].get());
+            if (!moving) return nullptr;
+            auto renderLayer=blend ? BlockRenderLayer::RenderlayerBlend : BlockRenderLayer::RenderlayerAlphatest;
+            return &moving->mBlockMaterials[static_cast<int>(renderLayer)].get();
+        });
+        if (!selected) return 0;
+        a.materials[layer].emplace(*selected);
+    }
     if (!a.materialLogged) {
         logger().info("[arm-gpu] materials baseValid={} sleeveValid={} (alphatest base / blended sleeve)",
             static_cast<bool>(a.materials[0]->mRenderMaterialInfoPtr),
@@ -341,7 +348,7 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
         a.maxMs = std::max(a.maxMs, elapsed);
         if (++a.frames == 120) logger().info(
             "[arm-perf] rtx={} 120 frames: CPU totalMean={:.3f} max={:.3f} probeMean={:.3f} buildUploadTotal={:.3f} matrixDrawMean={:.3f} ms builds={} draws={} gpu-not-timed",
-            rtx, a.totalMs / 120, a.maxMs, a.probeMs / 120, a.buildMs, a.drawMs / 120, a.builds, a.draws);
+            lighting==1, a.totalMs / 120, a.maxMs, a.probeMs / 120, a.buildMs, a.drawMs / 120, a.builds, a.draws);
     }
     return drawCalls;
 }

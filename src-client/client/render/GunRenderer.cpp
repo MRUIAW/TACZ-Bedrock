@@ -201,7 +201,7 @@ struct GunVisual {
 // Render diagnostics (/tacz rdebug). Materials:
 //   0 entity_alphatest   1 renderer entity    2 renderer static
 //   3 renderer alpha block   4 debug (vertex colour)   5 holo_hand_pointer
-//   6 moving-block alphatest (what Lamium uses for textured ghost blocks)
+//   6/7 native held alphatest/blend in normal, moving-block in deferred/RTX
 // Verified in game (0.2.2): 4 and 6 draw; 2 is not populated on ItemInHandRenderer.
 constexpr int MaterialCount = 8;
 
@@ -213,8 +213,8 @@ char const* materialName(int index) {
         "renderer alpha block",
         "debug",
         "holo_hand_pointer",
-        "moving-block alphatest",
-        "moving-block blend (native pipeline variant)",
+        "held alphatest (normal entity / PBR moving-block)",
+        "held blend (normal entity / PBR moving-block)",
     };
     return index >= 0 && index < MaterialCount ? names[index] : "?";
 }
@@ -569,9 +569,14 @@ mce::MaterialPtr const* gunMaterial(int index, ItemInHandRenderer& renderer, ICl
             break;
         case 6:
         case 7:
-            if (auto* moving = movingBlockRenderer(client)) {
-                auto layer=index==7 ? BlockRenderLayer::RenderlayerBlend : BlockRenderLayer::RenderlayerAlphatest;
-                slot.emplace(moving->mBlockMaterials[static_cast<int>(layer)].get());
+            if (auto* selected=model::heldMaterial(renderer,resourceKey->lighting,index==7,
+                [&](bool blend) -> mce::MaterialPtr const* {
+                    auto* moving=movingBlockRenderer(client);
+                    if (!moving) return nullptr;
+                    auto layer=blend ? BlockRenderLayer::RenderlayerBlend : BlockRenderLayer::RenderlayerAlphatest;
+                    return &moving->mBlockMaterials[static_cast<int>(layer)].get();
+                })) {
+                slot.emplace(*selected);
             } else {
                 // The default constructor is not exported; an unknown name gives an empty material.
                 slot.emplace(mce::RenderMaterialGroup::common(), HashedString{"tacz_missing_material"});
@@ -925,7 +930,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     if (blended) materialIndex=7;
     auto const* mat           = gunMaterial(materialIndex, renderer, client);
     if (!mat && blended && debug::gunMaterial==6) {
-        if (!visual->warnedBlendFallback) logger().warn("[gun-alpha] rtx={} native moving-block blend unavailable; explicit cutout fallback (NOT translucent equivalence)",lighting==1);
+        if (!visual->warnedBlendFallback) logger().warn("[gun-alpha] rtx={} native held blend unavailable; explicit cutout fallback (NOT translucent equivalence)",lighting==1);
         visual->warnedBlendFallback=true; materialIndex=6; blended=false; mat=gunMaterial(6,renderer,client);
     }
     auto&       camera        = screen.camera;
@@ -983,8 +988,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     if (!mat) return true; // keep vanilla hidden so a missing material is obvious in game
 
-    // Borrowing a moving-block material does not set isDrawingMovingBlock:
-    // these held meshes use fallback actor constants, not SingleBlock UV1 light.
+    // Normal uses vanilla held entity materials so fallback Lit reads actor light.
+    // PBR backends retain moving-block materials, without isDrawingMovingBlock.
     // Sample vanilla actor-local light in every backend, never force (15,15).
     model::setupHeldLighting(renderer,screen,context,*player);
 
@@ -1126,7 +1131,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             drawMuzzle(renderer,context,*visual,pose,selectedBase,projectionCorrection);
         }
         armCalls=drawPlayerArms(screen, client, *player, renderer, context, visual->model, visual->armPaths, visual->frame,
-            session, resourceSerial, lighting == 1);
+            session, resourceSerial, lighting);
     } catch (...) {
         pop(world);
         throw;

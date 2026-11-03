@@ -12,7 +12,12 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 - Tools: e2e helpers moved to BeDD v0.3.1.
 - Fixed held gun/arms forcing full brightness: use native player-local lighting
-  in all backends and resample arms after muzzle effects; live validation pending.
+  and resample arms after muzzle effects; deferred/RTX accepted by the user after
+  `b9e6894`. Normal follow-up uses vanilla held entity alpha-test/blend materials
+  so its fallback shader consumes actor light instead of selecting `Lit=Off`;
+  normal live validation pending. Deferred/RTX material paths remain unchanged.
+- Recorded later bounded hole lights, 50 ms muzzle lights and blocked per-effect
+  PBR self-emission in the roadmap; research and evidence in `docs/LIGHT-0.4.18.md`.
 
 ### Added — world-space bullet holes (pending live acceptance)
 
