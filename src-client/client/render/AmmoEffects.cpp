@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <climits>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -22,6 +23,8 @@
 #include "mc/client/gui/screens/ScreenContext.h"
 #include "mc/client/particlesystem/particle/CommonParticle.h"
 #include "mc/client/particlesystem/particle/ParticleEmitterActual.h"
+#include "mc/world/ParticleProvider.h"
+#include "mc/world/ParticleSystemInterface.h"
 #include "mc/client/renderer/ActorShaderManager.h"
 #include "mc/client/renderer/BaseActorRenderContext.h"
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
@@ -84,6 +87,11 @@ struct Emission {
     glm::dvec3 velocity;
     int lifetime;
     bool appended=false,busy=false;
+    bool diagnostic=false,entered=false;
+    size_t liveBefore=0,liveAfter=0,maximum=0;
+    int64_t lifetimeNs=0;
+    double positionError=0;
+    glm::dvec3 position{};
 };
 thread_local Emission* request=nullptr;
 struct RequestScope {
@@ -111,6 +119,11 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
     origin(effect,offset,velocity,scale,alpha); // always unchanged and first
     if (!active) return;
     auto& particles=mParticles.get();
+    active->entered=true;
+    if (active->diagnostic) {
+        active->liveBefore=before; active->liveAfter=particles.size();
+        active->maximum=mMaxNumParticles;
+    }
     // Native origin appends its one particle before running component/event
     // callbacks. Recursive emissions can append after it, so adjust only this
     // invocation's first append; the nested hook is intentionally suppressed.
@@ -120,6 +133,10 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
         particle.mVelocityPrev=particle.mVelocity.get();
         particle.mParticleLifetime=std::chrono::nanoseconds{int64_t(active->lifetime)*50000000LL};
         active->appended=true;
+        if (active->diagnostic) {
+            active->lifetimeNs=particle.mParticleLifetime->count();
+            active->positionError=glm::length(vector(particle.mPosition.get())-active->position);
+        }
     }
 }
 struct Visual {
@@ -199,13 +216,22 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
     if (auto* found=actor.getLevel().fetchEntity(ActorUniqueID{v.message.owner},false)) owner=vector(found->getPosition());
     std::uniform_real_distribution<double> uniform(0,1); std::normal_distribution<double> normal(0,1);
     auto gauss=[&] { return glm::dvec3(normal(random),normal(random),normal(random)); };
-    unsigned spawned=0,rejected=0;
+    a::EmissionCounts counts;
+    bool diagnostic=v.diagnostic && age<64;
+    float radius=-1,distanceMin=std::numeric_limits<float>::max(),distanceMax=0;
+    ParticleSystemInterface* particleSystem=nullptr;
+    if (diagnostic) {
+        particleSystem=actor.getLevel().mParticleProvider.get()->mParticleSystemInterface.get();
+        if (particleSystem) radius=a::particleRadius(particleSystem->getViewDistanceChunks(),particleSystem->getParticleViewDistance());
+    }
+    Emission sample{name,{},p.lifetime};
+    bool sampled=false;
     auto count=std::max(1,p.count);
     // Only actual native appends consume reservations. Once an explicit accepted
     // budget is exhausted, reject the remaining candidates without eviction.
     for (int i=0;i<count;++i) {
         if (!state.reservations.available(v.message.serial,a::bulletBudget(p))) {
-            rejected+=unsigned(count-i); break; // explicit bound: no new emission, no eviction
+            counts.reservation+=unsigned(count-i); break; // explicit bound: no new emission, no eviction
         }
         a::Candidate c;
         if (!p.count) c=a::zeroCandidate(p,position);
@@ -215,14 +241,25 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
             if (!a::outsideOwner(c,owner)) continue;
         }
         Emission emission{name,c.velocity,p.lifetime};
+        emission.diagnostic=diagnostic; emission.position=c.position;
+        bool outside=false;
+        if (particleSystem) {
+            float distance=particleSystem->getDistanceToCameraSqr(native(c.position));
+            distanceMin=std::min(distanceMin,distance); distanceMax=std::max(distanceMax,distance);
+            outside=distance>radius*radius;
+        }
         {
             RequestScope scope(emission);
             actor.getLevel().addParticle(type,native(c.position),Vec3{0,0,0},0,nullptr,false);
         }
-        if (emission.appended) { ++spawned; state.reservations.added(v.message.serial,state.tick,p.lifetime); }
-        else ++rejected;
+        if (emission.appended) { ++counts.appended; state.reservations.added(v.message.serial,state.tick,p.lifetime); }
+        else counts.rejected(emission.entered,outside);
+        if (diagnostic && emission.entered && (!sampled || !emission.appended)) { sample=emission; sampled=true; }
     }
-    if (v.diagnostic && age<64) log().info("[ammo-client] serial={} age={} particles={} rejected={}",v.message.serial,age,spawned,rejected);
+    if (diagnostic) log().info("[ammo-client] serial={} age={} particles={} rejected={} reservation={} distance={} upstream={} initializer={} cameraProbe={} radius={} distanceSqr=({}, {}) sample={} live=({},{}) maximum={} lifetimeNs={} positionError={} speedPerTick={}",
+        v.message.serial,age,counts.appended,counts.rejected(),counts.reservation,counts.distance,counts.upstream,counts.initializer,
+        particleSystem!=nullptr,radius,distanceMin==std::numeric_limits<float>::max() ? -1.f : distanceMin,distanceMax,
+        sampled,sample.liveBefore,sample.liveAfter,sample.maximum,sample.lifetimeNs,sample.positionError,glm::length(velocity));
 }
 void step(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
     if (v.rotationAge<age) { v.rotation.tick(velocity); v.rotationAge=age; }

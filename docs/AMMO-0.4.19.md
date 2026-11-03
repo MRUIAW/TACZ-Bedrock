@@ -1,6 +1,6 @@
 # Ammo entity models and flight particles - 0.4.19
 
-Status: **implemented; live acceptance pending**.
+Status: **models and gameplay checks passed by user; RPG smoke cutoff unresolved**.
 
 This release adds generic ammo entity models, Java-compatible flight particles,
 and an explicit JSON v1 visual companion beside the unchanged 91-byte bullet
@@ -67,7 +67,10 @@ The Windows emitter tick accumulates nanoseconds at
 `ammo-review-emitter-tick-win.txt:0x142158ad4-0x142158aee`, then divides by `1e9`
 at `0x14215927f-0x142159288` before passing seconds to dynamic motion. Java bullet
 velocity is blocks/tick, so the hook's `velocity * 20` conversion to Bedrock
-blocks/second is required. Configured Java lifetime ticks become 50,000,000 ns per
+blocks/second is required. The dynamic component's own Windows runtime method
+`0x1461c9ce0` divides nanoseconds by `1e9` at `0x1461c9e01` and integrates
+`position += velocity * seconds` at `0x1461c9f0b-0x1461c9f33`
+(`ammo-live-motion-runtime-win.txt`). Configured Java lifetime ticks become 50,000,000 ns per
 tick; native default lifetime is 1,000,000,000 ns.
 
 The vanilla per-emitter caps are intentionally retained:
@@ -80,13 +83,67 @@ When a native cap rejects a request, no particle is spawned. The implementation
 does not mutate `setMaxNumParticles`, does not hook or override
 `getNumberOfManualParticlesAllowed`, and does not add reset or manual-emission
 hooks. This is an accepted divergence from Java's full configured count and
-oldest-first eviction; the RPG trail is about one fifth of Java's length in the
-common capped case. Restoring Java's full count is future roadmap work.
+oldest-first eviction. The accepted estimate of about one fifth of Java's trail
+refers to available particle count, not a guaranteed spatial length. The native
+emitter is shared across calls/bullets and vanilla smoke of the same type, so
+earlier live particles can leave fewer than 200 slots for a new shot. Restoring
+Java's full count is future roadmap work.
 
 The separate explicit reservation limit is 10,000 TACZ live reservations, shared
 across bullets. It is bookkeeping only and retains no native particle or emitter
 pointer. Per-bullet reservation is `max(1,count) * max(1,lifetime)`; rejected
 native appends do not consume it.
+
+## RPG smoke investigation — November 3, 2026
+
+The user's hi2 log records serial 12 appending 10, 10 and 9 particles at ages
+1–3, then zero at ages 4–9. Serial 13 appends 10 at each of ages 1 and 2 four
+seconds later. These records prove append rejection, not its native stage or
+the rendered lifetime of accepted smoke. The former single `rejected` counter
+combined reservation rejection with every native failure to append.
+
+Read-only checks against the approved Windows hi2 image and installed archive:
+
+| Check | Evidence and limit |
+| --- | --- |
+| Mapping | Enum 69 (`CampfireSmokeTall`) maps to `minecraft:campfire_tall_smoke_particle` at `0x1421251f4-0x14212522a`. Both dispatch tables route it to the cached manual emitter. |
+| Actual allowance | Installed `particles.brarchive` tall record at `0xa365`, 573 bytes, contains manual allowance 200 and native lifetime 9 seconds. Manual allowance method `0x1462a4d10` evaluates it and clamps to 2000; no separate 29-particle allowance was found. |
+| Shared emitter/recreation | `0x14212c9d4` uses the per-type cached handle; it creates an emitter only when the handle is invalid, then emits synchronously through `0x142130ff0` / `0x142160c20`. Repeated requests do not create a fresh 200-slot emitter. Prior occupancy was not logged. |
+| Distance rejection | `Level::addParticle`, `0x14117dec0`, checks camera distance before emitter dispatch. Radius is `32 + (clamp(8 * viewChunks,40,64)-32) * particleViewDistance`; `isGlobal=true` multiplies it by five. The production call remains `false`. Actual camera and settings were not recorded for serial 12. |
+| Append target | Initializer `0x14215a440` checks stored maximum, appends zero or one 216-byte particle before component/event callbacks, then returns. The existing busy scope excludes nested initializer callbacks; only the first new entry is adjusted. Isolation of same-effect recursion before initializer entry is not established. |
+| Lifetime/visibility | The hook writes 100 ticks as 5,000,000,000 ns after native initialization. Tick `0x1421594b2-0x142159541` saves lifetime, advances age, and compares the previous age against it; component expiration can also remove particles. The tall definition contains collision enabled after age one second. Append success alone does not prove five seconds of visible smoke or exclude renderer culling/collision. |
+
+The distance gate is a candidate cause, not a demonstrated explanation for the
+29-append cutoff. At approximately 7.78 blocks/tick the age-three segment ends
+near 31.1 blocks from launch; the usual minimum radius is 32. Camera offset,
+actual settings, corrections and earlier emitter occupancy are missing. Changing
+`isGlobal` would alter particle visibility distance and cannot yet be called a
+complete fix within the accepted range policy.
+
+The follow-up adds opt-in diagnostics only, retaining the existing emission call
+and sole initializer hook. Each existing bounded tick line now separates:
+
+- `reservation`: explicit TACZ budget prevented the call;
+- `distance`: no matching initializer entry and the read-only native camera probe
+  was outside the mirrored radius;
+- `upstream`: no matching initializer entry despite passing the distance probe
+  (or the camera probe was unavailable); manual allowance, disabled/expired effect
+  and invalid handle remain combined here;
+- `initializer`: matching initializer ran but appended nothing.
+
+The line also includes radius/distance squared, bullet speed, and a scalar sample
+of initializer live count before/after, stored maximum, assigned lifetime and
+position error. It never retains an emitter or particle pointer. Sample fields
+are valid only with `sample=true`; rejected initializer samples have no assigned
+lifetime. Sampling observes the initializer only; it cannot directly read the
+occupancy of a manual request rejected before that boundary.
+
+Next live check: arm `/taczammo diag 2`, wait at least ten seconds for earlier
+vanilla smoke to expire, then fire one long unobstructed shot and one repeat.
+Record visible lifetime as well as the diagnostic lines. No live retest was run
+by the agent. If distance rejection is established, deciding whether to use the
+fivefold native global radius is still required; lifting shared caps remains
+deferred under the accepted policy.
 
 ## Rendering and lighting
 
@@ -108,9 +165,10 @@ The route is:
 | Deferred | `moving_block_blend:moving_block` adds `Blending`; base `moving_block` has no `DisableCulling`. The ForwardPBR vertex shader decodes packed UV1 and the fragment shader consumes `BlockLightColor` and `TileLightIntensity`. |
 | RTX | Uses the same moving-block blend/cull state and native shader parameter setup as the established translucent world pass. |
 
-The evidence is static material/shader evidence from the installed hi2 assets; the
-checklist below still requires live confirmation in daylight, night and an enclosed
-dark room for all three backends.
+The route has static material/shader evidence from the installed hi2 assets. The
+user subsequently reported successful model orientation, all three backends,
+removal, rejoin and gameplay regression checks on hi2/BDS. That report is retained
+separately from the unresolved smoke count/visibility/lifetime checks.
 
 ## Companion protocol and lifecycle
 
@@ -136,17 +194,24 @@ and `src-server/server/BulletSystem.cpp`. Synthetic tests are in
 `tests/AmmoVisualTests.cpp`; release metadata is synchronized in `xmake.lua`,
 `tooth.json`, both pack manifests and `tests/ItemTooltipTests.cpp`.
 
+Diagnostic follow-up validation: sequential server and client x64 Release builds
+passed, followed by 429 synthetic cases / 1,244,452 assertions, zero failures or
+skips. Client Release remains active. These checks validate compilation and pure
+diagnostic logic; they do not establish the live rejection stage or smoke lifetime.
+
 ## Live acceptance checklist
 
-- [ ] RPG rocket and 40mm grenade models follow up/down/side shots with correct
-  orientation; AK47 without an entity declaration shows no model.
-- [ ] Normal/deferred/RTX preserve translucency and back-face culling, force block
-  light 15 and sample sky at the bullet in daylight, night and a dark room.
-- [ ] Smoke trails use the configured count, velocity and lifetime; positive-count
+- [x] User reported model orientation checks passed.
+- [x] User reported normal/deferred/RTX model checks passed.
+- [ ] Individually record any unreported model/light cases: RPG and 40mm up/down/side
+  shots, AK47 without a model, culling, daylight/night/dark-room lighting.
+- [ ] Smoke trails follow the accepted cap policy and configured velocity/lifetime; positive-count
   candidates within or exactly three blocks of the shooter are absent.
 - [ ] Count zero emits one particle at the bullet even within three blocks.
-- [ ] Models disappear on hit/removal/expiry and never outlive native residency or
-  extend native draw range.
-- [ ] Every native bullet tracker receives visual metadata; rejoin, dimension and
+- [x] User reported model removal checks passed.
+- [ ] Individually record hit/expiry and native residency/range boundary cases.
+- [x] User reported rejoin passed.
+- [ ] Every native bullet tracker receives visual metadata; dimension and
   resource/backend changes leave no stale model, particle state or resources.
-- [ ] No shot/hit/sound/shell/flash/hole regression; main menu remains safe.
+- [x] User reported gameplay regression checks passed.
+- [ ] Main menu, count-zero fixture, full lifetime and remaining unreported lifecycle checks.

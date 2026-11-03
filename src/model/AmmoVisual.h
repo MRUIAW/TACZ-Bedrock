@@ -63,6 +63,20 @@ inline uint64_t bulletBudget(ParticleConfig const& p) {
     // Inputs are non-negative int32; multiplication is widened before evaluating.
     return uint64_t(std::max(1,p.count))*uint64_t(std::max(1,p.lifetime));
 }
+// Read-only diagnostic mirror of Windows Level::addParticle's distance gate.
+// This does not select visibility or bypass the native call.
+inline float particleRadius(int viewDistanceChunks,float particleViewDistance) {
+    return 32.f+(std::clamp(8.f*float(viewDistanceChunks),40.f,64.f)-32.f)*particleViewDistance;
+}
+struct EmissionCounts {
+    unsigned appended=0,reservation=0,distance=0,upstream=0,initializer=0;
+    void rejected(bool entered,bool outside) {
+        if (entered) ++initializer;
+        else if (outside) ++distance;
+        else ++upstream;
+    }
+    unsigned rejected() const { return reservation+distance+upstream+initializer; }
+};
 inline double smoothRotation(double previous,double target) {
     while (target-previous < -180.) previous-=360.;
     while (target-previous >=180.) previous+=360.;

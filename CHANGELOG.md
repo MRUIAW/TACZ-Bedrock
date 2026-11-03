@@ -30,8 +30,21 @@ round, the minor number goes up by 1 for each finished feature or phase.
   restoring Java's full count is future roadmap work.
 - Stage 5 ordering is now ammo entity models/particles first; tracers move to 0.4.20+.
 - Synthetic coverage includes companion versioning, Java pose/math, particle branches,
-  mappings, reservations and generic model selection. Release remains pending live
-  normal/deferred/RTX and gameplay acceptance.
+  mappings, reservations and generic model selection. Subsequent user acceptance
+  and the unresolved smoke investigation are recorded below.
+
+### Changed - RPG smoke rejection diagnostics
+
+- User reported model orientation, all three render backends, removal, rejoin and
+  gameplay checks passed on hi2/BDS; RPG smoke stops after roughly 20 blocks.
+- Split bounded opt-in particle diagnostics into reservation, camera-distance,
+  upstream native and initializer rejection stages; include scalar emitter counts,
+  native maximum, assigned lifetime and append position checks where observable.
+- Confirmed Windows velocity uses seconds, the correct tall-smoke mapping and the
+  shared 200-particle cap. The 29-append shot log does not establish the rejection
+  stage. Particle range and caps remain unchanged; smoke fix/live acceptance pending.
+- Sequential server/client x64 Release builds passed; 429 synthetic cases and
+  1,244,452 assertions passed. Client Release remains active; version stays 0.4.19.
 
 ## [0.4.18] - 2026-11-02
 

@@ -86,6 +86,24 @@ TEST_CASE("ammo reservation bounds are explicit and clear on lifecycle") {
     for (uint64_t i=0;i<a::GlobalMaximum;++i) r.added(i,0,10);
     CHECK_FALSE(r.available(123456,100)); r.clear(); CHECK(r.size()==0); CHECK(r.available(1,2));
 }
+TEST_CASE("ammo rejection diagnostics separate reservation distance and native stages") {
+    a::EmissionCounts c; c.appended=29; c.reservation=2;
+    c.rejected(false,true); c.rejected(false,false); c.rejected(true,false);
+    c.rejected(true,true); // observed initializer entry takes priority over the distance probe
+    CHECK(c.appended==29); CHECK(c.distance==1); CHECK(c.upstream==1);
+    CHECK(c.initializer==2); CHECK(c.reservation==2); CHECK(c.rejected()==6);
+}
+TEST_CASE("ammo distance diagnostic mirrors native radius without changing candidates") {
+    CHECK(a::particleRadius(2,0)==32.f); CHECK(a::particleRadius(2,1)==40.f);
+    CHECK(a::particleRadius(6,.5f)==40.f); CHECK(a::particleRadius(32,1)==64.f);
+    a::ParticleConfig p; p.count=10;
+    auto c=a::randomCandidate(p,{24,0,0},{8,0,0},.99,{0,0,0},{0,0,0});
+    CHECK(c.position.x==doctest::Approx(31.92));
+    // A camera behind the launch origin can reject a candidate in the age-three segment.
+    auto distance=glm::length(c.position-glm::dvec3(-1,0,0));
+    CHECK(distance>a::particleRadius(8,0));
+    CHECK(a::outsideOwner(c,glm::dvec3(0)));
+}
 TEST_CASE("ammo entity selection is optional and supports shared legacy geometry") {
     auto m=visualIdentity();
     for (bool legacy:{false,true}) {
