@@ -52,6 +52,7 @@
 
 #include "model/PlayerArms.h"
 #include "model/HeldLighting.h"
+#include "client/gameplay/ClientShooter.h"
 #include "mod/TaczMod.h"
 
 namespace tacz::client::render {
@@ -69,8 +70,8 @@ struct SkinPixels {
 };
 
 // Read the installed game's own default texture; no Mojang image is redistributed and no
-// working-directory/launcher-profile path is assumed. Only used on skin selection changes
-// or the 1 Hz skin probe, never on every animation pose.
+// working-directory/launcher-profile path is assumed. Only used to create/replace our cached
+// fallback, never when revalidating an unchanged ready native skin.
 bool readDefault(SkinPixels& out) {
     std::wstring exe(32768, L'\0');
     auto length = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
@@ -103,18 +104,12 @@ struct ArmCache {
     Texture texture;
     std::unique_ptr<ResourceLocation> location;
     std::weak_ptr<mce::TextureGroup> owner;
-    std::weak_ptr<BedrockTextureData const> borrowedData;
-    uintptr_t borrowedBlock = 0;
-    uint64_t borrowedRevision = 0;
     bool textureReady = false;
+    std::optional<int> dimension;
     std::optional<bool> meshSlim;
-    std::weak_ptr<void> loggedSkinOwner;
-    std::string skinLogKey;
-    bool skinDrawLogged = false;
     uint64_t hash = 0;
-    bool slim = false, fallback = false;
+    bool slim = false, fallback = false, defaultSlim = false;
     uint32_t width = 0;
-    Clock::time_point nextProbe{};
     bool missingLogged = false;
     bool materialLogged = false;
     size_t frames = 0, builds = 0, draws = 0;
@@ -127,9 +122,6 @@ uint64_t skinSerial = 0;
 void dropTexture(ArmCache& a) {
     a.texture = {};
     a.textureReady = false;
-    a.borrowedData.reset();
-    a.borrowedBlock = 0;
-    a.borrowedRevision = 0;
     if (a.location) {
         if (auto owner = a.owner.lock()) owner->unloadTexture(*a.location, false);
         a.location.reset();
@@ -160,65 +152,13 @@ void ensureArmMeshes(ScreenContext& screen, ArmCache& a) {
     a.buildMs += msSince(start);
 }
 
-void probeSkin(ScreenContext& screen, IClientInstance& client, LocalPlayer& player,
+void prepareDefault(ScreenContext& screen, IClientInstance& client, bool slim,
     uint64_t world, uint64_t resourceSerial) {
     auto& a = *cache;
-    auto now = Clock::now();
-    if (now < a.nextProbe) return;
-    a.nextProbe = now + std::chrono::seconds(1);
-    auto source = findRenderSkinTexture(player);
-    uint32_t width = source.texture ? source.texture->mTextureDescription->mWidth : 0;
-    uint32_t height = source.texture ? source.texture->mTextureDescription->mHeight : 0;
-    auto layout = model::renderArmSkinLayout(width, height, source.geometry);
-    char const* reason = !source.refPresent ? "skin-ref-missing" : !source.ownerPresent ? "skin-owner-missing"
-        : !source.revision ? "renderer-texture-not-observed" : !source.texture ? "renderer-texture-expired"
-        : source.texture->mIsMissingTexture == IsMissingTexture::Yes ? "renderer-missing-texture"
-        : !(static_cast<unsigned>(source.texture->mTextureLoadState) & static_cast<unsigned>(TextureLoadState::LoadedBit)) ? "renderer-texture-pending"
-        : !source.texture->mClientTexture.get() ? "renderer-texture-no-handle"
-        : !layout ? "unverified-renderer-arm-layout" : "renderer-handle";
-    bool borrowed = std::string_view(reason) == "renderer-handle";
-    auto logKey = fmt::format("{}:{}:{}:{}:{}:{}", source.revision, reason, width, height, source.geometry, source.ownerState);
-    bool sameOwner = !a.loggedSkinOwner.owner_before(source.skinOwner) && !source.skinOwner.owner_before(a.loggedSkinOwner);
-    if (a.skinLogKey != logKey || !sameOwner) {
-        a.skinLogKey = logKey;
-        a.loggedSkinOwner = source.skinOwner;
-        a.skinDrawLogged = false;
-        a.missingLogged = false;
-        logger().info("[arm-skin] world={} revision={} observedUpdates={} source={} reason={} ref={} owner={} ownerState={} ownerThreadHash={} renderThread={} renderThreadHash={} updateThread={} imageProvided={} input={}x{} depth={} format={} bytes={} gpu={}x{} geometry={} (CPU image not read by arms)",
-            world, source.revision, source.updatesSeen, borrowed ? "renderer-handle" : "default", reason, source.refPresent,
-            source.ownerPresent, source.ownerState, source.ownerThreadHash, GetCurrentThreadId(), source.renderThreadHash,
-            source.updateThread, source.imageProvided, source.inputWidth, source.inputHeight, source.inputDepth, source.inputFormat,
-            source.inputBytes, width, height, source.geometry);
-        logger().info("[arm-skin-match] world={} revision={} match={} localOwner={:#x} inputOwner={:#x} storedOwner={:#x} info={:#x} dataAtUpdate={:#x} blockAtUpdate={:#x} dataNow={:#x} (snapshot addresses only; match uses shared control blocks)",
-            world, source.revision, source.matchKind, source.localIdentity, source.inputIdentity, source.storedIdentity,
-            source.infoIdentity, source.textureIdentityAtUpdate, source.handleIdentityAtUpdate,
-            reinterpret_cast<uintptr_t>(source.texture.get()));
-    }
-    if (borrowed) {
-        auto block = reinterpret_cast<uintptr_t>(source.texture->mClientTexture->mResourcePointerBlock.get());
-        if (!a.textureReady || a.fallback || a.borrowedRevision != source.revision || a.borrowedBlock != block
-            || a.borrowedData.lock() != source.texture) {
-            dropTexture(a); // unloads only our own Raw fallback, NEVER the engine's skin
-            a.texture = source.texture->mClientTexture.get(); // fully typed shared resource handle
-            a.borrowedData = source.texture;
-            a.borrowedBlock = block;
-            a.borrowedRevision = source.revision;
-            a.textureReady = true;
-            a.slim = *layout;
-            a.width = width;
-            a.fallback = false;
-            a.frames = a.builds = a.draws = 0;
-            a.totalMs = a.probeMs = a.buildMs = a.drawMs = a.maxMs = 0;
-            logger().info("[arm-gpu] bind world={} resourceSerial={} source=renderer-handle revision={} layout={} image={}x{} upload=false",
-                world, resourceSerial, source.revision, a.slim ? "slim" : "wide", width, height);
-        }
-        ensureArmMeshes(screen, a);
-        return;
-    }
     SkinPixels skin;
-    skin.reason = reason;
-    skin.slim = source.geometry == "geometry.humanoid.customSlim";
-    if (a.textureReady && a.location && a.fallback && a.slim == skin.slim) {
+    skin.slim = slim;
+    a.slim = slim;
+    if (a.textureReady && a.location && a.fallback && a.defaultSlim == skin.slim) {
         ensureArmMeshes(screen, a);
         return; // unchanged fallback needs neither PNG I/O nor another upload
     }
@@ -232,7 +172,7 @@ void probeSkin(ScreenContext& screen, IClientInstance& client, LocalPlayer& play
     model::makeArmSkinBaseOpaque(skin.rgba, skin.width, skin.height);
     auto hash = model::armSkinHash(skin.rgba);
     bool same = a.location && hash == a.hash && skin.width == a.width
-        && skin.slim == a.slim && a.fallback;
+        && skin.slim == a.defaultSlim && a.fallback;
     if (same) { ensureArmMeshes(screen, a); return; }
     a.frames = a.builds = a.draws = 0;
     a.totalMs = a.probeMs = a.buildMs = a.drawMs = a.maxMs = 0;
@@ -252,14 +192,12 @@ void probeSkin(ScreenContext& screen, IClientInstance& client, LocalPlayer& play
     a.hash = hash;
     a.width = skin.width;
     a.slim = skin.slim;
+    a.defaultSlim = skin.slim;
     a.fallback = skin.fallback;
     a.textureReady = true;
     a.missingLogged = false;
     a.buildMs += msSince(start);
     ensureArmMeshes(screen, a);
-    logger().info("[arm-gpu] create world={} resourceSerial={} skinSerial={} layout={} source={} reason={} image={}x{} (cached meshes, matrix-only animation)",
-        world, resourceSerial, skinSerial, a.slim ? "slim" : "wide", a.fallback ? "default" : "local-skin",
-        skin.reason, skin.width, skin.height);
 }
 
 void pop(MatrixStack::MatrixStackRef& ref) {
@@ -273,6 +211,7 @@ void pop(MatrixStack::MatrixStackRef& ref) {
 } // namespace
 
 void releasePlayerArms(char const* reason) {
+    clearSkinTextureSource();
     if (!cache) return;
     for (auto& mesh : cache->meshes) mesh.reset();
     dropTexture(*cache);
@@ -284,14 +223,32 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
     ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     model::GeoModel const& geo, ArmPaths const& paths, model::BoneFrame const& frame,
     uint64_t world, uint64_t resourceSerial, int lighting) {
+    if (!world || world != shooter::worldToken() || !shooter::ownsClient(&client)
+        || client.getLocalPlayer() != &player) return 0;
     if (paths[0].empty() && paths[1].empty()) return 0;
     auto start = Clock::now();
     if (!cache) cache = std::make_unique<ArmCache>();
+    auto dimension = static_cast<int>(player.getDimensionId());
+    if (cache->dimension && *cache->dimension != dimension) {
+        releasePlayerArms("dimension change");
+        cache = std::make_unique<ArmCache>();
+    }
+    cache->dimension = dimension;
     auto probeStart = Clock::now();
-    probeSkin(screen, client, player, world, resourceSerial);
+    // Every invocation selects from current resources. No old native texture lives in ArmCache,
+    // so a failed lookup/skin switch cannot reuse one through a throttle or failure branch.
+    auto source = findRenderSkinTexture(client, player);
+    diagnoseArmSkin(source, world);
     auto& a = *cache;
+    Texture nativeTexture;
+    if (source.texture) {
+        nativeTexture = *source.handle;
+        a.slim = source.slim;
+        ensureArmMeshes(screen, a);
+    } else prepareDefault(screen, client, source.slim, world, resourceSerial);
+    auto const& selectedTexture = source.texture ? nativeTexture : a.texture;
     if (a.frames < 120) a.probeMs += msSince(probeStart);
-    if (!a.textureReady) return 0;
+    if (!source.texture && !a.textureReady) return 0;
     auto* light = client.getLightTexture();
     if (!light) return 0;
     for (int layer=0;layer<2;++layer) if (!a.materials[layer]) {
@@ -327,14 +284,7 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
                 auto const& mat = a.materials[layer];
                 auto const& mesh = a.meshes[side * 2 + layer];
                 if (!mat || !mat->mRenderMaterialInfoPtr || !mesh || !mesh->isValid()) continue;
-                mesh->renderMesh(screen, *mat, a.texture, 0, 24, OffscreenCaptureDescription{}, nullptr);
-                if (!a.skinDrawLogged) {
-                    logger().info("[arm-skin-draw] world={} resourceSerial={} source={} revision={} fallbackSerial={} ownedDefault={} variant={} borrowedBlock={:#x} draw-returned=true selection='{}'",
-                        world, resourceSerial, a.fallback ? "default" : "renderer-handle", a.borrowedRevision,
-                        a.fallback ? skinSerial : 0, static_cast<bool>(a.location), a.texture.index(), a.borrowedBlock,
-                        a.skinLogKey);
-                    a.skinDrawLogged = true;
-                }
+                mesh->renderMesh(screen, *mat, selectedTexture, 0, 24, OffscreenCaptureDescription{}, nullptr);
                 ++a.draws;
                 ++drawCalls;
             }

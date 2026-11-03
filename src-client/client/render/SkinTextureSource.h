@@ -2,39 +2,36 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
+#include "model/ArmSkinRules.h"
+#include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
+
+class IClientInstance;
 class LocalPlayer;
 struct BedrockTextureData;
 
 namespace tacz::client::render {
 
-// The observer keeps only weak identities/texture references and scalar diagnostics, even
-// when native skins update in the dressing room. No Player/client/level/global GPU lookup.
 void enableSkinTextureSource();
 void disableSkinTextureSource();
+void clearSkinTextureSource(); // world/dimension/resource lifecycle; holds no engine resource
+void armSkinDiagnostics(int count); // 0 stops; at most 64 decision changes, 30 seconds
 
 struct RenderSkinTexture {
     std::weak_ptr<void> skinOwner;
-    std::shared_ptr<BedrockTextureData const> texture; // only returned to an authorized world draw
-    std::string geometry;
+    std::shared_ptr<BedrockTextureData const> texture; // current draw only, not a weak event snapshot
+    std::optional<mce::ClientTexture> handle; // owning copy for this synchronous render draw
+    std::string fullId, geometry;
     uint64_t revision = 0;
-    uint64_t updatesSeen = 0;
-    // Snapshot addresses for correlation only; never dereferenced later. Shared-owner
-    // equality, not an address comparison, still decides which record matches.
-    uintptr_t localIdentity = 0, inputIdentity = 0, storedIdentity = 0, infoIdentity = 0;
-    uintptr_t textureIdentityAtUpdate = 0, handleIdentityAtUpdate = 0;
-    char const* matchKind = "none";
-    uint32_t updateThread = 0;
-    uint32_t inputWidth = 0, inputHeight = 0, inputDepth = 0, inputFormat = 0;
-    size_t inputBytes = 0;
-    bool imageProvided = false;
-    bool refPresent = false, ownerPresent = false, ownerInitialized = false, ownerThreadMatches = false;
-    size_t ownerThreadHash = 0, renderThreadHash = 0;
-    char const* ownerState = "skin-ref-missing";
+    uint32_t width = 0, height = 0;
+    bool slim = false;
+    char const* reason = "skin-ref-missing";
 };
 
-// Caller has already checked the world/session/resource key. Never dereferences mObject.
-RenderSkinTexture findRenderSkinTexture(LocalPlayer& player);
+// Only called from the authorized owning renderFirstPerson/world pass. No global/menu queries.
+RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& player);
+void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world);
 
 } // namespace tacz::client::render
