@@ -1,6 +1,6 @@
 # Ammo entity models and flight particles - 0.4.19
 
-Status: **models and gameplay checks passed by user; RPG radius-32 rejection confirmed by user; AWP cause pending diagnostic sampling**.
+Status: **models and gameplay checks passed by user; RPG radius-32 rejection confirmed; two AWP shots diagnosed as actor-not-ready at age 0 followed by distance rejection, fix pending**.
 
 This release adds generic ammo entity models, Java-compatible flight particles,
 and an explicit JSON v1 visual companion beside the unchanged 91-byte bullet
@@ -154,7 +154,9 @@ stage; it does not establish any AWP cause or solve visible lifetime/range.
 
 The reported AWP .338 configuration is mycelium, count 25/tick, lifetime 50 ticks,
 delta zero and particle speed zero, with bullet speed around 55–60 blocks/tick.
-A missed first emission opportunity and the 32-block camera gate are hypotheses.
+At diagnostic implementation time, a missed first emission opportunity and the
+32-block camera gate were hypotheses. The two-shot live result below now confirms
+that sequence for those shots.
 No AWP/namespace branch, new hook, `isGlobal` change, cap change, physics change,
 extra random draw or retry/backfill is introduced by this diagnostic follow-up.
 
@@ -262,8 +264,91 @@ velocity/lifetime writes and reservation checks/adds. Final xmake configuration 
 Windows x64 Release, `target_type=client`; version remains 0.4.20. The client DLL
 at `bin/tacz/tacz.dll` has SHA-256
 `AFD3604DC455F9B64A489A5D4EF04264BA66F8625F66574577336F5391CCED2B`.
-No deployment, game start/stop, push or dev merge was performed. AWP live sampling
-and causal conclusions remain pending main-session review and user testing.
+No deployment, game start/stop, push or dev merge was performed by the diagnostic
+implementation session. Its builds/tests preceded the user live sampling below.
+
+### AWP live result — November 4, 2026, diagnosed; behavior fix pending
+
+Evidence provenance: the user tested hi2 and the main session read `latest.log`;
+the following records were supplied to this documentation session. Times are the
+log's timestamps on **2026-11-04**, without a separately established timezone.
+This session did not reopen the game log or run another game test.
+
+| Observation | Serial 39, 01:28:56 | Serial 40, 01:29:06 |
+| --- | --- | --- |
+| Driver inbox | tick 5765, age 0 | tick 5947, age 0 |
+| Visual metadata inbox | tick 5765, age 0 | tick 5947, age 0 |
+| Metadata applied; actor missing | tick 5766, age 0 | tick 5948, age 0 |
+| First actor observed / first eligible | tick 5767, age 1 | tick 5949, age 1 |
+| First eligible speed, blocks/tick | 57.6291 | 58.4066 |
+| First attempted segment minimum camera distance squared | 3541.9587 | 3535.2805 |
+| First attempted segment minimum camera distance | approximately 59.5 blocks | approximately 59.5 blocks |
+
+Both shots' first eligible tick records have `candidates=25`, `ownerExcluded=0`,
+`particles=0`, `rejected=25`, `distance=25`, `radius=32`. Reservation, upstream,
+initializer and initializerFull are all zero. Every recorded age from **1 through
+4** has the same 25 distance rejections and zero appends. Each summary records
+`callbacks=6 missingMetadata=0 missingActor=2 duplicateAge=0 lines=4`, ending with
+`reason=server-remove`. Missing-actor counts are callback observations, not a
+measurement of two distinct missing ticks or packet latency.
+
+For these two shots, metadata did not prevent the age-0 visual opportunity: both
+streams reached the inbox at age 0 and metadata was applied at age 0. The matching
+native actor was not ready at that opportunity, while the scalar driver advanced.
+When actor-backed emission became eligible at age 1, even the nearest sampled
+candidate was already about 59.5 blocks from the camera, outside radius 32; all
+recorded candidates were rejected before initializer entry. This establishes the
+observed sequence **actor not ready -> missed age-0 segment -> eligible segments
+outside the distance gate** for serials 39/40. It does not identify the native
+replication/scheduling reason for actor readiness or establish its frequency.
+
+There is **no capacity-rejection evidence** in this sample. `sample=false` means
+the initializer was never sampled; `maximum=0` is an unfilled diagnostic field,
+not a zero native cap. Both sampled shots appended zero particles. They do not
+demonstrate the separately reported possibility of an occasional short trail, nor
+show what age-0 candidates would actually have appended or rendered.
+
+### Repair candidates to investigate, without changing current behavior
+
+Local reference comparison uses `_reference/TACZ/src/main/java/com/tacz/guns/`
+(`J/` below). `J/entity/EntityKineticBullet.java:243-285` calls the particle spawner
+inside the client entity's tick before position integration and velocity updates.
+`J/client/particle/AmmoParticleSpawner.java:39-84` samples the current position plus
+a uniform fraction of current velocity, applies positive-count owner exclusion,
+then uses `ParticleEngine.createParticle` and assigns lifetime. These methods do
+not implement a queue that replays an earlier missed segment; Java's call site
+already has the ticking entity. The inspected spawner directly calls its particle
+engine; that is not evidence that a Bedrock emitter creation API bypasses Bedrock's
+distance or rendering checks.
+
+Current `src-client/client/BulletExperiment.cpp` resolves the native identity at
+each driver tick and calls `ammo::beforeDrive` before motion integration.
+`src/gun/BulletExperiment.h`, `State::tick`, still advances scalar motion when
+that lookup returns null. `AmmoEffects.cpp`, `step`/`particles`, requires an actor
+for emission and suppresses duplicate ages; it does not replay missing ages.
+Drawing additionally checks resident identity, removal and native render-queue
+membership. The native residency/range constraint remains binding for any proposal.
+
+| Candidate for investigation only | Semantic impact and evidence required before proposing implementation |
+| --- | --- |
+| Preserve a bounded first-segment snapshot, then emit it only after the same native actor becomes resident | Could recover near-launch candidates without emitting while actor is missing, but this is delayed replay absent from the inspected Java methods. Specify exactly one segment/age, bounded expiry, identity/world/dimension/pack checks and cancellation on removal or lost residency; discard if never resident. Decide whether lifetime begins at replay or is aged by the delay, whether owner/camera checks use historical or current state, and how RNG draws, reservation accounting and native occupancy differ. The later camera distance check can still reject the saved segment. Replaying after a correction or hit needs explicit rules; never reconstruct a launch segment from current velocity alone. |
+| Start the visual timeline only once the actor is ready | Using the current driver position preserves the existing age-1 distance failure and recovers no first segment. Restarting visual position/age at launch while physics continues introduces a delayed trail behind the driven actor and diverges from Java's same-tick position/particle relationship; define model/particle separation, lifetime and removal synchronization. Waiting to start the driver itself changes accepted physics/correction/interpolation timing and is outside this documentation task. |
+| A supported custom emitter or particle definition | First establish where the creation/manual-emission route checks camera distance: a custom identifier still routed through `Level::addParticle(..., false)` can encounter the same upstream gate. Inspect supported API ownership/thread/lifecycle requirements, native emission and renderer culling, and measure configured range independently of capacity/lifetime. Establish whether a definition can express the intended distance policy without new hooks, undocumented entry points or `isGlobal` changes; feasibility remains unproven. Even a proven emitter-distance solution would not itself recover the missed age-0 segment. |
+
+Recommendation: evaluate a bounded saved-first-segment design against Java timing
+and the native residency policy first, with explicit user review of delayed replay
+semantics; keep emitter/range feasibility as a separate investigation. Synthetic
+evaluation should cover metadata-first/driver-first ordering, actor ready at ages
+0/1/later/never, corrections, removal before readiness, world/dimension/pack changes,
+zero/positive count, owner boundary, camera movement, caps and duplicate suppression.
+Any later live trial must distinguish zero appends from short visible trails and
+retain per-shot arrival/rejection evidence. These are proposals only: no guard
+bypass, buffering, timing, emission, range flag or capacity behavior is changed here.
+
+This documentation follow-up fast-forwarded the clean `awp-diag-0420` worktree to
+`dev` at `1e17c24`. Only this topic, CHANGELOG and the dedicated AWP roadmap row
+were edited. `git diff --check` and the documentation-only file scope were checked;
+no build, deployment, game operation or push was needed or performed.
 
 ## Rendering and lighting
 

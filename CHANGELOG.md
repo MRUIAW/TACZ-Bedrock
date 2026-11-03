@@ -19,12 +19,32 @@ round, the minor number goes up by 1 for each finished feature or phase.
   rejection stages, observed initializer-full subset and actual append counts.
   Limit each arm to 20 seconds/400 ticks, 16 shots and 64 particle lines per shot.
 - User RPG sampling confirmed radius-32 rejection at about 20 live particles with
-  maximum 200. AWP first-opportunity/radius hypotheses remain pending live sampling.
+  maximum 200. AWP first-opportunity/radius hypotheses initially awaited live sampling;
+  the subsequent two-shot result is recorded below.
   Keep particle behavior, native caps, range flag and hooks unchanged. Synthetic
   fixtures and exact sampling commands are in `docs/AMMO-0.4.19.md`.
 - Validation: server/client Windows x64 Release builds and test build passed;
   436 cases / 1,244,799 assertions passed, zero failed/skipped. Client Release
-  remains configured. No AWP live test or particle-behavior fix is claimed.
+  remains configured. These checks preceded the AWP live test; no particle-behavior
+  fix is claimed.
+
+### Diagnosed - AWP missing particles (2026-11-04, fix pending)
+
+- User hi2 sampling, main-session `latest.log` review: serials 39/40 at 01:28:56
+  and 01:29:06 received driver/visual metadata at age 0. Metadata applied at age 0,
+  but the actor was missing; first actor/eligible tick was age 1 at speeds
+  57.6291/58.4066 blocks per tick. All 25 candidates at every recorded age 1–4
+  were rejected by radius 32, with zero appends; first minimum camera distance was
+  about 59.5 blocks. The missed age-0 actor opportunity followed by distance
+  rejection is established for these two shots.
+- No capacity refusal was observed: other rejection counters were zero.
+  `sample=false maximum=0` means no initializer sample, not cap zero. These two
+  zero-append shots do not verify occasional short trails or readiness frequency.
+- Documented Java/current-driver comparison and repair candidates: bounded delayed
+  first-segment replay, deferred visual start, and custom-emitter distance handling,
+  each with semantic tradeoffs and evidence still required. Proposals only;
+  actor guards, timing, `isGlobal=false` and caps remain unchanged. See
+  `docs/AMMO-0.4.19.md`. Documentation-only validation; no rebuild or deployment.
 
 ### Changed - live skin failure diagnostics (binding remains blocked)
 
