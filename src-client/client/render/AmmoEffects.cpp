@@ -1,0 +1,410 @@
+#include "client/render/AmmoEffects.h"
+
+#include <chrono>
+#include <climits>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <set>
+#include <type_traits>
+#include <variant>
+#include <stb_image.h>
+#include "ll/api/command/CommandHandle.h"
+#include "ll/api/command/CommandRegistrar.h"
+#include "ll/api/event/EventBus.h"
+#include "ll/api/event/command/ClientCommandRegisterEvent.h"
+#include "ll/api/memory/Hook.h"
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/ClientInstance.h"
+#include "mc/client/multiplayer/ClientLevel.h"
+#include "mc/client/player/LocalPlayer.h"
+#include "mc/client/gui/screens/ScreenContext.h"
+#include "mc/client/particlesystem/particle/CommonParticle.h"
+#include "mc/client/particlesystem/particle/ParticleEmitterActual.h"
+#include "mc/client/renderer/ActorShaderManager.h"
+#include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/client/renderer/game/ItemInHandRenderer.h"
+#include "mc/client/renderer/SupplementaryFieldAutoGenerationMode.h"
+#include "mc/client/renderer/Tessellator.h"
+#include "mc/client/renderer/TextureGroup.h"
+#include "mc/client/renderer/blockactor/BlockActorRenderDispatcher.h"
+#include "mc/client/renderer/blockactor/MovingBlockActorRenderer.h"
+#include "mc/client/renderer/game/LevelRendererPlayer.h"
+#include "mc/common/Globals.h"
+#include "mc/legacy/ActorRuntimeID.h"
+#include "mc/deps/core/container/Blob.h"
+#include "mc/deps/core/file/PathView.h"
+#include "mc/deps/core/image/Image.h"
+#include "mc/deps/core/image/ImageFormat.h"
+#include "mc/deps/core/image/ImageUsage.h"
+#include "mc/deps/core/math/Matrix.h"
+#include "mc/deps/core/math/Vec2.h"
+#include "mc/deps/core/math/Vec4.h"
+#include "mc/deps/core/resource/ResourceFileSystem.h"
+#include "mc/deps/core/resource/ResourceLocation.h"
+#include "mc/deps/core_graphics/ImageBuffer.h"
+#include "mc/deps/core_graphics/enums/PrimitiveMode.h"
+#include "mc/deps/minecraft_renderer/framebuilder/FrameBuilder.h"
+#include "mc/deps/minecraft_renderer/renderer/Mesh.h"
+#include "mc/deps/minecraft_renderer/renderer/MeshData.h"
+#include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
+#include "mc/deps/minecraft_renderer/renderer/TexturePtr.h"
+#include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
+#include "mc/deps/minecraft_renderer/resources/ServerTexture.h"
+#include "mc/deps/renderer/Camera.h"
+#include "mc/deps/renderer/MatrixStack.h"
+#include "mc/world/level/BlockSource.h"
+#include "mc/world/level/block/BlockRenderLayer.h"
+#include "mc/world/level/block/BrightnessPair.h"
+#include "mc/world/level/block/actor/BlockActorRendererId.h"
+#include "client/gameplay/ClientShooter.h"
+#include "model/AmmoVisual.h"
+#include "model/BulletHole.h"
+#include "model/PackedUV.h"
+#include "model/RenderResourceKey.h"
+#include "net/AmmoVisualPacket.h"
+#include "pack/AmmoVisualAssets.h"
+#include "mod/TaczMod.h"
+
+namespace tacz::client::ammo {
+struct DiagnosticParams { int count; };
+namespace {
+namespace a=model::ammo;
+using E=ParticleSystem::ParticleEmitterActual;
+using Access=ParticleSystem::ComponentAccessParticleEmitter;
+using Emit=void(E::*)(ParticleSystem::ParticleEffect const&,Vec3 const&,Vec3 const&,float,float);
+static_assert(std::is_same_v<decltype(&E::_emitNewParticle),Emit>);
+using Texture=std::variant<std::monostate,mce::TexturePtr,mce::ClientTexture,mce::ServerTexture>;
+auto& log() { return TaczMod::getInstance().getSelf().getLogger(); }
+Vec3 native(glm::dvec3 v) { return {float(v.x),float(v.y),float(v.z)}; }
+glm::dvec3 vector(Vec3 const& v) { return {v.x,v.y,v.z}; }
+struct Emission {
+    std::string_view effect;
+    glm::dvec3 velocity;
+    int lifetime;
+    bool appended=false,busy=false;
+};
+thread_local Emission* request=nullptr;
+struct RequestScope {
+    Emission* previous;
+    explicit RequestScope(Emission& r):previous(request) { request=&r; }
+    ~RequestScope() { request=previous; }
+};
+bool matches(Access& emitter) {
+    return request && !request->busy && shooter::worldToken()
+        && emitter.getEffectName().getString()==request->effect;
+}
+LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
+    &E::_emitNewParticle,void,ParticleSystem::ParticleEffect const& effect,
+    Vec3 const& offset,Vec3 const& velocity,float scale,float alpha) {
+    auto* active=matches(*this) ? request : nullptr;
+    size_t before=active ? mParticles->size() : 0;
+    struct Restore {
+        Emission* active;
+        ~Restore() {
+            if (!active) return;
+            active->busy=false;
+        }
+    } restore{active};
+    if (active) active->busy=true; // nested native effect emissions are not ours
+    origin(effect,offset,velocity,scale,alpha); // always unchanged and first
+    if (!active) return;
+    auto& particles=mParticles.get();
+    // Native origin appends its one particle before running component/event
+    // callbacks. Recursive emissions can append after it, so adjust only this
+    // invocation's first append; the nested hook is intentionally suppressed.
+    if (particles.size()>before) {
+        auto& particle=particles[before];
+        particle.mVelocity=native(active->velocity*20.); // Java blocks/tick -> Bedrock blocks/sec
+        particle.mVelocityPrev=particle.mVelocity.get();
+        particle.mParticleLifetime=std::chrono::nanoseconds{int64_t(active->lifetime)*50000000LL};
+        active->appended=true;
+    }
+}
+struct Visual {
+    a::Message message;
+    a::Rotation rotation;
+    pack::AmmoVisualAssets assets;
+    int rotationAge=-1,particleAge=-1;
+    uint64_t seen=0;
+    bool driven=false,diagnostic=false,drawLogged=false;
+};
+struct Asset {
+    bool failed=false;
+    pack::LoadedAmmoModel cpu;
+    mce::TexturePtr texture;
+    std::unique_ptr<ResourceLocation> location;
+    std::weak_ptr<mce::TextureGroup> owner;
+    std::map<int,std::unique_ptr<mce::Mesh>> meshes; // sampled sky0..15
+};
+struct State {
+    std::map<uint64_t,Visual> visuals;
+    std::vector<std::pair<uint64_t,a::Message>> inbox;
+    std::map<std::pair<pack::ResourceId,pack::ResourceId>,std::unique_ptr<Asset>> assets;
+    std::set<std::string> diagnostics;
+    a::Reservations reservations;
+    std::optional<model::RenderResourceKey> resources;
+    uint64_t world=0,tick=0,pack=0,textureSerial=0;
+    int dimension=0;
+    unsigned diagnostic=0;
+    std::chrono::steady_clock::time_point deadline{},rearm{};
+    bool enabled=false,failed=false;
+};
+auto& state=*new State;
+std::recursive_mutex mutex;
+ll::event::ListenerPtr command;
+bool initializedHook=false;
+std::mt19937_64 random{std::random_device{}()};
+void release() {
+    for (auto& [key,asset]:state.assets) {
+        asset->meshes.clear(); asset->texture={};
+        if (auto owner=asset->owner.lock();owner && asset->location) owner->unloadTexture(*asset->location,false);
+    }
+    state.assets.clear(); state.resources.reset();
+}
+void clearLocked() {
+    release(); state.visuals.clear(); state.inbox.clear(); state.reservations.clear();
+    state.diagnostics.clear(); state.world=0; state.diagnostic=0; state.failed=false;
+}
+void sync(int dimension) {
+    auto world=shooter::worldToken(); auto generation=TaczMod::getInstance().gunPacks().generation();
+    if (state.world && (state.world!=world || state.dimension!=dimension || state.pack!=generation)) clearLocked();
+    state.world=world; state.dimension=dimension; state.pack=generation;
+}
+class Handler final:public ll::network::PacketHandlerBase<Handler,net::AmmoVisualPacket> {
+public:
+    void handlePacket(NetworkIdentifier const&,NetEventCallback&,net::AmmoVisualPacket const& p) const {
+        auto world=shooter::worldToken(); if (!world || !p.message) return;
+        std::lock_guard lock(mutex);
+        if (state.enabled && world==shooter::worldToken()) state.inbox.emplace_back(world,*p.message);
+    }
+};
+void diagnosticOnce(std::string const& key,std::string const& message) {
+    if (state.diagnostics.insert(key).second) log().info("[ammo-client] {}",message);
+}
+Actor* resolve(ClientLevel& level,Visual const& v) {
+    auto* actor=level.getRuntimeEntity(ActorRuntimeID{v.message.runtime},false);
+    return actor && actor->getOrCreateUniqueID().rawID==v.message.unique ? actor : nullptr;
+}
+void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
+    if (v.particleAge>=age) return;
+    v.particleAge=age;
+    if (!v.assets.particle) return;
+    auto const& p=*v.assets.particle; auto name=a::bedrockParticle(p.name);
+    if (name.empty()) { diagnosticOnce("particle:"+p.name,"unknown Java particle "+p.name+"; no particle"); return; }
+    ParticleType type=name=="minecraft:basic_smoke_particle" ? ParticleType::Smoke
+        : name=="minecraft:mycelium_dust_particle" ? ParticleType::MyceliumDust : ParticleType::CampfireSmokeTall;
+    std::optional<glm::dvec3> owner;
+    if (auto* found=actor.getLevel().fetchEntity(ActorUniqueID{v.message.owner},false)) owner=vector(found->getPosition());
+    std::uniform_real_distribution<double> uniform(0,1); std::normal_distribution<double> normal(0,1);
+    auto gauss=[&] { return glm::dvec3(normal(random),normal(random),normal(random)); };
+    unsigned spawned=0,rejected=0;
+    auto count=std::max(1,p.count);
+    // Only actual native appends consume reservations. Once an explicit accepted
+    // budget is exhausted, reject the remaining candidates without eviction.
+    for (int i=0;i<count;++i) {
+        if (!state.reservations.available(v.message.serial,a::bulletBudget(p))) {
+            rejected+=unsigned(count-i); break; // explicit bound: no new emission, no eviction
+        }
+        a::Candidate c;
+        if (!p.count) c=a::zeroCandidate(p,position);
+        else {
+            auto fraction=uniform(random); auto delta=gauss(); auto speed=gauss();
+            c=a::randomCandidate(p,position,velocity,fraction,delta,speed);
+            if (!a::outsideOwner(c,owner)) continue;
+        }
+        Emission emission{name,c.velocity,p.lifetime};
+        {
+            RequestScope scope(emission);
+            actor.getLevel().addParticle(type,native(c.position),Vec3{0,0,0},0,nullptr,false);
+        }
+        if (emission.appended) { ++spawned; state.reservations.added(v.message.serial,state.tick,p.lifetime); }
+        else ++rejected;
+    }
+    if (v.diagnostic && age<64) log().info("[ammo-client] serial={} age={} particles={} rejected={}",v.message.serial,age,spawned,rejected);
+}
+void step(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
+    if (v.rotationAge<age) { v.rotation.tick(velocity); v.rotationAge=age; }
+    if (actor) particles(v,*actor,position,velocity,age);
+}
+Asset* assetFor(Visual const& v,IClientInstance& client) {
+    if (!v.assets.model || !v.assets.texture) return nullptr;
+    auto key=std::make_pair(*v.assets.model,*v.assets.texture);
+    auto [it,inserted]=state.assets.try_emplace(key);
+    if (!inserted) return it->second->failed ? nullptr : it->second.get();
+    it->second=std::make_unique<Asset>(); auto& asset=*it->second;
+    try {
+        asset.cpu=pack::loadAmmoModel(TaczMod::getInstance().gunPacks(),v.assets);
+        int width=0,height=0,channels=0;
+        if (asset.cpu.png.size()>INT_MAX) throw std::runtime_error("PNG too large");
+        auto* pixels=stbi_load_from_memory(reinterpret_cast<stbi_uc const*>(asset.cpu.png.data()),int(asset.cpu.png.size()),&width,&height,&channels,4);
+        if (!pixels) throw std::runtime_error("unsupported ammo PNG");
+        std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> decoded(pixels,stbi_image_free);
+        mce::Image image(uint32_t(width),uint32_t(height),mce::ImageFormat::RGBA8Unorm,mce::ImageUsage::SRGB);
+        image.mAlphaUsage=mce::AlphaUsage::Transparent;
+        image.setRawImage(mce::Blob(pixels,size_t(width)*size_t(height)*4));
+        auto group=client.getTextureGroup(); if (!group) throw std::runtime_error("texture group unavailable");
+        auto name="tacz/runtime/ammo/"+std::to_string(state.world)+"/"+std::to_string(++state.textureSerial);
+        asset.location=std::make_unique<ResourceLocation>(Core::PathView(name),ResourceFileSystem::Raw);
+        cg::ImageBuffer buffer(std::move(image));
+        auto& texture=group->uploadTexture(*asset.location,std::move(buffer));
+        asset.texture=mce::TexturePtr(texture,*asset.location,cg::TextureSetLayerType::Color); asset.owner=group;
+        asset.cpu.png.clear();
+    } catch (std::exception const& e) {
+        asset.failed=true; diagnosticOnce("asset:"+key.first.toString()+":"+key.second.toString(),e.what()); return nullptr;
+    }
+    return &asset;
+}
+mce::Mesh& meshFor(Asset& asset,ScreenContext& screen,int sky) {
+    auto [it,inserted]=asset.meshes.try_emplace(sky);
+    if (!inserted) return *it->second;
+    auto vertices=model::packedRepeatUVQuads(asset.cpu.vertices);
+    Tessellator batch(screen.tessellator.mBufferResourceService);
+    batch.begin({},mce::PrimitiveMode::QuadList,int(vertices.size()),false); batch.color(1,1,1,1);
+    for (auto const& v:vertices) {
+        batch.mNextUV[0]=v.uv; batch.mNextUV[1]=a::lightUV(sky);
+        batch.mNextNormal=glm::vec4(v.normal,0); batch.mNextPBRTextureIdx=65535;
+        batch.vertex(v.pos.x,v.pos.y,v.pos.z);
+    }
+    constexpr auto fields=static_cast<SupplementaryFieldAutoGenerationMode>(3);
+    it->second=std::make_unique<mce::Mesh>(batch.end(Tessellator::UploadMode::Buffered,"tacz ammo",fields));
+    if (!it->second->isValid() || it->second->mMeshData->mTangents->size()!=vertices.size()) throw std::runtime_error("ammo mesh/tangents invalid");
+    return *it->second;
+}
+struct MatrixScope {
+    MatrixStack::MatrixStackRef ref;
+    explicit MatrixScope(MatrixStack& stack):ref(stack.push(false)) { ref.stack->_isDirty=true; }
+    ~MatrixScope() {
+        ref.stack->_isDirty=true;
+        if (ref.stack->sortOrigin->has_value() && ref.stack->stack->size()-1<=ref.stack->sortOrigin->value()) ref.stack->sortOrigin->reset();
+        ref.stack->stack->pop_back(); ref.mat=nullptr; ref.stack=nullptr;
+    }
+};
+} // namespace
+void clear() { std::lock_guard lock(mutex); clearLocked(); }
+void beginTick(ClientLevel& level) {
+    if (!shooter::worldToken()) return;
+    auto client=ll::service::getClientInstance(); if (!client || !shooter::ownsClient(&*client) || client->getLevel()!=&level) return;
+    auto* player=client->getLocalPlayer(); if (!player) return;
+    std::lock_guard lock(mutex); if (!state.enabled) return;
+    sync(player->getDimensionId()); ++state.tick; state.reservations.retire(state.tick);
+    for (auto& [world,m]:state.inbox) {
+        if (world!=state.world || m.dimension!=state.dimension) continue;
+        if (m.removed) { state.visuals.erase(m.serial); continue; }
+        auto [it,created]=state.visuals.try_emplace(m.serial); auto& v=it->second;
+        if (!created && (v.message.runtime!=m.runtime || v.message.unique!=m.unique || m.age<v.message.age)) continue;
+        v.message=m; v.seen=state.tick;
+        if (created) {
+            v.rotation.launch(m.velocity);
+            try { v.assets=pack::ammoVisualAssets(TaczMod::getInstance().gunPacks(),m); }
+            catch (std::exception const& e) { diagnosticOnce("display:"+m.ammo+":"+m.display,e.what()); }
+            v.diagnostic=state.diagnostic && std::chrono::steady_clock::now()<state.deadline;
+            if (v.diagnostic) { --state.diagnostic; log().info("[ammo-client] serial={} ammo={} gun={} display={} model={}",m.serial,m.ammo,m.gun,m.display,v.assets.model ? v.assets.model->toString() : "none"); }
+            if (v.assets.entityDeclared && (!v.assets.model || !v.assets.texture)) diagnosticOnce("entity:"+m.ammo,"entity requires model and texture: "+m.ammo);
+        }
+    }
+    state.inbox.clear();
+    for (auto& [serial,v]:state.visuals) v.driven=false;
+}
+void endTick(ClientLevel& level) {
+    if (!shooter::worldToken()) return;
+    auto client=ll::service::getClientInstance(); if (!client || !shooter::ownsClient(&*client) || client->getLevel()!=&level) return;
+    auto* player=client->getLocalPlayer(); if (!player) return;
+    std::lock_guard lock(mutex); if (!state.enabled) return;
+    sync(player->getDimensionId());
+    for (auto it=state.visuals.begin();it!=state.visuals.end();) {
+        auto& v=it->second;
+        if (state.tick-v.seen>uint64_t(std::max(1,v.message.life-v.message.age))+2) { it=state.visuals.erase(it); continue; }
+        if (!v.driven) if (auto* actor=resolve(level,v)) try {
+            step(v,actor,vector(actor->getPosition()),v.message.velocity,v.message.age);
+        } catch (std::exception const& e) {
+            diagnosticOnce("emission:"+v.message.ammo,e.what()); v.assets.particle.reset();
+        }
+        ++it;
+    }
+}
+void beforeDrive(uint64_t serial,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
+    if (!shooter::worldToken()) return;
+    std::lock_guard lock(mutex); if (!state.enabled) return;
+    if (auto it=state.visuals.find(serial);it!=state.visuals.end()) {
+        it->second.driven=true;
+        try { step(it->second,actor,position,velocity,age); }
+        catch (std::exception const& e) {
+            diagnosticOnce("emission:"+it->second.message.ammo,e.what()); it->second.assets.particle.reset();
+        }
+    }
+}
+void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
+    if (!shooter::worldToken() || !shooter::ownsClient(&context.mClientInstance) || !context.mImpl) return;
+    auto& client=context.mClientInstance; auto* player=client.getLocalPlayer(); if (!player) return;
+    auto* level=client.getLevel(); if (!level) return;
+    std::lock_guard lock(mutex); if (!state.enabled || state.failed) return; sync(player->getDimensionId());
+    auto& screen=context.mScreenContext; auto textures=client.getTextureGroup();
+    auto buffers=screen.tessellator.mBufferResourceService.lock(); auto* builder=renderDragonFrameBuilder();
+    int lighting=builder && builder->isRayTracingEnabled() ? 1 : builder && builder->isDeferredEnabled() ? 2 : 0;
+    model::RenderResourceKey key{state.world,reinterpret_cast<uintptr_t>(&client),reinterpret_cast<uintptr_t>(textures.get()),reinterpret_cast<uintptr_t>(buffers.get()),reinterpret_cast<uintptr_t>(builder),lighting};
+    if (!key.ready()) return;
+    if (state.resources && *state.resources!=key) release(); state.resources=key;
+    auto* light=client.getLightTexture(); auto& stack=screen.camera.worldMatrixStack.get();
+    if (!light || stack.stack->empty()) return;
+    auto& renderers=client.getBlockEntityRenderDispatcher().mRenderers.get();
+    auto* moving=static_cast<MovingBlockActorRenderer*>(renderers[BlockActorRendererId::MovingBlock].get());
+    if (!moving) return;
+    auto const& material=lighting ? moving->mBlockMaterials[int(BlockRenderLayer::RenderlayerBlend)].get() : context.mItemInHandRenderer.mMatBlendBlock.get();
+    auto camera=context.mImpl->mCameraPosition.get(); auto base=stack.top()._m.get();
+    for (auto& [serial,v]:state.visuals) {
+        auto* actor=level->getRuntimeEntity(ActorRuntimeID{v.message.runtime},false);
+        if (!actor || actor->getOrCreateUniqueID().rawID!=v.message.unique || actor->mRemoved) continue;
+        if (renderer.mActorRenderQueue->find(gsl::not_null<Actor*>{actor})==renderer.mActorRenderQueue->end()) continue;
+        auto* asset=assetFor(v,client); if (!asset) continue;
+        auto position=actor->getInterpolatedPosition(context.mFrameAlpha);
+        auto& region=actor->getDimensionBlockSource();
+        auto brightness=region.getBrightnessPair(BlockPos{native(a::lightProbe(vector(position)))});
+        brightness.block->mValue=15;
+        int sky=std::clamp(int(brightness.sky->mValue),0,15); auto& mesh=meshFor(*asset,screen,sky);
+        ActorShaderManager::setupShaderParameters(screen,region,brightness,glm::vec4(1),1.f,false,*light,Vec2{1,1},Vec4{0,0,0,0});
+        MatrixScope matrix(stack);
+        matrix.ref.mat->_m=glm::translate(base,glm::vec3(position.x-camera.x,position.y-camera.y,position.z-camera.z))*a::pose(v.rotation,context.mFrameAlpha);
+        model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
+        Texture texture=asset->texture;
+        mesh.renderMesh(screen,material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
+        if (v.diagnostic && !v.drawLogged) {
+            v.drawLogged=true;
+            log().info("[ammo-client] serial={} pose yaw={} pitch={} backend={} block=15 sky={} collected=true model={}",
+                serial,v.rotation.yaw,v.rotation.pitch,lighting,sky,v.assets.model->toString());
+        }
+    }
+}
+void draw(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
+    try { drawImpl(renderer,context); }
+    catch (std::exception const& e) {
+        std::lock_guard lock(mutex);
+        if (!state.failed) log().error("[ammo-client] draw disabled until lifecycle reset: {}",e.what());
+        state.failed=true;
+    }
+}
+void enable() {
+    initializedHook=AmmoInitialize::hook()==0;
+    state.enabled=initializedHook;
+    if (!state.enabled) log().error("[ammo-client] particle initialization hook unavailable; ammo effects disabled");
+    command=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
+        auto& cmd=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczammo","TACZ ammo model/particle diagnostics");
+        cmd.overload<DiagnosticParams>().text("diag").required("count").execute([](CommandOrigin const&,CommandOutput& out,DiagnosticParams const& p) {
+            if (!shooter::worldToken()) return out.error("No world session");
+            if (p.count<0 || p.count>16) return out.error("diag: 0 stops; 1..16 bullets for 20 seconds");
+            std::lock_guard lock(mutex); auto now=std::chrono::steady_clock::now();
+            if (now<state.rearm) return out.error("Wait one second before rearming");
+            state.rearm=now+std::chrono::seconds(1); state.deadline=now+std::chrono::seconds(20); state.diagnostic=p.count;
+            for (auto& [id,v]:state.visuals) v.diagnostic=false;
+            out.success("Ammo diagnostics armed: "+std::to_string(p.count));
+        });
+    });
+}
+void disable() {
+    if (command) ll::event::EventBus::getInstance().removeListener(command); command=nullptr;
+    if (initializedHook) AmmoInitialize::unhook();
+    initializedHook=false;
+    std::lock_guard lock(mutex); clearLocked(); state.enabled=false;
+}
+} // namespace tacz::client::ammo

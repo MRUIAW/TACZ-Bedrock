@@ -54,6 +54,7 @@
 #include "gun/BulletExperiment.h"
 #include "native/BulletWater.h"
 #include "net/BulletPacket.h"
+#include "net/AmmoVisualPacket.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "server/AmmoHitBlockEvent.h"
 #include "native/BulletHole.h"
@@ -155,7 +156,20 @@ void removeActor(Actor& actor, Bullet& b) {
     placeBullet(actor, b, true); // final authoritative endpoint, even between scheduled placements
     actor.remove();
 }
+void sendVisual(Level& level,Bullet const& b,bool removed=false) {
+    model::ammo::Message m;
+    m.serial=b.serial; m.runtime=b.runtime; m.unique=b.entity.rawID; m.owner=b.shooter.rawID;
+    m.dimension=b.dimension; m.age=b.motion.age; m.life=b.motion.life;
+    m.velocity=b.motion.vel; m.ammo=b.ammoId; m.gun=b.gunId.toString(); m.display=b.displayId; m.removed=removed;
+    // A superset of native trackers, including clients joining or entering range
+    // later. Metadata alone never creates an actor or extends native residency.
+    level.forEachPlayer([&](Player& viewer) {
+        if (viewer.getDimensionId()==b.dimension) net::AmmoVisualPacket{m}.sendTo(viewer);
+        return true;
+    });
+}
 void sendRemoval(Level& level, Bullet const& b) {
+    sendVisual(level,b,true);
     gun::bullet::Message m;
     m.kind = gun::bullet::Kind::Remove; m.serial = b.serial; m.runtime = b.runtime;
     m.unique = b.entity.rawID; m.dimension = b.dimension; m.motion = b.motion;
@@ -434,6 +448,7 @@ void tickAll(Level& level) {
     level.forEachPlayer([&](Player& player) { sample(player); return true; });
     for (auto const& entity : level.getEntities()) if (auto actor = entity.tryUnwrap()) sample(*actor);
     for (auto it = bullets.begin(); it != bullets.end();) {
+        sendVisual(level,*it); // pre-movement velocity, as Java's particle/pose tick
         std::string reason;
         bool alive = tick(level, *it, reason);
         if (it->experimentDiagnostic) experimentLog(*it, level.fetchEntity(it->entity, true), alive);
@@ -544,6 +559,7 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         hitdiag::spawn(shooter, diagnostic, b.serial, i, origin, direction, velocity, input,
             inherited, inaccuracy);
         bullets.push_back(std::move(b));
+        sendVisual(shooter.getLevel(),bullets.back());
         logger().info(
             "[bullet #{}] fired at {:.2f} blocks/tick (x{:.2f}), inaccuracy {:.2f}, life {} ticks, damage {:.1f} at the muzzle",
             bullets.back().serial,

@@ -1,0 +1,151 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <glm/gtc/matrix_transform.hpp>
+#include <nlohmann/json.hpp>
+
+namespace tacz::model::ammo {
+inline constexpr uint64_t GlobalMaximum=10000;
+inline glm::vec2 lightUV(int sky) {
+    // SingleBlock UV1 is a packed word, not ordinary light-texture coordinates.
+    return {0.f,float((15<<4)|std::clamp(sky,0,15))/65535.f};
+}
+inline glm::dvec3 lightProbe(glm::dvec3 position) {
+    // Java Entity eye height is dimensions.height*.85; kinetic bullet height1/16.
+    position.y+=double(.0625f*.85f); return position;
+}
+struct ParticleConfig {
+    std::string name;
+    int count=1, lifetime=20;
+    glm::dvec3 delta{0};
+    double speed=0;
+};
+inline std::optional<ParticleConfig> particleConfig(nlohmann::json const& j) {
+    try {
+    if (!j.is_object()) return {};
+    ParticleConfig p;
+    p.name=j.value("name",std::string{}); p.count=j.value("count",1);
+    p.lifetime=j.value("life_time",20); p.speed=j.value("speed",0.);
+    if (auto it=j.find("delta"); it!=j.end()) {
+        if (!it->is_array() || it->size()!=3) return {};
+        for (int i=0;i<3;++i) p.delta[i]=(*it)[i].get<double>();
+    }
+    if (p.name.empty() || p.count<0 || p.lifetime<0 || !std::isfinite(p.speed)) return {};
+    for (int i=0;i<3;++i) if (!std::isfinite(p.delta[i])) return {};
+    return p;
+    } catch (...) { return {}; }
+}
+inline std::string_view bedrockParticle(std::string_view name) {
+    if (name=="smoke" || name=="minecraft:smoke") return "minecraft:basic_smoke_particle";
+    if (name=="mycelium" || name=="minecraft:mycelium") return "minecraft:mycelium_dust_particle";
+    if (name=="campfire_signal_smoke" || name=="minecraft:campfire_signal_smoke") return "minecraft:campfire_tall_smoke_particle";
+    return {};
+}
+struct Candidate { glm::dvec3 position{}, velocity{}; };
+// The zero-count branch deliberately ignores the owner, exactly as Java does.
+inline Candidate zeroCandidate(ParticleConfig const& p,glm::dvec3 position) {
+    return {position,p.speed*p.delta};
+}
+inline Candidate randomCandidate(ParticleConfig const& p,glm::dvec3 position,glm::dvec3 movement,
+    double fraction,glm::dvec3 gaussianPosition,glm::dvec3 gaussianVelocity) {
+    return {position+fraction*movement+gaussianPosition*p.delta,gaussianVelocity*p.speed};
+}
+inline bool outsideOwner(Candidate const& c,std::optional<glm::dvec3> owner) {
+    return !owner || glm::dot(c.position-*owner,c.position-*owner)>9.;
+}
+inline uint64_t bulletBudget(ParticleConfig const& p) {
+    // Inputs are non-negative int32; multiplication is widened before evaluating.
+    return uint64_t(std::max(1,p.count))*uint64_t(std::max(1,p.lifetime));
+}
+inline double smoothRotation(double previous,double target) {
+    while (target-previous < -180.) previous-=360.;
+    while (target-previous >=180.) previous+=360.;
+    return previous+.2*(target-previous);
+}
+struct Rotation {
+    double yaw=0,pitch=0,previousYaw=0,previousPitch=0;
+    void launch(glm::dvec3 v) {
+        yaw=previousYaw=glm::degrees(std::atan2(v.x,v.z));
+        pitch=previousPitch=glm::degrees(std::atan2(v.y,std::hypot(v.x,v.z)));
+    }
+    void tick(glm::dvec3 v) {
+        previousYaw=yaw; previousPitch=pitch;
+        auto y=glm::degrees(std::atan2(v.x,v.z));
+        auto p=glm::degrees(std::atan2(v.y,std::hypot(v.x,v.z)));
+        if (previousYaw==0 && previousPitch==0) {
+            previousYaw=y; previousPitch=p; yaw=y; pitch=p;
+        }
+        yaw=smoothRotation(previousYaw,y); pitch=smoothRotation(previousPitch,p);
+        // Entity.lerpRotation also wraps the old endpoint before frame lerp.
+        while (yaw-previousYaw < -180.) previousYaw-=360.;
+        while (yaw-previousYaw >=180.) previousYaw+=360.;
+        while (pitch-previousPitch < -180.) previousPitch-=360.;
+        while (pitch-previousPitch >=180.) previousPitch+=360.;
+    }
+};
+inline glm::mat4 pose(Rotation const& r,float alpha) {
+    auto yaw=float(r.previousYaw+(r.yaw-r.previousYaw)*alpha);
+    auto pitch=float(r.previousPitch+(r.pitch-r.previousPitch)*alpha);
+    auto m=glm::rotate(glm::mat4(1),glm::radians(yaw-180.f),glm::vec3(0,1,0));
+    m=glm::rotate(m,glm::radians(pitch),glm::vec3(1,0,0));
+    m=glm::translate(m,glm::vec3(0,1.5f,0));
+    return glm::scale(m,glm::vec3(-1,-1,1));
+}
+// Companion protocol: the tested 91-byte bullet-drive v1 is never reinterpreted.
+struct Message {
+    uint64_t serial=0,runtime=0;
+    int64_t unique=0,owner=0;
+    int dimension=0,age=0,life=0;
+    bool removed=false;
+    std::string ammo,gun,display;
+    glm::dvec3 velocity{};
+};
+inline std::string encode(Message const& m) {
+    nlohmann::json j={{"v",1},{"serial",m.serial},{"runtime",m.runtime},{"unique",m.unique},
+        {"owner",m.owner},{"dimension",m.dimension},{"age",m.age},{"life",m.life},
+        {"removed",m.removed},{"ammo",m.ammo},{"gun",m.gun},{"display",m.display},
+        {"velocity",{m.velocity.x,m.velocity.y,m.velocity.z}}};
+    return j.dump();
+}
+inline std::optional<Message> decode(std::string_view bytes) {
+    // IDs and numeric records only; no pack data or geometry travels over the wire.
+    if (bytes.size()>16384) return {};
+    try {
+        auto j=nlohmann::json::parse(bytes);
+        if (j.at("v")!=1) return {};
+        Message m;
+        m.serial=j.at("serial"); m.runtime=j.at("runtime"); m.unique=j.at("unique");
+        m.owner=j.at("owner"); m.dimension=j.at("dimension"); m.age=j.at("age"); m.life=j.at("life");
+        m.removed=j.at("removed"); m.ammo=j.at("ammo"); m.gun=j.at("gun"); m.display=j.at("display");
+        auto const& v=j.at("velocity"); if (!v.is_array() || v.size()!=3) return {};
+        for (int i=0;i<3;++i) { m.velocity[i]=v[i].get<double>(); if (!std::isfinite(m.velocity[i])) return {}; }
+        if (!m.serial || !m.runtime || m.age<0 || m.life<1) return {};
+        return m;
+    } catch (...) { return {}; }
+}
+// Reservation accounting never retains native particle/emitter pointers. Holding
+// through one extra native tick is conservative when the two tick phases differ.
+class Reservations {
+    struct Entry { uint64_t serial,until; };
+    std::deque<Entry> entries;
+public:
+    void clear() { entries.clear(); }
+    void retire(uint64_t tick) {
+        std::erase_if(entries,[=](Entry const& e) { return e.until<=tick; });
+    }
+    bool available(uint64_t serial,uint64_t limit) const {
+        if (entries.size()>=GlobalMaximum) return false;
+        return uint64_t(std::count_if(entries.begin(),entries.end(),[=](Entry const& e) { return e.serial==serial; }))<limit;
+    }
+    void added(uint64_t serial,uint64_t tick,int lifetime) {
+        entries.push_back({serial,tick+uint64_t(std::max(1,lifetime))+1});
+    }
+    size_t size() const { return entries.size(); }
+};
+} // namespace tacz::model::ammo

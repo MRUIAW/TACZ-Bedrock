@@ -1,4 +1,5 @@
 #include "client/render/BulletHoles.h"
+#include "client/render/AmmoEffects.h"
 
 #include <chrono>
 #include <fstream>
@@ -308,6 +309,7 @@ LL_TYPE_INSTANCE_HOOK(HoleEffects,ll::memory::HookPriority::Normal,LevelRenderer
     &LevelRendererPlayer::$renderEntityEffects,void,BaseActorRenderContext& context) {
     origin(context);
     if (!shooter::worldToken() || !shooter::ownsClient(&context.mClientInstance)) return;
+    ammo::draw(*this,context);
     std::lock_guard lock(mutex);
     if (!state.enabled) return;
     try { draw(context); }
@@ -326,7 +328,7 @@ LL_TYPE_INSTANCE_HOOK(HolePacksChanged,ll::memory::HookPriority::Normal,ClientIn
     origin(definitions);
 }
 } // namespace
-void clear() { std::lock_guard lock(mutex); clearLocked("world/resource reload"); }
+void clear() { ammo::clear(); std::lock_guard lock(mutex); clearLocked("world/resource reload"); }
 void tick() {
     if (!shooter::worldToken()) return;
     auto client=ll::service::getClientInstance();

@@ -8,6 +8,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.19] - 2026-11-03
+
+### Added - ammo entity models and flight particles
+
+- Added generic ammo entity model and texture resolution for any ammo display that
+  declares both `entity.model` and `entity.texture`, independent of tracer state.
+  Models use the resident native bullet actor, Java-derived interpolated pose, and
+  the existing typed world-effects render pass.
+- Added the versioned JSON v1 visual companion alongside the unchanged 91-byte
+  bullet-drive payload. It carries ammo, gun/display, owner and motion metadata to
+  every same-dimension client that may track the bullet; removal and lifecycle
+  clearing are explicit.
+- Added Java flight-particle branches, owner exclusion, lifetime initialization and
+  the accepted mappings `smoke` -> `minecraft:basic_smoke_particle`, `mycelium` ->
+  `minecraft:mycelium_dust_particle`, and `campfire_signal_smoke` ->
+  `minecraft:campfire_tall_smoke_particle`.
+- Native vanilla emitter caps are retained: 50 for basic smoke, 50 for mycelium
+  dust and 200 for tall campfire smoke. A rejected request spawns nothing. This is
+  an accepted divergence from Java's full per-layer count and oldest-first eviction;
+  restoring Java's full count is future roadmap work.
+- Stage 5 ordering is now ammo entity models/particles first; tracers move to 0.4.20+.
+- Synthetic coverage includes companion versioning, Java pose/math, particle branches,
+  mappings, reservations and generic model selection. Release remains pending live
+  normal/deferred/RTX and gameplay acceptance.
+
 ## [0.4.18] - 2026-11-02
 
 - Tools: e2e helpers moved to BeDD v0.3.1.

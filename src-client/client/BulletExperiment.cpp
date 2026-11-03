@@ -21,6 +21,7 @@
 #include "mc/entity/components/MovementInterpolatorComponent.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/sound/GunSound.h"
+#include "client/render/AmmoEffects.h"
 #include "gun/BulletExperiment.h"
 #include "mod/TaczMod.h"
 #include "native/BulletWater.h"
@@ -163,6 +164,7 @@ void registerCommands() {
 }
 }
 void clear() {
+    ammo::clear();
     std::lock_guard lock(mutex); clearLocked("world-exit"); inbox.clear(); placementInbox.clear();
 }
 void tick(ClientLevel& level) {
@@ -171,6 +173,8 @@ void tick(ClientLevel& level) {
     if (!client || !shooter::ownsClient(&*client) || client->getLevel() != &level) return;
     auto* player = client->getLocalPlayer(); if (!player) return;
     int dim = player->getDimensionId();
+    ammo::beginTick(level);
+    {
     std::lock_guard lock(mutex); ++ticks;
     if (scopeWorld != world || (dimension && *dimension != dim)) clearLocked("scope-change");
     scopeWorld = world; dimension = dim;
@@ -211,6 +215,7 @@ void tick(ClientLevel& level) {
         }
         bool water = false;
         bool alive = b.tick([&](glm::dvec3 position) {
+            ammo::beforeDrive(b.spawn.serial,actor,position,b.motion.vel,b.motion.age);
             water = actor && native::bulletInWater(actor->getDimensionBlockSource(),position); return water;
         });
         bool canDrive = driver.available && static_cast<bool>(interpolator);
@@ -258,8 +263,11 @@ void tick(ClientLevel& level) {
             summary(b,"local-expire"); auto serial = it->first; ++it; states.remove(serial);
         } else ++it;
     }
+    }
+    ammo::endTick(level);
 }
 void enable() {
+    ammo::enable();
     commandListener = ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>(
         [](auto&) { registerCommands(); });
     if (!hookAttempted) {
@@ -272,6 +280,7 @@ void enable() {
     else logger().info("[bullet-drive-startup] alwaysOn=true tick=true absolute={} delta={} marker={}",installed[0],installed[1],driver.marker);
 }
 void disable() {
+    ammo::disable();
     clear();
     if (installed[1]) BulletDelta::unhook();
     if (installed[0]) BulletAbsolute::unhook();
