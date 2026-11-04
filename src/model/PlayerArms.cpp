@@ -4,10 +4,12 @@
 #include <numbers>
 
 #include "model/GunModelRules.h"
+#include "model/PackedUV.h"
 
 namespace tacz::model {
 
-std::vector<Vertex> playerArmVertices(Arm side, bool slim, bool sleeve) {
+std::vector<Vertex> playerArmVertices(Arm side, bool slim, bool sleeve,
+    glm::uvec2 textureSize, float insetTexels) {
     bool left = side == Arm::Left;
     float width = slim ? 3.0f : 4.0f;
     // Includes the vanilla part pivot, NOT a guessed shoulder-centred box. Modern left-arm
@@ -15,7 +17,35 @@ std::vector<Vertex> playerArmVertices(Arm side, bool slim, bool sleeve) {
     glm::vec3 origin{left ? 4.0f : (slim ? -7.0f : -8.0f), 0, -2};
     glm::vec2 uv = left ? (sleeve ? glm::vec2{48, 48} : glm::vec2{32, 48})
                         : (sleeve ? glm::vec2{40, 32} : glm::vec2{40, 16});
-    return boxVertices(origin, {width, 12, 4}, uv, {64, 64}, sleeve ? 0.25f : 0.0f);
+    auto vertices = boxVertices(origin, {width, 12, 4}, uv, {64, 64}, sleeve ? 0.25f : 0.0f);
+    if (!sleeve || insetTexels == 0) return vertices;
+    if (!textureSize.x || !textureSize.y || !std::isfinite(insetTexels) || insetTexels < 0)
+        throw ModelError("invalid sleeve UV inset or texture size");
+    for (size_t face = 0; face < vertices.size(); face += 4) {
+        glm::vec2 lo(1), hi(0);
+        for (size_t k = 0; k < 4; ++k) {
+            lo = glm::min(lo, vertices[face + k].uv);
+            hi = glm::max(hi, vertices[face + k].uv);
+        }
+        for (int axis = 0; axis < 2; ++axis) {
+            double inset = double(insetTexels) / textureSize[axis];
+            double lower = double(lo[axis]) + inset, upper = double(hi[axis]) - inset;
+            if (lower >= upper) throw ModelError("sleeve UV inset collapses face");
+            float first = static_cast<float>(lower);
+            if (first < lower) first = std::nextafter(first, 1.0f);
+            // Native ceil(uv*65535) would push the maximum edge outside the safe
+            // half-texel boundary. Align inward by less than one UNORM16 step,
+            // then check both float and decoded values (float multiply can round).
+            float last = static_cast<float>(std::floor(upper * 65535.0) / 65535.0);
+            while (last > upper || double(packUV16(last)) / 65535.0 > upper)
+                last = std::nextafter(last, 0.0f);
+            for (size_t k = 0; k < 4; ++k) {
+                auto& value = vertices[face + k].uv[axis];
+                value = value == lo[axis] ? first : last;
+            }
+        }
+    }
+    return vertices;
 }
 
 std::optional<glm::mat4> playerArmTransform(GeoModel const& model, std::span<int const> path,
