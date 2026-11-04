@@ -1,14 +1,18 @@
 # TACZ-Bedrock 路线图
 
-> 0.4.22c待复测：b/dev@530d5ed部署hi2/RTX后已不崩，但70次named/0观察append后回退。
-> 新增`/taczparticle trailtest`八阶段实验、结构预检及前12个不同effect名；生产仅去collision
-> 作未证实隔离。根因未确认、未验收，版本不变。见[未生成取证](CAMPFIRE-NAMED-0.4.22c.md)。
+> 0.4.22c用户实测（2026-11-04，hi2/RTX，RPG）：trailtest八阶段中，对照、exp_0到exp_4均被引擎创建，
+> 仅加回collision组件的exp_5未创建，去collision的正式定义被创建。**碰撞组件导致整个定义被丢弃**
+> （无报错，内容日志当时关闭，组件内具体非法字段未定位）。生产去collision后60次named请求、
+> 60次观察append、无回退。用户确认：烟沿弹道连续并超过原32格距离；起始完全不透明、之后慢慢
+> 透明淡出，与Java一致；除"刚发射时粒子不是离摄像机很近就有"一项差异外，其余外观与Java无明显区别。
+> 仅RTX单后端、单枪（RPG）、单一场景；普通/deferred、其他campfire枪、连续射击负载未验收。
+> **碰撞已知缺失，用户决定之后再修**；发射初期粒子近镜头表现的含义待确认。见[未生成取证](CAMPFIRE-NAMED-0.4.22c.md)。
 
-> 当前版本 **0.4.22**（2026-11-04）：campfire-only named 发射器默认接生产，按用户指示直接实机看轨迹，不先做回收验证。只在匹配、未移除原生弹丸驻留时生成；named 不套旧32格粒子门；整个 client 该 kind 本地寿命估算软限200，非 native 存活数。smoke/mycelium、AWP首段、isGlobal/原生视距未改。三后端/生产轨迹待部署实测，不能把探针样例当作本版验收。皮肤绑定、袖层细线、弹孔及 emissive 既有状态保留；袖层细线修复与曳光弹顺延 **0.4.23+**。目标：Minecraft Bedrock 1.26.51.01 + LeviLamina 26.51.9。
+> 当前版本 **0.4.22**（2026-11-04）：campfire-only named 发射器默认接生产，按用户指示直接实机看轨迹，不先做回收验证。只在匹配、未移除原生弹丸驻留时生成；named 不套旧32格粒子门；整个 client 该 kind 本地寿命估算软限200，非 native 存活数。smoke/mycelium、AWP首段、isGlobal/原生视距未改。RTX/RPG轨迹已由用户确认（见上），其余后端与负载未验收。皮肤绑定、袖层细线（三个后端均出现）、弹孔及 emissive 既有状态保留；袖层细线修复与曳光弹顺延 **0.4.23+**。目标：Minecraft Bedrock 1.26.51.01 + LeviLamina 26.51.9。
 >
 > 0.4.22 参数、Java 差异、软限/回退及精简 RPG 实测见 [CAMPFIRE-TRAIL-0.4.22](CAMPFIRE-TRAIL-0.4.22.md)。0.4.21 独立斜握修复不代表经典皮肤绑定获验收。
 >
-> 首发断言崩溃已由b修复并经用户确认；c调查named无append、去collision作隔离候选，尚未证明生成修复，待复测。见[转储定位](CAMPFIRE-CRASH-0.4.22b.md)及[未生成取证](CAMPFIRE-NAMED-0.4.22c.md)。版本不bump。
+> 首发断言崩溃已由b修复并经用户确认；c实验确认碰撞组件使定义被丢弃，去除后生成成功并经用户RTX实测确认。见[转储定位](CAMPFIRE-CRASH-0.4.22b.md)及[未生成取证](CAMPFIRE-NAMED-0.4.22c.md)。版本不bump。
 >
 > 本文件每个版本更新一次。逐版的详细改动见 [`CHANGELOG.md`](../CHANGELOG.md)，各项调查与设计见 `docs/` 下的专题文档。
 

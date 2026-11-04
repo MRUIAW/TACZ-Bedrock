@@ -10,7 +10,21 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.22] - 2026-11-04
 
-### Investigated - Named campfire no-append, bounded experiment (0.4.22c, pending retest)
+### Verified - Named campfire trail, user RTX/RPG acceptance (2026-11-04)
+
+- `/taczparticle trailtest` on hi2: control `tacz:smoke_probe` and `trail_exp_0..4`
+  were created by the engine; `trail_exp_5` (adds back `particle_motion_collision`) was
+  not; the production definition without collision was created. The collision component
+  makes the engine drop the whole definition silently. The exact illegal field was
+  not located (content log was off).
+- Production RPG fire: 60 named requests, 60 observed appends, no fallback.
+- User confirmed (RTX, RPG only): the trail is continuous along the path past the old
+  32-block cutoff; it starts fully opaque and fades out gradually like Java; apart
+  from one difference (particles near the camera right after firing) it looks like Java.
+- Not accepted: normal/deferred backends, other campfire guns, sustained-fire load.
+  Terrain collision is missing and the user deferred it to later.
+
+### Investigated - Named campfire no-append, bounded experiment (0.4.22c)
 
 - User deployed b/dev `530d5ed` to hi2 / RTX and confirmed no crash. Logs show70
   named requests, zero observed named appends, then timeout/native fallback. Visible
