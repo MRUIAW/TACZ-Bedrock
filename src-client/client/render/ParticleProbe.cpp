@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <exception>
 #include <map>
 #include <limits>
 #include <mutex>
@@ -45,6 +46,9 @@ struct Record {
     uint64_t world;
     glm::dvec3 position,velocity;
     double life;
+    uint64_t requestTick=0;
+    Clock::time_point requestedAt{};
+    bool captured=false;
     unsigned entries=0,appends=0;
 };
 struct State {
@@ -54,7 +58,9 @@ struct State {
     std::map<uint32_t,Record> records;
     uint64_t world=0,pack=0,tick=0;
     int dimension=0;
-    unsigned issued=0;
+    unsigned issued=0,rejected=0,returned=0,callErrors=0;
+    uint64_t windowId=0;
+    p::Timing apiTime,initializerDelay;
     glm::dvec3 anchor{};
     Clock::time_point deadline{};
     bool enabled=false,ready=false,reloading=false;
@@ -71,12 +77,17 @@ glm::dvec3 vector(Vec3 const& v) { return {v.x,v.y,v.z}; }
 void finish(char const* reason) {
     observing=false;
     if (state.run||state.queued||!state.records.empty()) {
-        unsigned entries=0,appends=0;
-        for (auto const& [token,r]:state.records) { entries+=r.entries; appends+=r.appends; }
-        log().info("[particle-probe-summary] reason={} requests={} initializerEntries={} observedAppends={} visibility=unobserved liveEmitters=unknown leases={} cleanup=natural-life-max5s-no-handle",
-            reason,state.issued,entries,appends,state.budget.size());
+        unsigned entries=0,completed=0,appends=0;
+        for (auto const& [token,r]:state.records) { entries+=r.captured; completed+=r.entries; appends+=r.appends; }
+        auto config=state.run.value_or(state.queued.value_or(p::Config{}));
+        log().info("[particle-probe-summary] window={} mode={} reason={} planned={} scheduled={} mirroredRejects={} requests={} apiCalls={} apiReturned={} apiErrors={} apiInFlight={} apiTimed={} apiTotalUs={} apiMeanUs={} apiMaxUs={} initializerEntries={} initializerCompleted={} observedAppends={} initializerMissing={} initializerDelaySamples={} initializerDelayMeanUs={} initializerDelayMaxUs={} elapsedMs={} visibility=unobserved liveEmitters=unknown leases={} cleanup=natural-life-max5s-no-handle frameTime=unmeasured GPU=unmeasured",
+            state.windowId,p::modeName(config),reason,config.count,state.run?state.window.index:0,state.rejected,state.issued,state.issued,state.returned,state.callErrors,state.issued-state.returned-state.callErrors,state.apiTime.count,
+            double(state.apiTime.totalNs)/1000.,state.apiTime.meanUs(),double(state.apiTime.maxNs)/1000.,entries,completed,appends,state.issued-entries,
+            state.initializerDelay.count,state.initializerDelay.meanUs(),double(state.initializerDelay.maxNs)/1000.,
+            state.run?milliseconds()-state.window.startMs:0,state.budget.size());
     }
-    state.run.reset(); state.queued.reset(); state.records.clear(); state.issued=0; state.window.clear();
+    state.run.reset(); state.queued.reset(); state.records.clear(); state.issued=0; state.rejected=0;
+    state.returned=0; state.callErrors=0; state.apiTime={}; state.initializerDelay={}; state.window.clear();
 }
 bool queue(p::Config c,CommandOutput& out) {
     std::lock_guard lock(mutex);
@@ -84,15 +95,15 @@ bool queue(p::Config c,CommandOutput& out) {
         out.error("Probe not ready: wait for an owning client world tick after join/reload"); return false;
     }
     if (!p::valid(c)) {
-        out.error("Probe bounds: offset length<=64, velocity<=4 blocks/s, acceleration<=2 blocks/s^2, life .25..5 s, fade .05..life s, Gaussian sigma 0...25 blocks/s, count 1..8"); return false;
+        out.error("Probe bounds: offset/direction length<=64 (direction>=.001), velocity<=4 blocks/s, acceleration<=2 blocks/s^2, life .25..5 s, fade .05..life s, Gaussian sigma 0...25 blocks/s, count 1..8; range uses fixed 64/96/160/256 offsets"); return false;
     }
-    if (c.distance&&glm::length(c.offset)<.001) { out.error("distance direction must be nonzero"); return false; }
     if (state.run||state.queued) { out.error("Probe busy: use /taczparticle stop, then wait for the request leases"); return false; }
     if (!state.budget.available(c.count)) { out.error("Probe budget busy: wait for 160 client ticks AND 8 seconds; process total is limited to 64 requests (restart required after exhaustion)"); return false; }
     state.queued=c;
+    ++state.windowId;
     state.deadline=Clock::now()+std::chrono::seconds(10);
-    log().info("[particle-probe-control] mode={} queued={} world={} pack={} units=blocks-seconds defaultOff=true maxRequests=8 processMaximum=64 window=10s/200ticks visibility=unobserved",
-        c.distance?"distance-unfiltered-named-api":"sample-nonglobal-mirrored-gate",c.count,state.world,state.pack);
+    log().info("[particle-probe-control] window={} mode={} queued={} spacingTicks={} sizeScale={} world={} pack={} units=blocks-seconds defaultOff=true maxRequests=8 processMaximum=64 windowLimit=10s/200ticks visibility=unobserved",
+        state.windowId,p::modeName(c),c.count,p::spacing(c),c.sizeScale,state.world,state.pack);
     out.success("Particle probe queued; see [particle-probe] logs; /taczparticle stop cancels pending requests"); return true;
 }
 float get(MolangVariableMap const& map,char const* name) {
@@ -110,7 +121,8 @@ void issue(ParticleSystemInterface& system,p::Config const& config,glm::dvec3 po
     auto distance=system.getDistanceToCameraSqr(native(position));
     if (!std::isfinite(radius)||!std::isfinite(distance)||radius<0||distance<0) throw std::runtime_error("invalid camera distance probe");
     bool outside=distance>radius*radius;
-    if (!config.distance&&outside) {
+    if (!p::unfiltered(config)&&outside) {
+        ++state.rejected;
         log().info("[particle-probe] result=mirrored-distance-reject distanceSqr={} radius={} namedRequested=false position=({},{},{})",distance,radius,position.x,position.y,position.z); return;
     }
     auto token=state.budget.reserve(state.tick,milliseconds());
@@ -136,14 +148,24 @@ void issue(ParticleSystemInterface& system,p::Config const& config,glm::dvec3 po
     set(vars,"variable.tacz_probe_az",float(config.acceleration.z));
     set(vars,"variable.tacz_probe_life",float(config.life));
     set(vars,"variable.tacz_probe_fade",float(config.fade));
+    set(vars,"variable.tacz_probe_size_scale",float(config.sizeScale));
     if (get(*source,p::Token)!=-123.f) throw std::runtime_error("Molang source sentinel changed");
-    state.records.emplace(token,Record{state.world,position,velocity,config.life});
-    ++state.issued;
+    auto [record,inserted]=state.records.emplace(token,Record{state.world,position,velocity,config.life});
+    (void)inserted;
     observing=true;
-    log().info("[particle-probe] token={} phase=request mode={} tick={} radius={} distanceSqr={} wouldLevelReject={} position=({},{},{}) velocityBps=({},{},{}) accelerationBps2=({},{},{}) lifeS={} fadeS={} gaussianSigma={} mapRoundtrip=true copyClearSentinel=true source=native-owned-array leases={} append=unobserved render=unobserved",
-        token,config.distance?"distance-unfiltered":"sample-gated",state.tick,radius,distance,outside,
+    auto windowId=state.windowId;
+    log().info("[particle-probe] token={} window={} phase=request mode={} tick={} radius={} distanceSqr={} wouldLevelReject={} position=({},{},{}) velocityBps=({},{},{}) accelerationBps2=({},{},{}) lifeS={} fadeS={} gaussianSigma={} sizeScale={} mapRoundtrip=true copyClearSentinel=true source=native-owned-array leases={} append=unobserved render=unobserved",
+        token,windowId,p::modeName(config),state.tick,radius,distance,outside,
         position.x,position.y,position.z,velocity.x,velocity.y,velocity.z,config.acceleration.x,config.acceleration.y,config.acceleration.z,
-        config.life,config.fade,config.spread,state.budget.size());
+        config.life,config.fade,config.spread,config.sizeScale,state.budget.size());
+    // Prepare arguments before timing; exclude map construction and request log.
+    HashedString effect(p::Effect);
+    auto pos=native(position);
+    record->second.requestTick=state.tick;
+    record->second.requestedAt=Clock::now(); // dispatch boundary for initializer delay
+    ++state.issued;
+    int64_t durationNs=0;
+    std::exception_ptr error;
     {
         // A deferred/native worker observation must never wait on a mutex held
         // across the named API. The caller's world tick owns the native inputs.
@@ -152,14 +174,25 @@ void issue(ParticleSystemInterface& system,p::Config const& config,glm::dvec3 po
             explicit Unlocked(std::unique_lock<std::recursive_mutex>& l):lock(l) { lock.unlock(); }
             ~Unlocked() { lock.lock(); }
         } unlocked(lock);
-        system.addParticleEffect(HashedString(p::Effect),native(position),vars);
+        auto start=Clock::now();
+        try { system.addParticleEffect(effect,pos,vars); }
+        catch (...) { error=std::current_exception(); }
+        durationNs=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
     }
-    log().info("[particle-probe] token={} phase=returned returnType=void success=unknown visibility=unobserved",token);
+    bool current=state.windowId==windowId&&state.records.contains(token);
+    if (current) {
+        state.apiTime.add(durationNs);
+        if (error) ++state.callErrors; else ++state.returned;
+    }
+    log().info("[particle-probe] token={} window={} phase={} apiDurationUs={} windowStillTracked={} returnType=void success=unknown visibility=unobserved frameTime=unmeasured GPU=unmeasured",
+        token,windowId,error?"call-error":"returned",double(durationNs)/1000.,current);
+    if (error) std::rethrow_exception(error);
 }
 } // namespace
 uint32_t capture(E& emitter) noexcept {
     try {
     if (!observing.load(std::memory_order_relaxed)||!shooter::worldToken()||emitter.getEffectName().getString()!=p::Effect) return 0;
+    auto enteredAt=Clock::now(); // matching probe only; before observer-lock contention
     std::lock_guard lock(mutex);
     if (!state.run||state.world!=shooter::worldToken()||Clock::now()>=state.deadline) return 0;
     // Read the emitter's own initialized map only inside its existing initializer
@@ -168,7 +201,14 @@ uint32_t capture(E& emitter) noexcept {
     if (!std::isfinite(tokenValue)||tokenValue<1||tokenValue>p::LastToken||std::floor(tokenValue)!=tokenValue) return 0;
     auto token=uint32_t(tokenValue);
     auto it=state.records.find(token);
-    return it!=state.records.end()&&it->second.world==state.world&&it->second.entries==0 ? token : 0;
+    if (it==state.records.end()||it->second.world!=state.world||it->second.captured) return 0;
+    auto& r=it->second;
+    r.captured=true;
+    auto delay=std::chrono::duration_cast<std::chrono::nanoseconds>(enteredAt-r.requestedAt).count();
+    state.initializerDelay.add(delay);
+    log().info("[particle-probe] token={} window={} phase=initializer-entry delayUs={} delayClientTicks={} visibility=unobserved",
+        token,state.windowId,double(delay)/1000.,state.tick-r.requestTick);
+    return token;
     } catch (...) { return 0; } // diagnostics must never prevent native origin
 }
 void observed(uint32_t token,E& emitter,size_t before) noexcept {
@@ -191,9 +231,9 @@ void observed(uint32_t token,E& emitter,size_t before) noexcept {
     // them or inventing an emitter-translation conversion (see probe evidence).
     auto pos=vector(particle.mPosition.get());
     auto const& map=emitter.mMolangVariableMap.get();
-    log().info("[particle-probe] token={} phase=initializer appended=true liveBefore={} liveAfter={} maximum={} velocityBps=({},{},{}) expectedBps=({},{},{}) vyJitterExpected=0...04 lifeNs={} expectedLifeS={} initializerPositionRaw=({},{},{}) positionSpace=native-initializer requestWorldPosition=({},{},{}) worldPosition=unobserved emitterParams=({},{},{},{},{}) visibility=unobserved",
+    log().info("[particle-probe] token={} phase=initializer appended=true liveBefore={} liveAfter={} maximum={} velocityBps=({},{},{}) expectedBps=({},{},{}) vyJitterExpected=0...04 lifeNs={} expectedLifeS={} initializerPositionRaw=({},{},{}) positionSpace=native-initializer requestWorldPosition=({},{},{}) worldPosition=unobserved emitterParams=({},{},{},{},{}) emitterSizeScale={} visibility=unobserved",
         token,before,particles.size(),uint64_t(emitter.mMaxNumParticles),v.x,v.y,v.z,r.velocity.x,r.velocity.y,r.velocity.z,
-        particle.mParticleLifetime->count(),r.life,pos.x,pos.y,pos.z,r.position.x,r.position.y,r.position.z,get(map,"variable.tacz_probe_ax"),get(map,"variable.tacz_probe_ay"),get(map,"variable.tacz_probe_az"),get(map,"variable.tacz_probe_life"),get(map,"variable.tacz_probe_fade"));
+        particle.mParticleLifetime->count(),r.life,pos.x,pos.y,pos.z,r.position.x,r.position.y,r.position.z,get(map,"variable.tacz_probe_ax"),get(map,"variable.tacz_probe_ay"),get(map,"variable.tacz_probe_az"),get(map,"variable.tacz_probe_life"),get(map,"variable.tacz_probe_fade"),get(map,"variable.tacz_probe_size_scale"));
     } catch (...) {} // observations never change native control flow
 }
 void tick(LocalPlayer& player,ParticleSystemInterface* system,uint64_t world,int dimension,uint64_t pack) {
@@ -207,7 +247,7 @@ void tick(LocalPlayer& player,ParticleSystemInterface* system,uint64_t world,int
     if (state.queued) {
         if (Clock::now()>=state.deadline) { finish("queued-window-expired"); return; }
         state.run=state.queued; state.queued.reset(); state.issued=0;
-        state.window.arm(state.tick,milliseconds(),state.run->count,state.run->distance);
+        state.window.arm(state.tick,milliseconds(),state.run->count,p::spacing(*state.run));
         state.deadline=Clock::now()+std::chrono::seconds(10);
         state.anchor=vector(player.getPosition()); state.anchor.y+=1;
     }
@@ -216,9 +256,11 @@ void tick(LocalPlayer& player,ParticleSystemInterface* system,uint64_t world,int
     auto const config=*state.run;
     if (!state.window.due(state.tick,milliseconds())) return;
     auto index=state.window.index++;
-    auto offset=config.distance?p::distanceOffset(config.offset,index):config.offset;
+    auto windowId=state.windowId;
+    auto offset=p::offset(config,index);
     try { issue(*system,config,state.anchor+offset,lock); }
-    catch (std::exception const& e) { log().error("[particle-probe] rejected={}",e.what()); finish("request-error"); return; }
+    catch (std::exception const& e) { log().error("[particle-probe] window={} rejected={}",windowId,e.what()); if (state.windowId==windowId) finish("request-error"); return; }
+    catch (...) { log().error("[particle-probe] window={} rejected=unknown-native-exception",windowId); if (state.windowId==windowId) finish("request-error"); return; }
 }
 void clear() {
     std::lock_guard lock(mutex); finish("lifecycle-clear"); state.ready=false; state.world=0;
@@ -241,8 +283,13 @@ void enable() {
             });
         cmd.overload<DirectionParams>().text("distance").required("dx").required("dy").required("dz")
             .execute([](CommandOrigin const&,CommandOutput& out,DirectionParams const& a) {
-                p::Config c; c.distance=true; c.offset={a.dx,a.dy,a.dz}; c.spread=0; c.count=4; queue(c,out);
+                p::Config c; c.mode=p::Mode::Distance; c.offset={a.dx,a.dy,a.dz}; c.spread=0; c.count=4; queue(c,out);
             });
+        cmd.overload<DirectionParams>().text("range").required("dx").required("dy").required("dz")
+            .execute([](CommandOrigin const&,CommandOutput& out,DirectionParams const& a) {
+                queue(p::rangeConfig({a.dx,a.dy,a.dz}),out);
+            });
+        cmd.overload().text("stream").execute([](CommandOrigin const&,CommandOutput& out) { queue(p::streamConfig(),out); });
         cmd.overload().text("stop").execute([](CommandOrigin const&,CommandOutput& out) {
             std::lock_guard lock(mutex); finish("command-stop");
             out.success("Probe stopped; existing particles are configured for max 5 native simulation seconds; native cleanup remains unverified; budget retained");

@@ -10,6 +10,29 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.20] - 2026-11-03
 
+### Added - bounded range/stream probe (2026-11-04, live acceptance pending)
+
+- Extend only the isolated probe with `/taczparticle range <dx> <dy> <dz>`:
+  normalized finite direction, fixed 64/96/160/256-block offsets, one request per
+  20 client ticks. Explicit sizeScale=8 aids observation; all other modes retain
+  scale1 and old distance4/31/33/48 remains compatible. Deploy both client DLL
+  and updated `smoke_probe.particle.json`; visibility beyond about49 blocks is untested.
+- `/taczparticle stream` sends eight nearby scale1 particles, one per client
+  tick, velocity1/life2/fade1/spread0. Retain 8 leases, dual-clock retirement,
+  64 process requests, lifecycle cancellation and the mirrored non-global gate.
+  No production mapping, actor guard, AWP timing, caps or isGlobal changes.
+- Log named API duration/count, initializer entry delay/completion/appends and
+  window totals including in-flight calls. API wall time excludes map preparation
+  and includes synchronous diagnostics; it is not frame/GPU time. Reuse existing
+  second-level anim-frame logs. Eight particles cannot establish RPG/production
+  performance; native cleanup and acceleration motion remain unaccepted.
+- Document separate acceleration, old-distance, range and stream rounds with
+  fixed cameras and lease waits. Windows x64 Release passed server (8.672s),
+  staged server, then client (28.297s; final diagnostic correction rebuild 13.25s);
+  final configuration client. All 444 cases /
+  1,245,031 assertions passed, zero failed/skipped. Keep 0.4.20; no deployment,
+  game automation, push or merge into dev.
+
 ### Sampled - nearby and finite-range custom particle (2026-11-04, partial acceptance)
 
 - User reports the smoke looks like Java and movement/disappearance look correct.

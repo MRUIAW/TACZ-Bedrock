@@ -51,7 +51,10 @@ identifier=`tacz:smoke_probe`，`emitter_rate_instant.num_particles=1`，
 默认 Gaussian sigma=.1 blocks/s（对应 Java .005 blocks/tick），各轴独立，由独立
 C++ RNG 生成，生产 RNG 不受影响。定义再加 [0,.04) blocks/s 竖向初速，
 加速度 `(0,-.0012,0)` blocks/s²；5 秒寿命，最后 3 秒从 alpha .95 连续淡至 .05。
-固定随机半尺寸 .3–.6、固定随机 12 行烟纹理之一。初速/加速度/寿命/fade/位置可参数化。
+sample/start/distance/stream 固定随机半尺寸 .3–.6、固定随机 12 行烟纹理之一。
+range 显式使用8倍尺寸，半尺寸2.4–4.8（全宽/高4.8–9.6格）；request/control 和
+initializer map 读回记录 sizeScale=8。RP 将尺寸倍率 clamp 到1–8，其余模式传1。
+初速/加速度/寿命/fade/位置可参数化。
 
 连续淡出是 Java 20Hz alpha 步进的近似，未实现 Java 横向随机游走和碰撞。
 Gaussian 样本、provider 竖向 random、初始年龄与渲染插值也不保证逐帧一致。
@@ -72,6 +75,8 @@ emitter 过期，但本样例仍不把格式描述当作目标引擎回收测量
 /taczparticle start
 /taczparticle sample <dx> <dy> <dz> <vx> <vy> <vz> <ax> <ay> <az> <life> <fade> <spread> <count>
 /taczparticle distance <dx> <dy> <dz>
+/taczparticle range <dx> <dy> <dz>
+/taczparticle stream
 /taczparticle stop
 ```
 
@@ -84,10 +89,21 @@ acceleration 长度≤2，life .25–5，fade .05–life，spread 0–.25，coun
 默认 sample/start 在调用前镜像现有非 global 距离公式，门外记录拒绝且不调用 named API。
 
 `distance` 的三参是非零方向；沿归一化方向，在同一固定 anchor 的 4/31/33/48 格
-位置依次发一粒，间隔 20 client ticks。这是唯一显式**不套镜像门**的模式，用于测量
+位置依次发一粒，间隔 20 client ticks。`distance` 和 `range` 显式**不套镜像门**，用于测量
 named API 自身；它不修改生产 `Level::addParticle(...,false)`，不修改 caps 或距离设置。
 每个请求记录实际 camera distanceSqr、radius、wouldLevelReject。偏移距离不等于相机距离，
 第三人称或移动相机可能改变内外分组，必须按日志实际值判读。
+
+`range` 同样接受长度 .001–64 的有限方向向量，归一化后只采用固定
+**64/96/160/256格**，每20 client ticks一粒，共4粒，不接受自定义距离或数量。
+life=5秒/fade=3秒/spread=0/velocity=0/acceleration=0，仍有定义内0–.04竖向微初速。
+8倍尺寸是观察辅助，会影响覆盖面积与视觉负载，不能与原尺寸distance直接作性能比较。
+方向为世界轴，不随视线；测试前自行选好空旷、已加载、无遮挡背景，发射期间固定相机。
+
+`stream` 不带参数：固定 anchor+(0,1,4)，velocity=(1,0,0)，acceleration=0，
+life=2秒/fade=1秒/spread=0/sizeScale=1；每client tick一粒，共8粒。
+首末相隔7 ticks，在20Hz时约.35秒；无catch-up循环，每次tick最多一次请求。
+它仍镜像非global距离门，不跟随移动玩家，且复用原8 leases / 64进程请求保护。
 
 可直接复用的近处 sentinel（选择世界 +Z 有空地，玩家自行朝对应方向观察）：
 
@@ -105,7 +121,8 @@ named API 自身；它不修改生产 `Level::addParticle(...,false)`，不修�
 ## 有界生命周期与仍需验证的风险
 
 每窗口至多 8 个请求，10 秒/200 ticks 任一先到停止；sample 每 5 ticks 最多一粒，
-distance 每 20 ticks 一粒；无循环、自动重试、自动回退、枪 id/namespace 特判。
+distance/range 每20 ticks一粒，stream 每tick一粒且总数8；无自动重试、自动回退、
+枪 id/namespace 特判。所有模式每tick最多调用一次，排程迟到不会在单tick补发多粒。
 请求即保守占用 lease，独立于生产 reservation；最多 8 个未退休 lease。
 **每进程累计至多 64 个请求**，即使所有原生 emitter 都未回收，也不无限增殖；耗尽后
 只能由用户决定重启客户端，本任务不操作游戏。token 单调不复用，float 精确范围内。
@@ -128,8 +145,23 @@ named API 不返回 emitter，本实现没有合法的定向 expire 链；不会
 | --- | --- | --- |
 | `phase=request mapRoundtrip=true copyClearSentinel=true` | 当前调用前参数读回和源/副本 sentinel 检查通过 | resource 已加载、emitter 创建或 append 成功 |
 | `phase=returned returnType=void success=unknown` | named 调用已返回 | 实际创建、append 或渲染成功 |
+| `apiDurationUs` / summary `apiTotalUs/MeanUs/MaxUs` | 仅 named API 调用的墙钟耗时，包含同步执行的initializer观察/日志；排除map准备、request日志和调用后的重获锁 | 完整请求成本、纯引擎成本、GPU或frame time |
+| `phase=initializer-entry delayUs / delayClientTicks` | dispatch时间到匹配probe initializer入口的延迟及tick差；入口时间在观察锁前采样 | 不保证异步、不能当GPU延迟或粒子首次可见时间 |
 | `phase=initializer appended=true` | 该 token 对应 invocation 新增了粒子；记录真实初速/寿命、原始 initializer 位置和请求世界坐标、emitter 参数 | 两种位置未经空间换算不能求误差；后续运动、淡出、碰撞、实际可见时间、render/cull、回收 |
 | summary observedAppends=0 | 窗口未关联到 append | 不能断言被32格门拒绝、cap满或资源不存在 |
+
+窗口 summary 按window id/mode记录 planned、scheduled、mirroredRejects、requests/apiCalls、
+apiReturned、apiErrors、apiInFlight、apiTimed、initializerEntries、initializerCompleted、
+observedAppends、initializerMissing、延迟样本及elapsedMs。entries是已匹配入口数，
+completed是origin后完成观察数，每token最多一次；missing=已调用数−已匹配入口数，
+不是失败诊断。提前取消时可能有in-flight，耗时仅汇总窗口结束前已返回的调用；
+迟到返回单独记录原window和 `windowStillTracked=false`，不归入后续窗口。
+窗口或生命周期结束会丢弃未完成关联，不能据缺失推断没有native工作。
+
+复用 `GunRenderer::diagnoseFrame()` 既有秒级 `[anim-frame]` frames/seconds/rtx/deferred，
+用户保持持枪及有效pose，按日志时间计算frames/seconds并对照发射前后同场景；无新hook
+或每帧日志。未持枪/pose无效时可能没有这项日志。短stream落在约一秒桶内，只能提供粗略
+相关性；8粒、诊断日志和map检查的开销不能证明RPG持续负载、GPU时间或生产性能通过。
 
 主代理已部署首轮样例；后续仍由用户操作客户端，部署需 DLL **及上述新增 RP JSON**：
 
@@ -191,8 +223,8 @@ position、transform、`getParticleWorldPositionAndVelocity` 及 `particleOrigin
 诊断修正仅移除上述混空间范数，改记 `initializerPositionRaw=(...)`、
 `positionSpace=native-initializer`、`requestWorldPosition=(...)`、`worldPosition=unobserved`。
 不改粒子坐标、不调用额外 native 转换、不推导新的世界位置；生产弹药诊断保持原样。
-当前正在运行的旧 DLL 仍可能输出旧字段，用户后续加速度/distance采样可继续，判读时忽略
-旧 `positionError`；本修正未部署，不要求中断或重启。
+跟进提交时正在运行的旧 DLL 仍可能输出旧字段，判读时应忽略旧 `positionError`；
+当时未部署以免打断采样。本轮以已包含该修正的dev@cae9025为基线，部署由主代理安排。
 
 ## distance 采样（2026-11-04 11:31–11:32，有限距离通过）
 
@@ -212,6 +244,33 @@ distance 四请求均 `initializer appended=true`，对应 summaries 为4/4。ba
 此结果为后续距离政策与AWP首段方案提供依据，本提交不改生产映射、距离门、caps或时序。
 用户没有单独明确加速度运动结果，**“都能看见”不作为加速度验收**；自然emitter回收仍未知。
 
+## 本轮精简实测顺序（range/stream，尚未部署或验收）
+
+2026-11-04，本轮开始独立worktree干净，`git merge --ff-only dev` 为already up to date，
+基线 `cae902549499ed2570d56a8075b6d70fb6e64c7b`。保留上面近处和约49格结论，
+不将64–256格、加速度或8粒开销提升为已通过。主代理审阅后部署**新client DLL和新RP JSON**，
+用户逐轮手动输入以下命令；不要整块连续粘贴。status用于检查ready、active、leases和processTotal。
+
+每轮等summary（10秒或200 client ticks先到），并确认active=false、leases=0；
+从最后请求起至少160 client ticks **且** 8墙钟秒才满足全部退休条件。
+20Hz正常运行时，每轮起始至少间隔约12秒通常足够，低tick率/暂停时以status为准。
+stop只取消未发请求，仍须等leases；64进程额度耗尽只能由用户决定重启。
+
+| 顺序 | 单轮命令 | 预期与需反馈 |
+| --- | --- | --- |
+| 0 | `/taczparticle status` | ready=true；固定backend、粒子设置、相机；持枪采集发射前数秒已有anim-frame日志 |
+| 1：单独加速度 | `/taczparticle sample 0 1 4 0 0 0 0 -0.2 0 3 1 0 1` | 1次调用/1 append目标，3秒内向下加速，理想加速度位移−.9格加0–.12格竖向微初速；最后1秒淡出。用户单独确认运动，不能用“都能看见”代替 |
+| 2：旧档对照 | `/taczparticle distance 0 0 1` | 原尺寸，4/31/33/48格各1粒、间隔20ticks；对照此前约49格可见结果，记录实际相机距离和4/4关联情况 |
+| 3：更远距离 | `/taczparticle range 0 0 1` | 8倍尺寸，64/96/160/256格各1粒、间隔20ticks；按发射顺序记录每档append与是否可见，避免重叠遮挡误判，末粒也留足5秒观察；256格未见不能直接定为API距离门 |
+| 4：短连续序列 | `/taczparticle stream` | 8次调用，每tick1次，近处向+X漂移、2秒寿命；目标8入口/8 append，比较同场景发射前/中/后anim-frame及API汇总，记录可见连续性/卡顿 |
+
+全部方向为世界+Z，stream速度为世界+X；用户自行朝正确方向观察。每轮保存
+`[particle-probe`、`[anim-frame]`、content errors、backend/settings及逐档肉眼结果。
+API返回void，4/4或8/8只是目标计数，真实结果以日志和画面分别记录。
+normal/deferred/RTX需分别采样，缺少某backend数据继续标待测。
+本轮仍不新hook、RVA/placeholder ABI，不更改actor guard、AWP时序、生产caps、
+`isGlobal=false`或生产距离政策；8粒短序列仅是有限开销观察，不是RPG/生产性能验收。
+
 ## 构建与检查
 
 初始实现的 Windows x64 Release，先 server（30.781s），暂存 server，再 client；当时最终客户端修改后的
@@ -230,3 +289,15 @@ Release 构建通过（16.485s），最终配置为 client。全套 synthetic �
 already up to date。本轮仅修 probe 位置诊断及文档，**client Windows x64 Release 构建通过
 （15.078s）**，最终仍为 client 配置；server代码与纯逻辑未改，未重复构建server或运行
 既有441项测试。没有部署或操作游戏，也未 push 或将跟进提交合入 dev。
+
+range/stream轮：Windows x64 Release按server→暂存server→client顺序完成，server **8.672s**、
+client **28.297s**，补正queued取消汇总不沿用旧scheduled后，最终client重建 **13.25s**。
+最终配置为client；server构建后只补了client诊断计数，server源未再变化。
+全套测试 **444 cases / 1,245,031 assertions，0 failed / 0 skipped**，新增3项必要用例覆盖
+远距方向/预设/尺寸边界与旧档兼容、8tick排程与保留lease、API/初始化延迟的独立聚合；
+RP契约测试同步覆盖倍率表达式。既有hook宏unused-variable警告仍存在。
+prelink普通stderr消息在PowerShell日志中显示NativeCommandError包装，但xmake最终exit0且build ok；
+测试中既有Lua负例也输出异常文字，最终doctest为SUCCESS。
+本轮产物位于上述artifact根的 `range-stream` 子目录，含两端DLL/PDB/manifest、
+client相对路径RP JSON、构建/测试日志、SHA256SUMS与DELIVERY。DLL和RP必须同步更新；
+只换DLL会缺少远距8倍尺寸。版本仍0.4.20；本会话未部署、操控游戏、push、合dev或接触IDA。
