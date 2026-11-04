@@ -10,13 +10,40 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.20] - 2026-11-03
 
-### Added - bounded range/stream probe (2026-11-04, live acceptance pending)
+### Sampled - isolated acceleration/range/stream capabilities passed (2026-11-04 12:00–12:02)
+
+- User confirms normal falling, all four far particles visible, and no stutter
+  during continuous emission. Main agent reviewed hi2 latest.log on dev@0ba016c;
+  backend remains unspecified. Sample windows1/2, tokens1/2 each append1/1 with
+  acceleration(0,-.2,0), lifeNs3e9 and consistent parameters: this motion sample passes.
+- Range windows3/4 each append4/4, apiErrors0, sizeScale8, offsets64/96/160/256.
+  Camera distanceSqr values are 4097/9246.751/25810.97/65793.8 and
+  4097/9342.444/26052.479/66163.53. All wouldLevelReject=true at radius32;
+  furthest actual camera distance is about257.2 blocks. Visibility accepts only
+  this scale8 sample, not scale1 discernibility at256 blocks or unlimited range.
+- Stream windows5/6 each have 8 calls/entries/completed/appends, missing/errors0.
+  API total/mean/max are 44.8/5.6/7.8 and 42.6/5.325/7.2 microseconds;
+  initializer delay mean/max are 604.2875/816.8 and 550.6/604.9 microseconds,
+  within the same client tick. User-observed smoothness passes these eight-particle
+  rounds only; no production RPG, multiplayer, GPU/frame-time or native cleanup
+  acceptance follows. Raw initializer0 and requested world positions stay separate;
+  no new position error is inferred. No repeat of this round is requested.
+- Record remaining production design: actual emission volume/lifecycle/reclamation
+  and budgets (8 leases/64 process requests are probe limits), generic particle-kind
+  mapping preserving AWP mycelium rather than replacing it with smoke, explicit user
+  choice of distance policy, and separate review of delayed first-segment semantics.
+  Production remains disconnected; AWP missing first segment remains unfixed.
+- Documentation only: topic, CHANGELOG and ROADMAP. Version 0.4.20; clean tree
+  ff-only dev@0ba016c was already up to date. No code/RP changes, build or test rerun.
+
+### Added - bounded range/stream probe (2026-11-04, acceptance pending at implementation)
 
 - Extend only the isolated probe with `/taczparticle range <dx> <dy> <dz>`:
   normalized finite direction, fixed 64/96/160/256-block offsets, one request per
   20 client ticks. Explicit sizeScale=8 aids observation; all other modes retain
   scale1 and old distance4/31/33/48 remains compatible. Deploy both client DLL
-  and updated `smoke_probe.particle.json`; visibility beyond about49 blocks is untested.
+  and updated `smoke_probe.particle.json`; visibility beyond about49 blocks was
+  untested at implementation. Subsequent scale8 range acceptance is recorded above.
 - `/taczparticle stream` sends eight nearby scale1 particles, one per client
   tick, velocity1/life2/fade1/spread0. Retain 8 leases, dual-clock retirement,
   64 process requests, lifecycle cancellation and the mirrored non-global gate.
@@ -25,7 +52,8 @@ round, the minor number goes up by 1 for each finished feature or phase.
   window totals including in-flight calls. API wall time excludes map preparation
   and includes synchronous diagnostics; it is not frame/GPU time. Reuse existing
   second-level anim-frame logs. Eight particles cannot establish RPG/production
-  performance; native cleanup and acceleration motion remain unaccepted.
+  performance; native cleanup remains unaccepted. Acceleration motion was pending
+  at implementation and is accepted for the later sample recorded above.
 - Document separate acceleration, old-distance, range and stream rounds with
   fixed cameras and lease waits. Windows x64 Release passed server (8.672s),
   staged server, then client (28.297s; final diagnostic correction rebuild 13.25s);
@@ -41,7 +69,8 @@ round, the minor number goes up by 1 for each finished feature or phase.
   all appended, actual vx=1/vy=.0015...0383/vz=0, lifetime 2e9ns,
   emitter params (0,0,0,2,1), map/sentinel checks true, radius32/distanceSqr20.
   Backend was unspecified; this accepts only this nearby appearance/motion/
-  disappearance sample. Acceleration, three backends and emitter cleanup remain
+  disappearance sample. Acceleration was pending at this sampling stage; later
+  acceptance is recorded above. Three backends and emitter cleanup remain
   pending; the later finite-distance sample is recorded below. AWP timing and
   production particle policies remain unchanged.
 - User subsequently confirms all four distance samples are visible. Main-agent
@@ -51,8 +80,8 @@ round, the minor number goes up by 1 for each finished feature or phase.
   all append, at distanceSqr 17/966.4275/1169.8726/2436.1794 (up to about49.36
   blocks). This sample's named API can append and display beyond the production
   32-block gate within the tested range; unlimited distance, other backends and
-  production AWP repair are not established. Visibility feedback does not accept
-  acceleration motion.
+  production AWP repair are not established. This visibility feedback alone did
+  not accept acceleration motion; that was confirmed in the later sample above.
 - Correct probe-only position diagnostics: native automatic tick passes zero
   origin offset, initializer writes shape+offset and conditionally applies attachment
   transforms. Raw CommonParticle position is not established world position.
@@ -83,7 +112,8 @@ round, the minor number goes up by 1 for each finished feature or phase.
   the 4/31/33/48-block comparison. Production `isGlobal=false`, caps, actor guards
   and AWP timing remain unchanged. Initial live sampling was pending at this commit;
   subsequent limited nearby and finite-distance acceptance is recorded above.
-  Range beyond the tested approximately49 blocks and natural cleanup remain unknown; see
+  Later scale8 visibility up to about257.2 blocks is recorded above; original-size
+  visibility beyond about49 blocks and natural cleanup remain unknown; see
   `docs/PARTICLE-PROBE-0.4.20.md`.
 - Validation: sequential server/client Windows x64 Release builds passed; final
   configuration is client. All 441 cases / 1,244,949 assertions passed with zero

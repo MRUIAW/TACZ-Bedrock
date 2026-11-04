@@ -1,9 +1,14 @@
-# 隔离自定义粒子探针 — 0.4.20，近处与有限距离样例部分通过
+# 隔离自定义粒子探针 — 0.4.20，本轮隔离能力实测通过，未接生产
 
 2026-11-04。在用户明确授权的隔离分支 `particle-probe-0420` 实现，基线
 `dev@50bd925075d0d092d3366afd755653058e3df824`。这是可评审、默认关闭的样例，
 没有接入弹药生产映射，也没有决定 AWP 首段方案。版本按本轮明确指令保持
 **0.4.20**；若主代理将其提升为正式新特性，版本安排另行协调。
+
+最新实测（2026-11-04 12:00–12:02，主代理转述hi2日志）：用户确认下落正常、
+8倍尺寸远距四档均可见、8粒短连续序列不卡顿，本轮隔离能力通过，无需重复这轮测试。
+backend仍未注明；实际发射量、native回收、生产预算/映射/距离策略及首段补发语义尚待设计，
+生产未接入，AWP漏首段未修。完整证据和结论边界见下文。
 
 ## 调用与类型证据
 
@@ -195,7 +200,7 @@ completed是origin后完成观察数，每token最多一次；missing=已调用�
 - 因此当前未注明 backend 的近处样例，用户外观、运动、消失观察通过，日志支持初速、
   寿命及本组参数传递。不是三后端、加速度、5秒默认 Gaussian 样例、32格外距离或
   emitter 回收验收，也没有定量证明整条透明曲线/精确消失时间。后续 distance 结果单列如下；
-  加速度运动尚无单独明确反馈。
+  当时加速度运动尚无单独明确反馈；12:00–12:02后续采样已单独确认下落正常。
 - `maximum=1000` 是本 instant emitter 的原生默认 capacity 读数，与每次定义发1粒、
   TACZ请求预算分属不同约束；不是生产 basic/mycelium=50、tall campfire=200 被改写。
 
@@ -242,14 +247,16 @@ distance 四请求均 `initializer appended=true`，对应 summaries 为4/4。ba
 的32格 gate限制。命令的4/31/33/48是相对anchor偏移，判读使用实际相机距离。
 不能外推无限距离、所有backend或设置、其它资源/生命周期，更不能称为生产AWP修复。
 此结果为后续距离政策与AWP首段方案提供依据，本提交不改生产映射、距离门、caps或时序。
-用户没有单独明确加速度运动结果，**“都能看见”不作为加速度验收**；自然emitter回收仍未知。
+该次用户没有单独明确加速度运动结果，**“都能看见”不作为加速度验收**；
+后续12:00–12:02采样单独确认下落正常，自然emitter回收仍未知。
 
-## 本轮精简实测顺序（range/stream，尚未部署或验收）
+## 本轮采样方案留档（range/stream，已完成本轮实测，无需重复）
 
 2026-11-04，本轮开始独立worktree干净，`git merge --ff-only dev` 为already up to date，
 基线 `cae902549499ed2570d56a8075b6d70fb6e64c7b`。保留上面近处和约49格结论，
-不将64–256格、加速度或8粒开销提升为已通过。主代理审阅后部署**新client DLL和新RP JSON**，
-用户逐轮手动输入以下命令；不要整块连续粘贴。status用于检查ready、active、leases和processTotal。
+实现提交时64–256格、加速度及8粒开销待测；主代理随后合入dev@0ba016c并安排采样，
+12:00–12:02结果见下节。以下保留当时**新client DLL和新RP JSON**配套的命令及预期，
+作为复现记录，不要求用户重复本轮。status用于检查ready、active、leases和processTotal。
 
 每轮等summary（10秒或200 client ticks先到），并确认active=false、leases=0；
 从最后请求起至少160 client ticks **且** 8墙钟秒才满足全部退休条件。
@@ -270,6 +277,58 @@ API返回void，4/4或8/8只是目标计数，真实结果以日志和画面分�
 normal/deferred/RTX需分别采样，缺少某backend数据继续标待测。
 本轮仍不新hook、RVA/placeholder ABI，不更改actor guard、AWP时序、生产caps、
 `isGlobal=false`或生产距离政策；8粒短序列仅是有限开销观察，不是RPG/生产性能验收。
+
+## 加速度、远距与短连续采样（2026-11-04 12:00–12:02，本轮隔离能力通过）
+
+用户明确反馈：**“下落正常，远处4个都能看到，连续发射不卡顿”**。
+证据由主代理读取hi2 `latest.log` 后转述，dev已为
+`0ba016cd74a662b3b313f63dafcb56d62eb1b715`；本记录会话未重读游戏日志或操控游戏。
+backend仍未注明。
+
+- **加速度**：sample windows1/2、tokens1/2各1/1 append；acceleration=(0,-.2,0)，
+  lifeNs=3e9，参数一致。日志与用户单独的“下落正常”共同支持本组下落运动通过；
+  不据此宣称测得精确位移曲线或所有参数/后端通过。
+- **更远距离**：range windows3/4各4/4 append、apiErrors=0；sizeScale=8，
+  沿固定方向的offset为64/96/160/256格。用户确认四档均可见。
+
+| window | 按发射顺序的实际camera distanceSqr | 生产门对照 |
+| --- | --- | --- |
+| 3 | 4097 / 9246.751 / 25810.97 / 65793.8 | 全部wouldLevelReject=true，radius32；4/4 append |
+| 4 | 4097 / 9342.444 / 26052.479 / 66163.53 | 全部wouldLevelReject=true，radius32；4/4 append |
+
+最远实际相机距离约**257.2格**，不是整256格；256是相对anchor的预设偏移。
+结论仅限**8倍尺寸样例**在本次已测距离可生成且可见，不代表原尺寸在256格可辨，
+也不代表无限距离、所有backend或生产距离政策已确定。此前原尺寸约49.36格可见证据保留。
+
+- **短连续序列**：stream windows5/6各8/8 calls、entries、completed、appends，
+  initializerMissing=0、apiErrors=0；initializer均在同一client tick关联。
+
+| window | API total / mean / max（μs） | initializer delay mean / max（μs） |
+| --- | --- | --- |
+| 5 | 44.8 / 5.6 / 7.8 | 604.2875 / 816.8 |
+| 6 | 42.6 / 5.325 / 7.2 | 550.6 / 604.9 |
+
+用户“不卡顿”接受本次每组8粒短序列的主观流畅性；API墙钟与initializer延迟的计时边界
+沿用上文，不是GPU/frame time，也没有新增定量帧率结论。不得推广到生产RPG持续发射、
+multiplayer负载或native回收。8 leases不是native live，64总请求不是生产预算。
+
+新日志已将initializer raw位置（本次为0）与request world位置分列；没有新增位置误差判定，
+不做混空间相减或猜测平移。本轮隔离加速度、远距四档和短连续能力通过，**无需重复这轮测试**；
+三后端覆盖与native回收仍未知，生产未接，AWP漏首段未修。
+
+## 生产接入前的最小剩余设计（仅记录缺口，未实现）
+
+1. **实际发射量、生命周期回收与预算**：明确真实每tick/每发/并发发射量及尾部寿命，
+   建立native回收的证据和生产预算/超限行为；当前8 leases与每进程64请求是隔离保护，
+   不能直接作为生产方案，短序列不卡顿也不能替代持续负载评估。
+2. **通用particle kind映射**：按实际particle kind定义资源与参数映射，保留不同粒子的语义；
+   不能把AWP的mycelium直接换成本次烟粒子，也不做AWP枪id特判来代替通用设计。
+3. **明确距离政策**：由用户明确选择生产距离策略后再设计预算与门限；
+   本次named样例门外可见，不自动授权移除生产限制、修改caps或isGlobal。
+4. **首段延迟补发语义另审**：单独评审actor就绪后的首段保留/延迟补发所用的时间、位置、
+   数量、去重与过期/取消语义；本轮不改变AWP时序或actor guard，不宣称漏首段已修复。
+
+以上是后续决策输入，不是生产改动授权；本提交只更新实测记录和设计缺口。
 
 ## 构建与检查
 
@@ -301,3 +360,7 @@ prelink普通stderr消息在PowerShell日志中显示NativeCommandError包装，
 本轮产物位于上述artifact根的 `range-stream` 子目录，含两端DLL/PDB/manifest、
 client相对路径RP JSON、构建/测试日志、SHA256SUMS与DELIVERY。DLL和RP必须同步更新；
 只换DLL会缺少远距8倍尺寸。版本仍0.4.20；本会话未部署、操控游戏、push、合dev或接触IDA。
+
+12:00–12:02实测记录跟进：独立树开始干净，HEAD与dev均0ba016c，ff-only结果already up to date。
+仅更新本专题、CHANGELOG与ROADMAP；未改探针/生产代码或RP，按本轮指令不构建、不重跑测试。
+上述双端Release和444项测试均为实现提交的既有验证；本次仅检查文档diff与空白。
