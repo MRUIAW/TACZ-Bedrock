@@ -1,5 +1,6 @@
 #include "client/render/AmmoEffects.h"
 #include "client/render/ParticleProbe.h"
+#include "client/render/ParticleTickObserver.h"
 
 #include <chrono>
 #include <climits>
@@ -110,6 +111,7 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
     Vec3 const& offset,Vec3 const& velocity,float scale,float alpha) {
     auto* active=matches(*this) ? request : nullptr;
     auto probeToken=particleprobe::capture(*this);
+    auto boundary=particleboundary::Scope::initializer(*this,probeToken);
     size_t probeBefore=probeToken ? mParticles->size() : 0;
     size_t before=active ? mParticles->size() : 0;
     struct Restore {
