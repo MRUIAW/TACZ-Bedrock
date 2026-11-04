@@ -47,3 +47,27 @@ and return paths plus create/clear/getter-cache access contracts. No additional
 hook or getter read is authorized by this observation. Repeating the same
 stream alone cannot resolve the missing contracts. Production caps, distance
 policy and AWP first-segment behavior are unchanged.
+
+## Follow-up disposition
+
+The bounded tick-contract and owner-contract investigations completed on
+2026-11-04. The current tick-tail E/P getter route is blocked and investigation
+of adjacent scheduling calls has stopped. The engine is owned by the proxy's
+unique_ptr; renderer NonOwner references and their validity flag provide no
+proven access lease. No common writer/cache exclusion contract or usable
+engine/scope generation contract was established. This is a missing proof,
+not evidence that the game itself has a concurrency defect or particle leak.
+
+Direct actual-emitter destruction observation remains a design candidate,
+not a ready implementation: it lacks a supported typed destructor resolver,
+stable token association, and scope invalidation coverage. An additional hook
+would require user approval after those prerequisites are made concrete;
+RVA installation is not approved. Destruction of associated emitters would
+also be a weaker acceptance target than aggregate E/P continuously zero,
+and would not by itself distinguish natural expiry from clear/teardown.
+
+No further stream run or sampling-budget change is requested. Production smoke
+integration and AWP remain unfinished; visual acceptance is retained separately.
+Full offline reports and hashed evidence are under the approved temp directory:
+`particle-probe-evidence/tick-contract-20261104/REPORT.md` and
+`particle-probe-evidence/owner-contract-20261104/REPORT.md`.
