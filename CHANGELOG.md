@@ -10,7 +10,16 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.25] - 2026-11-05
 
-### Changed - sleeve UV half-texel inset experiment (pending in-game validation)
+### Changed - sleeve UV half-texel inset experiment (preliminary user acceptance)
+
+- User result (2026-11-05, hi2): the thin skin-coloured line at the right sleeve end is no longer
+  visible. **Preliminary acceptance only**: the default arm has no sleeve pixels at the arm root,
+  so the behaviour with a real sleeve texture (cuff row shift, compressed spans, edge colour
+  differences on custom skins) is unverified. The user did not report each backend separately.
+  Re-check with a sleeve-textured skin once classic skin binding works.
+- The same session ended in a client crash while the user toggled ray tracing repeatedly. The
+  dump (`Minecraft.Windows.exe.72248.dmp`, access violation) faults inside `D3D12Core.dll`, not in
+  `tacz.dll`; it is recorded as a driver/renderer-side crash, not attributed to this change.
 
 - Sleeve-layer faces of the first-person arms now sample 0.5 skin texel inside each face edge
   (`sleeveUVInsetTexels` in `src/model/PlayerArms.h`; 0 restores the original UVs exactly).
