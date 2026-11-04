@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <map>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 
 #include "lua/AnimationStateMachine.h"
@@ -136,7 +137,7 @@ TEST_CASE("Animation VM: LuaJ compatibility, sandbox and neutral context API") {
             assert(bit32.bnot(0)==4294967295 and bit32.arshift(0x80000000,1)==0xc0000000)
             assert(PLAY_ONCE_HOLD==0 and PLAY_ONCE_STOP==1 and LOOP==2 and INPUT_BOLT=='blot')
             assert(AUTO==0 and SEMI==1 and BURST==2 and NOT_RELOADING==0 and TACTICAL_RELOAD_FINISHING==4)
-            assert(not c:isAiming() and c:getAimingProgress()==0 and not c:isCrawl() and not c:shouldSlide())
+            assert(not c:isAiming() and c:getAimingProgress()==0 and not c:isCrawl() and c:shouldSlide())
             assert(not c:isOverHeat() and c:getHeatProgress()==0 and not c:isCharging())
             assert(c:getChargeProgress()==0 and c:getMaxCharge()==0 and c:getChargeThreshold()==0)
             assert(c:getAttachment('SCOPE')=='tacz:empty')
@@ -244,6 +245,114 @@ TEST_CASE("Animation VM: debug override completes and returns to the live state 
 }
 
 #ifdef TACZ_DEFAULT_PACK_DIR
+TEST_CASE("Animation VM: default and AK47 crouch cant follows gun data and exits for ADS reload and handoff") {
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(pack::openFolderPack(std::filesystem::path(TACZ_DEFAULT_PACK_DIR)));
+    pack::GunPackRegistry packs;
+    packs.load(std::move(sources), [](auto const&) {}, [](auto const&) {});
+    auto gun = packs.gun({"tacz","ak47"});
+    auto disabledGun = packs.gun({"tacz","m249"});
+    REQUIRE(gun);
+    REQUIRE(disabledGun);
+    REQUIRE(gun->data.canSlide);
+    REQUIRE_FALSE(disabledGun->data.canSlide);
+    auto display = packs.gunDisplay(*gun->index.display);
+    REQUIRE(display);
+    auto clips = pack::loadGunAnimations(packs, *display);
+    for (auto name : {"slide", "slide_idle", "slide_back"}) REQUIRE(clips.contains(name));
+    for (auto script : {"default_state_machine", "ak47_state_machine"}) {
+        CAPTURE(script);
+        lua::AnimationContext ctx;
+        ctx.ammo = ctx.maxAmmo = 30;
+        ctx.barrel = ctx.onGround = ctx.ammoToConsume = true;
+        ctx.canSlide = gun->data.canSlide;
+        ctx.putAwayTime = .57f;
+        lua::AnimationStateMachine m(packs, clips, {"tacz",script}, ctx);
+        REQUIRE(m.initialize(0));
+        REQUIRE(m.trigger("draw"));
+        auto& controller = m.controller();
+        auto slide = controller.getTrack(2,1), main = controller.getTrack(0,9);
+        double now = 0;
+        auto tick = [&] {
+            now += .05;
+            ctx.timestamp = static_cast<int64_t>(now * 1000);
+            m.setTime(now);
+            REQUIRE(m.trigger("idle")); // crouching still receives the Java idle movement input
+            return m.update(now);
+        };
+        auto advance = [&](int ticks) {
+            animation::Pose pose;
+            for (int i = 0; i < ticks; ++i) pose = tick();
+            return pose;
+        };
+        advance(60);
+        CHECK(controller.info(main).stopped);
+        CHECK(controller.info(slide).name.empty()); // standing never enters
+        ctx.crouching = true;
+        ctx.canSlide = disabledGun->data.canSlide;
+        advance(2);
+        CHECK(controller.info(slide).name.empty()); // gun disallows cant even while crouched
+        ctx.canSlide = gun->data.canSlide;
+        tick();
+        CHECK(controller.info(slide).name == "slide");
+        auto canted = advance(40);
+        CHECK(controller.info(slide).name == "slide_idle");
+        REQUIRE(canted.at("root").rotation);
+        CHECK(std::abs(canted.at("root").rotation->z) > .5f); // actual fallback root pose is consumed
+        ctx.crouching = false;
+        tick();
+        CHECK(controller.info(slide).name == "slide_back");
+        auto standing = advance(40);
+        REQUIRE(standing.at("root").rotation);
+        CHECK(std::abs(standing.at("root").rotation->z) < .1f);
+        ctx.crouching = true;
+        advance(40);
+        CHECK(controller.info(slide).name == "slide_idle");
+        ctx.aiming = true; // isAiming gates immediately, before full ADS progress
+        ctx.aimingProgress = .1f;
+        tick();
+        CHECK(controller.info(slide).name == "slide_back");
+        advance(40);
+        CHECK(controller.info(slide).name == "slide_back");
+        ctx.aiming = false;
+        ctx.aimingProgress = 0;
+        advance(40);
+        CHECK(controller.info(slide).name == "slide_idle");
+        REQUIRE(m.trigger("reload"));
+        CHECK_FALSE(controller.info(main).stopped);
+        CHECK(controller.info(slide).name == "slide_back");
+        tick();
+        CHECK(controller.info(slide).name == "slide_back");
+        advance(100);
+        CHECK(controller.info(main).stopped);
+        CHECK(controller.info(slide).name == "slide_idle"); // still crouched: return after reload
+        REQUIRE(m.trigger("put_away"));
+        CHECK(controller.info(main).name == "put_away");
+        CHECK(controller.info(slide).name == "slide_back");
+        m.exit();
+        now += .1;
+        m.update(now);
+        CHECK(controller.info(main).name == "put_away");
+        CHECK(m.healthy());
+
+        // reveal() replaces Session/context/controller; a new disabled gun must not inherit the old pose.
+        lua::AnimationContext next;
+        next.crouching = true;
+        next.canSlide = disabledGun->data.canSlide;
+        next.ammo = next.maxAmmo = 30;
+        next.barrel = true;
+        lua::AnimationStateMachine replacement(packs, clips, {"tacz",script}, next);
+        REQUIRE(replacement.initialize(now));
+        REQUIRE(replacement.trigger("draw"));
+        replacement.update(now + 3);
+        replacement.setTime(now + 3.05);
+        REQUIRE(replacement.trigger("idle"));
+        replacement.update(now + 3.05);
+        CHECK(replacement.controller().info(replacement.controller().getTrack(2,1)).name.empty());
+        CHECK(replacement.healthy());
+    }
+}
+
 TEST_CASE("Animation VM: Java-distance walk and sprint phase rates at 30, 60 and 144 FPS") {
     std::vector<std::unique_ptr<pack::PackSource>> sources;
     sources.push_back(pack::openFolderPack(std::filesystem::path(TACZ_DEFAULT_PACK_DIR)));

@@ -160,6 +160,7 @@ void refresh() {
     c.putAwayTime = data.putAwayTime;
     c.partialTicks = client->getFrameAlpha();
     c.crouching = player->isSneaking();
+    c.canSlide = data.canSlide;
     c.movingSlowly = c.crouching; // Java isMovingSlowly: crouching or crawling (crawl not implemented)
     c.sprinting = player->isSprinting();
     c.onGround = player->isOnGround();

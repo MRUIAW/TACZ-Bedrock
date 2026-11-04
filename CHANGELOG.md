@@ -8,6 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.21] - 2026-11-04
+
+### Fixed - Crouching hip-fire cant trigger (pending in-game validation)
+
+- Pass the visible gun's parsed `can_slide` into its animation context on every
+  refresh and implement Java `shouldSlide()` as crouching AND can_slide. Both data
+  and context default to true. Previously the Lua API always returned false.
+- Reuse the existing pack/default `slide`, `slide_idle`, `slide_back` state machine
+  and animation assets. ADS intent and active main actions retain the existing Lua
+  gates; standing, reload and put-away restore the authored pose. Session replacement
+  starts a fresh context/controller. No fixed cant angle, per-gun special case,
+  new hook or spread change. Custom scripts retain control of their own states.
+- Add integration coverage of standing/crouching, disabled gun data, actual root
+  rotation, ADS before full aim, reload recovery and put-away/new-gun isolation for
+  the built-in and real AK47 state machines. Existing spread precedence tests remain.
+- Synchronize xmake/tooth and BP/RP versions to 0.4.21. Classic skin 0.4.20 remains
+  unaccepted; this independent animation fix does not resolve its ownership blocker.
+  Tracers now follow in 0.4.22+. See `docs/CROUCH-SLIDE-0.4.21.md` for evidence,
+  validation and the short in-game checklist. Deployment and user validation pending.
+- Validation: Windows x64 server/client Release builds passed; server staged before
+  the final client build. All 445 tests / 1,245,835 assertions passed, zero failed or
+  skipped; generated variant manifests and staged BP/RP agree on 0.4.21.
+
 ## [0.4.20] - 2026-11-03
 
 ### Investigated - Windows particle sampling synchronization blocked (2026-11-04)

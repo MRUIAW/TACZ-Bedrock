@@ -294,6 +294,7 @@ struct AnimationStateMachine::Impl {
         a["isInputJumping"] = [](AnimationContext& c) { return c.inputJumping; };
         a["isOnGround"] = [](AnimationContext& c) { return c.onGround; };
         a["isCrouching"] = [](AnimationContext& c) { return c.crouching; };
+        a["shouldSlide"] = [](AnimationContext& c) { return c.crouching && c.canSlide; };
         a["isSprinting"] = [](AnimationContext& c) { return c.sprinting; };
         a["anchorWalkDist"] = [](AnimationContext& c) { c.walkAnchor = c.walkDist; };
         a["getWalkDist"] = [](AnimationContext& c) { return c.walkDist - c.walkAnchor; };
@@ -307,7 +308,7 @@ struct AnimationStateMachine::Impl {
         a["getAttachment"] = &AnimationContext::getAttachment;
         a["isAiming"] = [](AnimationContext& c) { return c.aiming; };
         a["getAimingProgress"] = [](AnimationContext& c) { return c.aimingProgress; };
-        for (auto key : {"isCrawl", "shouldSlide", "isOverHeat", "isCharging"}) a[key] = [](AnimationContext&) { return false; };
+        for (auto key : {"isCrawl", "isOverHeat", "isCharging"}) a[key] = [](AnimationContext&) { return false; };
         for (auto key : {"getHeatProgress", "getChargeProgress", "getMaxCharge", "getChargeThreshold"}) a[key] = [](AnimationContext&) { return 0.f; };
 
         auto n = lua.new_usertype<NbtView>("LuaNbtAccessor", sol::no_constructor);
