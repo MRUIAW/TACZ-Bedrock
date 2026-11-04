@@ -12,6 +12,29 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ### Fixed - Named trail missing birth segment (pending in-game validation)
 
+- Same-version0.4.23c diagnostic-cost correction, pending retest: user restart/hi2
+  RTX/RPG test of4a6ca94 confirmed warmup1ms/map0ms and cached resources, but the
+  first shot replayed only1 request then late-dropped (smoke about6 blocks, firing hitch).
+  Supplied breadcrumb sample1 took57ms enter-to-return,49ms before API; about40ms
+  came from ~30 synchronous WriteFile+FlushFileBuffers steps. Multiple candidates
+  amplify this into a main-thread hitch; this is not acceptance.
+- Default detailed breadcrumbs off via model/TrailBreadcrumb.h::Detailed=false.
+  Lazy compile-time call-site gating skips argument construction, sampling locks
+  and disk I/O across route/submit/initializer/observed. Retain session, once/epoch
+  warmup and first-failure records; manually requested bounded trailtest unchanged.
+  Set Detailed=true/rebuild only for crash forensics, not performance acceptance.
+- Add whole-submit submitCalls/submitTotalUs/submitMaxUs/peakTickSubmitUs to existing
+  rate-limited summary (all exits and cleanup, separate from API-only timings).
+  Preserve map construction and per-value roundtrip safety; no evidence justifies
+  deleting checks. Capture-based100ms remains strict; late/deadline reasons remain.
+  See FIRST-SEGMENT-0.4.23.md for estimates, measurement limits and restart retest.
+- 0.4.23c validation:480 cases /1,255,324 assertions passed,0 failed/skipped;
+  includes disabled argument/writer/file/window checks, enabled forensics writer,
+  first-failure bounds and all-exit submit/tick-peak timing tests. Windows x64 Release
+  server30.984s staged before final client34.421s; matching DLL/PDB, complete packs
+  and hashes in `trail-campfire-0.4.23c-artifacts`. CRLF; no deployment/game operation/
+  push/dev merge; version remains0.4.23, pending restart first-shot/hitch retest.
+
 - Same-version cold-first-shot correction (0.4.23b artifacts, pending retest): user
   hi2/RTX/RPG test of d63b9b5 had no first-shot segment (`submit-rejected:1`),
   while shot2 replayed8 requests with no drops and smoke from the owner3-block boundary.

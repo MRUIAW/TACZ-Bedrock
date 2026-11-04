@@ -6,6 +6,12 @@
 #include <string_view>
 
 namespace tacz::model::trailbreadcrumb {
+// Crash-forensics build only: set true and rebuild the client to restore the
+// first-12 detailed synchronous steps. Never enable for performance acceptance.
+inline constexpr bool Detailed=false;
+template<bool Enabled=Detailed,class Work> inline void detail(Work&& work) {
+    if constexpr (Enabled) work(); // lazy: no argument formatting, lock or writer when off
+}
 inline constexpr unsigned Maximum=12;
 enum class Phase : unsigned { Capture, Observed };
 // Process lifetime, never reset on world/reload. Independent bounded route and

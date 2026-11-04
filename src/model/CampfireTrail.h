@@ -16,6 +16,26 @@ inline constexpr char Effect[]="tacz:trail_campfire_signal_smoke";
 inline constexpr char Token[]="variable.tacz_trail_token";
 inline constexpr char Resource[]="particles/tacz/trail_campfire_signal_smoke.particle.json";
 enum class Route { Native, Named, Skip };
+// Window totals include every submit exit (success/drop/preparation failure),
+// while API timings remain separate. Finish tick before a window is reported.
+struct SubmitCosts {
+    uint64_t calls=0,totalNs=0,maxNs=0,tickNs=0,peakTickNs=0;
+    void add(uint64_t ns) {
+        ++calls; totalNs+=ns; maxNs=std::max(maxNs,ns); tickNs+=ns;
+        peakTickNs=std::max(peakTickNs,tickNs);
+    }
+    void finishTick() { tickNs=0; }
+};
+template<class Now,class Record> class SubmitTimer {
+    Now now;
+    Record record;
+    uint64_t start;
+public:
+    SubmitTimer(Now clock,Record sink):now(clock),record(sink),start(now()) {}
+    ~SubmitTimer() { record(now()-start); }
+    SubmitTimer(SubmitTimer const&)=delete;
+    SubmitTimer& operator=(SubmitTimer const&)=delete;
+};
 struct PreparationScope {
     uint64_t world=0,pack=0;
     uintptr_t client=0,level=0;

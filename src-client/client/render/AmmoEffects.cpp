@@ -119,9 +119,9 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
     auto trail=campfiretrail::capture(*this);
     auto trailToken=trail.token;
     auto boundary=particleboundary::Scope::initializer(*this,probeToken);
-    trailbreadcrumb::write(trail.sample,"initializer.sizeBefore.before",trailToken);
+    TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeBefore.before",trailToken);
     size_t probeBefore=(probeToken || trailToken) ? mParticles->size() : 0;
-    trailbreadcrumb::write(trail.sample,"initializer.sizeBefore.after",trailToken);
+    TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeBefore.after",trailToken);
     size_t before=active ? mParticles->size() : 0;
     struct Restore {
         Emission* active;
@@ -131,14 +131,14 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
         }
     } restore{active};
     if (active) active->busy=true; // nested native effect emissions are not ours
-    trailbreadcrumb::write(trail.sample,"initializer.origin.before",trailToken);
+    TACZ_TRAIL_WRITE(trail.sample,"initializer.origin.before",trailToken);
     origin(effect,offset,velocity,scale,alpha); // always unchanged and first
-    trailbreadcrumb::write(trail.sample,"initializer.origin.after",trailToken);
+    TACZ_TRAIL_WRITE(trail.sample,"initializer.origin.after",trailToken);
     if (probeToken) particleprobe::observed(probeToken,*this,probeBefore);
     if (trailToken) {
-        trailbreadcrumb::write(trail.sample,"initializer.sizeAfter.before",trailToken);
+        TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeAfter.before",trailToken);
         bool appended=mParticles->size()>probeBefore;
-        trailbreadcrumb::write(trail.sample,"initializer.sizeAfter.after",trailToken);
+        TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeAfter.after",trailToken);
         campfiretrail::observed(trailToken,appended);
     }
     if (!active) return;
@@ -364,42 +364,42 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
     bool named=route==model::campfiretrail::Route::Named;
     bool campfire=model::campfiretrail::matches(p.name);
     auto routeSample=named ? trailbreadcrumb::route() : 0;
-    trailbreadcrumb::write(routeSample,"particles.named.enter",0,"serial="+std::to_string(v.message.serial)+" age="+std::to_string(age));
-    trailbreadcrumb::write(routeSample,"particles.clientLookup.before");
+    TACZ_TRAIL_WRITE(routeSample,"particles.named.enter",0,"serial="+std::to_string(v.message.serial)+" age="+std::to_string(age));
+    TACZ_TRAIL_WRITE(routeSample,"particles.clientLookup.before");
     auto client=ll::service::getClientInstance();
-    trailbreadcrumb::write(routeSample,"particles.clientLookup.after");
-    trailbreadcrumb::write(routeSample,"particles.residency.before");
+    TACZ_TRAIL_WRITE(routeSample,"particles.clientLookup.after");
+    TACZ_TRAIL_WRITE(routeSample,"particles.residency.before");
     if (campfire) {
         if (v.message.removed || state.world!=shooter::worldToken() ||
             state.pack!=TaczMod::getInstance().gunPacks().generation() ||
             v.message.dimension!=state.dimension || actor.mRemoved) return;
-        trailbreadcrumb::write(routeSample,"particles.actorIdentity.before");
+        TACZ_TRAIL_WRITE(routeSample,"particles.actorIdentity.before");
         auto unique=actor.getOrCreateUniqueID().rawID;
-        trailbreadcrumb::write(routeSample,"particles.actorIdentity.after");
+        TACZ_TRAIL_WRITE(routeSample,"particles.actorIdentity.after");
         if (unique!=v.message.unique) return;
-        trailbreadcrumb::write(routeSample,"particles.actorLevel.before");
+        TACZ_TRAIL_WRITE(routeSample,"particles.actorLevel.before");
         auto& level=actor.getLevel();
-        trailbreadcrumb::write(routeSample,"particles.actorLevel.after");
-        trailbreadcrumb::write(routeSample,"particles.runtimeEntity.before");
+        TACZ_TRAIL_WRITE(routeSample,"particles.actorLevel.after");
+        TACZ_TRAIL_WRITE(routeSample,"particles.runtimeEntity.before");
         auto* resolved=level.getRuntimeEntity(ActorRuntimeID{v.message.runtime},false);
-        trailbreadcrumb::write(routeSample,"particles.runtimeEntity.after");
+        TACZ_TRAIL_WRITE(routeSample,"particles.runtimeEntity.after");
         if (resolved!=&actor) return;
-        trailbreadcrumb::write(routeSample,"particles.actorDimension.before");
+        TACZ_TRAIL_WRITE(routeSample,"particles.actorDimension.before");
         auto dimension=int(actor.getDimensionId());
-        trailbreadcrumb::write(routeSample,"particles.actorDimension.after");
+        TACZ_TRAIL_WRITE(routeSample,"particles.actorDimension.after");
         if (dimension!=state.dimension || !client || !shooter::ownsClient(&*client)) return;
-        trailbreadcrumb::write(routeSample,"particles.clientLevel.before");
+        TACZ_TRAIL_WRITE(routeSample,"particles.clientLevel.before");
         auto* clientLevel=client->getLevel();
-        trailbreadcrumb::write(routeSample,"particles.clientLevel.after");
+        TACZ_TRAIL_WRITE(routeSample,"particles.clientLevel.after");
         if (clientLevel!=&level) return;
     }
-    trailbreadcrumb::write(routeSample,"particles.residency.after");
+    TACZ_TRAIL_WRITE(routeSample,"particles.residency.after");
     ParticleType type=name=="minecraft:basic_smoke_particle" ? ParticleType::Smoke
         : name=="minecraft:mycelium_dust_particle" ? ParticleType::MyceliumDust : ParticleType::CampfireSmokeTall;
     std::optional<glm::dvec3> owner;
-    trailbreadcrumb::write(routeSample,"particles.owner.before");
+    TACZ_TRAIL_WRITE(routeSample,"particles.owner.before");
     if (auto* found=actor.getLevel().fetchEntity(ActorUniqueID{v.message.owner},false)) owner=vector(found->getPosition());
-    trailbreadcrumb::write(routeSample,"particles.owner.after");
+    TACZ_TRAIL_WRITE(routeSample,"particles.owner.after");
     std::uniform_real_distribution<double> uniform(0,1); std::normal_distribution<double> normal(0,1);
     auto gauss=[&] { return glm::dvec3(normal(random),normal(random),normal(random)); };
     a::EmissionCounts counts;
@@ -408,9 +408,9 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
     float radius=-1,distanceMin=std::numeric_limits<float>::max(),distanceMax=0;
     ParticleSystemInterface* particleSystem=nullptr;
     if (diagnostic || named) {
-        trailbreadcrumb::write(routeSample,"particles.provider.before");
+        TACZ_TRAIL_WRITE(routeSample,"particles.provider.before");
         particleSystem=actor.getLevel().mParticleProvider.get()->mParticleSystemInterface.get();
-        trailbreadcrumb::write(routeSample,"particles.provider.after");
+        TACZ_TRAIL_WRITE(routeSample,"particles.provider.after");
         if (particleSystem && !named) radius=a::particleRadius(particleSystem->getViewDistanceChunks(),particleSystem->getParticleViewDistance());
     }
     Emission sample{name,{},p.lifetime};

@@ -49,13 +49,27 @@ TEST_CASE("production breadcrumb writer makes complete bounded records immediate
     namespace d=tacz::client::trailbreadcrumb;
     auto dir=std::filesystem::path(TACZ_PROJECT_DIR)/"build/trail-breadcrumb-test";
     REQUIRE(d::initialize(dir));
-    d::write(0,"must-not-write");
-    for (unsigned i=1;i<=12;++i) {
-        auto sample=d::submit(); REQUIRE(sample==i); d::bind(sample,500+i);
-        d::write(sample,"test.before",500+i,"detail=line1\nline2");
-        d::write(sample,"test.after",500+i);
+    d::enabled::write(0,"must-not-write");
+    unsigned constructed=0;
+    unsigned samples=0,tokens=0;
+    auto format=[&] { ++constructed; return std::string("must-not-write"); };
+    auto beforeSize=std::filesystem::file_size(dir/"campfire-trail-breadcrumb.log");
+    for (int i=0;i<100;++i) {
+        TACZ_TRAIL_WRITE(++samples,"disabled-step",++tokens,format());
+        CHECK(d::route()==0); CHECK(d::submit()==0); CHECK(d::captureAttempt()==0);
+        d::bind(1,1); d::effectName("disabled-name"); CHECK(d::claim(1,b::Phase::Capture)==0);
     }
-    CHECK(d::submit()==0); d::write(d::submit(),"must-not-write");
+    CHECK(constructed==0);
+    CHECK(samples==0); CHECK(tokens==0);
+    CHECK(std::filesystem::file_size(dir/"campfire-trail-breadcrumb.log")==beforeSize);
+    // Explicit enabled writer exercises the same forensics implementation even
+    // though the production default compiles all detailed call sites away.
+    for (unsigned i=1;i<=12;++i) {
+        auto sample=d::enabled::submit(); REQUIRE(sample==i); d::enabled::bind(sample,500+i);
+        d::enabled::write(sample,"test.before",500+i,"detail=line1\nline2");
+        d::enabled::write(sample,"test.after",500+i);
+    }
+    CHECK(d::enabled::submit()==0); d::enabled::write(d::enabled::submit(),"must-not-write");
     std::ifstream file(dir/"campfire-trail-breadcrumb.log",std::ios::binary); REQUIRE(file.good());
     std::string text{std::istreambuf_iterator<char>(file),{}};
     auto session=text.rfind("stage=session.begin"); REQUIRE(session!=std::string::npos);
@@ -67,9 +81,9 @@ TEST_CASE("production breadcrumb writer makes complete bounded records immediate
     CHECK(tail.ends_with("stage=test.after\r\n"));
     for (unsigned i=1;i<=12;++i) {
         auto name="test:effect_"+std::to_string(i);
-        d::effectName(name); d::effectName(name);
+        d::enabled::effectName(name); d::enabled::effectName(name);
     }
-    d::effectName("test:effect_over_limit");
+    d::enabled::effectName("test:effect_over_limit");
     REQUIRE(d::armExperiment()); CHECK_FALSE(d::armExperiment());
     for (unsigned i=0;i<8;++i) d::experiment(0,"resource.structural-ok","test:effect");
     for (unsigned i=1;i<=8;++i) {
@@ -94,4 +108,37 @@ TEST_CASE("production breadcrumb writer makes complete bounded records immediate
     CHECK(std::count(tail.begin(),tail.end(),'\n')==88); // once per epoch, no submit samples consumed
     CHECK(tail.find("stage=warmup.complete epoch=10 resourcesMs=25 mapMs=75 totalMs=100 particleAPICalls=0\r\n")!=std::string::npos);
     CHECK(tail.ends_with("stage=warmup.complete epoch=11 resourcesMs=1 mapMs=2 totalMs=3 particleAPICalls=0\r\n"));
+    d::failure(10,"first\nreason"); d::failure(10,"duplicate"); d::failure(9,"stale"); d::failure(11,"next");
+    std::ifstream failed(dir/"campfire-trail-breadcrumb.log",std::ios::binary); REQUIRE(failed.good());
+    text.assign(std::istreambuf_iterator<char>(failed),{});
+    tail=text.substr(text.rfind("stage=session.begin"));
+    CHECK(std::count(tail.begin(),tail.end(),'\n')==90);
+    CHECK(tail.find("stage=scope.failure epoch=10 reason=first reason\r\n")!=std::string::npos);
+    CHECK(tail.find("reason=duplicate")==std::string::npos); CHECK(tail.find("reason=stale")==std::string::npos);
+}
+TEST_CASE("detailed breadcrumb lazy gate eliminates construction and writer work but enabled mode executes once") {
+    CHECK_FALSE(b::Detailed);
+    unsigned strings=0,writes=0,locks=0;
+    auto construct=[&] { ++strings; return std::string("expensive"); };
+    auto writer=[&](auto const&) { ++locks; ++writes; };
+    b::detail([&] { writer(construct()); });
+    CHECK(strings==0); CHECK(writes==0); CHECK(locks==0);
+    b::detail<true>([&] { writer(construct()); });
+    CHECK(strings==1); CHECK(writes==1); CHECK(locks==1);
+}
+TEST_CASE("campfire full submit timer covers early return exceptions destruction and peak tick aggregation") {
+    c::SubmitCosts costs; uint64_t ns=100;
+    auto run=[&](bool throws) {
+        c::SubmitTimer timer([&] { return ns; },[&](uint64_t elapsed) { costs.add(elapsed); });
+        struct Cleanup { uint64_t& clock; ~Cleanup() { clock+=7; } } cleanup{ns};
+        ns+=13;
+        if (throws) throw 1;
+        return; // both paths include cleanup before timer is destroyed
+    };
+    run(false); CHECK(costs.calls==1); CHECK(costs.totalNs==20); CHECK(costs.maxNs==20);
+    CHECK_THROWS(run(true)); CHECK(costs.calls==2); CHECK(costs.totalNs==40); CHECK(costs.peakTickNs==40);
+    costs.finishTick(); CHECK(costs.tickNs==0);
+    { c::SubmitTimer timer([&] { return ns; },[&](uint64_t elapsed) { costs.add(elapsed); }); ns+=30; }
+    CHECK(costs.totalNs==70); CHECK(costs.maxNs==30); CHECK(costs.peakTickNs==40);
+    costs={}; CHECK(costs.calls==0); CHECK(costs.totalNs==0); CHECK(costs.peakTickNs==0);
 }

@@ -16,6 +16,7 @@ struct File {
 } file;
 uint64_t sequence=0,run=0;
 std::optional<uint64_t> preparedEpoch;
+std::optional<uint64_t> failedEpoch;
 bool attempted=false,healthy=false;
 bool experimentArmed=false;
 unsigned experimentLines=0;
@@ -47,14 +48,16 @@ bool initialize(std::filesystem::path const& dataDir) noexcept {
         LARGE_INTEGER end{};
         healthy=file.handle!=INVALID_HANDLE_VALUE && SetFilePointerEx(file.handle,end,nullptr,FILE_END);
         run=uint64_t(std::chrono::system_clock::now().time_since_epoch().count());
-        return append(0,"session.begin",0,"build=0.4.23 maxSubmissions=12 maxRoutes=12 maxCaptureAttempts=12 maxDistinctNames=12 collision=off firstSegment=next-tick");
+        return append(0,"session.begin",0,model::trailbreadcrumb::Detailed ?
+            "build=0.4.23 detailedBreadcrumbs=true collision=off firstSegment=next-tick" :
+            "build=0.4.23 detailedBreadcrumbs=false collision=off firstSegment=next-tick");
     } catch (...) { return false; }
 }
-unsigned route() noexcept { try { std::lock_guard lock(mutex); return window.route(); } catch (...) { return 0; } }
-unsigned submit() noexcept { try { std::lock_guard lock(mutex); return window.submit(); } catch (...) { return 0; } }
-unsigned captureAttempt() noexcept { try { std::lock_guard lock(mutex); return window.captureAttempt(); } catch (...) { return 0; } }
-void bind(unsigned sample,uint32_t token) noexcept { try { std::lock_guard lock(mutex); window.bind(sample,token); } catch (...) {} }
-void effectName(std::string_view name) noexcept {
+unsigned enabled::route() noexcept { try { std::lock_guard lock(mutex); return window.route(); } catch (...) { return 0; } }
+unsigned enabled::submit() noexcept { try { std::lock_guard lock(mutex); return window.submit(); } catch (...) { return 0; } }
+unsigned enabled::captureAttempt() noexcept { try { std::lock_guard lock(mutex); return window.captureAttempt(); } catch (...) { return 0; } }
+void enabled::bind(unsigned sample,uint32_t token) noexcept { try { std::lock_guard lock(mutex); window.bind(sample,token); } catch (...) {} }
+void enabled::effectName(std::string_view name) noexcept {
     try {
         std::lock_guard lock(mutex);
         auto sample=window.effectName(name);
@@ -78,12 +81,20 @@ void experiment(uint32_t token,char const* phase,std::string_view effect,bool ca
             " captured="+std::to_string(captured)+" appended="+std::to_string(appended));
     } catch (...) {}
 }
-unsigned claim(uint32_t token,model::trailbreadcrumb::Phase phase) noexcept {
+unsigned enabled::claim(uint32_t token,model::trailbreadcrumb::Phase phase) noexcept {
     try { std::lock_guard lock(mutex); return window.claim(token,phase); } catch (...) { return 0; }
 }
-void write(unsigned sample,char const* stage,uint32_t token,std::string_view detail) noexcept {
+void enabled::write(unsigned sample,char const* stage,uint32_t token,std::string_view detail) noexcept {
     if (!sample) return;
     try { std::lock_guard lock(mutex); append(sample,stage,token,detail); } catch (...) {}
+}
+void failure(uint64_t epoch,std::string_view reason) noexcept {
+    try {
+        std::lock_guard lock(mutex);
+        if (failedEpoch && epoch<=*failedEpoch) return;
+        failedEpoch=epoch;
+        append(0,"scope.failure",0,"epoch="+std::to_string(epoch)+" reason="+std::string(reason));
+    } catch (...) {}
 }
 void prepared(uint64_t epoch,int64_t resourcesMs,int64_t mapMs,int64_t totalMs) noexcept {
     try {

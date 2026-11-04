@@ -46,6 +46,42 @@ capture起算已超100ms，末道deadline拦截。12次before/11次after并非12
 
 ## 有界状态机
 
+### 0.4.23c：预热后首发复测与热路径诊断修正（同版本，待复测）
+
+本轮基线dev=`4a6ca94`，clean ff，不动主树。用户已部署b后重启hi2：RTX/RPG第一发
+约6格才出烟、开枪瞬间卡顿；`warmup.complete resourcesMs=1 mapMs=0 totalMs=1`
+且`particleAPICalls=0`、补发走`checkResources.cached`，说明预热有效。
+但`captured=1 replayed=1 namedRequests=1 dropped=late:1`，仍只补出一候选。
+用户核对breadcrumb：sample1 enter→return57ms、enter→API前49ms；约30条逐步同步
+WriteFile+FlushFileBuffers，每条约1–1.5ms，约40ms是诊断自身成本。
+多个候选及route/initializer/observed同样同步落盘，足以形成数百毫秒量级tick负担。
+用户给定首秒frames=70（平时200+），旧0.4.21前首发241–246；与首发卡顿相符，
+但非隔离性能实验，不能断言所有卡顿均由此造成。**本轮不宣称实机已修或验收。**
+
+- `src/model/TrailBreadcrumb.h::Detailed=false`集中开关；所有生产逐步writer调用用
+  `TACZ_TRAIL_WRITE`惰性lambda+`if constexpr`，默认不求值参数、不拼字符串、不锁、不写盘。
+  route/submit/captureAttempt/bind/claim/effectName采样入口也内联编译期关闭；初始化器身份/
+  token读取与ack预算语义不变。仅保留session.begin、每epoch一次warmup.complete、
+  每epoch最多一次scope.failure（异常/回退或deadline首次失败）同步记录。
+  手动trailtest原有受限实验记录保持不变，非生产逐候选路径，不改8/64预算。
+- 如需重新定位崩溃，将Detailed改true重建client，恢复首12次细步取证；
+  **该取证构建不能用于性能/100ms首段验收**。正常运行只看既有限频汇总。
+- `[campfire-trail]`增加submitCalls、submitTotalUs、submitMaxUs、peakTickSubmitUs；
+  前两耗时分别为整个submit窗口累计/单次最大，后者为窗口内单tick累计最大。
+  与现有每≥20tick且≥1s汇总一起重置，非固定1秒平均，也不是帧时间。
+  RAII覆盖所有返回、异常清理、map析构与同步initializer回调，排除最后自身聚合；
+  apiTotalUs/apiMaxUs仍只量原生API。延迟异步initializer开销不算入submit。
+- 不凭估算删逐候选Molang deserialize/copy/clear、sentinel/roundtrip或HashedString：
+  预热mapMs=0是毫秒分辨率下的结果，不能证明零成本或得出每次校验耗时。
+  保留已验证map生命周期/隔离及逐值读回安全性，新增整函数测量后再决定是否另案优化。
+  无预热后游戏API微基准（本轮禁止运行游戏）。
+- 改前估算：30×1–1.5ms≈30–45ms写盘/候选，与49ms准备/57ms整提交吻合；
+  10候选外推仅写盘≈300–450ms，另有route/initializer记录；首12次窗口耗完后不持续。
+  改后正常候选**同步诊断写盘次数=0**，消除这项成本；不把57−40ms残差当作原生map实测，
+  它还混有API/回调/调度等。预计显著低于原57ms，但具体微秒值由下一次汇总实测确认。
+  100ms、next-tick/age1及captureMs不变；慢帧/OS停顿/原生API仍可超限，继续丢弃并区分
+  late与submit-rejected-deadline，绝不以宽限换迟到补影。
+
 - 只看实际named路由；目前仅campfire，未来kind迁移到同一路由后自动适用。
   metadata已应用、首次beforeDrive age0、metadata age0、原始driver age0、actor缺失，
   且未校正/取消时才捕获。正常actor已存在则沿原流程，不缓存。晚跟踪/晚metadata不追溯。
@@ -92,10 +128,15 @@ scope五字段匹配、失败锁存、无粒子占位以及冷准备先于捕获
 本轮全量**478用例/1,254,894断言通过，0失败/跳过**；5组纯预热状态测试与breadcrumb限频写入验证。
 Windows x64 Release按server先stage、client最终构建；完整BP/RP版本均0.4.23，
 DLL/PDB GUID+age、双端pack一致性、全部文件SHA256由产物校验器核对。
-本轮独立产物位于工作树同级`trail-campfire-0.4.23b-artifacts`，含构建/测试日志、
+上述478用例为b轮；c轮额外验证默认关闭不构造参数、不改文件/不耗采样窗口，
+显式开启writer仍可取证，首失败限频及整submit计时/析构/每tick峰值。
+c轮全量**480用例/1,255,324断言通过，0失败/跳过**；server Release30.984s先stage，
+最终client Release34.421s，只有既有hook宏unused-variable警告。未部署、待重启首发复测。
+本轮独立产物位于工作树同级`trail-campfire-0.4.23c-artifacts`，含构建/测试日志、
 `SHA256SUMS.txt`和`verify-artifacts.py`。改动/新增文件CRLF，`git diff --check`通过。
 
 由用户/主代理部署本轮0.4.23 client及完整RP后，**重启游戏**，hi2/RTX开阔地**RPG第一发**，
-看枪口前约3–8格是否已有烟、是否重复首段/穿墙补影；原owner三格排除不取消。
-无需先跑trailtest。异常附`[ammo-first-segment]`和`[campfire-trail]`汇总及短视频。
+看开火卡顿是否消失、枪口前约3–8格是否已有烟、是否重复首段/穿墙补影；原owner三格排除不取消。
+无需先跑trailtest。由主代理读`[campfire-trail]`的submitTotalUs/submitMaxUs/peakTickSubmitUs
+及`[ammo-first-segment]`丢弃原因；异常附汇总及短视频。
 本分支不部署、不启停游戏、不push/合dev，不触碰hi3/他人IDA/用户存档。

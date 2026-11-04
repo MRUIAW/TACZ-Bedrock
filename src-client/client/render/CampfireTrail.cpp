@@ -37,6 +37,7 @@ static_assert(int(ResourceFileSystem::UserPackage)==0);
 static_assert(std::is_constructible_v<ResourceLocation,Core::PathView,ResourceFileSystem>);
 struct Stats {
     uint64_t requests=0,dropped=0,invalid=0,appends=0,nativeAppends=0,apiNs=0,apiMaxNs=0,peakPerTick=0,thisTick=0;
+    c::SubmitCosts submit;
 };
 struct State {
     c::Budget budget;
@@ -59,6 +60,7 @@ void fail(char const* reason) { if (!state.failed) { state.failed=true; state.re
 void report() {
     if (!state.failed || state.reported) return;
     state.reported=true;
+    d::failure(state.preparation.epoch(),state.reason);
     log().warn("[campfire-trail] named disabled for this scope: {}; future candidates use native enum; no replay of dispatched requests",state.reason);
 }
 float get(MolangVariableMap const& map,char const* name) {
@@ -66,48 +68,48 @@ float get(MolangVariableMap const& map,char const* name) {
     return value.mType==MolangScriptArgType::Float ? value.mPOD.mFloat : std::numeric_limits<float>::quiet_NaN();
 }
 void set(MolangVariableMap& map,char const* name,float value,unsigned sample=0) {
-    d::write(sample,"map.set.before",0,name);
+    TACZ_TRAIL_WRITE(sample,"map.set.before",0,name);
     HashedString key(name); map.setMolangVariable(key.getHash(),key.c_str(),MolangScriptArg(value),false);
     if (get(map,name)!=value) throw std::runtime_error("trail Molang roundtrip failed");
-    d::write(sample,"map.set.after",0,name);
+    TACZ_TRAIL_WRITE(sample,"map.set.after",0,name);
 }
 void checkResources(IClientInstance& client,unsigned sample) {
-    d::write(sample,"resource.manager.before");
+    TACZ_TRAIL_WRITE(sample,"resource.manager.before");
     auto& packs=client.getResourcePackManager();
-    d::write(sample,"resource.manager.after");
+    TACZ_TRAIL_WRITE(sample,"resource.manager.after");
     std::string bytes; bool loaded=false;
     {
-        d::write(sample,"resource.json.location.before");
+        TACZ_TRAIL_WRITE(sample,"resource.json.location.before");
         ResourceLocation location(Core::PathView(c::Resource),ResourceFileSystem::UserPackage);
-        d::write(sample,"resource.json.location.after",0,"fileSystem=UserPackage(0)");
+        TACZ_TRAIL_WRITE(sample,"resource.json.location.after",0,"fileSystem=UserPackage(0)");
         loaded=c::readResource(bytes,[&](std::string& output) {
-            d::write(sample,"resource.loadText.before",0,"outputBytes="+std::to_string(output.size()));
+            TACZ_TRAIL_WRITE(sample,"resource.loadText.before",0,"outputBytes="+std::to_string(output.size()));
             return packs.loadText(location,output);
         });
-        d::write(sample,"resource.loadText.after",0,"loaded="+std::to_string(loaded)+" outputBytes="+std::to_string(bytes.size()));
-        d::write(sample,"resource.json.location.destroy.before");
+        TACZ_TRAIL_WRITE(sample,"resource.loadText.after",0,"loaded="+std::to_string(loaded)+" outputBytes="+std::to_string(bytes.size()));
+        TACZ_TRAIL_WRITE(sample,"resource.json.location.destroy.before");
     }
-    d::write(sample,"resource.json.location.destroy.after");
+    TACZ_TRAIL_WRITE(sample,"resource.json.location.destroy.after");
     if (!loaded)
         throw std::runtime_error("trail particle resource missing from active RP stack");
-    d::write(sample,"resource.json.parse.before");
+    TACZ_TRAIL_WRITE(sample,"resource.json.parse.before");
     auto j=nlohmann::json::parse(bytes);
     auto error=model::trailparticle::validate(j,c::Effect);
     if (!error.empty()) throw std::runtime_error(error);
-    d::write(sample,"resource.schema.after",0,"structural=true nativeRegistry=unverified MolangCompile=unverified");
-    d::write(sample,"resource.json.parse.after");
+    TACZ_TRAIL_WRITE(sample,"resource.schema.after",0,"structural=true nativeRegistry=unverified MolangCompile=unverified");
+    TACZ_TRAIL_WRITE(sample,"resource.json.parse.after");
     {
-        d::write(sample,"resource.texture.location.before");
+        TACZ_TRAIL_WRITE(sample,"resource.texture.location.before");
         ResourceLocation location(Core::PathView("textures/particle/campfire_smoke.png"),ResourceFileSystem::UserPackage);
-        d::write(sample,"resource.texture.location.after",0,"fileSystem=UserPackage(0)");
+        TACZ_TRAIL_WRITE(sample,"resource.texture.location.after",0,"fileSystem=UserPackage(0)");
         loaded=c::readResource(bytes,[&](std::string& output) {
-            d::write(sample,"resource.load.before",0,"outputBytes="+std::to_string(output.size()));
+            TACZ_TRAIL_WRITE(sample,"resource.load.before",0,"outputBytes="+std::to_string(output.size()));
             return packs.load(location,output);
         });
-        d::write(sample,"resource.load.after",0,"loaded="+std::to_string(loaded)+" outputBytes="+std::to_string(bytes.size()));
-        d::write(sample,"resource.texture.location.destroy.before");
+        TACZ_TRAIL_WRITE(sample,"resource.load.after",0,"loaded="+std::to_string(loaded)+" outputBytes="+std::to_string(bytes.size()));
+        TACZ_TRAIL_WRITE(sample,"resource.texture.location.destroy.before");
     }
-    d::write(sample,"resource.texture.location.destroy.after");
+    TACZ_TRAIL_WRITE(sample,"resource.texture.location.destroy.after");
     if (!loaded || bytes.empty())
         throw std::runtime_error("trail smoke texture missing from active RP stack");
     // Source presence is not proof that the engine parsed/appended it. The
@@ -119,20 +121,20 @@ void checkResources(IClientInstance& client,unsigned sample) {
 std::unique_ptr<MolangVariableMap> prepareMap(std::optional<MolangVariableMap>& vars,
     c::Parameters const& params,int ageOffsetTicks,unsigned sample) {
     auto source=[&] {
-        d::write(sample,"map.jsonArray.before");
+        TACZ_TRAIL_WRITE(sample,"map.jsonArray.before");
         Json::Value array(Json::ValueType::ArrayValue);
-        d::write(sample,"map.jsonArray.after");
-        d::write(sample,"map.deserialize.before");
+        TACZ_TRAIL_WRITE(sample,"map.jsonArray.after");
+        TACZ_TRAIL_WRITE(sample,"map.deserialize.before");
         auto result=MolangSerializer::deserializeVariableMap(array);
-        d::write(sample,"map.deserialize.after");
-        d::write(sample,"map.jsonArray.destroy.before");
+        TACZ_TRAIL_WRITE(sample,"map.deserialize.after");
+        TACZ_TRAIL_WRITE(sample,"map.jsonArray.destroy.before");
         return result;
     }();
-    d::write(sample,"map.jsonArray.destroy.after");
+    TACZ_TRAIL_WRITE(sample,"map.jsonArray.destroy.after");
     if (!source || !source->mVariables->empty()) throw std::runtime_error("native empty Molang map creation failed");
     set(*source,c::Token,-123.f,sample);
-    d::write(sample,"map.copy.before"); vars.emplace(*source); d::write(sample,"map.copy.after");
-    d::write(sample,"map.clear.before"); vars->clear(); d::write(sample,"map.clear.after");
+    TACZ_TRAIL_WRITE(sample,"map.copy.before"); vars.emplace(*source); TACZ_TRAIL_WRITE(sample,"map.copy.after");
+    TACZ_TRAIL_WRITE(sample,"map.clear.before"); vars->clear(); TACZ_TRAIL_WRITE(sample,"map.clear.after");
     if (!vars->mVariables->empty() || get(*source,c::Token)!=-123.f) throw std::runtime_error("Molang copy/clear invariant failed");
     set(*vars,"variable.tacz_trail_vx",float(params.velocity.x),sample);
     set(*vars,"variable.tacz_trail_vy",float(params.velocity.y),sample);
@@ -210,7 +212,7 @@ void initializeDiagnostics() {
     auto ready=d::initialize(TaczMod::getInstance().getSelf().getDataDir());
     std::lock_guard lock(mutex); diagnosticsReady=ready;
     if (!ready) { fail("synchronous breadcrumb file unavailable; named route stays disabled"); report(); }
-    else log().info("[campfire-trail] diagnostic build=0.4.23 collision=off firstSegment=next-tick breadcrumbs=data/campfire-trail-breadcrumb.log firstSubmissions=12 synchronousFlush=true");
+    else log().info("[campfire-trail] diagnostic build=0.4.23 collision=off firstSegment=next-tick detailedBreadcrumbs={} lifecycleAndFirstFailureOnly=true",model::trailbreadcrumb::Detailed);
 }
 uint32_t reserveReplay(int life) {
     std::lock_guard lock(mutex);
@@ -224,8 +226,12 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
     return submit(client,system,candidate,life,routeSample,0,0);
 }
 Result submit(IClientInstance& client,ParticleSystemInterface* system,model::ammo::Candidate const& candidate,int life,unsigned routeSample,uint32_t reservedToken,int ageOffsetTicks,int64_t deadlineMs) {
+    // First local, last destroyed: includes map/native preparation, API and map
+    // destruction on every return/exception; excludes only its own aggregation.
+    c::SubmitTimer timing([] { return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count()); },
+        [](uint64_t ns) { std::lock_guard lock(mutex); state.stats.submit.add(ns); });
     auto sample=d::submit();
-    d::write(sample,"submit.enter",0,"routeSample="+std::to_string(routeSample)+" lifeTicks="+std::to_string(life));
+    TACZ_TRAIL_WRITE(sample,"submit.enter",0,"routeSample="+std::to_string(routeSample)+" lifeTicks="+std::to_string(life));
     auto params=c::parameters(candidate.velocity,life,ageOffsetTicks);
     if (!params || !c::validPosition(candidate.position)) {
         std::lock_guard lock(mutex); ++state.stats.invalid;
@@ -248,7 +254,7 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
     uint32_t token=reservedToken;
     try {
         if (!system) throw std::runtime_error("particle provider unavailable");
-        d::write(sample,"checkResources.cached");
+        TACZ_TRAIL_WRITE(sample,"checkResources.cached");
         // Same native-owned deserialize/copy/clear route validated by ParticleProbe.
         // Keep the temporary JSON value's original lifetime (destroy before map setup).
         auto source=prepareMap(vars,*params,ageOffsetTicks,sample);
@@ -264,27 +270,27 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
         }
         d::bind(sample,token);
         set(*vars,c::Token,float(token),sample);
-        d::write(sample,"map.source.destroy.before",token);
+        TACZ_TRAIL_WRITE(sample,"map.source.destroy.before",token);
     } catch (std::exception const& e) {
-        d::write(sample,"prepare.exception",token,e.what());
+        TACZ_TRAIL_WRITE(sample,"prepare.exception",token,e.what());
         std::lock_guard lock(mutex); if (token) state.budget.cancelBeforeDispatch(token);
         observing.store(state.budget.pending(),std::memory_order_release);
         if (epoch==state.preparation.epoch()) { fail(e.what()); report(); } return Result::Native;
     } catch (...) {
-        d::write(sample,"prepare.native-exception",token);
+        TACZ_TRAIL_WRITE(sample,"prepare.native-exception",token);
         std::lock_guard lock(mutex); if (token) state.budget.cancelBeforeDispatch(token);
         observing.store(state.budget.pending(),std::memory_order_release);
         if (epoch==state.preparation.epoch()) { fail("native preparation exception"); report(); } return Result::Native;
     }
-    d::write(sample,"map.source.destroy.after",token);
+    TACZ_TRAIL_WRITE(sample,"map.source.destroy.after",token);
     bool error=false;
     uint64_t ns=0;
     {
-        d::write(sample,"effectName.before",token);
+        TACZ_TRAIL_WRITE(sample,"effectName.before",token);
         HashedString effect(c::Effect);
-        d::write(sample,"effectName.after",token);
+        TACZ_TRAIL_WRITE(sample,"effectName.after",token);
         Vec3 position{float(candidate.position.x),float(candidate.position.y),float(candidate.position.z)};
-        d::write(sample,"addParticleEffect.before",token);
+        TACZ_TRAIL_WRITE(sample,"addParticleEffect.before",token);
         {
             std::lock_guard lock(mutex);
             if (epoch!=state.preparation.epoch() || state.preparation.reloading() || !state.checked || state.failed) {
@@ -297,6 +303,7 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
             if (deadlineMs && nowMs()>deadlineMs) {
                 state.budget.cancelBeforeDispatch(token);
                 observing.store(state.budget.pending(),std::memory_order_release);
+                d::failure(epoch,"submit-rejected-deadline");
                 ++state.stats.dropped; return Result::Deadline;
             }
         }
@@ -304,10 +311,10 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
         try { system->addParticleEffect(effect,position,*vars); }
         catch (...) { error=true; }
         ns=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count());
-        d::write(sample,error ? "addParticleEffect.exception" : "addParticleEffect.after",token);
-        d::write(sample,"effectName.destroy.before",token);
+        TACZ_TRAIL_WRITE(sample,error ? "addParticleEffect.exception" : "addParticleEffect.after",token);
+        TACZ_TRAIL_WRITE(sample,"effectName.destroy.before",token);
     }
-    d::write(sample,"effectName.destroy.after",token);
+    TACZ_TRAIL_WRITE(sample,"effectName.destroy.after",token);
     {
         std::lock_guard lock(mutex);
         ++state.stats.requests; ++state.stats.thisTick; state.stats.apiNs+=ns; state.stats.apiMaxNs=std::max(state.stats.apiMaxNs,ns);
@@ -315,8 +322,8 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
     }
     // void return/exception cannot prove no queued emitter. Never replay this
     // token via enum; latch switches following candidates to native instead.
-    d::write(sample,"map.vars.destroy.before",token); vars.reset(); d::write(sample,"map.vars.destroy.after",token);
-    d::write(sample,"submit.return",token);
+    TACZ_TRAIL_WRITE(sample,"map.vars.destroy.before",token); vars.reset(); TACZ_TRAIL_WRITE(sample,"map.vars.destroy.after",token);
+    TACZ_TRAIL_WRITE(sample,"submit.return",token);
     return Result::Submitted;
 }
 void tick(IClientInstance& client,uint64_t tick) {
@@ -326,12 +333,14 @@ void tick(IClientInstance& client,uint64_t tick) {
     observing.store(state.budget.pending(),std::memory_order_release);
     report();
     state.stats.peakPerTick=std::max(state.stats.peakPerTick,state.stats.thisTick); state.stats.thisTick=0;
+    state.stats.submit.finishTick();
     if (tick-state.lastLogTick<20 || ms-state.lastLogMs<1000) return;
     state.lastLogTick=tick; state.lastLogMs=ms;
     auto const& s=state.stats;
-    if (s.requests || s.dropped || s.invalid || s.appends || s.nativeAppends)
-        log().info("[campfire-trail] tick={} namedRequests={} peakNamedRequestsPerTick={} capDropped={} invalidLifeOrVector={} observedNamedAppends={} nativeFallbackAppends={} localEstimatedLiveRequests={} softCap={} apiTotalUs={} apiMaxUs={} fallback={} nativeCounts=unread visibility=unobserved",
-            tick,s.requests,s.peakPerTick,s.dropped,s.invalid,s.appends,s.nativeAppends,state.budget.size(),c::Maximum,double(s.apiNs)/1000.,double(s.apiMaxNs)/1000.,state.failed);
+    if (s.requests || s.dropped || s.invalid || s.appends || s.nativeAppends || s.submit.calls)
+        log().info("[campfire-trail] tick={} namedRequests={} peakNamedRequestsPerTick={} capDropped={} invalidLifeOrVector={} observedNamedAppends={} nativeFallbackAppends={} localEstimatedLiveRequests={} softCap={} apiTotalUs={} apiMaxUs={} submitCalls={} submitTotalUs={} submitMaxUs={} peakTickSubmitUs={} fallback={} nativeCounts=unread visibility=unobserved",
+            tick,s.requests,s.peakPerTick,s.dropped,s.invalid,s.appends,s.nativeAppends,state.budget.size(),c::Maximum,double(s.apiNs)/1000.,double(s.apiMaxNs)/1000.,
+            s.submit.calls,double(s.submit.totalNs)/1000.,double(s.submit.maxNs)/1000.,double(s.submit.peakTickNs)/1000.,state.failed);
     state.stats={};
 }
 void clear() {
@@ -344,19 +353,19 @@ Capture capture(ParticleSystem::ParticleEmitterActual& emitter) noexcept {
     try {
         if (!c::Enabled || !observing.load(std::memory_order_acquire)) return {};
         auto attempt=d::captureAttempt();
-        d::write(attempt,"capture.name.before");
+        TACZ_TRAIL_WRITE(attempt,"capture.name.before");
         auto const& name=emitter.getEffectName().getString();
         d::effectName(name);
         bool match=name==c::Effect;
-        d::write(attempt,"capture.name.after",0,match ? "match=true" : "match=false");
+        TACZ_TRAIL_WRITE(attempt,"capture.name.after",0,match ? "match=true" : "match=false");
         if (!match) return {};
-        d::write(attempt,"capture.map.before");
+        TACZ_TRAIL_WRITE(attempt,"capture.map.before");
         auto value=get(emitter.mMolangVariableMap.get(),c::Token);
-        d::write(attempt,"capture.map.after");
+        TACZ_TRAIL_WRITE(attempt,"capture.map.after");
         if (!std::isfinite(value) || value<1 || value>c::LastToken || std::floor(value)!=value) return {};
         auto token=uint32_t(value);
         auto sample=d::claim(token,model::trailbreadcrumb::Phase::Capture);
-        d::write(sample,"capture.hit",token);
+        TACZ_TRAIL_WRITE(sample,"capture.hit",token);
         return {token,sample};
     } catch (...) { return {}; }
 }
@@ -364,7 +373,7 @@ void observed(uint32_t token,bool appended) noexcept {
     try {
         if (!token) return;
         auto sample=d::claim(token,model::trailbreadcrumb::Phase::Observed);
-        d::write(sample,"observed.enter",token,appended ? "appended=true" : "appended=false");
+        TACZ_TRAIL_WRITE(sample,"observed.enter",token,appended ? "appended=true" : "appended=false");
         {
             std::lock_guard lock(mutex);
             if (!state.budget.acknowledge(token)) return;
@@ -372,7 +381,7 @@ void observed(uint32_t token,bool appended) noexcept {
             if (appended) ++state.stats.appends;
             else fail("initializer appended no particle");
         }
-        d::write(sample,"observed.after",token);
+        TACZ_TRAIL_WRITE(sample,"observed.after",token);
     } catch (...) {}
 }
 } // namespace tacz::client::campfiretrail
