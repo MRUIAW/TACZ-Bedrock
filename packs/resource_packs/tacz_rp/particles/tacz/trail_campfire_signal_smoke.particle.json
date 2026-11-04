@@ -24,13 +24,6 @@
         "linear_acceleration": ["math.random(-0.08, 0.08)", -0.0012, "math.random(-0.08, 0.08)"],
         "linear_drag_coefficient": 0
       },
-      "minecraft:particle_motion_collision": {
-        "enabled": true,
-        "collision_drag": 0,
-        "coefficient_of_restitution": 0,
-        "collision_radius": 0.125,
-        "expire_on_contact": false
-      },
       "minecraft:particle_appearance_billboard": {
         "size": ["0.3 + 0.3 * variable.particle_random_1", "0.3 + 0.3 * variable.particle_random_1"],
         "facing_camera_mode": "rotate_xyz",

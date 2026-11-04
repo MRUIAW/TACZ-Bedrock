@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace tacz::model::trailbreadcrumb {
 inline constexpr unsigned Maximum=12;
@@ -12,11 +14,18 @@ class Window {
     struct Request { uint32_t token=0; unsigned phases=0; };
     std::array<Request,Maximum> requests{};
     unsigned routes=0,submissions=0,attempts=0;
+    std::array<std::string,Maximum> names{};
+    unsigned nameCount=0;
     static unsigned take(unsigned& count) { return count<Maximum ? ++count : 0; }
 public:
     unsigned route() { return take(routes); }
     unsigned submit() { return take(submissions); }
     unsigned captureAttempt() { return take(attempts); }
+    unsigned effectName(std::string_view name) {
+        if (nameCount==Maximum) return 0;
+        for (unsigned i=0;i<nameCount;++i) if (names[i]==name) return 0;
+        names[nameCount++]=name; return nameCount;
+    }
     void bind(unsigned sample,uint32_t token) {
         if (sample && sample<=submissions && token) requests[sample-1].token=token;
     }

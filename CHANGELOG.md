@@ -10,6 +10,33 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.22] - 2026-11-04
 
+### Investigated - Named campfire no-append, bounded experiment (0.4.22c, pending retest)
+
+- User deployed b/dev `530d5ed` to hi2 / RTX and confirmed no crash. Logs show70
+  named requests, zero observed named appends, then timeout/native fallback. Visible
+  short/translucent smoke is fallback; the rejection cause remains unconfirmed.
+  Actual content logging was disabled; no prior parser error recovered.
+- Check collision types/radius, random acceleration and variable lifetime against
+  official references/installed vanilla; no proven illegal field. Production removes
+  only collision as an unconfirmed isolation candidate, retaining Java motion,
+  gravity, life, size, blend and .95-to-.05 late fade. Terrain collision is temporarily
+  absent; do not claim a confirmed generation fix.
+- Add `/taczparticle trailtest`: one eight-request run/process on existing probe
+  ticks/API/hooks, unchanged8/64 limits. Compare original probe, renamed variables,
+  unclamped life, size, random acceleration, Java alpha, original collision, then
+  collision-off production identifier. Match effect+probe token independently;
+  experiments never count as production acknowledgment and have no native fallback.
+- Add active-RP structural preflight labeled nativeRegistry/MolangCompile unverified;
+  preserve first12 synchronous production submissions, add first12 distinct effect
+  names and48 bounded experiment records including per-effect results. No E/P
+  getters, global count sampling, new hooks or RVA calls.
+- Document hi2 vanilla `particles_alpha` versus probe blend, correct five-second
+  fade endpoints and size/continuity/range limits. See `docs/CAMPFIRE-NAMED-0.4.22c.md`
+  for evidence and the one-deployment retest. Version0.4.22 remains unaccepted.
+- Validation: server Release built/staged first, final client Release built;
+  all464 tests /1,254,204 assertions passed. CRLF; new c artifacts contain DLL/PDB,
+  manifests, packs, evidence and SHA256SUMS. No deployment/game operation/push/dev merge.
+
 ### Fixed - First-shot RPG crash, dump-confirmed resource preflight assertion (0.4.22b, pending retest)
 
 - RTX / `tacz:rpg7` reproducibly exited on the first shot. Match the deployed DLL/PDB

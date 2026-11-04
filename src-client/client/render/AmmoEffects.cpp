@@ -450,7 +450,7 @@ void beginTick(ClientLevel& level) {
     sync(player->getDimensionId()); ++state.tick; state.reservations.retire(state.tick);
     campfiretrail::tick(state.tick);
     auto* particleSystem=level.mParticleProvider.get()->mParticleSystemInterface.get();
-    particleprobe::tick(*player,particleSystem,state.world,state.dimension,state.pack);
+    particleprobe::tick(*client,*player,particleSystem,state.world,state.dimension,state.pack);
     if (state.diagnostic.expired(state.tick) || (!diagnosticWindow() && !state.diagnostic.shots.empty())) finishDiagnostics("window-expired");
     for (auto& [world,m]:state.inbox) {
         if (world!=state.world || m.dimension!=state.dimension) continue;

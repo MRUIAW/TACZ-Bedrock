@@ -15,6 +15,8 @@ struct File {
 } file;
 uint64_t sequence=0,run=0;
 bool attempted=false,healthy=false;
+bool experimentArmed=false;
+unsigned experimentLines=0;
 bool append(unsigned sample,char const* stage,uint32_t token,std::string_view detail) {
     if (file.handle==INVALID_HANDLE_VALUE || !healthy) return false;
     auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -43,13 +45,37 @@ bool initialize(std::filesystem::path const& dataDir) noexcept {
         LARGE_INTEGER end{};
         healthy=file.handle!=INVALID_HANDLE_VALUE && SetFilePointerEx(file.handle,end,nullptr,FILE_END);
         run=uint64_t(std::chrono::system_clock::now().time_since_epoch().count());
-        return append(0,"session.begin",0,"build=0.4.22b maxSubmissions=12 maxRoutes=12 maxCaptureAttempts=12 collision=on");
+        return append(0,"session.begin",0,"build=0.4.22c maxSubmissions=12 maxRoutes=12 maxCaptureAttempts=12 maxDistinctNames=12 collision=off");
     } catch (...) { return false; }
 }
 unsigned route() noexcept { try { std::lock_guard lock(mutex); return window.route(); } catch (...) { return 0; } }
 unsigned submit() noexcept { try { std::lock_guard lock(mutex); return window.submit(); } catch (...) { return 0; } }
 unsigned captureAttempt() noexcept { try { std::lock_guard lock(mutex); return window.captureAttempt(); } catch (...) { return 0; } }
 void bind(unsigned sample,uint32_t token) noexcept { try { std::lock_guard lock(mutex); window.bind(sample,token); } catch (...) {} }
+void effectName(std::string_view name) noexcept {
+    try {
+        std::lock_guard lock(mutex);
+        auto sample=window.effectName(name);
+        if (sample) append(sample,"initializer.effectName",0,"effect="+std::string(name));
+    } catch (...) {}
+}
+bool armExperiment() noexcept {
+    try {
+        std::lock_guard lock(mutex);
+        if (!healthy || experimentArmed) return false;
+        experimentArmed=true;
+        return append(0,"experiment.begin",0,"requests=8 oneRunPerProcess=true nativeRegistry=unverified MolangCompile=unverified");
+    } catch (...) { return false; }
+}
+void experiment(uint32_t token,char const* phase,std::string_view effect,bool captured,bool appended) noexcept {
+    try {
+        std::lock_guard lock(mutex);
+        if (!experimentArmed || experimentLines>=48) return;
+        ++experimentLines;
+        append(0,"experiment",token,"phase="+std::string(phase)+" effect="+std::string(effect)+
+            " captured="+std::to_string(captured)+" appended="+std::to_string(appended));
+    } catch (...) {}
+}
 unsigned claim(uint32_t token,model::trailbreadcrumb::Phase phase) noexcept {
     try { std::lock_guard lock(mutex); return window.claim(token,phase); } catch (...) { return 0; }
 }

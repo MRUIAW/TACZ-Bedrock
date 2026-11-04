@@ -78,7 +78,7 @@ TEST_CASE("native rollback appends share campfire capacity with outstanding name
     CHECK_FALSE(b.advance(102,5150)); CHECK(b.size()==200);
     CHECK_FALSE(b.advance(103,5150)); CHECK(b.size()==0);
 }
-TEST_CASE("production campfire RP has no probe controls and retains collision and dynamic diffusion") {
+TEST_CASE("production campfire RP isolates collision only and retains Java motion and fade") {
     std::ifstream file(std::string(TACZ_PROJECT_DIR)+"/packs/resource_packs/tacz_rp/"+c::Resource);
     REQUIRE(file.good()); auto j=nlohmann::json::parse(file);
     auto const& e=j.at("particle_effect"); CHECK(e.at("description").at("identifier")==c::Effect);
@@ -94,10 +94,7 @@ TEST_CASE("production campfire RP has no probe controls and retains collision an
     auto const& motion=components.at("minecraft:particle_motion_dynamic");
     CHECK(motion.at("linear_drag_coefficient")==0);
     CHECK(motion.at("linear_acceleration")==nlohmann::json::array({"math.random(-0.08, 0.08)",-.0012,"math.random(-0.08, 0.08)"}));
-    auto const& collision=components.at("minecraft:particle_motion_collision");
-    CHECK(collision.at("enabled")==true); CHECK(collision.at("collision_radius")==.125);
-    CHECK(collision.at("coefficient_of_restitution")==0); CHECK(collision.at("collision_drag")==0);
-    CHECK(collision.at("expire_on_contact")==false);
+    CHECK_FALSE(components.contains("minecraft:particle_motion_collision"));
     auto const& billboard=components.at("minecraft:particle_appearance_billboard");
     CHECK(billboard.at("size")[0]=="0.3 + 0.3 * variable.particle_random_1");
     CHECK(billboard.at("size")[0]==billboard.at("size")[1]);

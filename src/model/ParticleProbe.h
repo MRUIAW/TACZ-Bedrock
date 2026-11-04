@@ -12,7 +12,7 @@ inline constexpr char Token[]="variable.tacz_probe_token";
 inline constexpr unsigned Maximum=8;
 inline constexpr unsigned ProcessMaximum=64;
 inline constexpr uint32_t LastToken=16777215; // exact integer in a Molang float
-enum class Mode { Sample, Distance, Range, Stream };
+enum class Mode { Sample, Distance, Range, Stream, TrailTest };
 struct Config {
     glm::dvec3 offset{2,1,0},velocity{0},acceleration{0,-.0012,0};
     double life=5,fade=3,spread=.1; // seconds, seconds, blocks/second Gaussian sigma
@@ -20,7 +20,7 @@ struct Config {
     Mode mode=Mode::Sample;
     double sizeScale=1;
 };
-inline bool unfiltered(Config const& c) { return c.mode==Mode::Distance||c.mode==Mode::Range; }
+inline bool unfiltered(Config const& c) { return c.mode==Mode::Distance||c.mode==Mode::Range||c.mode==Mode::TrailTest; }
 inline unsigned spacing(Config const& c) { return unfiltered(c)?20:c.mode==Mode::Stream?1:5; }
 inline char const* modeName(Config const& c) {
     switch (c.mode) {
@@ -28,6 +28,7 @@ inline char const* modeName(Config const& c) {
     case Mode::Distance: return "distance-unfiltered";
     case Mode::Range: return "range-unfiltered";
     case Mode::Stream: return "stream-gated";
+    case Mode::TrailTest: return "trail-components-unfiltered";
     }
     return "invalid";
 }
@@ -38,6 +39,10 @@ inline Config streamConfig() {
     Config c; c.mode=Mode::Stream; c.offset={0,1,4}; c.velocity={1,0,0};
     c.acceleration={0,0,0}; c.life=2; c.fade=1; c.spread=0; c.count=8; return c;
 }
+inline Config trailConfig() {
+    Config c; c.mode=Mode::TrailTest; c.offset={0,1,4}; c.velocity={0,0,0};
+    c.spread=0; c.count=8; return c;
+}
 inline bool finite(glm::dvec3 v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z); }
 inline bool valid(Config const& c) {
     return finite(c.offset)&&finite(c.velocity)&&finite(c.acceleration)
@@ -46,8 +51,8 @@ inline bool valid(Config const& c) {
         && std::isfinite(c.fade)&&c.fade>=.05&&c.fade<=c.life
         && std::isfinite(c.spread)&&c.spread>=0&&c.spread<=.25
         && std::isfinite(c.sizeScale)&&c.sizeScale==(c.mode==Mode::Range?8.:1.)
-        && (!unfiltered(c)||(glm::length(c.offset)>=.001&&c.count==4))
-        && (c.mode==Mode::Sample||c.mode==Mode::Distance||c.mode==Mode::Range||c.mode==Mode::Stream)
+        && (!unfiltered(c)||(glm::length(c.offset)>=.001&&c.count==(c.mode==Mode::TrailTest?8u:4u)))
+        && (c.mode==Mode::Sample||c.mode==Mode::Distance||c.mode==Mode::Range||c.mode==Mode::Stream||c.mode==Mode::TrailTest)
         && c.count>=1&&c.count<=Maximum;
 }
 inline glm::dvec3 velocity(Config const& c,glm::dvec3 gaussian) { return c.velocity+c.spread*gaussian; }

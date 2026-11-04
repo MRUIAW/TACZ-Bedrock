@@ -1,5 +1,6 @@
 #include "client/render/CampfireTrail.h"
 #include "client/render/TrailBreadcrumb.h"
+#include "model/TrailParticle.h"
 
 #include <atomic>
 #include <chrono>
@@ -88,9 +89,9 @@ void checkResources(IClientInstance& client,unsigned sample) {
         throw std::runtime_error("trail particle resource missing from active RP stack");
     d::write(sample,"resource.json.parse.before");
     auto j=nlohmann::json::parse(bytes);
-    auto const& effect=j.at("particle_effect");
-    if (effect.at("description").at("identifier")!=c::Effect)
-        throw std::runtime_error("trail particle identifier mismatch");
+    auto error=model::trailparticle::validate(j,c::Effect);
+    if (!error.empty()) throw std::runtime_error(error);
+    d::write(sample,"resource.schema.after",0,"structural=true nativeRegistry=unverified MolangCompile=unverified");
     d::write(sample,"resource.json.parse.after");
     {
         d::write(sample,"resource.texture.location.before");
@@ -132,7 +133,7 @@ void initializeDiagnostics() {
     auto ready=d::initialize(TaczMod::getInstance().getSelf().getDataDir());
     std::lock_guard lock(mutex); diagnosticsReady=ready;
     if (!ready) { fail("synchronous breadcrumb file unavailable; named route stays disabled"); report(); }
-    else log().info("[campfire-trail] diagnostic build=0.4.22b collision=on breadcrumbs=data/campfire-trail-breadcrumb.log firstSubmissions=12 synchronousFlush=true");
+    else log().info("[campfire-trail] diagnostic build=0.4.22c collision=off isolation=unconfirmed breadcrumbs=data/campfire-trail-breadcrumb.log firstSubmissions=12 synchronousFlush=true");
 }
 Result submit(IClientInstance& client,ParticleSystemInterface* system,model::ammo::Candidate const& candidate,int life,unsigned routeSample) {
     auto sample=d::submit();
@@ -255,7 +256,9 @@ Capture capture(ParticleSystem::ParticleEmitterActual& emitter) noexcept {
         if (!c::Enabled || !observing.load(std::memory_order_acquire)) return {};
         auto attempt=d::captureAttempt();
         d::write(attempt,"capture.name.before");
-        bool match=emitter.getEffectName().getString()==c::Effect;
+        auto const& name=emitter.getEffectName().getString();
+        d::effectName(name);
+        bool match=name==c::Effect;
         d::write(attempt,"capture.name.after",0,match ? "match=true" : "match=false");
         if (!match) return {};
         d::write(attempt,"capture.map.before");

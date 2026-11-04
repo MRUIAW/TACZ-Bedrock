@@ -1,8 +1,12 @@
 # Campfire 生产弹药尾迹 — 0.4.22
 
-> 首发实测：hi2 / RTX / tacz:rpg7 第一发崩溃。转储已定位为资源预检复用非空输出字符串
-> 触发原生`resourceStream.empty()`断言，0.4.22b修复并加同步breadcrumb，待部署复测，**未验收**。
-> 真实栈、证据与取证文件见[崩溃修复](CAMPFIRE-CRASH-0.4.22b.md)。粒子JSON不变。
+> 最新b实测已不崩，但70次named请求/0观察append；可见烟是原生回退。
+> c新增八阶段单命令实验、结构预检与去重effect名，生产仅去collision作未证实隔离。
+> **根因仍未确认，0.4.22未验收**。下一轮按[0.4.22c说明](CAMPFIRE-NAMED-0.4.22c.md)。
+> 下文碰撞方案为初版历史；c当前无terrain collision。
+
+> 首发崩溃已由b修复并经用户确认不再崩溃：资源预检复用非空输出触发原生empty断言。
+> 真实栈与证据见[崩溃修复](CAMPFIRE-CRASH-0.4.22b.md)；不代表named生成已修复。
 
 默认将 Java kind `campfire_signal_smoke`（接受 `minecraft:` 前缀）接到
 `tacz:trail_campfire_signal_smoke`；不按枪、ammo ID 或命名空间特判。
@@ -35,7 +39,7 @@ Java 证据为本机 1.20.1 SRG jar 的 javap：`CampfireSmokeParticle` 构造/t
 若实机扩散不对，替代方向是在粒子初始化/更新表达式按 `floor(particle_age*20)`
 采样保持噪声，或使用可控20Hz自定义模拟；均需另核格式/时序，不在本轮假装已实现。
 
-**碰撞证据等级：Java 字节码 + Bedrock 官方格式，实际效果待测。**
+**初版碰撞证据：Java 字节码 + Bedrock 官方格式；c已暂时移除作隔离，原方案留在exp5。**
 Java hasPhysics 默认 true，campfire AABB 为 `.25 × .25`，位置 y 是底部。
 `Particle.move` 用方块碰撞形状裁剪位移；碰墙清零受阻 x/z 速度，竖向位移从
 至少 `1e-5` 被压到小于 `1e-5` 时置停止移动标记；不因碰撞死亡、不反弹。

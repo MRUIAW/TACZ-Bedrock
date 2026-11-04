@@ -40,6 +40,10 @@ TEST_CASE("breadcrumb process window bounds submissions routes and duplicate asy
     CHECK_FALSE(budget.advance(21,1049)); CHECK(budget.pending());
     CHECK(budget.advance(21,1050)); CHECK_FALSE(budget.pending());
     CHECK_FALSE(budget.acknowledge(second));
+    for (unsigned i=1;i<=12;++i) {
+        auto name="effect:"+std::to_string(i); CHECK(w.effectName(name)==i); CHECK(w.effectName(name)==0);
+    }
+    CHECK(w.effectName("effect:13")==0);
 }
 TEST_CASE("production breadcrumb writer makes complete bounded records immediately readable without closing") {
     namespace d=tacz::client::trailbreadcrumb;
@@ -61,4 +65,25 @@ TEST_CASE("production breadcrumb writer makes complete bounded records immediate
     CHECK(tail.find("detail=line1 line2\r\n")!=std::string::npos);
     CHECK(std::count(tail.begin(),tail.end(),'\n')==25); // session + 24 flushed records
     CHECK(tail.ends_with("stage=test.after\r\n"));
+    for (unsigned i=1;i<=12;++i) {
+        auto name="test:effect_"+std::to_string(i);
+        d::effectName(name); d::effectName(name);
+    }
+    d::effectName("test:effect_over_limit");
+    REQUIRE(d::armExperiment()); CHECK_FALSE(d::armExperiment());
+    for (unsigned i=0;i<8;++i) d::experiment(0,"resource.structural-ok","test:effect");
+    for (unsigned i=1;i<=8;++i) {
+        d::experiment(i,"api.before","test:effect"); d::experiment(i,"api.after","test:effect");
+        d::experiment(i,"capture","test:effect",true); d::experiment(i,"append","test:effect",true,true);
+    }
+    for (unsigned i=1;i<=8;++i) d::experiment(i,"result","test:effect",true,true);
+    d::experiment(99,"over-limit","test:effect");
+    std::ifstream updated(dir/"campfire-trail-breadcrumb.log",std::ios::binary); REQUIRE(updated.good());
+    text.assign(std::istreambuf_iterator<char>(updated),{});
+    tail=text.substr(text.rfind("stage=session.begin"));
+    CHECK(std::count(tail.begin(),tail.end(),'\n')==86); // 25 + 12 names + begin + 48 experiment records
+    CHECK(tail.find("effect_over_limit")==std::string::npos);
+    CHECK(tail.find("phase=over-limit")==std::string::npos);
+    CHECK(tail.find("token=8 stage=experiment phase=result effect=test:effect captured=1 appended=1\r\n")!=std::string::npos);
+    CHECK(tail.find("nativeRegistry=unverified MolangCompile=unverified")!=std::string::npos);
 }
