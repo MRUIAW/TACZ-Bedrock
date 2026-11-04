@@ -107,6 +107,7 @@ struct ArmCache {
     bool textureReady = false;
     std::optional<int> dimension;
     std::optional<bool> meshSlim;
+    glm::uvec2 meshTextureSize{0, 0};
     uint64_t hash = 0;
     bool slim = false, fallback = false, defaultSlim = false;
     uint32_t width = 0;
@@ -129,12 +130,13 @@ void dropTexture(ArmCache& a) {
     a.owner.reset();
 }
 
-void ensureArmMeshes(ScreenContext& screen, ArmCache& a) {
+void ensureArmMeshes(ScreenContext& screen, ArmCache& a, glm::uvec2 textureSize) {
     bool valid = std::all_of(a.meshes.begin(), a.meshes.end(), [](auto const& mesh) { return mesh && mesh->isValid(); });
-    if (a.meshSlim == a.slim && valid) return;
+    if (a.meshSlim == a.slim && a.meshTextureSize == textureSize && valid) return;
     auto start = Clock::now();
     for (int side = 0; side < 2; ++side) for (int layer = 0; layer < 2; ++layer) {
-        auto vertices = model::playerArmVertices(side == 0 ? model::Arm::Left : model::Arm::Right, a.slim, layer != 0);
+        auto vertices = model::playerArmVertices(side == 0 ? model::Arm::Left : model::Arm::Right,
+            a.slim, layer != 0, textureSize);
         Tessellator batch(screen.tessellator.mBufferResourceService);
         batch.begin({}, mce::PrimitiveMode::QuadList, 24, false);
         batch.color(1, 1, 1, 1);
@@ -149,6 +151,7 @@ void ensureArmMeshes(ScreenContext& screen, ArmCache& a) {
         ++a.builds;
     }
     a.meshSlim = a.slim;
+    a.meshTextureSize = textureSize;
     a.buildMs += msSince(start);
 }
 
@@ -159,7 +162,7 @@ void prepareDefault(ScreenContext& screen, IClientInstance& client, bool slim,
     skin.slim = slim;
     a.slim = slim;
     if (a.textureReady && a.location && a.fallback && a.defaultSlim == skin.slim) {
-        ensureArmMeshes(screen, a);
+        ensureArmMeshes(screen, a, {a.width, a.width});
         return; // unchanged fallback needs neither PNG I/O nor another upload
     }
     if (skin.rgba.empty() && !readDefault(skin)) {
@@ -173,7 +176,7 @@ void prepareDefault(ScreenContext& screen, IClientInstance& client, bool slim,
     auto hash = model::armSkinHash(skin.rgba);
     bool same = a.location && hash == a.hash && skin.width == a.width
         && skin.slim == a.defaultSlim && a.fallback;
-    if (same) { ensureArmMeshes(screen, a); return; }
+    if (same) { ensureArmMeshes(screen, a, {a.width, a.width}); return; }
     a.frames = a.builds = a.draws = 0;
     a.totalMs = a.probeMs = a.buildMs = a.drawMs = a.maxMs = 0;
     auto start = Clock::now();
@@ -197,7 +200,7 @@ void prepareDefault(ScreenContext& screen, IClientInstance& client, bool slim,
     a.textureReady = true;
     a.missingLogged = false;
     a.buildMs += msSince(start);
-    ensureArmMeshes(screen, a);
+    ensureArmMeshes(screen, a, {skin.width, skin.height});
 }
 
 void pop(MatrixStack::MatrixStackRef& ref) {
@@ -244,7 +247,7 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
     if (source.texture) {
         nativeTexture = *source.handle;
         a.slim = source.slim;
-        ensureArmMeshes(screen, a);
+        ensureArmMeshes(screen, a, {source.width, source.height});
     } else prepareDefault(screen, client, source.slim, world, resourceSerial);
     auto const& selectedTexture = source.texture ? nativeTexture : a.texture;
     if (a.frames < 120) a.probeMs += msSince(probeStart);

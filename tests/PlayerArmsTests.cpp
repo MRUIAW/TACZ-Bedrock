@@ -11,6 +11,7 @@
 
 #include "model/PlayerArms.h"
 #include "model/GunModelRules.h"
+#include "model/PackedUV.h"
 
 using namespace tacz;
 
@@ -49,7 +50,7 @@ TEST_CASE("Arms: vanilla boxes retain neutral part pivots, slim width and sleeve
 TEST_CASE("Arms: each layer uses its vanilla UV island, including slim unwrap widths") {
     for (bool slim : {false, true}) for (auto side : {model::Arm::Left, model::Arm::Right})
         for (bool sleeve : {false, true}) {
-            auto v = model::playerArmVertices(side, slim, sleeve);
+            auto v = model::playerArmVertices(side, slim, sleeve, {64, 64}, 0);
             float u = side == model::Arm::Left ? (sleeve ? 48 : 32) : 40;
             float y = side == model::Arm::Left ? 48 : (sleeve ? 32 : 16);
             float width = slim ? 3 : 4;
@@ -58,6 +59,78 @@ TEST_CASE("Arms: each layer uses its vanilla UV island, including slim unwrap wi
             CHECK(v[16].uv.y * 64 == doctest::Approx(y + 4));
             CHECK(v[18].uv.x * 64 == doctest::Approx(u + 4));
             CHECK(v[18].uv.y * 64 == doctest::Approx(y + 16));
+        }
+}
+
+TEST_CASE("Arms: sleeve inset isolates every face before and after native packing; zero restores Java UVs") {
+    for (unsigned size : {64u, 128u}) for (auto side : {model::Arm::Left, model::Arm::Right})
+        for (bool slim : {false, true}) for (bool sleeve : {false, true}) {
+            CAPTURE(size);
+            CAPTURE(side == model::Arm::Left);
+            CAPTURE(slim);
+            CAPTURE(sleeve);
+            float width = slim ? 3 : 4;
+            bool left = side == model::Arm::Left;
+            // Independent pre-inset construction: must stay bit-identical when disabled.
+            auto original = model::boxVertices({left ? 4.0f : (slim ? -7.0f : -8.0f), 0, -2},
+                {width, 12, 4}, left ? (sleeve ? glm::vec2{48,48} : glm::vec2{32,48})
+                    : (sleeve ? glm::vec2{40,32} : glm::vec2{40,16}), {64,64}, sleeve ? .25f : 0);
+            auto disabled = model::playerArmVertices(side, slim, sleeve, {size,size}, 0);
+            auto inset = model::playerArmVertices(side, slim, sleeve, {size,size}, .5f);
+            auto configured = model::playerArmVertices(side, slim, sleeve, {size,size});
+            auto explicitConfig = model::playerArmVertices(side, slim, sleeve, {size,size}, model::sleeveUVInsetTexels);
+            REQUIRE(inset.size() == original.size());
+            REQUIRE(disabled.size() == original.size());
+            for (size_t i = 0; i < original.size(); ++i) {
+                CHECK(configured[i].uv == explicitConfig[i].uv);
+                CHECK(disabled[i].pos == original[i].pos);
+                CHECK(disabled[i].normal == original[i].normal);
+                CHECK(disabled[i].uv == original[i].uv);
+                CHECK(inset[i].pos == original[i].pos);
+                CHECK(inset[i].normal == original[i].normal);
+                if (!sleeve) CHECK(inset[i].uv == original[i].uv);
+                for (int axis = 0; axis < 2; ++axis) {
+                    CHECK(model::packUV16(disabled[i].uv[axis]) == model::packUV16(original[i].uv[axis]));
+                    if (!sleeve) CHECK(model::packUV16(inset[i].uv[axis]) == model::packUV16(original[i].uv[axis]));
+                }
+            }
+            if (!sleeve) continue;
+            for (size_t face = 0; face < original.size(); face += 4) {
+                glm::dvec2 lo(1), hi(0);
+                for (size_t k = 0; k < 4; ++k) {
+                    lo = glm::min(lo, glm::dvec2(original[face+k].uv));
+                    hi = glm::max(hi, glm::dvec2(original[face+k].uv));
+                }
+                for (bool packed : {false, true}) {
+                    auto uv = [&](size_t k) {
+                        glm::dvec2 result(inset[face+k].uv);
+                        if (packed) for (int axis = 0; axis < 2; ++axis)
+                            result[axis] = model::packUV16(inset[face+k].uv[axis]) / 65535.0;
+                        return result;
+                    };
+                    for (size_t k = 0; k < 4; ++k) for (int axis = 0; axis < 2; ++axis) {
+                        double margin = std::min(uv(k)[axis]-lo[axis], hi[axis]-uv(k)[axis]) * size;
+                        CHECK(margin >= .5);
+                        CHECK(margin < .5 + size / 65535.0 + 1e-5);
+                    }
+                    // Synthetic per-face atlas: transparent inside, opaque everywhere outside.
+                    // Include corners and exact edges, where ceil packing previously leaked.
+                    for (int s = 0; s <= 16; ++s) for (int t = 0; t <= 16; ++t) {
+                        double a = s / 16.0, b = t / 16.0;
+                        auto point = (uv(0)*(1-a)*(1-b) + uv(1)*a*(1-b)
+                            + uv(2)*a*b + uv(3)*(1-a)*b) * double(size) - .5;
+                        double outsideWeight = 0;
+                        for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
+                            double ix = std::floor(point.x), iy = std::floor(point.y);
+                            double fx = point.x - ix, fy = point.y - iy;
+                            if (ix+x < lo.x*size || ix+x >= hi.x*size
+                                || iy+y < lo.y*size || iy+y >= hi.y*size)
+                                outsideWeight += (x ? fx : 1-fx) * (y ? fy : 1-fy);
+                        }
+                        CHECK(outsideWeight == 0);
+                    }
+                }
+            }
         }
 }
 
