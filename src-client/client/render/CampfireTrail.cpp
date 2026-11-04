@@ -338,10 +338,10 @@ void tick(IClientInstance& client,uint64_t tick) {
     state.lastLogTick=tick; state.lastLogMs=ms;
     auto const& s=state.stats;
     if (s.requests || s.dropped || s.invalid || s.appends || s.nativeAppends || s.submit.calls)
-        log().info("[campfire-trail] tick={} namedRequests={} peakNamedRequestsPerTick={} capDropped={} invalidLifeOrVector={} observedNamedAppends={} nativeFallbackAppends={} localEstimatedLiveRequests={} softCap={} apiTotalUs={} apiMaxUs={} submitCalls={} submitTotalUs={} submitMaxUs={} peakTickSubmitUs={} fallback={} nativeCounts=unread visibility=unobserved",
-            tick,s.requests,s.peakPerTick,s.dropped,s.invalid,s.appends,s.nativeAppends,state.budget.size(),c::Maximum,double(s.apiNs)/1000.,double(s.apiMaxNs)/1000.,
+        log().info("[campfire-trail] tick={} namedRequests={} peakNamedRequestsPerTick={} capDropped={} invalidLifeOrVector={} observedNamedAppends={} nativeFallbackAppends={} localEstimatedLiveRequests={} softCap={} peakLive={} apiTotalUs={} apiMaxUs={} submitCalls={} submitTotalUs={} submitMaxUs={} peakTickSubmitUs={} fallback={} nativeCounts=unread visibility=unobserved",
+            tick,s.requests,s.peakPerTick,s.dropped,s.invalid,s.appends,s.nativeAppends,state.budget.size(),c::Maximum,state.budget.peakLive(),double(s.apiNs)/1000.,double(s.apiMaxNs)/1000.,
             s.submit.calls,double(s.submit.totalNs)/1000.,double(s.submit.maxNs)/1000.,double(s.submit.peakTickNs)/1000.,state.failed);
-    state.stats={};
+    state.stats={}; state.budget.resetPeak();
 }
 void clear() {
     std::lock_guard lock(mutex); clearLocked();

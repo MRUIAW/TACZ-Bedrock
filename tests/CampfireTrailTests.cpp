@@ -44,12 +44,12 @@ TEST_CASE("campfire local leases aggregate different lifetimes and never shorten
     for (unsigned i=0;i<c::Maximum;++i) {
         auto token=b.reserve(100,5000,i%2 ? 100 : 1); REQUIRE(token!=0); REQUIRE(b.acknowledge(token));
     }
-    CHECK(b.size()==200); CHECK_FALSE(b.available()); CHECK(b.reserve(100,5000,100)==0);
-    CHECK_FALSE(b.advance(102,10000)); CHECK(b.size()==200); // short life plus two tick grace
-    CHECK_FALSE(b.advance(103,5149)); CHECK(b.size()==200); // AND wall clock
-    CHECK_FALSE(b.advance(103,5150)); CHECK(b.size()==100);
-    CHECK_FALSE(b.advance(201,10100)); CHECK(b.size()==100);
-    CHECK_FALSE(b.advance(202,10099)); CHECK(b.size()==100);
+    CHECK(b.size()==c::Maximum); CHECK_FALSE(b.available()); CHECK(b.reserve(100,5000,100)==0);
+    CHECK_FALSE(b.advance(102,10000)); CHECK(b.size()==c::Maximum); // short life plus two tick grace
+    CHECK_FALSE(b.advance(103,5149)); CHECK(b.size()==c::Maximum); // AND wall clock
+    CHECK_FALSE(b.advance(103,5150)); CHECK(b.size()==c::Maximum/2);
+    CHECK_FALSE(b.advance(201,10100)); CHECK(b.size()==c::Maximum/2);
+    CHECK_FALSE(b.advance(202,10099)); CHECK(b.size()==c::Maximum/2);
     CHECK_FALSE(b.advance(202,10100)); CHECK(b.size()==0);
     CHECK(b.reserve(202,10100,100)!=0); // reuse estimate, not proof of native cleanup
 }
@@ -71,12 +71,33 @@ TEST_CASE("campfire asynchronous acknowledgments are bounded and late callbacks 
 }
 TEST_CASE("native rollback appends share campfire capacity with outstanding named requests") {
     c::Budget b;
-    for (unsigned i=0;i<100;++i) REQUIRE(b.reserve(1,50,100)!=0);
-    for (unsigned i=0;i<100;++i) REQUIRE(b.reserveNative(1,50,100));
-    CHECK_FALSE(b.reserveNative(1,50,100)); CHECK_FALSE(b.available()); CHECK(b.size()==200);
+    for (unsigned i=0;i<c::Maximum/2;++i) REQUIRE(b.reserve(1,50,100)!=0);
+    for (unsigned i=c::Maximum/2;i<c::Maximum;++i) REQUIRE(b.reserveNative(1,50,100));
+    CHECK_FALSE(b.reserveNative(1,50,100)); CHECK_FALSE(b.available()); CHECK(b.size()==c::Maximum);
     b.settlePending(); // scope change retains both kinds of estimates
-    CHECK_FALSE(b.advance(102,5150)); CHECK(b.size()==200);
+    CHECK_FALSE(b.advance(102,5150)); CHECK(b.size()==c::Maximum);
     CHECK_FALSE(b.advance(103,5150)); CHECK(b.size()==0);
+}
+TEST_CASE("campfire 6000 lease boundary drops new candidates without eviction and reopens after expiry") {
+    REQUIRE(c::Maximum==6000); // intentional production policy, not native occupancy
+    c::Budget b;
+    auto first=b.reserve(1,50,100); REQUIRE(first);
+    for (unsigned i=1;i<c::Maximum;++i) REQUIRE(b.reserveNative(1,50,100));
+    CHECK(b.size()==c::Maximum); CHECK(b.peakLive()==c::Maximum);
+    for (unsigned i=0;i<50;++i) {
+        CHECK(b.reserve(2,100,1)==0); CHECK_FALSE(b.reserveNative(2,100,1));
+    }
+    CHECK(b.pendingToken(first)); REQUIRE(b.acknowledge(first)); // old request never evicted
+    CHECK_FALSE(b.advance(102,5150)); CHECK_FALSE(b.available()); // tick grace not done
+    CHECK_FALSE(b.advance(103,5149)); CHECK_FALSE(b.available()); // wall grace not done
+    CHECK_FALSE(b.advance(103,5150)); CHECK(b.size()==0); CHECK(b.available());
+    CHECK(b.peakLive()==c::Maximum); // expiry cannot hide this window's high-water mark
+    b.resetPeak(); CHECK(b.peakLive()==0);
+    auto next=b.reserve(103,5150,100); REQUIRE(next); CHECK(next>first);
+    CHECK_FALSE(b.acknowledge(first)); CHECK(b.pendingToken(next)); CHECK(b.peakLive()==1);
+    b.resetPeak(); CHECK(b.peakLive()==1); // carry existing leases into next window
+    b.cancelBeforeDispatch(next); CHECK(b.size()==0); CHECK(b.peakLive()==1);
+    b.resetPeak(); CHECK(b.peakLive()==0);
 }
 TEST_CASE("production campfire RP isolates collision only and retains Java motion and fade") {
     std::ifstream file(std::string(TACZ_PROJECT_DIR)+"/packs/resource_packs/tacz_rp/"+c::Resource);

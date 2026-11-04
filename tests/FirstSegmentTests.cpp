@@ -127,12 +127,12 @@ TEST_CASE("first segment freezes generic candidates and owner boundary with no r
 }
 TEST_CASE("first segment reserves real campfire capacity before dispatch and drops all remaining") {
     c::Budget budget;
-    for (unsigned i=0;i<198;++i) REQUIRE(budget.reserve(10,1000,100));
+    for (unsigned i=0;i<c::Maximum-2;++i) REQUIRE(budget.reserve(10,1000,100));
     std::vector<a::Candidate> candidates(10); unsigned calls=0;
     auto count=f::dispatch(candidates,[&] { return budget.reserve(11,1050,99); },[&](auto const&,uint32_t token) {
-        CHECK(budget.pendingToken(token)); CHECK(budget.size()==199+calls); ++calls; return true;
+        CHECK(budget.pendingToken(token)); CHECK(budget.size()==c::Maximum-1+calls); ++calls; return true;
     });
-    CHECK(count==2); CHECK(calls==2); CHECK(budget.size()==200);
+    CHECK(count==2); CHECK(calls==2); CHECK(budget.size()==c::Maximum);
     CHECK(f::dispatch(candidates,[&] { return budget.reserve(11,1050,99); },[&](auto const&,uint32_t) { ++calls; return true; })==0);
     CHECK(calls==2);
     c::Budget failed; unsigned attempts=0;

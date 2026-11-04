@@ -12,6 +12,37 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ### Fixed - Named trail missing birth segment (pending in-game validation)
 
+- Same-version0.4.23d capacity correction, pending range/load retest: user accepted
+  c first-shot smoke from3 blocks and no firing hitch. With the user's independent
+  UtilityRenderDistanceExpansion0.1.6 (server actor_interest_chunks32, client
+  entity_range512), hi2 20:30:52–55 emitted129+71=200 then capDropped139/200/50
+  (389 total);20:31:03–05 emitted177+23=200 then capDropped187/200 (387 total).
+  Raise owning-client campfire Maximum from200 to6000, including named/replay/native
+  fallback leases; retain finite protection, existing expiry/ack and drop-new policy.
+  Native occupancy is unread; unlimited accumulation under rapid fire/multiple
+  shooters is unsafe. About600 requests/RPG, not a guarantee of6000-particle performance.
+- Add window-local estimated peakLive to existing softCap/submit cost summary;
+  include carried leases at reset, not native live particles. Production vector
+  scan benchmark and boundary/expiry tests cover6000; no speculative index rewrite.
+  Probe/trailtest8/64, AWP/smoke/mycelium, actor guard,100ms, physics/driver and sleeves unchanged.
+- Long-range trails depend on the user's own expansion mod, not bundled or required
+  by this project. Without it, native tracking still stops new smoke around80 blocks.
+  Java clientTrackingRange is80 blocks: beyond80 is an extension, not Java parity.
+  Version stays0.4.23; no overall acceptance or new live test claimed.
+- 0.4.23d production Budget CPU evidence (Windows x64 Release,1000 samples/group):
+  at200/6000 leases, advance+10ack mean0.906/19.362us (6000 p95=23us);
+  plus20 pending and10 pendingToken scans mean3.525/83.305us (6000 median78.6,
+  p95=129.5,max280.7us); alternating-half expiry mean0.175/5.903us. Tail-token
+  fixtures conservatively exercise near-full scans; fixture copy/assertions are
+  outside timing. These microsecond costs do not justify an index/state rewrite;
+  native map/API, locks, GPU/frame load are excluded, not a worst-case bound.
+- 0.4.23d validation:482 cases /1,297,053 assertions passed,0 failed/skipped,
+  including6000-cap drop-new/no-eviction, dual-clock expiry/reuse, native shared
+  capacity, replay capacity and peakLive window/cancel tests. Windows x64 Release
+  server30.594s staged before final client33.750s. Complete binaries/packs, matching
+  DLL/PDB and hashes in `trail-campfire-0.4.23d-artifacts`; CRLF, independent commit,
+  no deployment/game operation/push/dev merge. Range/rapid-fire acceptance pending.
+
 - Same-version0.4.23c diagnostic-cost correction, pending retest: user restart/hi2
   RTX/RPG test of4a6ca94 confirmed warmup1ms/map0ms and cached resources, but the
   first shot replayed only1 request then late-dropped (smoke about6 blocks, firing hitch).
@@ -67,7 +98,7 @@ round, the minor number goes up by 1 for each finished feature or phase.
   exclusion; count0 takes no random draws. Require next client tick/age1 AND <=100ms,
   matching live native actor/scope/driver, then consume once before current age1.
   Removal/correction/expiry/scope loss cancels first; no enum replay or retry.
-- Reserve the existing200-request campfire budget before each replay submission;
+- Reserve the shared campfire budget (originally200,6000 since0.4.23d) before each replay submission;
   capacity failure drops remaining candidates. Debit one nominal tick of particle
   life, pass nominal age offset for alpha, retain historical positions/velocities
   without fake integration. Log bounded capture/replay/drop-reason summaries.

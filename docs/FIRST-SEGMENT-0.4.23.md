@@ -1,4 +1,41 @@
-# 0.4.23：named尾迹首段恢复（首发修正待复测）
+# 0.4.23：named尾迹首段恢复（c首发/卡顿已验，d长尾迹容量待复测）
+
+## 当前状态：0.4.23d容量修正（同版本，未整体验收）
+
+用户已确认0.4.23c hi2/RTX：开枪不卡，首段从枪口第3格起有烟；下文b/c待测结论为历史。
+安装用户自己的UtilityRenderDistanceExpansion 0.1.6（服务端`actor_interest_chunks=32`、
+客户端`entity_range=512`）后烟距延长，但本地200请求软限截断：
+hi2 latest.log 2026-11-04 20:30:52–55（行76935/76943/76949/76958），
+第一发named129+71=200，capDropped139+200+50=389；20:31:03–05
+（行76999/77007/77013）第二发177+23=200，capDropped187+200=387，fallback=false。
+这些是多个限频窗口的累计，不是同一tick成本；是容量拒绝证据，不是远粒子不可见的推断。
+
+- `src/model/CampfireTrail.h::Maximum=6000`集中调整（改后重建client），不删除上限。
+  约10候选/tick×60ticks≈600请求/发，允许约10发重叠；不是native容量或性能承诺。
+  读不到native真实占用/回收，有限leases防止连发枪/多人无限堆积。满额仍丢新候选、不挤旧粒子。
+- 普通提交、首段reserveReplay、native回退共享该常量；探针/trailtest8/64预算不变。
+  新增`peakLive`为报告窗口本地估算峰值，重置时以尚存leases为基线；原softCap/submit计时保留。
+  它不是native live数；100ms/age1、actor/身份/取消/寿命/预算先占不变。
+- 保留vector线性扫描；6000条纯CPU基准及最终测试结果见CHANGELOG/产物测试日志。
+  单独量advance+10ack，以及更保守的20次pending/10次pendingToken组合和半数过期压缩；
+  fixture复制在计时外、直接调用生产Budget、不以机器耗时作为测试通过阈值。
+  无游戏、mutex竞争、Molang/API、GPU负载测量，不能据此保证6000原生粒子不卡。
+  本机Windows x64 Release每组1000样本：200→6000条时，advance+10ack均值
+  0.906→19.362µs（6000 p95=23µs）；再加20次pending和10次pendingToken的保守组合
+  3.525→83.305µs（median78.6/p95=129.5/max280.7µs）；半数交错过期压缩
+  0.175→5.903µs。分别约20µs/0.083ms量级，非帧预算主项，保留原扫描/稳定压缩语义，
+  不为此添加token索引。组合刻意将10个待应答token放在尾端，使线性查找接近全表；
+  满6000时生产不再接受新请求，此组合是保守扫描成本，而非承诺持续每tick再发10个。
+  OS调度/频率/缓存影响尾部样本；这是CPU样本而非最坏时间上界。
+- d全量482用例/1,297,053断言通过，0失败/跳过；6000满额丢新/不挤旧、双时钟过期后
+  恢复、native共享容量、首段预占、peakLive窗口/取消边界均使用生产Budget验证。
+  Windows x64 Release server30.594s先stage，最终client33.750s；只有既有hook宏警告。
+- 远距长尾迹依赖上述用户独立扩距mod，本项目不内置、不强依赖、不修改该项目；
+  未装时仍在原生追踪范围约80格失驻留后停止新烟。Java客户端实体tracking80格，
+  超过80格属于比Java更远的扩展，不称Java一致；提高容量不会自己延长实体追踪范围。
+- 用户最小复测：RPG向开阔远处单发，再多连发几发，看烟延伸距离和卡顿；
+  主代理读`[campfire-trail] capDropped/peakLive/submitTotalUs/submitMaxUs/peakTickSubmitUs`。
+  6000高负载及整轮0.4.23仍未验收；碰撞仍关闭，AWP/smoke/mycelium/物理/driver/袖层不改。
 
 ## 方案与依据
 
@@ -100,7 +137,7 @@ WriteFile+FlushFileBuffers，每条约1–1.5ms，约40ms是诊断自身成本�
   现有absolute/delta位置观察器传纯标量取消（包括无年龄校正），原包/物理不变。
   若校正先于driver spawn，用≤64条/100ms标量记录阻止捕获，溢出短暂fail-closed。
   未知未来命中不能预知，已提交粒子不撤销。
-- 实际每候选先在既有campfire 200汇总预算占位，再提交；不足即永久丢余下候选。
+- 实际每候选先在campfire 6000汇总预算（d提高，原200）占位，再提交；不足即永久丢余下候选。
   已提交/未知请求保持原占位策略，不重试、不回退enum、不挤掉旧粒子。
   捕获/补发/丢弃原因只在`[ammo-first-segment]`每20tick且≥1秒汇总；预热仅新增每epoch一行。
 
@@ -115,7 +152,8 @@ Java在真实entity tick当场生成；本方案最多晚一个client tick，期
 所以不保证紧贴枪口每个点都有烟，也不保证随机稀疏段没有空隙。
 
 AWP mycelium、smoke、物理/驱动/校正语义、actor guard、8/64探针预算及袖层不改。
-没有新hook/E/P getter/RVA。原0.4.23已由用户部署，首发失败、第二发起正常；本轮修正未部署、待复测，非验收；RTX之外后端未验。
+没有新hook/E/P getter/RVA。原0.4.23首发失败/第二发正常为历史；c首发/不卡已获用户确认，
+d容量修正未部署、待复测，非整体验收；RTX之外后端未验。
 曳光弹顺延0.4.24+。
 
 ## 验证与最少复测
@@ -132,11 +170,11 @@ DLL/PDB GUID+age、双端pack一致性、全部文件SHA256由产物校验器核
 显式开启writer仍可取证，首失败限频及整submit计时/析构/每tick峰值。
 c轮全量**480用例/1,255,324断言通过，0失败/跳过**；server Release30.984s先stage，
 最终client Release34.421s，只有既有hook宏unused-variable警告。未部署、待重启首发复测。
-本轮独立产物位于工作树同级`trail-campfire-0.4.23c-artifacts`，含构建/测试日志、
+上述为c验证；d最终结果见CHANGELOG。本轮独立产物位于工作树同级`trail-campfire-0.4.23d-artifacts`，含构建/测试日志、
 `SHA256SUMS.txt`和`verify-artifacts.py`。改动/新增文件CRLF，`git diff --check`通过。
 
-由用户/主代理部署本轮0.4.23 client及完整RP后，**重启游戏**，hi2/RTX开阔地**RPG第一发**，
-看开火卡顿是否消失、枪口前约3–8格是否已有烟、是否重复首段/穿墙补影；原owner三格排除不取消。
-无需先跑trailtest。由主代理读`[campfire-trail]`的submitTotalUs/submitMaxUs/peakTickSubmitUs
+首发检查已由c完成；d由用户/主代理部署0.4.23 client后，hi2/RTX开阔地RPG远射单发及多连发，
+看烟延伸到多远、有无卡顿、是否重复首段/穿墙补影；原owner三格排除不取消。
+无需先跑trailtest。由主代理读`[campfire-trail]`的capDropped/peakLive/submitTotalUs/submitMaxUs/peakTickSubmitUs
 及`[ammo-first-segment]`丢弃原因；异常附汇总及短视频。
 本分支不部署、不启停游戏、不push/合dev，不触碰hi3/他人IDA/用户存档。

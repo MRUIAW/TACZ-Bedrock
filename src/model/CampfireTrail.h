@@ -9,7 +9,12 @@
 namespace tacz::model::campfiretrail {
 // Set false and rebuild the client to restore the native enum route.
 inline constexpr bool Enabled=true;
-inline constexpr unsigned Maximum=200;
+// Owning-client aggregate campfire request leases (named plus observed native
+// fallback appends), NOT native live particles. Adjust here and rebuild client.
+// Keep a finite bound: native occupancy/reclamation is unread, and rapid fire or
+// multiple shooters must not accumulate unbounded requests. 6000 allows ~10 RPG
+// flights (~600 requests each) to overlap; it is not a performance guarantee.
+inline constexpr unsigned Maximum=6000;
 inline constexpr int MaximumLifeTicks=1200; // Reject, never clamp: at most 60 simulation seconds.
 inline constexpr uint32_t LastToken=16777215;
 inline constexpr char Effect[]="tacz:trail_campfire_signal_smoke";
@@ -103,6 +108,8 @@ class Budget {
     struct Lease { uint32_t token; uint64_t tick; int64_t ms; int life; bool pending=true; };
     std::vector<Lease> leases;
     uint32_t next=0;
+    size_t peak=0;
+    void added() { peak=std::max(peak,leases.size()); }
 public:
     bool available() const { return leases.size()<Maximum; }
     bool tokensAvailable() const { return next<LastToken; }
@@ -112,11 +119,11 @@ public:
     bool pending() const { return std::any_of(leases.begin(),leases.end(),[](auto const& l) { return l.pending; }); }
     uint32_t reserve(uint64_t tick,int64_t ms,int life) {
         if (!available() || !tokensAvailable() || !validLife(life)) return 0;
-        auto token=++next; leases.push_back({token,tick,ms,life}); return token;
+        auto token=++next; leases.push_back({token,tick,ms,life}); added(); return token;
     }
     bool reserveNative(uint64_t tick,int64_t ms,int life) {
         if (!available() || !validLife(life)) return false;
-        leases.push_back({0,tick,ms,life,false}); return true;
+        leases.push_back({0,tick,ms,life,false}); added(); return true;
     }
     bool acknowledge(uint32_t token) {
         for (auto& l:leases) if (token && l.token==token && l.pending) { l.pending=false; return true; }
@@ -135,5 +142,8 @@ public:
         return missing;
     }
     size_t size() const { return leases.size(); }
+    size_t peakLive() const { return peak; }
+    // Report-window reset: outstanding leases seed the next window's peak.
+    void resetPeak() { peak=leases.size(); }
 };
 } // namespace tacz::model::campfiretrail

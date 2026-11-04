@@ -1,5 +1,9 @@
 # Campfire 生产弹药尾迹 — 0.4.22
 
+> 当前补充（0.4.23d，同版本迭代）：c首发已由用户hi2/RTX确认不卡、枪口第3格起有烟；
+> 安装用户自己的UtilityRenderDistanceExpansion 0.1.6后暴露200本地软限截断，现改6000待复测。
+> 以下b/c未验描述保留为0.4.22历史，不代表当前状态；碰撞仍关闭。
+
 > 最新b实测已不崩，但70次named请求/0观察append；可见烟是原生回退。
 > c新增八阶段单命令实验、结构预检与去重effect名，生产仅去collision作未证实隔离。
 > **根因仍未确认，0.4.22未验收**。下一轮按[0.4.22c说明](CAMPFIRE-NAMED-0.4.22c.md)。
@@ -54,25 +58,30 @@ Bedrock 半径碰撞并非 Java 底部锚定 AABB，也未复刻 Java stoppedByC
 
 仍使用正 count 的 uniform 插值 + 六个高斯、主人距离平方 >9，以及 count0 的
 `speed*delta` 且不排除主人。只有当前 world/dimension/pack、serial/runtime/unique
-匹配且未移除、仍在原生实体表的弹丸才能新建尾迹；不补历史首段。
+匹配且未移除、仍在原生实体表的弹丸才能新建尾迹；初版不补历史首段，
+0.4.23现有有界首段补发规则见[FIRST-SEGMENT](FIRST-SEGMENT-0.4.23.md)，d不改该规则。
 named 请求不查询/镜像旧32格粒子半径，不改 isGlobal、原生视距或模型 render queue。
 已生成的世界粒子独立结束；失去弹丸驻留只停止新请求。AWP mycelium 首段问题未改。
 
-`src/model/CampfireTrail.h` 集中常量：`Maximum=200`，整个 owning client 的该 kind
-汇总，包含回退原生路线中已观察的 append；不按枪/弹丸分配200。
+`src/model/CampfireTrail.h` 集中常量：当前`Maximum=6000`（0.4.23d由原200提高），整个 owning client 的该 kind
+汇总，包含回退原生路线中已观察的 append；不按枪/弹丸分配6000。调整此常量后重建client。
 这是**提交时刻 + 配置寿命的本地估计**，不是 native E/P 实际存活数/回收证明。
 估算至少保留寿命+2个 client tick **且**寿命+100ms；未完成初始化的请求还保留到
-应答或20tick且1秒超时，记录总量始终≤200。世界/维度/资源重载不提前清掉估算。
+应答或20tick且1秒超时，记录总量始终≤6000。世界/维度/资源重载不提前清掉估算。
 满额丢弃剩余候选、不缩寿命/挤出旧粒子。Java render type 共用16384/最旧淘汰并未复刻。
+不完全删除上限：读不到native真实占用/回收，有限本地估算是防止连发/多人请求无限堆积的保护。
+6000约容纳10发各约600请求的RPG重叠，不是native容量或不卡保证，也不是每tick提交预算。
 `life_time<=0` 或 `>MaximumLifeTicks=1200` 直接跳过并累计日志，不夹成别的寿命；
 1–1200tick 原值换算（.05–60s），emitter active_time 始终只有 .05s。
 
 每20tick且至少1秒一次 `[campfire-trail]` 汇总提交数、逐tick峰值、cap丢弃、非法参数、
-初始化append、本地估算及单次 API 时间累计/最大值；不代表帧时间/GPU测量。
+初始化append、本地估算、`softCap=6000`与窗口`peakLive`，API及整submit累计/最大值、单tick提交峰值；
+peakLive含窗口起始仍未释放的估算、named预占与native回退append，可能高于报告时当前值，非native数。
+不代表帧时间/GPU测量。
 没有 E/P getter、新 hook、RVA 或 emitter handle；只复用已有初始化及资源重载边界。
 API签名断言、native-owned Molang map 反序列化/复制/clear/float读回沿已验 probe 路线。
 
-回退：将同头文件 `Enabled=false` 后重编 client。依然保留寿命保护、驻留门和200软限。
+回退：将同头文件 `Enabled=false` 后重编 client。依然保留寿命保护、驻留门和6000软限。
 运行时资源缺失/准备失败在提交前回退同一候选；API异常（可能已排队）、无append、
 应答超时只诊断一次并锁定本scope后续候选走原生 enum。**不重放已提交 token**，
 避免迟到 named 与 enum 双粒；原生回退会恢复其原距离门。void 返回不当作成功。
@@ -80,6 +89,12 @@ API签名断言、native-owned Molang map 反序列化/复制/clear/float读回�
 scope切换/重载会重试 named；16,777,215 个唯一float token耗尽则回退，重启后可恢复。
 
 ## 精简实测
+
+远距长尾迹依赖用户自己的 **UtilityRenderDistanceExpansion 0.1.6**：服务端
+`actor_interest_chunks`（本次32 chunks）、客户端`entity_range`（本次512格）。本项目不内置、
+不强依赖，也不修改该项目；未安装时仍受原生actor追踪范围约80格限制，失驻留停止新烟。
+Java参考`EntityKineticBullet.TYPE.clientTrackingRange(5)`为80格；80格以外是比Java更远的
+视觉扩展，不称Java一致。6000只放宽请求容量，不延长原生实体追踪或粒子可见范围。
 
 由主代理审阅/部署本次两端与BP/RP后，直接用默认包 **RPG 等配置 campfire_signal_smoke
 的发射器**向开阔地远射（不是AWP），先单发，再少量连续射击。
