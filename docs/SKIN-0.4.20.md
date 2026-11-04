@@ -1,5 +1,9 @@
 # Classic player arms — 0.4.20
 
+2026-11-05 follow-up: [0.4.24 SDK/Windows recheck](SKIN-0.4.24.md).
+The named ClientSkin fields already existed here; four blocking types remain empty.
+Binding is still blocked. 0.4.24 adds a dirty/publication readiness rejection only.
+
 Implemented for Minecraft Windows 1.26.51.01 / LeviLamina 26.51.9;
 **live test failed: native skins never bind; thread/publication investigation blocked**.
 The active client SDK is package

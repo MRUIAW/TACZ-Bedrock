@@ -12,6 +12,7 @@
 #include "ll/api/io/Logger.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/components/ClientSkin.h"
+#include "mc/client/components/ClientSkinSystem.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/deps/ecs/gamerefs_entity/EntityRegistry.h"
@@ -31,6 +32,14 @@ static_assert(std::is_same_v<decltype(&ClientSkinInfoData::updateSkin), UpdateSk
 static_assert(std::is_same_v<decltype(&ClientSkinInfoData::$updateSkin), UpdateSkinSignature>);
 static_assert(entt::type_hash<ClientSkin>::value() == 0x83B213AB);
 static_assert(entt::component_traits<ClientSkin, EntityId>::page_size == 128);
+// These complete declarations already existed in the 0.4.20 investigation.
+// ABI availability does not authorize reading the serialized owner on another thread.
+using FrameUpdateSignature = void (*)(FrameUpdateContext&, IClientInstance&);
+using CreateSkinSignature = void (*)(IClientInstance&, AnimationComponent&, SerializedSkinRef const&,
+    mce::Image const*, mce::Image const*, bool, std::function<void()>);
+static_assert(std::is_same_v<decltype(&ClientSkinSystem::frameUpdate), FrameUpdateSignature>);
+static_assert(std::is_same_v<decltype(&ClientSkinSystem::createOrUpdate), CreateSkinSignature>);
+static_assert(sizeof(ClientSkin) == 0x160);
 using Arm = SharedTypes::persona::ArmSizeType;
 static_assert(static_cast<unsigned>(Arm::Slim) == static_cast<unsigned>(model::SkinArmSize::Slim));
 static_assert(static_cast<unsigned>(Arm::Wide) == static_cast<unsigned>(model::SkinArmSize::Wide));
@@ -201,6 +210,7 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     evidence.loadingGeometry = match->mIsLoadingGeometry;
     evidence.geometryPresent = bool(match->mClientSkinGeometryGroup.get());
     evidence.valid = info.mValid;
+    evidence.dirty = info.mIsDirty;
     evidence.unsupported = !info.mSkinAnimatedTextures->empty();
     evidence.arm = arm;
     evidence.geometry = out.geometry;

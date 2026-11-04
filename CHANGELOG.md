@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.24] - 2026-11-05
+
+### Changed - classic skin investigation and publication guard, binding still blocked
+
+- Rechecked the actual 26.51.9 client SDK: ClientSkin/System/Info declarations were already
+  used by 0.4.20; GeometryPtr, SkinProcessingRequest, PersonaNetworkHandlerDelegate and
+  FrameUpdateContext remain empty. No verified local-player render read contract emerged.
+- Read-only hi2 Windows inspection confirms a separate skin-resource entity registry and
+  distinct metadata/texture publication stages. Preserve ThreadOwner and all conservative
+  eligibility/identity gates; no new hook, RVA call or binding claim. The 9 actual hi2
+  diagnostic entries all reject at the local owner gate before registry lookup.
+- Reject dirty skin metadata even when valid and an old GPU texture is still loaded;
+  synthetic A -> B -> A regression covers that publication interval. Added exact SDK
+  signature/ClientSkin size assertions. Sleeve UV/geometry remain outside this task.
+- Synchronize xmake/tooth/BP/RP/version tests to 0.4.24; tracers follow in 0.4.25+.
+  See `docs/SKIN-0.4.24.md` for graded evidence, missing API/contracts and deferred live checks.
+  This is an investigation/protection build, not implementation or acceptance of binding.
+- Validation: server/client Windows x64 Release passed (server staged first; final client);
+  full suite 483 cases / 1,297,062 assertions, zero failures/skips; focused skin suite
+  6 cases / 80 assertions. DLL/PDB, packs, graded research evidence, logs and SHA256 in
+  sibling `skin-bind-0.4.24-artifacts`. CRLF; no deployment, game operation, push or dev merge.
+
 ## [0.4.23] - 2026-11-04
 
 ### Verified - 0.4.23d long trail and sustained fire, user RTX/RPG (2026-11-04)

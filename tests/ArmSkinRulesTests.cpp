@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include <memory>
+#include <ostream>
 
 #include "model/ArmSkinRules.h"
 
@@ -8,7 +9,7 @@ namespace {
 ArmSkinEvidence ready(bool slim = false) {
     return {true, true, false, true, true, true, false, true, false, 64, 64,
         slim ? SkinArmSize::Slim : SkinArmSize::Wide,
-        slim ? "geometry.humanoid.customSlim" : "geometry.humanoid.custom"};
+        slim ? "geometry.humanoid.customSlim" : "geometry.humanoid.custom", false};
 }
 }
 
@@ -50,7 +51,8 @@ TEST_CASE("Skin: every association geometry and texture gate fails closed indepe
         CHECK_FALSE(selectArmSkin(bad).native);
         CHECK(armSkinRejection(bad) != nullptr);
     }
-    for (auto flag : {&ArmSkinEvidence::loadingGeometry, &ArmSkinEvidence::missing, &ArmSkinEvidence::unsupported}) {
+    for (auto flag : {&ArmSkinEvidence::loadingGeometry, &ArmSkinEvidence::missing,
+        &ArmSkinEvidence::unsupported, &ArmSkinEvidence::dirty}) {
         auto bad = good; bad.*flag = true;
         CHECK_FALSE(selectArmSkin(bad).native);
     }
@@ -58,6 +60,27 @@ TEST_CASE("Skin: every association geometry and texture gate fails closed indepe
         auto bad = good; bad.arm = arm;
         CHECK_FALSE(selectArmSkin(bad).native);
     }
+}
+
+TEST_CASE("Skin: valid metadata cannot publish an old loaded texture during A B A replacement") {
+    // Model the observed native ordering: updateSkin sets valid+dirty, while the previous
+    // GPU handle can remain loaded until the separate frameUpdate replacement.
+    auto a = ready();
+    REQUIRE(selectArmSkin(a).native);
+    auto b = ready(true);
+    b.dirty = true;
+    CHECK_FALSE(selectArmSkin(b).native);
+    CHECK(std::string_view(selectArmSkin(b).reason) == "skin-publication-pending");
+    CHECK(selectArmSkin(b).slim); // confirmed layout can still select the Alex fallback
+    b.dirty = false;
+    CHECK(selectArmSkin(b).native);
+    a.dirty = true; // an old still-loaded A handle does not authorize the new A request
+    CHECK_FALSE(selectArmSkin(a).native);
+    a.loaded = false;
+    a.dirty = false;
+    CHECK_FALSE(selectArmSkin(a).native);
+    a.loaded = true;
+    CHECK(selectArmSkin(a).native);
 }
 
 TEST_CASE("Skin: modern base and sleeve layout admits square 64 and 128 only") {

@@ -27,6 +27,8 @@ struct ArmSkinEvidence {
     uint32_t width = 0, height = 0;
     SkinArmSize arm = SkinArmSize::Unknown;
     std::string_view geometry;
+    // updateSkin marks metadata valid before frameUpdate publishes the replacement texture.
+    bool dirty = true;
 };
 
 inline char const* armSkinRejection(ArmSkinEvidence const& e) {
@@ -35,6 +37,7 @@ inline char const* armSkinRejection(ArmSkinEvidence const& e) {
     if (!classicArmWidth(e.arm, e.geometry)) return "arm-layout-unverified";
     if (!e.initialized || e.loadingGeometry || !e.geometryPresent) return "geometry-pending";
     if (!e.valid) return "skin-invalid";
+    if (e.dirty) return "skin-publication-pending";
     if (e.missing) return "texture-missing";
     if (!e.loaded) return "texture-pending";
     if (!e.handle) return "texture-no-handle";
