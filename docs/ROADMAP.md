@@ -5,7 +5,7 @@
 > - **近期进展**：0.4.24 复核皮肤 SDK/Windows 发布链，补更新中纹理拒绝，经典皮肤仍未绑定，见 [SKIN-0.4.24](SKIN-0.4.24.md)。0.4.23 campfire 连续/淡出、不卡、枪口前第 3 格起烟与 6000 容量已获 RTX / RPG 实测确认，**其他后端与其他枪未验收**；见 [FIRST-SEGMENT-0.4.23](FIRST-SEGMENT-0.4.23.md)。
 > - **已知缺口**：烟遇墙无碰撞（含碰撞组件的粒子定义会被引擎丢弃，原因未定位）；经典皮肤仍未绑定；右手袖层末端有一圈细线（普通 / deferred / RTX 三个后端均出现）。
 > - **烟能飘多远**：未装 UtilityRenderDistanceExpansion 时，约 80 格后随原生追踪范围停止（与 Java 的 80 格一致）；装了该模组（服务端 `actor_interest_chunks`、客户端 `entity_range`）后可延伸到很远，这是扩展，不是 Java 行为。
-> - **搁置项**：升级到 26.60、粒子后续工作，见第四节。
+> - **搁置项**：升级到 26.60、粒子后续工作、经典皮肤绑定，见第四节。
 >
 > 本文件每个版本更新一次。逐版的详细改动见 [`CHANGELOG.md`](../CHANGELOG.md)，各项调查与设计见 `docs/` 下的专题文档。
 
@@ -210,6 +210,7 @@
 | --- | --- | --- |
 | 升级到 LeviLamina 26.60 / MC 1.26.60 | 等 LeviLamina / mcapi 请求通过 | **用户决定（2026-11-05）：等 mcapi-requests 与 LeviLamina 主仓库的请求通过后再升级。** 26.60 起 MCAPI 不再整类开放，需逐函数申请；模板类（带 `<>`）须在 LeviLamina 主仓库请求人工还原。申请稿在 `Temp/opencode/mcapi-requests-final.md`（A：1 个 mcapi-requests issue，62 个符号＋20 个成员布局类；B：1 个 LeviLamina feature request，3 个模板），**尚未提交**。链接探针实测我们现有 14 项 API 在 26.60 全部链接失败，升级保功能需 38 项符号。升级时要改：服务端 `tooth.json` 安装目录 `plugins/tacz/` → `mods/tacz/` 且依赖对齐 26.60.0；`ResourcePackManager::loadText`、`_isCursorSelectedActive` 已无声明需替代；`addModifier` 改用 `shared_ptr<AttributeModifier>`；`drawText` 取地址加显式重载转换；恢复符号后全量重编译复核皮肤等布局变化。26.51.9 是 26.51 的最后一版，升级前继续在 26.51.9 上开发 |
 | 粒子后续（暂缓） | 等粒子 API 完善 | **用户决定（2026-11-05）：粒子相关等粒子 API 完善后再做。** 包含：campfire 尾迹碰撞（含碰撞组件的定义被引擎丢弃，原因未定位）、`smoke` / `mycelium` 迁移为自定义粒子（解决 AWP 距离与首段）、Java 任意粒子到 Bedrock 的映射（枪包扫描见下）、运行时直接注册粒子定义（TACZ 1.2.0 枪包可能自带粒子）、回收监控。**已完成的 campfire 尾迹保持现状。** 现有枪包实际用到的 Java 粒子：`mycelium` 17、`campfire_signal_smoke` 3、`lava` 4、`end_rod` 2、`crit` 2、`smoke` 1（另 11 处名字为空，模板未填，忽略） |
+| 经典皮肤绑定 | 等 API（ThreadOwner / SerializedSkin 读取接口等） | **用户决定（2026-11-05）：继续等 API，不放宽资格判断、不批准 hook。** 0.4.24 复核结论：现有 SDK 能描述颜色纹理，但"经典还是 Persona、宽手还是细手"这些资格信息被锁在线程保护的结构里；`GeometryPtr`、`SkinProcessingRequest`、`PersonaNetworkHandlerDelegate`、`FrameUpdateContext` 仍是空占位；引擎按 serialized full ID 创建独立皮肤资源，不能直接当本地玩家组件读取。需要的 API 与可审的 hook 候选（`ClientSkinSystem::frameUpdate`）见 [SKIN-0.4.24](SKIN-0.4.24.md)，该 hook 单独不足以解决资格读取。现状：始终显示默认 Steve/Alex，已补"更新中拒绝旧纹理"保护 |
 
 ---
 
