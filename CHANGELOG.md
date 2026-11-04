@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.25] - 2026-11-05
+
+### Changed - sleeve UV half-texel inset experiment (pending in-game validation)
+
+- Sleeve-layer faces of the first-person arms now sample 0.5 skin texel inside each face edge
+  (`sleeveUVInsetTexels` in `src/model/PlayerArms.h`; 0 restores the original UVs exactly).
+  Base arms are unchanged. The inset is in actual skin texels, 0.5/64 on a 64x64 skin and
+  0.5/128 on a 128x128 one; the texture size is part of the mesh cache key.
+- Purpose: the user reported a thin skin-coloured line around the right sleeve end (visible on
+  normal, deferred and RTX). Offline checks reproduced bilinear and UNORM16 edge bleed from the
+  neighbouring skin pixels; this is a trial, not a confirmed root cause.
+- Offline result: 48 sleeve faces, 104,544 float and packed sample points, bilinear weight
+  outside the face 0, margin 0.5 to 0.501839 texel; with the constant at 0 all 384 vertices and
+  packed words equal the old values. Cost: on a 64 skin the 3/4/12-texel spans keep about
+  66.64%/74.98%/91.66% of their mapping, the coloured cuff row shifts, and custom skins may show
+  edge-colour differences at box edges. Java does not inset, so this deviates deliberately.
+- See `docs/SLEEVE-INSET.md`. Validation: server/client Windows x64 Release passed (server
+  staged first); full suite 483 cases / 1,330,013 assertions, zero failures. Not deployed
+  until the user can compare line visibility on all three backends.
+- Version moved to 0.4.25 because 0.4.24 (skin investigation, below) was already merged;
+  tracers follow in 0.4.26+.
+
 ## [0.4.24] - 2026-11-05
 
 ### Changed - classic skin investigation and publication guard, binding still blocked
