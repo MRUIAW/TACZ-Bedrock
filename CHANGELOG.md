@@ -10,6 +10,39 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.20] - 2026-11-03
 
+### Sampled - nearby and finite-range custom particle (2026-11-04, partial acceptance)
+
+- User reports the smoke looks like Java and movement/disappearance look correct.
+  Main-agent hi2 latest.log excerpt, 11:26–11:27, tokens 1–11: single-particle
+  samples, velocity (1,0,0), acceleration zero, life 2s/fade 1s/spread zero;
+  all appended, actual vx=1/vy=.0015...0383/vz=0, lifetime 2e9ns,
+  emitter params (0,0,0,2,1), map/sentinel checks true, radius32/distanceSqr20.
+  Backend was unspecified; this accepts only this nearby appearance/motion/
+  disappearance sample. Acceleration, three backends and emitter cleanup remain
+  pending; the later finite-distance sample is recorded below. AWP timing and
+  production particle policies remain unchanged.
+- User subsequently confirms all four distance samples are visible. Main-agent
+  11:31–11:32 logs show multiple four-request windows with 4/4 appends. Tokens
+  26–29 have distanceSqr 17/968.0095/1123.7367/2377.2969; the last two are marked
+  wouldLevelReject=true at radius32 (about 33.52/48.76 blocks). Tokens 22–25 also
+  all append, at distanceSqr 17/966.4275/1169.8726/2436.1794 (up to about49.36
+  blocks). This sample's named API can append and display beyond the production
+  32-block gate within the tested range; unlimited distance, other backends and
+  production AWP repair are not established. Visibility feedback does not accept
+  acceleration motion.
+- Correct probe-only position diagnostics: native automatic tick passes zero
+  origin offset, initializer writes shape+offset and conditionally applies attachment
+  transforms. Raw CommonParticle position is not established world position.
+  Replace the misleading cross-space `positionError` with raw initializer position
+  and separately labelled requested world position, leaving world position unobserved.
+  SDK declarations and saved Windows disassembly references are recorded in
+  `docs/PARTICLE-PROBE-0.4.20.md`; no guessed emitter translation is applied.
+- `maximum=1000` is the instant emitter's native default capacity, not a change
+  to production caps or the probe's request budget. Follow-up does not deploy or
+  interrupt the user's acceleration/distance tests; version remains 0.4.20.
+- Validation: client Windows x64 Release passed (15.078s), final configuration
+  remains client. No server/logic changes; the prior 441-case suite was not rerun.
+
 ### Added - isolated custom particle probe (2026-11-04, live acceptance pending)
 
 - Default-off `/taczparticle start|sample|distance|stop|status` queues bounded
@@ -25,8 +58,9 @@ round, the minor number goes up by 1 for each finished feature or phase.
   Lifecycle changes cancel pending work; native emitter cleanup remains unmeasured.
 - Only explicit `distance` mode omits the mirrored non-global distance gate for
   the 4/31/33/48-block comparison. Production `isGlobal=false`, caps, actor guards
-  and AWP timing remain unchanged. Probe visibility, motion, fade, actual named-API
-  range and natural cleanup await deployment/review and user testing; see
+  and AWP timing remain unchanged. Initial live sampling was pending at this commit;
+  subsequent limited nearby and finite-distance acceptance is recorded above.
+  Range beyond the tested approximately49 blocks and natural cleanup remain unknown; see
   `docs/PARTICLE-PROBE-0.4.20.md`.
 - Validation: sequential server/client Windows x64 Release builds passed; final
   configuration is client. All 441 cases / 1,244,949 assertions passed with zero

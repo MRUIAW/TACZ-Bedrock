@@ -185,11 +185,15 @@ void observed(uint32_t token,E& emitter,size_t before) noexcept {
     ++r.appends;
     auto const& particle=particles[before];
     auto v=vector(particle.mVelocity.get());
+    // The automatic tick supplies a zero origin offset; _emitNewParticle writes
+    // shape + offset, with conditional attachment transforms. mPosition alone
+    // is not an established world position. Log both spaces without subtracting
+    // them or inventing an emitter-translation conversion (see probe evidence).
     auto pos=vector(particle.mPosition.get());
     auto const& map=emitter.mMolangVariableMap.get();
-    log().info("[particle-probe] token={} phase=initializer appended=true liveBefore={} liveAfter={} maximum={} velocityBps=({},{},{}) expectedBps=({},{},{}) vyJitterExpected=0...04 lifeNs={} expectedLifeS={} positionError={} emitterParams=({},{},{},{},{}) visibility=unobserved",
+    log().info("[particle-probe] token={} phase=initializer appended=true liveBefore={} liveAfter={} maximum={} velocityBps=({},{},{}) expectedBps=({},{},{}) vyJitterExpected=0...04 lifeNs={} expectedLifeS={} initializerPositionRaw=({},{},{}) positionSpace=native-initializer requestWorldPosition=({},{},{}) worldPosition=unobserved emitterParams=({},{},{},{},{}) visibility=unobserved",
         token,before,particles.size(),uint64_t(emitter.mMaxNumParticles),v.x,v.y,v.z,r.velocity.x,r.velocity.y,r.velocity.z,
-        particle.mParticleLifetime->count(),r.life,glm::length(pos-r.position),get(map,"variable.tacz_probe_ax"),get(map,"variable.tacz_probe_ay"),get(map,"variable.tacz_probe_az"),get(map,"variable.tacz_probe_life"),get(map,"variable.tacz_probe_fade"));
+        particle.mParticleLifetime->count(),r.life,pos.x,pos.y,pos.z,r.position.x,r.position.y,r.position.z,get(map,"variable.tacz_probe_ax"),get(map,"variable.tacz_probe_ay"),get(map,"variable.tacz_probe_az"),get(map,"variable.tacz_probe_life"),get(map,"variable.tacz_probe_fade"));
     } catch (...) {} // observations never change native control flow
 }
 void tick(LocalPlayer& player,ParticleSystemInterface* system,uint64_t world,int dimension,uint64_t pack) {
