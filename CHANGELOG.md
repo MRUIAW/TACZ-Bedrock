@@ -10,6 +10,20 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.20] - 2026-11-03
 
+### Investigated - Windows particle sampling synchronization blocked (2026-11-04)
+
+- Trace the authorized hi2 Windows image's matched engine E/P getters, tick,
+  create/clear writers, three caller levels and the existing effects render boundary.
+  Record addresses and image hash in `docs/PARTICLE-WINDOWS-SAMPLING-0.4.20.md`.
+  The scheduling/join contract excluding all same-engine writers remains unproven;
+  no native count reads, reclamation state machine or new hook were added.
+- Getters also update HashedString match caches; const lookup alone is insufficient
+  for concurrent sampling. Engine lastTickTime advances before the paused branch,
+  so timestamp changes alone cannot establish two normal simulation updates.
+- Documentation only, independent clean/ff-only baseline dev@721a818. Keep 0.4.20
+  and 8/window, 64/process; no new requests, project build/test rerun, game operation,
+  deployment, push or merge into dev. No reclamation command is available yet.
+
 ### Investigated - production particle integration design (2026-11-04)
 
 - Add `docs/PARTICLE-INTEGRATION-PLAN.md` with local TACZ/1.20.1 bytecode

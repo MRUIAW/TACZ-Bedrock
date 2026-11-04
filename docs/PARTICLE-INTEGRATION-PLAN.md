@@ -146,12 +146,21 @@ frame/tick、scope generation，并在同一安全边界复制SDK的engine lastT
 区分重复渲染帧与真实更新；采样继续到最后粒子寿命后，不依赖 run 标志退出。
 
 这里仍有一个明确前置阻塞：目标 Windows 的 engine.tick 与该 renderEntityEffects
-边界是否串行、是否已有 job join，尚未证明。getter 读 unordered_map，SDK 未声明锁；
+边界是否串行、是否已有 job join，尚未证明。getter 查 unordered_map，SDK 未声明锁；
 `NonOwnerPointer::get()` 检查的 `mIsValid` 是普通 bool，既不锁住对象也不保护 map。
 因此不能把在 owning client tick 提交 named 请求等同于可在那个 tick 任意读 engine map。
 下一代码任务先静态核对目标 Windows 两个 getter、engine.tick 与现有渲染调用链的
 同步点，并记录现有回调线程；若不能证明安全读边界，停止计数调用，报告具体缺失的
 同步契约，不以轮询空指针或延长研究代替。无需为了取 engine 新加 hook。
+
+2026-11-04 已完成一轮目标 Windows 只读追链，详见
+[具体地址与缺口](PARTICLE-WINDOWS-SAMPLING-0.4.20.md)。直接 E/P getter 强匹配为
+`0x1421605c0` / `0x1421608b0`，tick 为 `0x14216d250`；追到 caller
+`0x1404ba090 → 0x1404ba840 → 0x1447f49a0`，以及 render
+`0x144686e50 → effects override 0x1446d0c10`。两条链间覆盖 create/clear/析构的
+串行/job join 仍缺证据，故没有实现计数读取。getter 还会写 HashedString 双向缓存，
+必须排除并发查找的缓存写入。timestamp 在 paused 检查前推进，后续需另证非暂停更新，
+不能只数不同 lastTickTime。
 
 安全读边界通过后，沿现有 ≤8 requests/window、≤64/process 做**回收专项**：
 专用 effect 先有两次零基线，记录请求数、native emitter/particle 峰值、最后 append

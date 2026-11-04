@@ -10,6 +10,13 @@
 backend仍未注明；实际发射量、native回收、生产预算/映射/距离策略及首段补发语义尚待设计，
 生产未接入，AWP漏首段未修。完整证据和结论边界见下文。
 
+回收专项续查（2026-11-04）：已追目标 Windows 直接 E/P getter、tick 三层 caller
+及现有 effects render 父边界，但同 engine 的 writer 排他/job join 尚未证明；getter
+含 HashedString 缓存写入，timestamp 在暂停时也可推进。依前置条件未实现回收读取，
+没有新增回收命令或消耗请求预算，没有 build/测试重跑；8/window、64/process不变。
+具体地址和确切缺口见 [Windows 采样调查](PARTICLE-WINDOWS-SAMPLING-0.4.20.md)。
+已有 `status`、`stream` 及 lease 归零均不能判定 native drain，无需重复已验运动/远距样例。
+
 ## 调用与类型证据
 
 实际 client SDK 为 LeviLamina 26.51.9，包目录
