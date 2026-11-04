@@ -1,8 +1,11 @@
 # TACZ-Bedrock 路线图
 
-> 当前0.4.23未整体验收：c已由用户确认开枪不卡、首段从第3格起有烟。
-> 用户扩距mod开启后两发各200请求触顶（129+71、177+23；丢389/387），d同版本提高campfire
-> 本地估算软限6000，保留有限保护及actor/100ms/map校验，增加peakLive；远距/连发负载待复测。
+> 0.4.23d用户实测（2026-11-04，hi2/RTX/RPG，已装UtilityRenderDistanceExpansion 0.1.6）：连发无卡顿，
+> 烟能延伸到很远很远，连射未见缺失粒子。日志同窗：capDropped=0，peakLive最高约1679（上限6000），
+> 单tick提交耗时峰值约1.1ms（peakTickSubmitUs），单次提交最大约0.9ms。c已由用户确认开枪不卡、首段从第3格起有烟。
+> 此前200上限下两发各200请求触顶（129+71、177+23；丢389/387），d提高campfire本地估算软限至6000，
+> 保留有限保护及actor/100ms/map校验。**仅RTX单后端、单枪（RPG）、单机，未测多人同时开火；
+> 烟能延伸到具体多远未量化（用户描述"很远很远"）；普通/deferred后端、其他campfire枪未验收；碰撞仍缺失。**
 > 远距依赖用户自己的UtilityRenderDistanceExpansion0.1.6（服务端actor_interest_chunks、客户端entity_range），
 > 本项目不内置、不强依赖；未装仍约80格原生追踪失驻留停烟。Java tracking80格，超出是扩展非Java一致。
 > 仅age0首次缺actor时缓存，下一tick/≤100ms且完整actor驻留才补，先补再age1；64条/50候选上限，

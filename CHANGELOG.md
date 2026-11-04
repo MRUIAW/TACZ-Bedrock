@@ -10,6 +10,18 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.23] - 2026-11-04
 
+### Verified - 0.4.23d long trail and sustained fire, user RTX/RPG (2026-11-04)
+
+- With the user's UtilityRenderDistanceExpansion 0.1.6 installed on both sides and the
+  campfire soft cap at 6000: no stutter during sustained fire; the smoke extends very far
+  with no missing particles during rapid fire (user, RTX, RPG).
+- Same-window log: capDropped=0 throughout; peakLive max about 1679 of 6000; per-tick submit
+  peak about 1.1 ms; single submit maximum about 0.9 ms.
+- Not accepted: exact reach (not measured), multiple simultaneous shooters, normal/deferred
+  backends, other campfire guns. The long reach depends on the user's separate mod;
+  without it the smoke stops near the native tracking range (~80 blocks), which is also
+  roughly where Java stops. Terrain collision is still missing.
+
 ### Fixed - Named trail missing birth segment (pending in-game validation)
 
 - Same-version0.4.23d capacity correction, pending range/load retest: user accepted
