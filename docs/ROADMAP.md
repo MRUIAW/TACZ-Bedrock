@@ -9,7 +9,7 @@
 >
 > 本文件每个版本更新一次。逐版的详细改动见 [`CHANGELOG.md`](../CHANGELOG.md)，各项调查与设计见 `docs/` 下的专题文档。
 
-图例：✅ 已完成并通过实机验收　🟡 已实现，部分验收 / 有已知问题　🔧 进行中　⬜ 未开始　→ 已移交其他阶段
+图例：✅ 已完成并通过实机验收　🟡 已实现，部分验收 / 有已知问题　🔧 进行中　⬜ 未开始　→ 已移交其他阶段　🔘 Java 版没有、为本移植额外加入的功能需求（与前面的状态符号叠加，如 `🔘 🟡` = 额外功能且部分验收）
 
 ---
 
@@ -124,28 +124,28 @@
 | 本地第一人称真实弹壳模型 | ✅ | 0.4.16 | Lua popShellFrom 与已发布骨骼姿态；Java 视图帧解析运动、旋转及墙钟寿命，每窗口上限 129，切枪/换维度/退出/资源变化清理；见 [SHELL-0.4.16](SHELL-0.4.16.md) |
 | 抛壳三后端与玩法回归 | ✅ | 0.4.16 | 2026-11-01 普通/deferred/RTX 验收：Kar98/霰弹枪各一壳，ADS/快转、切枪/重进及射击/命中/声音无回归；切 RTX 曾崩溃一次，栈仅 D3D12Core/game、无 tacz.dll，判为游戏 RTX 问题，见 logs/crash/trace_2026-11-01_17-47-07.log |
 | 第三人称/其他玩家抛壳 | → | — | 自己的第三人称抛壳留阶段 7，其他玩家留阶段 8 |
-| world-physics shells（可选） | ⬜ | — | 世界空间弹壳碰撞、反弹、留在地上；不属于当前 Java 视图帧抛壳，未在 0.4.16 实现 |
+| world-physics shells（可选） | 🔘 ⬜ | — | 世界空间弹壳碰撞、反弹、留在地上；不属于当前 Java 视图帧抛壳，未在 0.4.16 实现 |
 | 本地第一人称枪口火焰 | 🟡 | 0.4.17 | 实际每发呈现触发，首帧捕获 muzzle_flash 姿态后固定；Java 双层全亮、随机旋转、25 ms 放大曲线、50 ms 仍显示/51 ms 消失；普通/deferred 外观已验收，RTX 按用户决定固定双层 alpha cutout（Java 0.1 遮罩），接受硬边和无加法发光；见 [MUZZLE-0.4.17](MUZZLE-0.4.17.md) |
 | 只读逐帧枪口偏移 API | 🟡 | 0.4.17 | 已实现，为 0.4.22+ 曳光弹打基础，不参与游戏逻辑；消音器抑制（独立开关接口）留阶段 7，第三人称/其他玩家火焰留阶段 7/8 |
-| RTX 枪口真正半透明：原版 held-item submit variant 6 | ⬜ | — | 原版手持半透明方块走 variant 6，本模组网格走 fallback variant 2；安全提交适配与真正半透明后续再做，当前不新增 hook |
-| RTX 枪口 moving-block SingleBlock world-pass（可选） | ⬜ | 0.4.18 之后 | 后续实验，当前枪口火焰实现不变；attachable 实验见阶段 7 |
+| RTX 枪口真正半透明：原版 held-item submit variant 6 | 🔘 ⬜ | — | 原版手持半透明方块走 variant 6，本模组网格走 fallback variant 2；安全提交适配与真正半透明后续再做，当前不新增 hook |
+| RTX 枪口 moving-block SingleBlock world-pass（可选） | 🔘 ⬜ | 0.4.18 之后 | 后续实验，当前枪口火焰实现不变；attachable 实验见阶段 7 |
 | 世界空间弹孔 | 🟡 | 0.4.18 | 每弹丸方块命中，命中点 32 格同维度接收；Java 粒子贴图来源/随机 UV 小片、尺寸/偏移、冷却/亮度、寿命/淡出及碰撞包围盒移除规则；上限 16,384、最旧先淘汰；见 [HOLE-0.4.18](HOLE-0.4.18.md)，待实机验收 |
-| 弹孔三后端颜色与 emissive | 🟡 | 0.4.18 | normal/deferred/RTX 共用已探针验收的 moving-block SingleBlock 半透明路线；a0a2aa2 使用原生 UVBias，临时 UV A/B 命令已移除；独立 U/V 小片修正及颜色层/source/PBR 有界诊断已测试，hi2 三后端错色仍未确认解决；emissive 注册暂停，RTX 发光及 deferred 全黑仍未解决 |
-| deferred 弹孔 analytic point lights | ⬜ | — | 仅调研、未实现；待补全 typed light description、帧生命周期与提交时序，初始最多选择 32 个最近/最新有光弹孔，仅提交年龄 0–29 tick（30 tick / 1.5 秒冷却）的光源，不全量提交 16,384 个保留弹孔；需实测开销及无阴影漏光；见 [LIGHT-0.4.18](LIGHT-0.4.18.md) |
-| RTX 弹孔照亮周围 | ⬜ | — | 仅调研、未实现；analytic light 消费路径及 emissive 世界网格/TLAS/emitter sampling 两条路线均未证实可用；normal 当前路线不修改世界方块光照数据就不能提供此类真实光源，不安排隐形光源方块；见 [LIGHT-0.4.18](LIGHT-0.4.18.md) |
-| 枪口 50 ms 场景光脉冲 | ⬜ | — | 仅调研、未实现；复用后续弹孔光源机制及枪口世界坐标，deferred 优先，RTX 依赖上述验证；可见火焰 world-pass 另行评估，不因新增光源自动迁移；见 [LIGHT-0.4.18](LIGHT-0.4.18.md) |
-| 每弹孔/枪口 PBR self-emission | ⬜ | — | 仅调研、暂停实现；SDK 注册、更新/释放、descriptor 与逐 draw 绑定不完整，不伪造 PBR handle、不改全局 MERS；roughness 不能保证冷却后无灰色反射，发光强度与 RGB 冷却曲线需单独核对；见 [LIGHT-0.4.18](LIGHT-0.4.18.md) |
+| 弹孔三后端颜色与 emissive | 🔘 🟡 | 0.4.18 | normal/deferred/RTX 共用已探针验收的 moving-block SingleBlock 半透明路线；a0a2aa2 使用原生 UVBias，临时 UV A/B 命令已移除；独立 U/V 小片修正及颜色层/source/PBR 有界诊断已测试，hi2 三后端错色仍未确认解决；emissive 注册暂停，RTX 发光及 deferred 全黑仍未解决 |
+| deferred 弹孔 analytic point lights | 🔘 ⬜ | — | 仅调研、未实现；待补全 typed light description、帧生命周期与提交时序，初始最多选择 32 个最近/最新有光弹孔，仅提交年龄 0–29 tick（30 tick / 1.5 秒冷却）的光源，不全量提交 16,384 个保留弹孔；需实测开销及无阴影漏光；见 [LIGHT-0.4.18](LIGHT-0.4.18.md) |
+| RTX 弹孔照亮周围 | 🔘 ⬜ | — | 仅调研、未实现；analytic light 消费路径及 emissive 世界网格/TLAS/emitter sampling 两条路线均未证实可用；normal 当前路线不修改世界方块光照数据就不能提供此类真实光源，不安排隐形光源方块；见 [LIGHT-0.4.18](LIGHT-0.4.18.md) |
+| 枪口 50 ms 场景光脉冲 | 🔘 ⬜ | — | 仅调研、未实现；复用后续弹孔光源机制及枪口世界坐标，deferred 优先，RTX 依赖上述验证；可见火焰 world-pass 另行评估，不因新增光源自动迁移；见 [LIGHT-0.4.18](LIGHT-0.4.18.md) |
+| 每弹孔/枪口 PBR self-emission | 🔘 ⬜ | — | 仅调研、暂停实现；SDK 注册、更新/释放、descriptor 与逐 draw 绑定不完整，不伪造 PBR handle、不改全局 MERS；roughness 不能保证冷却后无灰色反射，发光强度与 RGB 冷却曲线需单独核对；见 [LIGHT-0.4.18](LIGHT-0.4.18.md) |
 | 客户端子弹模拟与平滑 | ✅ | 0.4.15 | Java 客户端按生成速度逐 tick 推进、逐帧插值，常规速度同步关闭但保留位置纠正；固定服务端 every5 放置 + 客户端常开 drive，保留原生实体、位置纠正及年龄元数据，移除模式切换与过滤；2026-11-01 验收 0.05x F3+B 平滑、重进驱动保持且无枪口停顿、命中不变；见 [BULLET-0.4.15](BULLET-0.4.15.md) |
 | 子弹模拟限制与扩展可见距离 | → | 0.4.15 | 水中 snap 0.000004 仅为实验轮结果，最终构建因编辑世界后水池消失未复测；无模组或驱动不可用客户端统一 every5，约 250 ms 枪口等待后跳动；保留原生复制/渲染范围限制，扩展可见距离按用户决定移交独立模组；标记默认关闭，可用 /taczbullet marker 1 调试 |
 | 弹药实体模型与飞行粒子 | 🟡 | 0.4.19 | 已实现，依赖上述客户端模拟；三后端、移除及玩法回归用户确认大体正常，方向难判，重进/换维度暂定，不能视为全验收；见 [AMMO-0.4.19](AMMO-0.4.19.md) |
 | RPG 烟迹约 20 格截断归因 | ✅ | 0.4.19 | 新实测 radius=32；age 1–3 各 append=10，age 4 起 distance=10，其他拒绝=0，live 约 20 / cap=200，已证实为距离门，不能再归因为 29 次 append 或容量不足；仅归因已确认，不代表烟迹范围已修复 |
 | 原生飞行粒子范围与容量限制 | 🟡 | 0.4.19 | isGlobal 仍为 false；basic/mycelium 每发射器上限 50、tall campfire 200 不变，达到上限跳过生成；无已验证的用户粒子视距设置，原生可见距离不变 |
 | AWP 粒子缺失诊断与修复 | 🟡 已诊断待修 | 0.4.20 | 2026-11-04 hi2 serial 39/40：metadata age0 已应用但 actor 未就绪，age1 首次 eligible；age1–4 每次 25 候选全被 radius32 距离门拒绝、append0；无容量拒绝证据，sample=false maximum0 不是 cap0；两发未验证“偶有短段”；首段保留/延后视觉/自定义发射器仅候选调查，actor 门禁、时序、isGlobal 与 caps 未改；见 [AMMO-0.4.19](AMMO-0.4.19.md) |
-| 隔离自定义粒子探针 | 🟡 本轮隔离能力通过，未接生产 | 0.4.20 | 默认关闭 `/taczparticle` + `tacz:smoke_probe`；每窗口≤8、10秒/200ticks、双时钟lease、每进程≤64。11-04 11:26–11:27 hi2 tokens1–11：vx1/accel0/life2/fade1/spread0/count1 全append，参数/寿命读回一致，radius32/distanceSqr20；用户外观/运动/消失通过。11:31–11:32原尺寸distance多组4/4 append且四档可见，最远约49.36格。12:00–12:02另确认下落正常、8倍尺寸range四档可见和8粒连续不卡顿，详见下一行。backend未注明，默认5秒Gaussian完整曲线、三后端与回收未验收；maximum1000是instant默认capacity，非生产cap改写；initializer raw与world分列，无新位置误差判定。实现双端Release/444用例通过，AWP漏首段未修；见 [PARTICLE-PROBE-0.4.20](PARTICLE-PROBE-0.4.20.md) |
-| 隔离探针更远距离与短连续开销 | ✅ 本轮隔离样例通过 | 0.4.20 | 主代理读取hi2 latest.log 2026-11-04 12:00–12:02，dev@0ba016c。sample w1/2 tokens1/2各1/1 append，accel(0,-.2,0)/lifeNs3e9参数一致，用户下落正常。range w3/4各4/4 append、apiErrors0，sizeScale8，offset64/96/160/256；distanceSqr分别4097/9246.751/25810.97/65793.8和4097/9342.444/26052.479/66163.53，全wouldLevelReject=true/radius32，实际最远约257.2格且四档可见；不能推为原尺寸256格可辨。stream w5/6各8/8 calls/entries/completed/appends、missing/errors0，API total/mean/max为44.8/5.6/7.8及42.6/5.325/7.2μs，initializer delay mean/max为604.2875/816.8及550.6/604.9μs、同clientTick，用户不卡顿。无需重复本轮；backend未注明，API时间非GPU/frame time、lease非native live，非生产RPG/multiplayer/回收验收，未接生产；本次仅文档、不构建 |
+| 隔离自定义粒子探针 | 🔘 🟡 本轮隔离能力通过，未接生产 | 0.4.20 | 默认关闭 `/taczparticle` + `tacz:smoke_probe`；每窗口≤8、10秒/200ticks、双时钟lease、每进程≤64。11-04 11:26–11:27 hi2 tokens1–11：vx1/accel0/life2/fade1/spread0/count1 全append，参数/寿命读回一致，radius32/distanceSqr20；用户外观/运动/消失通过。11:31–11:32原尺寸distance多组4/4 append且四档可见，最远约49.36格。12:00–12:02另确认下落正常、8倍尺寸range四档可见和8粒连续不卡顿，详见下一行。backend未注明，默认5秒Gaussian完整曲线、三后端与回收未验收；maximum1000是instant默认capacity，非生产cap改写；initializer raw与world分列，无新位置误差判定。实现双端Release/444用例通过，AWP漏首段未修；见 [PARTICLE-PROBE-0.4.20](PARTICLE-PROBE-0.4.20.md) |
+| 隔离探针更远距离与短连续开销 | 🔘 ✅ 本轮隔离样例通过 | 0.4.20 | 主代理读取hi2 latest.log 2026-11-04 12:00–12:02，dev@0ba016c。sample w1/2 tokens1/2各1/1 append，accel(0,-.2,0)/lifeNs3e9参数一致，用户下落正常。range w3/4各4/4 append、apiErrors0，sizeScale8，offset64/96/160/256；distanceSqr分别4097/9246.751/25810.97/65793.8和4097/9342.444/26052.479/66163.53，全wouldLevelReject=true/radius32，实际最远约257.2格且四档可见；不能推为原尺寸256格可辨。stream w5/6各8/8 calls/entries/completed/appends、missing/errors0，API total/mean/max为44.8/5.6/7.8及42.6/5.325/7.2μs，initializer delay mean/max为604.2875/816.8及550.6/604.9μs、同clientTick，用户不卡顿。无需重复本轮；backend未注明，API时间非GPU/frame time、lease非native live，非生产RPG/multiplayer/回收验收，未接生产；本次仅文档、不构建 |
 | 自定义粒子正式接入设计 | 🟡 调查完成，待审未实现 | 0.4.20 | [接入方案](PARTICLE-INTEGRATION-PLAN.md)：Java直接createParticle无32格门、render type队列16384；旧Education静态回收链与SDK计数入口已定位，Windows安全采样/动态drain待证；推荐先campfire named、保留200汇总上限及原生弹丸驻留，smoke/mycelium原路线；取消旧粒子门、≤200分档负载另审，8/64探针预算未改；AWP出生边界与唯一age0备选详述，未修首段 |
 | Campfire named 生产尾迹 | 🟡 c首发/不卡已验，d远距容量待复测 | 0.4.22c–0.4.23 | c首发第3格起烟且不卡；用户UtilityRenderDistanceExpansion0.1.6扩距后两发各200触顶、丢389/387，d改本地6000软限并加peakLive，不删保护；actor/100ms/map校验不变。远距依赖独立mod，超Java80格为扩展非一致；其他kind/AWP不改；见[首段规则](FIRST-SEGMENT-0.4.23.md) |
-| Windows 回收采样边界 | 🔧 已追链，同步阻塞 | 0.4.20 | [Windows调查](PARTICLE-WINDOWS-SAMPLING-0.4.20.md)：直接getter/tick、三层caller及render effects父边界已匹配，覆盖create/clear/析构的串行/job join未证；getter含缓存写入，paused也推进timestamp。未加native读取/hook/专项命令，8/64不变；仅文档，不构建、不重测已验样例 |
+| Windows 回收采样边界 | 🔘 🔧 已追链，同步阻塞 | 0.4.20 | [Windows调查](PARTICLE-WINDOWS-SAMPLING-0.4.20.md)：直接getter/tick、三层caller及render effects父边界已匹配，覆盖create/clear/析构的串行/job join未证；getter含缓存写入，paused也推进timestamp。未加native读取/hook/专项命令，8/64不变；仅文档，不构建、不重测已验样例 |
 | 恢复 Java 飞行粒子全计数与淘汰语义 | ⬜ | — | 后续独立研究；当前保留原生容量限制，接受全计数/淘汰差异，不新增 hook 或修改原生 maximum；RPG 本次烟距截断已另行确认为距离门 |
 | 曳光弹 | ⬜ | 0.4.26+ | 发光光束，第一人称偏移到枪口，依赖客户端子弹模拟；0.4.24 皮肤调查、0.4.25 袖层试验已先行，生产曳光弹顺延 |
 
@@ -168,7 +168,7 @@
 | 自己的第三人称抛壳与枪口火焰 | ⬜ | — | 阶段 5 移交；其他玩家效果见阶段 8 |
 | `/tacz reload` | ⬜ | — | 重新加载枪包并触发客户端资源重载（类似切换资源包），尚未实现 |
 | 创造模式物品分组/页签 | ⬜ | — | 列出已加载枪包全部枪械、配件和弹药（对应 Java creative tabs），尚未实现 |
-| attachable-based muzzle flash experiment (RTX translucency) | ⬜ | — | 后续可选，用户决定暂缓 |
+| attachable-based muzzle flash experiment (RTX translucency) | 🔘 ⬜ | — | 后续可选，用户决定暂缓 |
 
 ### 阶段 8：服务端 ⬜
 
