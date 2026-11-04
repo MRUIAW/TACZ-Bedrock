@@ -1,30 +1,11 @@
 # TACZ-Bedrock 路线图
 
-> 0.4.23d用户实测（2026-11-04，hi2/RTX/RPG，已装UtilityRenderDistanceExpansion 0.1.6）：连发无卡顿，
-> 烟能延伸到很远很远，连射未见缺失粒子。日志同窗：capDropped=0，peakLive最高约1679（上限6000），
-> 单tick提交耗时峰值约1.1ms（peakTickSubmitUs），单次提交最大约0.9ms。c已由用户确认开枪不卡、首段从第3格起有烟。
-> 此前200上限下两发各200请求触顶（129+71、177+23；丢389/387），d提高campfire本地估算软限至6000，
-> 保留有限保护及actor/100ms/map校验。**仅RTX单后端、单枪（RPG）、单机，未测多人同时开火；
-> 烟能延伸到具体多远未量化（用户描述"很远很远"）；普通/deferred后端、其他campfire枪未验收；碰撞仍缺失。**
-> 远距依赖用户自己的UtilityRenderDistanceExpansion0.1.6（服务端actor_interest_chunks、客户端entity_range），
-> 本项目不内置、不强依赖；未装仍约80格原生追踪失驻留停烟。Java tracking80格，超出是扩展非Java一致。
-> 仅age0首次缺actor时缓存，下一tick/≤100ms且完整actor驻留才补，先补再age1；64条/50候选上限，
-> 取消优先、预算先占、寿命扣一tick，历史位置/速度不积分。smoke/mycelium/AWP首段仍不改。
-> 见[FIRST-SEGMENT-0.4.23](FIRST-SEGMENT-0.4.23.md)；袖层保持，曳光弹顺延0.4.24+。
-
-> 0.4.22c用户实测（2026-11-04，hi2/RTX，RPG）：trailtest八阶段中，对照、exp_0到exp_4均被引擎创建，
-> 仅加回collision组件的exp_5未创建，去collision的正式定义被创建。**碰撞组件导致整个定义被丢弃**
-> （无报错，内容日志当时关闭，组件内具体非法字段未定位）。生产去collision后60次named请求、
-> 60次观察append、无回退。用户确认：烟沿弹道连续并超过原32格距离；起始完全不透明、之后慢慢
-> 透明淡出，与Java一致；除"刚发射时粒子不是离摄像机很近就有"一项差异外，其余外观与Java无明显区别。
-> 仅RTX单后端、单枪（RPG）、单一场景；普通/deferred、其他campfire枪、连续射击负载未验收。
-> **碰撞已知缺失，用户决定之后再修**；0.4.23c首段从第3格起烟/不卡已验，d6000软限远距负载待复测。见[未生成取证](CAMPFIRE-NAMED-0.4.22c.md)。
-
-> 生产基线 **0.4.22c**（2026-11-04）：campfire-only named默认开启，匹配且未移除的原生弹丸驻留才生成；named不套旧32格门，client该kind本地寿命估算软限当前6000（0.4.23d由200提高），非native存活数。RTX/RPG轨迹与淡出、c首发/不卡已由用户确认，d远距/连发负载及其余后端未验收。smoke/mycelium、AWP首段、isGlobal/原生视距不变。皮肤绑定、袖层细线（三后端）、弹孔及emissive状态保留；曳光弹顺延 **0.4.24+**。目标：Minecraft Bedrock 1.26.51.01 + LeviLamina 26.51.9。
+> 当前版本 **0.4.23**（2026-11-04）。目标：Minecraft Bedrock 1.26.51.01 + LeviLamina 26.51.9（26.51 的最后一版）。
 >
-> 0.4.22 参数、Java 差异、软限/回退及精简 RPG 实测见 [CAMPFIRE-TRAIL-0.4.22](CAMPFIRE-TRAIL-0.4.22.md)。0.4.21 独立斜握修复不代表经典皮肤绑定获验收。
->
-> 首发断言崩溃已由b修复并经用户确认；c实验确认碰撞组件使定义被丢弃，去除后生成成功并经用户RTX实测确认。见[转储定位](CAMPFIRE-CRASH-0.4.22b.md)及[未生成取证](CAMPFIRE-NAMED-0.4.22c.md)。b/c当时保持0.4.22；本轮独立修复升至0.4.23。
+> - **本版重点**：campfire 烟雾尾迹改为自定义粒子，沿弹道连续、淡出与 Java 一致，开火不卡，枪口前第 3 格起有烟；本地估算上限 6000。用户已在 RTX / RPG 上实测确认，**其他后端与其他枪未验收**。见 [CAMPFIRE-TRAIL-0.4.22](CAMPFIRE-TRAIL-0.4.22.md)、[FIRST-SEGMENT-0.4.23](FIRST-SEGMENT-0.4.23.md)。
+> - **已知缺口**：烟遇墙无碰撞（含碰撞组件的粒子定义会被引擎丢弃，原因未定位）；经典皮肤仍未绑定；右手袖层末端有一圈细线（普通 / deferred / RTX 三个后端均出现）。
+> - **烟能飘多远**：未装 UtilityRenderDistanceExpansion 时，约 80 格后随原生追踪范围停止（与 Java 的 80 格一致）；装了该模组（服务端 `actor_interest_chunks`、客户端 `entity_range`）后可延伸到很远，这是扩展，不是 Java 行为。
+> - **搁置项**：升级到 26.60、粒子后续工作，见第四节。
 >
 > 本文件每个版本更新一次。逐版的详细改动见 [`CHANGELOG.md`](../CHANGELOG.md)，各项调查与设计见 `docs/` 下的专题文档。
 
@@ -187,8 +168,6 @@
 | `/tacz reload` | ⬜ | — | 重新加载枪包并触发客户端资源重载（类似切换资源包），尚未实现 |
 | 创造模式物品分组/页签 | ⬜ | — | 列出已加载枪包全部枪械、配件和弹药（对应 Java creative tabs），尚未实现 |
 | attachable-based muzzle flash experiment (RTX translucency) | ⬜ | — | 后续可选，用户决定暂缓 |
-| 升级到 LeviLamina 26.60 / MC 1.26.60 | ⬜ 等 API 就绪 | — | **用户决定（2026-11-05）：等 mcapi-requests 与 LeviLamina 主仓库的请求通过后再升级。** 26.60 起 MCAPI 不再整类开放，需逐函数申请；模板类（带 `<>`）须在 LeviLamina 主仓库请求人工还原。申请稿在 `Temp/opencode/mcapi-requests-final.md`（A：1 个 mcapi-requests issue，62 个符号＋20 个成员布局类；B：1 个 LeviLamina feature request，3 个模板），**尚未提交**。链接探针实测我们现有 14 项 API 在 26.60 全部链接失败，升级保功能需 38 项符号。升级时要改：服务端 `tooth.json` 安装目录 `plugins/tacz/` → `mods/tacz/` 且依赖对齐 26.60.0；`ResourcePackManager::loadText`、`_isCursorSelectedActive` 已无声明需替代；`addModifier` 改用 `shared_ptr<AttributeModifier>`；`drawText` 取地址加显式重载转换；恢复符号后全量重编译复核皮肤等布局变化。26.51.9 是 26.51 的最后一版，升级前继续在 26.51.9 上开发 |
-| 粒子后续（暂缓） | ⬜ 等粒子 API 完善 | — | **用户决定（2026-11-05）：粒子相关等粒子 API 完善后再做。** 包含：campfire 尾迹碰撞（含碰撞组件的定义被引擎丢弃，原因未定位）、`smoke` / `mycelium` 迁移为自定义粒子（解决 AWP 距离与首段）、Java 任意粒子到 Bedrock 的映射（枪包扫描见下）、运行时直接注册粒子定义（TACZ 1.2.0 枪包可能自带粒子）、回收监控。**已完成的 campfire 尾迹保持现状。** 现有枪包实际用到的 Java 粒子：`mycelium` 17、`campfire_signal_smoke` 3、`lava` 4、`end_rod` 2、`crit` 2、`smoke` 1（另 11 处名字为空，模板未填，忽略） |
 
 ### 阶段 8：服务端 ⬜
 
@@ -223,7 +202,18 @@
 
 ---
 
-## 四、版本记录
+## 四、搁置中的工作
+
+用户明确决定暂缓的内容。**这些不是已完成项，也不会在没有新决定的情况下自行开工。**
+
+| 项目 | 搁置原因 | 说明 |
+| --- | --- | --- |
+| 升级到 LeviLamina 26.60 / MC 1.26.60 | 等 LeviLamina / mcapi 请求通过 | **用户决定（2026-11-05）：等 mcapi-requests 与 LeviLamina 主仓库的请求通过后再升级。** 26.60 起 MCAPI 不再整类开放，需逐函数申请；模板类（带 `<>`）须在 LeviLamina 主仓库请求人工还原。申请稿在 `Temp/opencode/mcapi-requests-final.md`（A：1 个 mcapi-requests issue，62 个符号＋20 个成员布局类；B：1 个 LeviLamina feature request，3 个模板），**尚未提交**。链接探针实测我们现有 14 项 API 在 26.60 全部链接失败，升级保功能需 38 项符号。升级时要改：服务端 `tooth.json` 安装目录 `plugins/tacz/` → `mods/tacz/` 且依赖对齐 26.60.0；`ResourcePackManager::loadText`、`_isCursorSelectedActive` 已无声明需替代；`addModifier` 改用 `shared_ptr<AttributeModifier>`；`drawText` 取地址加显式重载转换；恢复符号后全量重编译复核皮肤等布局变化。26.51.9 是 26.51 的最后一版，升级前继续在 26.51.9 上开发 |
+| 粒子后续（暂缓） | 等粒子 API 完善 | **用户决定（2026-11-05）：粒子相关等粒子 API 完善后再做。** 包含：campfire 尾迹碰撞（含碰撞组件的定义被引擎丢弃，原因未定位）、`smoke` / `mycelium` 迁移为自定义粒子（解决 AWP 距离与首段）、Java 任意粒子到 Bedrock 的映射（枪包扫描见下）、运行时直接注册粒子定义（TACZ 1.2.0 枪包可能自带粒子）、回收监控。**已完成的 campfire 尾迹保持现状。** 现有枪包实际用到的 Java 粒子：`mycelium` 17、`campfire_signal_smoke` 3、`lava` 4、`end_rod` 2、`crit` 2、`smoke` 1（另 11 处名字为空，模板未填，忽略） |
+
+---
+
+## 五、版本记录
 
 ### 0.4.x — 机制补齐
 
@@ -312,7 +302,7 @@
 
 ---
 
-## 五、相关文档
+## 六、相关文档
 
 | 文档 | 内容 |
 | --- | --- |
