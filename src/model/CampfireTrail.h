@@ -1,0 +1,72 @@
+#pragma once
+
+#include "model/AmmoVisual.h"
+#include <limits>
+#include <vector>
+
+namespace tacz::model::campfiretrail {
+// Set false and rebuild the client to restore the native enum route.
+inline constexpr bool Enabled=true;
+inline constexpr unsigned Maximum=200;
+inline constexpr int MaximumLifeTicks=1200; // Reject, never clamp: at most 60 simulation seconds.
+inline constexpr uint32_t LastToken=16777215;
+inline constexpr char Effect[]="tacz:trail_campfire_signal_smoke";
+inline constexpr char Token[]="variable.tacz_trail_token";
+inline constexpr char Resource[]="particles/tacz/trail_campfire_signal_smoke.particle.json";
+enum class Route { Native, Named, Skip };
+inline bool matches(std::string_view kind) {
+    return kind=="campfire_signal_smoke" || kind=="minecraft:campfire_signal_smoke";
+}
+inline bool validLife(int ticks) { return ticks>0 && ticks<=MaximumLifeTicks; }
+inline Route route(std::string_view kind,int ticks,bool enabled=Enabled,bool failed=false) {
+    if (!matches(kind)) return Route::Native;
+    if (!validLife(ticks)) return Route::Skip;
+    return enabled && !failed ? Route::Named : Route::Native;
+}
+struct Parameters { glm::dvec3 velocity; double life; };
+inline bool validPosition(glm::dvec3 position) {
+    for (int i=0;i<3;++i) if (!std::isfinite(position[i]) || std::abs(position[i])>std::numeric_limits<float>::max()) return false;
+    return true;
+}
+inline std::optional<Parameters> parameters(glm::dvec3 velocity,int ticks) {
+    if (!validLife(ticks)) return {};
+    velocity*=20.;
+    for (int i=0;i<3;++i) if (!std::isfinite(velocity[i]) || std::abs(velocity[i])>std::numeric_limits<float>::max()) return {};
+    return Parameters{velocity,ticks*.05};
+}
+// Request leases only, NOT native live particles/emitters. Keep pending requests
+// until acknowledgment/timeout as well as both expiry clocks (pause conservative).
+class Budget {
+    struct Lease { uint32_t token; uint64_t tick; int64_t ms; int life; bool pending=true; };
+    std::vector<Lease> leases;
+    uint32_t next=0;
+public:
+    bool available() const { return leases.size()<Maximum; }
+    bool tokensAvailable() const { return next<LastToken; }
+    uint32_t reserve(uint64_t tick,int64_t ms,int life) {
+        if (!available() || !tokensAvailable() || !validLife(life)) return 0;
+        auto token=++next; leases.push_back({token,tick,ms,life}); return token;
+    }
+    bool reserveNative(uint64_t tick,int64_t ms,int life) {
+        if (!available() || !validLife(life)) return false;
+        leases.push_back({0,tick,ms,life,false}); return true;
+    }
+    bool acknowledge(uint32_t token) {
+        for (auto& l:leases) if (token && l.token==token && l.pending) { l.pending=false; return true; }
+        return false;
+    }
+    void cancelBeforeDispatch(uint32_t token) {
+        std::erase_if(leases,[=](auto const& l) { return l.token==token; });
+    }
+    void settlePending() { for (auto& l:leases) l.pending=false; }
+    bool advance(uint64_t tick,int64_t ms) {
+        bool missing=false;
+        for (auto& l:leases) if (l.pending && tick-l.tick>=20 && ms-l.ms>=1000) { l.pending=false; missing=true; }
+        std::erase_if(leases,[=](auto const& l) {
+            return !l.pending && tick-l.tick>=uint64_t(l.life)+2 && ms-l.ms>=int64_t(l.life)*50+100;
+        });
+        return missing;
+    }
+    size_t size() const { return leases.size(); }
+};
+} // namespace tacz::model::campfiretrail

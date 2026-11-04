@@ -8,6 +8,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.22] - 2026-11-04
+
+### Added - Campfire named production ammo trail (pending in-game validation)
+
+- Default only `campfire_signal_smoke` to `tacz:trail_campfire_signal_smoke`:
+  once/instant1, production velocity/lifetime units, Java-like size/alpha/gravity,
+  per-frame random horizontal acceleration and non-bouncing terrain collision.
+  Keep generic Java sampling and native bullet residency; no named 32-block camera
+  mirror. Smoke, mycelium, unknown kinds, isGlobal and native view settings stay unchanged.
+- Share a conservative 200-request local lifetime estimate across this client's
+  campfire trails, including native rollback appends. Drop new candidates at cap;
+  never shorten life. Reject life<=0 or >1200 ticks. No native E/P reads, new hooks,
+  RVA or handles. Log bounded request/cap/API-time summaries, not GPU/frame claims.
+- Add an explicit constant rollback and one-shot scope failure latch. Check active
+  RP resources before dispatch and observe unique-token appends at the existing
+  initializer boundary. Missing/failed initialization switches future candidates to
+  native without replaying possibly queued named requests.
+- Synchronize xmake/tooth/BP/RP and version tests to 0.4.22. See
+  `docs/CAMPFIRE-TRAIL-0.4.22.md` for parameters, official per-frame Molang evidence,
+  Java collision differences, rollback and the short RPG test. Sleeve seam work
+  and tracers follow in 0.4.23+; AWP first-segment behavior remains unchanged.
+- Validation: Windows x64 server/client Release builds passed; server staged before
+  final client configuration. All 457 tests / 1,253,749 assertions passed, zero
+  failed or skipped. Independent artifacts:
+  `C:/Users/MRUIAW/AppData/Local/Temp/opencode/trail-campfire-0.4.22-artifacts/{server,client}/`
+  (each contains tacz DLL/PDB/manifest and packs). No deployment or game operation.
+
 ## [0.4.21] - 2026-11-04
 
 ### Fixed - Crouching hip-fire cant trigger (pending in-game validation)

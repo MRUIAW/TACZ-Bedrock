@@ -1,6 +1,7 @@
 #include "client/render/BulletHoles.h"
 #include "client/render/AmmoEffects.h"
 #include "client/render/ParticleProbe.h"
+#include "client/render/CampfireTrail.h"
 #include "client/render/ParticleTickObserver.h"
 
 #include <chrono>
@@ -330,8 +331,8 @@ LL_TYPE_INSTANCE_HOOK(HolePacksChanged,ll::memory::HookPriority::Normal,ClientIn
     bool owned=shooter::ownsClient(thisFor<IClientInstance>());
     struct ProbeReloadScope {
         bool owned;
-        explicit ProbeReloadScope(bool value):owned(value) { if (owned) particleprobe::resourceReload(true); }
-        ~ProbeReloadScope() { if (owned) particleprobe::resourceReload(false); }
+        explicit ProbeReloadScope(bool value):owned(value) { if (owned) { particleprobe::resourceReload(true); campfiretrail::resourceReload(true); } }
+        ~ProbeReloadScope() { if (owned) { particleprobe::resourceReload(false); campfiretrail::resourceReload(false); } }
     } probeReload(owned);
     if (owned) clear();
     origin(definitions);

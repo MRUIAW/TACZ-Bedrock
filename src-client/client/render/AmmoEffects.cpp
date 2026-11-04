@@ -1,6 +1,7 @@
 #include "client/render/AmmoEffects.h"
 #include "client/render/ParticleProbe.h"
 #include "client/render/ParticleTickObserver.h"
+#include "client/render/CampfireTrail.h"
 
 #include <chrono>
 #include <climits>
@@ -111,8 +112,9 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
     Vec3 const& offset,Vec3 const& velocity,float scale,float alpha) {
     auto* active=matches(*this) ? request : nullptr;
     auto probeToken=particleprobe::capture(*this);
+    auto trailToken=campfiretrail::capture(*this);
     auto boundary=particleboundary::Scope::initializer(*this,probeToken);
-    size_t probeBefore=probeToken ? mParticles->size() : 0;
+    size_t probeBefore=(probeToken || trailToken) ? mParticles->size() : 0;
     size_t before=active ? mParticles->size() : 0;
     struct Restore {
         Emission* active;
@@ -124,6 +126,7 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
     if (active) active->busy=true; // nested native effect emissions are not ours
     origin(effect,offset,velocity,scale,alpha); // always unchanged and first
     if (probeToken) particleprobe::observed(probeToken,*this,probeBefore);
+    if (trailToken) campfiretrail::observed(trailToken,mParticles->size()>probeBefore);
     if (!active) return;
     auto& particles=mParticles.get();
     active->entered=true;
@@ -215,6 +218,7 @@ void metadataArrived(a::Message const& m) {
 }
 void clearLocked() {
     particleprobe::clear();
+    campfiretrail::clear();
     finishDiagnostics("scope-clear");
     release(); state.visuals.clear(); state.inbox.clear(); state.reservations.clear();
     state.diagnostics.clear(); state.world=0; state.failed=false;
@@ -248,6 +252,17 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
     if (!v.assets.particle) return;
     auto const& p=*v.assets.particle; auto name=a::bedrockParticle(p.name);
     if (name.empty()) { diagnosticOnce("particle:"+p.name,"unknown Java particle "+p.name+"; no particle"); return; }
+    auto route=campfiretrail::route(p);
+    if (route==model::campfiretrail::Route::Skip) return;
+    bool named=route==model::campfiretrail::Route::Named;
+    bool campfire=model::campfiretrail::matches(p.name);
+    auto client=ll::service::getClientInstance();
+    if (campfire &&
+        (v.message.removed || state.world!=shooter::worldToken() ||
+         state.pack!=TaczMod::getInstance().gunPacks().generation() || v.message.dimension!=state.dimension ||
+         actor.mRemoved || actor.getOrCreateUniqueID().rawID!=v.message.unique ||
+         actor.getLevel().getRuntimeEntity(ActorRuntimeID{v.message.runtime},false)!=&actor ||
+         int(actor.getDimensionId())!=state.dimension || !client || !shooter::ownsClient(&*client) || client->getLevel()!=&actor.getLevel())) return;
     ParticleType type=name=="minecraft:basic_smoke_particle" ? ParticleType::Smoke
         : name=="minecraft:mycelium_dust_particle" ? ParticleType::MyceliumDust : ParticleType::CampfireSmokeTall;
     std::optional<glm::dvec3> owner;
@@ -259,18 +274,22 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
     bool diagnostic=trace && diagnosticWindow() && trace->line();
     float radius=-1,distanceMin=std::numeric_limits<float>::max(),distanceMax=0;
     ParticleSystemInterface* particleSystem=nullptr;
-    if (diagnostic) {
+    if (diagnostic || named) {
         particleSystem=actor.getLevel().mParticleProvider.get()->mParticleSystemInterface.get();
-        if (particleSystem) radius=a::particleRadius(particleSystem->getViewDistanceChunks(),particleSystem->getParticleViewDistance());
+        if (particleSystem && !named) radius=a::particleRadius(particleSystem->getViewDistanceChunks(),particleSystem->getParticleViewDistance());
     }
     Emission sample{name,{},p.lifetime};
     bool sampled=false;
+    unsigned namedRequests=0;
     auto count=std::max(1,p.count);
     counts.candidates=unsigned(count);
     // Only actual native appends consume reservations. Once an explicit accepted
     // budget is exhausted, reject the remaining candidates without eviction.
     for (int i=0;i<count;++i) {
-        if (!state.reservations.available(v.message.serial,a::bulletBudget(p))) {
+        if (campfire && campfiretrail::dropRemainingIfFull(unsigned(count-i))) {
+            counts.reservation+=unsigned(count-i); break;
+        }
+        if (!named && !state.reservations.available(v.message.serial,a::bulletBudget(p))) {
             counts.reservation+=unsigned(count-i); break; // explicit bound: no new emission, no eviction
         }
         a::Candidate c;
@@ -280,10 +299,16 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
             c=a::randomCandidate(p,position,velocity,fraction,delta,speed);
             if (!a::outsideOwner(c,owner)) { ++counts.owner; continue; }
         }
+        if (named) {
+            auto result=campfiretrail::submit(*client,particleSystem,c,p.lifetime);
+            if (result==campfiretrail::Result::Submitted) { ++namedRequests; continue; }
+            if (result==campfiretrail::Result::Dropped) { ++counts.reservation; continue; }
+            named=false; // preparation failed: this candidate has not been dispatched
+        }
         Emission emission{name,c.velocity,p.lifetime};
         emission.diagnostic=diagnostic; emission.position=c.position;
         bool outside=false;
-        if (particleSystem) {
+        if (particleSystem && radius>=0) {
             float distance=particleSystem->getDistanceToCameraSqr(native(c.position));
             distanceMin=std::min(distanceMin,distance); distanceMax=std::max(distanceMax,distance);
             outside=distance>radius*radius;
@@ -292,16 +317,19 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
             RequestScope scope(emission);
             actor.getLevel().addParticle(type,native(c.position),Vec3{0,0,0},0,nullptr,false);
         }
-        if (emission.appended) { ++counts.appended; state.reservations.added(v.message.serial,state.tick,p.lifetime); }
+        if (emission.appended) {
+            ++counts.appended; state.reservations.added(v.message.serial,state.tick,p.lifetime);
+            if (campfire) campfiretrail::rememberNativeAppend(p.lifetime);
+        }
         else counts.rejected(emission.entered,outside);
         if (diagnostic && emission.entered && !emission.appended && emission.liveBefore>=emission.maximum) ++counts.initializerFull;
         if (diagnostic && emission.entered && (!sampled || !emission.appended)) { sample=emission; sampled=true; }
     }
-    if (diagnostic) log().info("[ammo-client] serial={} tick={} age={} metadataAge={} candidates={} ownerExcluded={} ownerFound={} particles={} rejected={} reservation={} distance={} upstream={} initializer={} initializerFull={} cameraProbe={} radius={} distanceSqr=({}, {}) sample={} live=({},{}) maximum={} lifetimeNs={} positionError={} speedPerTick={} position=({},{},{}) segmentEnd=({},{},{}) reservationsLive={}",
+    if (diagnostic) log().info("[ammo-client] serial={} tick={} age={} metadataAge={} candidates={} ownerExcluded={} ownerFound={} particles={} rejected={} reservation={} distance={} upstream={} initializer={} initializerFull={} cameraProbe={} radius={} distanceSqr=({}, {}) sample={} live=({},{}) maximum={} lifetimeNs={} positionError={} speedPerTick={} position=({},{},{}) segmentEnd=({},{},{}) reservationsLive={} namedRequests={}",
         v.message.serial,state.tick,age,v.message.age,counts.candidates,counts.owner,owner.has_value(),counts.appended,counts.rejected(),counts.reservation,counts.distance,counts.upstream,counts.initializer,counts.initializerFull,
         particleSystem!=nullptr,radius,distanceMin==std::numeric_limits<float>::max() ? -1.f : distanceMin,distanceMax,
         sampled,sample.liveBefore,sample.liveAfter,sample.maximum,sample.lifetimeNs,sample.positionError,glm::length(velocity),
-        position.x,position.y,position.z,position.x+velocity.x,position.y+velocity.y,position.z+velocity.z,state.reservations.size());
+        position.x,position.y,position.z,position.x+velocity.x,position.y+velocity.y,position.z+velocity.z,state.reservations.size(),namedRequests);
 }
 void observeStep(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age,char const* source) {
     if (auto* d=state.diagnostic.find(v.message.serial,v.message.runtime,v.message.unique);d && diagnosticWindow()) {
@@ -381,6 +409,7 @@ void beginTick(ClientLevel& level) {
     auto* player=client->getLocalPlayer(); if (!player) return;
     std::lock_guard lock(mutex); if (!state.enabled) return;
     sync(player->getDimensionId()); ++state.tick; state.reservations.retire(state.tick);
+    campfiretrail::tick(state.tick);
     auto* particleSystem=level.mParticleProvider.get()->mParticleSystemInterface.get();
     particleprobe::tick(*player,particleSystem,state.world,state.dimension,state.pack);
     if (state.diagnostic.expired(state.tick) || (!diagnosticWindow() && !state.diagnostic.shots.empty())) finishDiagnostics("window-expired");
@@ -453,6 +482,8 @@ void beforeDrive(uint64_t serial,uint64_t runtime,int64_t unique,Actor* actor,gl
     }
     if (auto it=state.visuals.find(serial);it!=state.visuals.end()) {
         it->second.driven=true;
+        if (it->second.assets.particle && model::campfiretrail::matches(it->second.assets.particle->name) &&
+            (it->second.message.runtime!=runtime || it->second.message.unique!=unique)) return;
         try { step(it->second,actor,position,velocity,age,"driver"); }
         catch (std::exception const& e) {
             diagnosticOnce("emission:"+it->second.message.ammo,e.what()); it->second.assets.particle.reset();
