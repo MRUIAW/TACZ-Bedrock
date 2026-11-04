@@ -124,6 +124,7 @@ struct State {
     glm::dvec3 previous{}, lastServer{}, lastWritten{};
     bool wrote = false, diagnostic = false;
     bool interpolatorMissingLogged = false;
+    bool firstSegmentCancelled = false; // Visual-only; never changes correction/physics.
     unsigned ticks = 0, overwrites = 0, unexplained = 0, received = 0;
     unsigned absolute = 0, delta = 0;
     unsigned unaged = 0;

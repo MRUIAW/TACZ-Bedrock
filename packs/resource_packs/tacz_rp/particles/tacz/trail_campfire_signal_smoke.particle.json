@@ -34,7 +34,7 @@
         }
       },
       "minecraft:particle_appearance_tinting": {
-        "color": [1, 1, 1, "0.95 - 0.3 * math.max(0, variable.particle_age - math.max(0, variable.particle_lifetime - 3))"]
+        "color": [1, 1, 1, "0.95 - 0.3 * math.max(0, variable.particle_age + variable.tacz_trail_age_offset - math.max(0, variable.particle_lifetime + variable.tacz_trail_age_offset - 3))"]
       },
       "minecraft:particle_appearance_lighting": {}
     }

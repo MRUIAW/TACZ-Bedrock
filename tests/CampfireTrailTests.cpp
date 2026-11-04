@@ -99,7 +99,7 @@ TEST_CASE("production campfire RP isolates collision only and retains Java motio
     CHECK(billboard.at("size")[0]=="0.3 + 0.3 * variable.particle_random_1");
     CHECK(billboard.at("size")[0]==billboard.at("size")[1]);
     CHECK(components.at("minecraft:particle_appearance_tinting").at("color")[3]==
-        "0.95 - 0.3 * math.max(0, variable.particle_age - math.max(0, variable.particle_lifetime - 3))");
+        "0.95 - 0.3 * math.max(0, variable.particle_age + variable.tacz_trail_age_offset - math.max(0, variable.particle_lifetime + variable.tacz_trail_age_offset - 3))");
     auto text=j.dump(); CHECK(text.find("probe")==std::string::npos); CHECK(text.find("clamp")==std::string::npos);
     // Resource contract only, not native parsing/Molang or in-game appearance acceptance.
 }

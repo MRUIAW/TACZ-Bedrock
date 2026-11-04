@@ -45,7 +45,7 @@ bool initialize(std::filesystem::path const& dataDir) noexcept {
         LARGE_INTEGER end{};
         healthy=file.handle!=INVALID_HANDLE_VALUE && SetFilePointerEx(file.handle,end,nullptr,FILE_END);
         run=uint64_t(std::chrono::system_clock::now().time_since_epoch().count());
-        return append(0,"session.begin",0,"build=0.4.22c maxSubmissions=12 maxRoutes=12 maxCaptureAttempts=12 maxDistinctNames=12 collision=off");
+        return append(0,"session.begin",0,"build=0.4.23 maxSubmissions=12 maxRoutes=12 maxCaptureAttempts=12 maxDistinctNames=12 collision=off firstSegment=next-tick");
     } catch (...) { return false; }
 }
 unsigned route() noexcept { try { std::lock_guard lock(mutex); return window.route(); } catch (...) { return 0; } }

@@ -192,6 +192,7 @@ void issue(ParticleSystemInterface& system,p::Config const& config,glm::dvec3 po
         set(vars,"variable.tacz_trail_life",float(config.life));
         set(vars,"variable.tacz_trail_fade",float(config.fade));
         set(vars,"variable.tacz_trail_size_scale",1.f);
+        set(vars,"variable.tacz_trail_age_offset",0.f);
     }
     if (get(*source,p::Token)!=-123.f) throw std::runtime_error("Molang source sentinel changed");
     auto [record,inserted]=state.records.emplace(token,Record{state.world,position,velocity,config.life});

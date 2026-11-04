@@ -8,6 +8,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.23] - 2026-11-04
+
+### Fixed - Named trail missing birth segment (pending in-game validation)
+
+- Follow the accepted0.4.22c hi2/RTX RPG smoke with a bounded birth-segment fix.
+  Metadata/driver age0 previously advanced without a resolvable native actor;
+  first particles at age1 missed about8.17 blocks of RPG travel. Existing endTick
+  has no intervening native birth processing; listener declarations alone do not
+  prove an earlier safe emission boundary. Reuse existing ticks/hooks instead.
+- Cache only the first metadata-applied age0 missing-actor named segment; one per
+  projectile,64/client, count<=50. Freeze generic candidates and capture-time owner
+  exclusion; count0 takes no random draws. Require next client tick/age1 AND <=100ms,
+  matching live native actor/scope/driver, then consume once before current age1.
+  Removal/correction/expiry/scope loss cancels first; no enum replay or retry.
+- Reserve the existing200-request campfire budget before each replay submission;
+  capacity failure drops remaining candidates. Debit one nominal tick of particle
+  life, pass nominal age offset for alpha, retain historical positions/velocities
+  without fake integration. Log bounded capture/replay/drop-reason summaries.
+- Preserve smoke/mycelium (AWP first segment still unfixed), physics/correction/drive,
+  actor guards,8/64 probe budgets and sleeves. No new hooks/E/P getters/RVA calls.
+- Synchronize xmake/tooth/BP/RP/version tests to0.4.23. Tracers follow in0.4.24+.
+  See `docs/FIRST-SEGMENT-0.4.23.md` for rules, Java differences and the one-RPG retest.
+  Full synthetic suite:473 cases /1,254,674 assertions passed,0 failed/skipped;
+  includes9 first-segment cases exercising the production gate/cache/sampling/
+  dispatch/budget model. Windows x64 Release artifacts are staged server-first,
+  final client, with matching-version complete packs, DLL/PDB identity and SHA256
+  checks in `trail-campfire-0.4.23-artifacts` (sibling of this worktree).
+  Changed/new files use CRLF; no deployment/game operation/push/dev merge.
+
 ## [0.4.22] - 2026-11-04
 
 ### Verified - Named campfire trail, user RTX/RPG acceptance (2026-11-04)

@@ -1,18 +1,23 @@
 # TACZ-Bedrock 路线图
 
+> 当前0.4.23：在已获hi2/RTX/RPG验收的0.4.22c之上恢复named出生首段，待实测。
+> 仅age0首次缺actor时缓存，下一tick/≤100ms且完整actor驻留才补，先补再age1；64条/50候选上限，
+> 取消优先、预算先占、寿命扣一tick，历史位置/速度不积分。smoke/mycelium/AWP首段仍不改。
+> 见[FIRST-SEGMENT-0.4.23](FIRST-SEGMENT-0.4.23.md)；袖层保持，曳光弹顺延0.4.24+。
+
 > 0.4.22c用户实测（2026-11-04，hi2/RTX，RPG）：trailtest八阶段中，对照、exp_0到exp_4均被引擎创建，
 > 仅加回collision组件的exp_5未创建，去collision的正式定义被创建。**碰撞组件导致整个定义被丢弃**
 > （无报错，内容日志当时关闭，组件内具体非法字段未定位）。生产去collision后60次named请求、
 > 60次观察append、无回退。用户确认：烟沿弹道连续并超过原32格距离；起始完全不透明、之后慢慢
 > 透明淡出，与Java一致；除"刚发射时粒子不是离摄像机很近就有"一项差异外，其余外观与Java无明显区别。
 > 仅RTX单后端、单枪（RPG）、单一场景；普通/deferred、其他campfire枪、连续射击负载未验收。
-> **碰撞已知缺失，用户决定之后再修**；发射初期粒子近镜头表现的含义待确认。见[未生成取证](CAMPFIRE-NAMED-0.4.22c.md)。
+> **碰撞已知缺失，用户决定之后再修**；发射初期约8格漏段由本轮0.4.23处理，待复测。见[未生成取证](CAMPFIRE-NAMED-0.4.22c.md)。
 
-> 当前版本 **0.4.22**（2026-11-04）：campfire-only named 发射器默认接生产，按用户指示直接实机看轨迹，不先做回收验证。只在匹配、未移除原生弹丸驻留时生成；named 不套旧32格粒子门；整个 client 该 kind 本地寿命估算软限200，非 native 存活数。smoke/mycelium、AWP首段、isGlobal/原生视距未改。RTX/RPG轨迹已由用户确认（见上），其余后端与负载未验收。皮肤绑定、袖层细线（三个后端均出现）、弹孔及 emissive 既有状态保留；袖层细线修复与曳光弹顺延 **0.4.23+**。目标：Minecraft Bedrock 1.26.51.01 + LeviLamina 26.51.9。
+> 生产基线 **0.4.22c**（2026-11-04）：campfire-only named默认开启，匹配且未移除的原生弹丸驻留才生成；named不套旧32格门，client该kind本地寿命估算软限200，非native存活数。RTX/RPG轨迹与淡出已由用户确认，其余后端与负载未验收。0.4.23仅补named首段；smoke/mycelium、AWP首段、isGlobal/原生视距不变。皮肤绑定、袖层细线（三后端）、弹孔及emissive状态保留；曳光弹顺延 **0.4.24+**。目标：Minecraft Bedrock 1.26.51.01 + LeviLamina 26.51.9。
 >
 > 0.4.22 参数、Java 差异、软限/回退及精简 RPG 实测见 [CAMPFIRE-TRAIL-0.4.22](CAMPFIRE-TRAIL-0.4.22.md)。0.4.21 独立斜握修复不代表经典皮肤绑定获验收。
 >
-> 首发断言崩溃已由b修复并经用户确认；c实验确认碰撞组件使定义被丢弃，去除后生成成功并经用户RTX实测确认。见[转储定位](CAMPFIRE-CRASH-0.4.22b.md)及[未生成取证](CAMPFIRE-NAMED-0.4.22c.md)。版本不bump。
+> 首发断言崩溃已由b修复并经用户确认；c实验确认碰撞组件使定义被丢弃，去除后生成成功并经用户RTX实测确认。见[转储定位](CAMPFIRE-CRASH-0.4.22b.md)及[未生成取证](CAMPFIRE-NAMED-0.4.22c.md)。b/c当时保持0.4.22；本轮独立修复升至0.4.23。
 >
 > 本文件每个版本更新一次。逐版的详细改动见 [`CHANGELOG.md`](../CHANGELOG.md)，各项调查与设计见 `docs/` 下的专题文档。
 
@@ -29,7 +34,7 @@
 | 2 | 多枪包兼容 | ✅ | 5 个枪包 325 把枪全部可加载，同路径覆盖顺序对齐 Java；依赖未实现机制的枪移交阶段 4 |
 | 3 | 物品系统（真实物品、图标、名称、描述、堆叠） | ✅ | 拾取/容器/图标/地面补弹/飞行图标/堆叠上限/语言切换已验收；手持与掉落物外观并入阶段 7 第三人称 |
 | 4 | 机制补齐（拉栓、背包供弹、过热、蓄力、爆炸、近战、自带配件） | 🟡 | 0.4.8–0.4.11 拉栓及相关接口已验收，其余机制待实现 |
-| 5 | 效果（抛壳、枪口火焰、弹孔、弹药实体模型、飞行粒子） | 🟡 | 弹药模型三后端/移除/回归大体正常，方向难判、重进/换维度暂定；RPG 烟距已确认距离门；AWP 已诊断待修；隔离粒子本轮下落/8倍尺寸远距约257.2格/8粒短连续能力通过，保留近处及原尺寸distance约49格结果；backend未注明，生产负载/三后端/回收未验收，未接生产；曳光弹顺延 0.4.22+ |
+| 5 | 效果（抛壳、枪口火焰、弹孔、弹药实体模型、飞行粒子） | 🟡 | 弹药模型三后端/移除/回归大体正常，方向难判、重进/换维度暂定；0.4.22c campfire已接生产并获hi2/RTX/RPG轨迹连续与淡出验收，碰撞关闭；0.4.23 named首段恢复待复测；smoke/mycelium与AWP首段不改，其他后端/负载/回收未验；曳光弹0.4.24+ |
 | 6 | 皮肤（手臂显示玩家真实皮肤） | 🟡 | 0.4.20 实测仅默认 Steve；用户已授权尝试验证 owner/publication hook，仍未绑定，保留线程门禁 |
 | 7 | 后续里程碑（配件改装、枪械工作台、第三人称与手持/掉落物外观、热重载） | ⬜ | |
 | 8 | 服务端（BDS 联调、枪包数据同步、只装服务端时的提示、他人听到枪声） | ⬜ | 按用户决定放在阶段 0–7 之后 |
@@ -151,10 +156,10 @@
 | 隔离自定义粒子探针 | 🟡 本轮隔离能力通过，未接生产 | 0.4.20 | 默认关闭 `/taczparticle` + `tacz:smoke_probe`；每窗口≤8、10秒/200ticks、双时钟lease、每进程≤64。11-04 11:26–11:27 hi2 tokens1–11：vx1/accel0/life2/fade1/spread0/count1 全append，参数/寿命读回一致，radius32/distanceSqr20；用户外观/运动/消失通过。11:31–11:32原尺寸distance多组4/4 append且四档可见，最远约49.36格。12:00–12:02另确认下落正常、8倍尺寸range四档可见和8粒连续不卡顿，详见下一行。backend未注明，默认5秒Gaussian完整曲线、三后端与回收未验收；maximum1000是instant默认capacity，非生产cap改写；initializer raw与world分列，无新位置误差判定。实现双端Release/444用例通过，AWP漏首段未修；见 [PARTICLE-PROBE-0.4.20](PARTICLE-PROBE-0.4.20.md) |
 | 隔离探针更远距离与短连续开销 | ✅ 本轮隔离样例通过 | 0.4.20 | 主代理读取hi2 latest.log 2026-11-04 12:00–12:02，dev@0ba016c。sample w1/2 tokens1/2各1/1 append，accel(0,-.2,0)/lifeNs3e9参数一致，用户下落正常。range w3/4各4/4 append、apiErrors0，sizeScale8，offset64/96/160/256；distanceSqr分别4097/9246.751/25810.97/65793.8和4097/9342.444/26052.479/66163.53，全wouldLevelReject=true/radius32，实际最远约257.2格且四档可见；不能推为原尺寸256格可辨。stream w5/6各8/8 calls/entries/completed/appends、missing/errors0，API total/mean/max为44.8/5.6/7.8及42.6/5.325/7.2μs，initializer delay mean/max为604.2875/816.8及550.6/604.9μs、同clientTick，用户不卡顿。无需重复本轮；backend未注明，API时间非GPU/frame time、lease非native live，非生产RPG/multiplayer/回收验收，未接生产；本次仅文档、不构建 |
 | 自定义粒子正式接入设计 | 🟡 调查完成，待审未实现 | 0.4.20 | [接入方案](PARTICLE-INTEGRATION-PLAN.md)：Java直接createParticle无32格门、render type队列16384；旧Education静态回收链与SDK计数入口已定位，Windows安全采样/动态drain待证；推荐先campfire named、保留200汇总上限及原生弹丸驻留，smoke/mycelium原路线；取消旧粒子门、≤200分档负载另审，8/64探针预算未改；AWP出生边界与唯一age0备选详述，未修首段 |
-| Campfire named 生产尾迹 | 🟡 b无append，c待复测 | 0.4.22 | b已不崩，70请求/0观察append后回退；c增加八阶段trailtest及去重effect名/结构预检，collision仅作为未确认候选暂时移除。保留Java随机/重力/寿命/尺寸/alpha、named无32格门、弹丸驻留和client汇总200本地估算，其他kind/AWP首段不变。根因未确认，见[未生成取证](CAMPFIRE-NAMED-0.4.22c.md) |
+| Campfire named 生产尾迹 | 🟡 RTX/RPG已验，首段待复测 | 0.4.22c–0.4.23 | c实验定位collision使定义被丢弃，关闭后用户确认轨迹连续、淡出像Java；保留named无32格门、弹丸驻留和client汇总200本地估算。0.4.23恢复age0首段，下一tick/≤100ms、取消优先、预算先占、历史位置不积分；尚未实测。其他kind/AWP不改，碰撞稍后修；见[首段规则](FIRST-SEGMENT-0.4.23.md) |
 | Windows 回收采样边界 | 🔧 已追链，同步阻塞 | 0.4.20 | [Windows调查](PARTICLE-WINDOWS-SAMPLING-0.4.20.md)：直接getter/tick、三层caller及render effects父边界已匹配，覆盖create/clear/析构的串行/job join未证；getter含缓存写入，paused也推进timestamp。未加native读取/hook/专项命令，8/64不变；仅文档，不构建、不重测已验样例 |
 | 恢复 Java 飞行粒子全计数与淘汰语义 | ⬜ | — | 后续独立研究；当前保留原生容量限制，接受全计数/淘汰差异，不新增 hook 或修改原生 maximum；RPG 本次烟距截断已另行确认为距离门 |
-| 曳光弹 | ⬜ | 0.4.23+ | 发光光束，第一人称偏移到枪口，依赖客户端子弹模拟；0.4.22先接campfire生产尾迹，袖层细线修复和生产曳光弹顺延，不在本轮改动 |
+| 曳光弹 | ⬜ | 0.4.24+ | 发光光束，第一人称偏移到枪口，依赖客户端子弹模拟；0.4.23仅恢复named出生首段，袖层不改，生产曳光弹顺延 |
 
 ### 阶段 6：皮肤 🟡
 
@@ -215,7 +220,8 @@
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
-| 0.4.22 | 11-04 | campfire-only named生产尾迹默认开启，去named旧32格门且保留弹丸驻留，Java单位/外观参数与每帧扩散/碰撞近似；client汇总200本地估算及丢候选、寿命保护、失败回退，非native计数；双端Release/457用例通过，待主代理部署和用户实测；smoke/mycelium、AWP首段不改，袖层细线修复和曳光弹顺延0.4.23+ |
+| 0.4.23 | 11-04 | named出生首段缓存→下一tick补发，严格≤100ms/age1、完整actor身份、取消优先、64条/50候选与既有200预算；扣寿命一tick，历史位置/速度不积分；RPG0–8格首段待复测，AWP/mycelium、smoke、袖层不改，曳光弹0.4.24+ |
+| 0.4.22 | 11-04 | campfire-only named生产尾迹；b修复资源empty断言，c实验定位collision相关丢定义，关闭collision后用户hi2/RTX确认RPG轨迹连续、淡出像Java；初期0–8格漏段转0.4.23处理，碰撞缺失稍后再修，其余后端/负载未验 |
 | 0.4.21 | 11-04 | 独立补齐蹲下腰射斜握：每帧传当前枪 `can_slide`，`shouldSlide` 按 Java 返回 crouching AND can_slide，复用默认/枪包动画与 ADS、换弹、收枪门禁；不改散布、不新增 hook。默认/AK47 状态机及换枪隔离离线验证，待部署/实机验收；0.4.20 皮肤仍未验收，曳光弹改排 0.4.22+ |
 | 0.4.20 | 11-03/04 | 经典玩家皮肤 Option A 实测未绑定：owner 门禁在 registry 前拒绝，线程/发布契约未证实；保留门禁及缺失/未初始化/不同线程、update/render 有界诊断；用户已授权尝试验证 owner/publication hook，仍未绑定。AWP 两发age0 actor未就绪、age1后距离拒绝已诊断待修。隔离粒子实现双端Release、444用例/1,245,031断言通过；近处外观/运动/消失及原尺寸distance约49格可见；12:00–12:02用户明确下落正常、8倍尺寸range四档最远实际约257.2格可见、8粒连续不卡顿，本轮隔离能力通过且无需重复。backend未注明，非原尺寸256格可辨/全backend/生产RPG或multiplayer性能/GPU/回收结论，未接生产，AWP漏首段未修；实际发射量/回收预算、particle kind映射、用户距离策略及首段补发语义待设计。本次仅文档、不构建。用户决定原0.4.20档期改做皮肤，曳光弹顺延0.4.21+ |
 | 0.4.19 | 11-03 | 弹药实体模型与飞行粒子：JSON v1 视觉伴随消息、Java 姿态/路径/三块主人距离排除、smoke/mycelium/campfire 映射、原生世界弹丸驻留门禁；三后端/移除/玩法回归用户确认大体正常，方向难判、重进/换维度暂定；RPG 烟距实测 radius=32、age 1–3 各 append=10、age 4 起 distance=10、其他拒绝=0、live 约 20 / cap=200，证实为距离门；isGlobal 仍为 false，vanilla 每发射器上限（basic/mycelium 50、tall campfire 200）及粒子范围不变，无已验证的用户粒子视距设置，达到上限跳过生成，接受与 Java 全计数/淘汰差异；后续 AWP 诊断与隔离自定义粒子探针进展见 0.4.20；双端 Release、429 测试/1,244,452 断言通过不等于视觉全验收；曳光弹顺延 0.4.21+（原 0.4.20 档期按用户决定改做皮肤） |
@@ -334,5 +340,6 @@
 | `SKIN-0.4.20.md` | 经典皮肤 Option A、双平台关联证据、保守默认策略、线程边界与实机验收清单 |
 | `CROUCH-SLIDE-0.4.21.md` | 蹲下斜握 Java 对照、can_slide 上下文与 Lua 触发修复、离线验证及实机清单 |
 | `CAMPFIRE-TRAIL-0.4.22.md` | campfire生产named参数、Java差异/官方每帧Molang证据、200本地估算与回退、RPG实测步骤 |
+| `FIRST-SEGMENT-0.4.23.md` | named首段延迟恢复状态机、期限/身份/取消/预算、Java差异及RPG0–8格复测；待实测 |
 | `CAMPFIRE-CRASH-0.4.22b.md` | 首发RPG崩溃真实unwind栈、非空资源输出断言根因、最小修复、同步breadcrumb与再测步骤；待复测 |
 | `SKIN-0.3.12.md`、`SKIN-0.3.13.md` | 皮肤调查 |

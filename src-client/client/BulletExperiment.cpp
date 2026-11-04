@@ -1,6 +1,7 @@
 #include "client/BulletExperiment.h"
 
 #include <mutex>
+#include <chrono>
 #include <type_traits>
 #include <vector>
 #include "ll/api/command/CommandHandle.h"
@@ -23,6 +24,7 @@
 #include "client/sound/GunSound.h"
 #include "client/render/AmmoEffects.h"
 #include "gun/BulletExperiment.h"
+#include "model/FirstSegment.h"
 #include "mod/TaczMod.h"
 #include "native/BulletWater.h"
 #include "net/BulletPacket.h"
@@ -38,6 +40,10 @@ struct Envelope { uint64_t world; gun::bullet::Message message; };
 std::vector<Envelope> inbox;
 struct PlacementEnvelope { uint64_t world; gun::bullet::Placement placement; };
 std::vector<PlacementEnvelope> placementInbox;
+// Position packets may precede the custom spawn inbox. Keep only scalar runtime
+// cancellation for the same bounded first-segment time window; overflow fails closed.
+model::firstsegment::Corrections firstCorrections;
+int64_t firstNowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 gun::bullet::DiagnosticBudget budget;
 bool unavailableLogged = false;
 uint64_t scopeWorld = 0, ticks = 0;
@@ -68,6 +74,8 @@ public:
         std::lock_guard lock(mutex);
         if (!driver.available) return;
         inbox.push_back({world,*packet.message}); // no native/world service access from packet thread
+        if (packet.message->kind==gun::bullet::Kind::Remove)
+            ammo::cancelFirst(packet.message->serial,packet.message->runtime,packet.message->unique,ammo::FirstCancel::Removed);
         if (packet.message->kind==gun::bullet::Kind::Spawn)
             ammo::driverArrived(packet.message->serial,packet.message->runtime,packet.message->unique,packet.message->motion.age);
     }
@@ -98,8 +106,18 @@ void movement(uint64_t runtime, int kind, glm::dvec3 position, std::array<bool,3
     if (!shooter::worldToken()) return;
     for (int i = 0; i < 3; ++i) if (axes[i] && !std::isfinite(position[i])) return;
     std::lock_guard lock(mutex);
-    if (!driver.available || scopeWorld != shooter::worldToken()) return;
-    if (auto* b = states.runtime(runtime)) b->receive(kind,position,axes);
+    if (!driver.available) return;
+    if (axes[0] || axes[1] || axes[2]) {
+        firstCorrections.observe(shooter::worldToken(),runtime,firstNowMs());
+    }
+    if (scopeWorld != shooter::worldToken()) return;
+    if (auto* b = states.runtime(runtime)) {
+        if (axes[0] || axes[1] || axes[2]) {
+            b->firstSegmentCancelled=true;
+            ammo::cancelFirst(b->spawn.serial,b->spawn.runtime,b->spawn.unique,ammo::FirstCancel::Correction);
+        }
+        b->receive(kind,position,axes);
+    }
 }
 using AbsoluteSignature = void (LegacyClientNetworkHandler::*)(NetworkIdentifier const&,MoveActorAbsolutePacket const&);
 using DeltaSignature = void (LegacyClientNetworkHandler::*)(NetworkIdentifier const&,MoveActorDeltaPacket const&);
@@ -167,7 +185,7 @@ void registerCommands() {
 }
 void clear() {
     ammo::clear();
-    std::lock_guard lock(mutex); clearLocked("world-exit"); inbox.clear(); placementInbox.clear();
+    std::lock_guard lock(mutex); clearLocked("world-exit"); inbox.clear(); placementInbox.clear(); firstCorrections.clear();
 }
 void tick(ClientLevel& level) {
     auto world = shooter::worldToken(); if (!world) return;
@@ -186,10 +204,12 @@ void tick(ClientLevel& level) {
         if (m.kind == gun::bullet::Kind::Spawn) {
             if (states.spawn(m)) {
                 auto& b = states.entries.at(m.serial); b.diagnostic = budget.take(ticks);
+                b.firstSegmentCancelled=firstCorrections.blocked(world,m.runtime,firstNowMs());
                 if (b.diagnostic) logger().info("[bullet-exp-client] serial={} runtime={} age=0 phase=spawn mode=drive",m.serial,m.runtime);
             }
         } else if (auto it = states.entries.find(m.serial); it != states.entries.end()
             && it->second.spawn.runtime == m.runtime && it->second.spawn.unique == m.unique) {
+            ammo::cancelFirst(m.serial,m.runtime,m.unique,ammo::FirstCancel::Removed);
             if (auto* actor = resolve(level,it->second)) actor->remove();
             summary(it->second,"server-remove"); states.remove(m.serial);
         }
@@ -203,6 +223,10 @@ void tick(ClientLevel& level) {
         glm::dvec3 before = actor ? fromNative(actor->getPosition()) : glm::dvec3{};
         auto expected = b.lastWritten;
         bool overwritten = actor && b.observeBefore(before);
+        if (overwritten) {
+            b.firstSegmentCancelled=true;
+            ammo::cancelFirst(b.spawn.serial,b.spawn.runtime,b.spawn.unique,ammo::FirstCancel::Correction);
+        }
         auto interpolator = actor ? actor->getEntityContext().tryGetComponent<MovementInterpolatorComponent>()
                                   : optional_ref<MovementInterpolatorComponent>{};
         glm::dvec3 interpBefore = interpolator ? fromNative(*interpolator->mPos) : glm::dvec3{};
@@ -217,7 +241,9 @@ void tick(ClientLevel& level) {
         }
         bool water = false;
         bool alive = b.tick([&](glm::dvec3 position) {
-            ammo::beforeDrive(b.spawn.serial,b.spawn.runtime,b.spawn.unique,actor,position,b.motion.vel,b.motion.age);
+            ammo::beforeDrive(b.spawn.serial,b.spawn.runtime,b.spawn.unique,actor,position,b.motion.vel,b.motion.age,
+                !b.firstSegmentCancelled && !firstCorrections.blocked(world,b.spawn.runtime,firstNowMs()) &&
+                b.spawn.motion.age==0 && b.motion.age<b.motion.life-1);
             water = actor && native::bulletInWater(actor->getDimensionBlockSource(),position); return water;
         });
         bool canDrive = driver.available && static_cast<bool>(interpolator);
@@ -261,6 +287,7 @@ void tick(ClientLevel& level) {
         }
         b.arrivedTick = b.acceptedTick = 0; b.tickSnap = 0;
         if (!alive) {
+            ammo::cancelFirst(b.spawn.serial,b.spawn.runtime,b.spawn.unique,ammo::FirstCancel::Expired);
             if (actor) actor->remove();
             summary(b,"local-expire"); auto serial = it->first; ++it; states.remove(serial);
         } else ++it;

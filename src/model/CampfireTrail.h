@@ -37,11 +37,11 @@ inline bool validPosition(glm::dvec3 position) {
     for (int i=0;i<3;++i) if (!std::isfinite(position[i]) || std::abs(position[i])>std::numeric_limits<float>::max()) return false;
     return true;
 }
-inline std::optional<Parameters> parameters(glm::dvec3 velocity,int ticks) {
-    if (!validLife(ticks)) return {};
+inline std::optional<Parameters> parameters(glm::dvec3 velocity,int ticks,int ageOffsetTicks=0) {
+    if (!validLife(ticks) || ageOffsetTicks<0 || ageOffsetTicks>=ticks) return {};
     velocity*=20.;
     for (int i=0;i<3;++i) if (!std::isfinite(velocity[i]) || std::abs(velocity[i])>std::numeric_limits<float>::max()) return {};
-    return Parameters{velocity,ticks*.05};
+    return Parameters{velocity,(ticks-ageOffsetTicks)*.05};
 }
 // Request leases only, NOT native live particles/emitters. Keep pending requests
 // until acknowledgment/timeout as well as both expiry clocks (pause conservative).
@@ -52,6 +52,9 @@ class Budget {
 public:
     bool available() const { return leases.size()<Maximum; }
     bool tokensAvailable() const { return next<LastToken; }
+    bool pendingToken(uint32_t token) const {
+        return token && std::any_of(leases.begin(),leases.end(),[=](auto const& l) { return l.token==token && l.pending; });
+    }
     bool pending() const { return std::any_of(leases.begin(),leases.end(),[](auto const& l) { return l.pending; }); }
     uint32_t reserve(uint64_t tick,int64_t ms,int life) {
         if (!available() || !tokensAvailable() || !validLife(life)) return 0;

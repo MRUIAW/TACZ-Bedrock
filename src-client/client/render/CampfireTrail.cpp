@@ -133,24 +133,42 @@ void initializeDiagnostics() {
     auto ready=d::initialize(TaczMod::getInstance().getSelf().getDataDir());
     std::lock_guard lock(mutex); diagnosticsReady=ready;
     if (!ready) { fail("synchronous breadcrumb file unavailable; named route stays disabled"); report(); }
-    else log().info("[campfire-trail] diagnostic build=0.4.22c collision=off isolation=unconfirmed breadcrumbs=data/campfire-trail-breadcrumb.log firstSubmissions=12 synchronousFlush=true");
+    else log().info("[campfire-trail] diagnostic build=0.4.23 collision=off firstSegment=next-tick breadcrumbs=data/campfire-trail-breadcrumb.log firstSubmissions=12 synchronousFlush=true");
+}
+uint32_t reserveReplay(int life) {
+    std::lock_guard lock(mutex);
+    if (state.failed || state.reloading || !diagnosticsReady) return 0;
+    return state.budget.reserve(state.tick,nowMs(),life);
+}
+void cancelReserved(uint32_t token) {
+    std::lock_guard lock(mutex); state.budget.cancelBeforeDispatch(token);
 }
 Result submit(IClientInstance& client,ParticleSystemInterface* system,model::ammo::Candidate const& candidate,int life,unsigned routeSample) {
+    return submit(client,system,candidate,life,routeSample,0,0);
+}
+Result submit(IClientInstance& client,ParticleSystemInterface* system,model::ammo::Candidate const& candidate,int life,unsigned routeSample,uint32_t reservedToken,int ageOffsetTicks,int64_t deadlineMs) {
     auto sample=d::submit();
     d::write(sample,"submit.enter",0,"routeSample="+std::to_string(routeSample)+" lifeTicks="+std::to_string(life));
-    auto params=c::parameters(candidate.velocity,life);
-    if (!params || !c::validPosition(candidate.position)) { std::lock_guard lock(mutex); ++state.stats.invalid; return Result::Dropped; }
+    auto params=c::parameters(candidate.velocity,life,ageOffsetTicks);
+    if (!params || !c::validPosition(candidate.position)) {
+        std::lock_guard lock(mutex); ++state.stats.invalid;
+        if (reservedToken) state.budget.cancelBeforeDispatch(reservedToken);
+        return Result::Dropped;
+    }
     uint64_t epoch; bool checked;
     {
         std::lock_guard lock(mutex);
-        if (!state.budget.tokensAvailable()) fail("exact Molang request token space exhausted; restart client to reenable named");
-        if (!c::Enabled || state.failed || state.reloading || !diagnosticsReady) { report(); return Result::Native; }
+        if (!reservedToken && !state.budget.tokensAvailable()) fail("exact Molang request token space exhausted; restart client to reenable named");
+        if (!c::Enabled || state.failed || state.reloading || !diagnosticsReady) {
+            if (reservedToken) state.budget.cancelBeforeDispatch(reservedToken);
+            report(); return Result::Native;
+        }
         epoch=state.epoch; checked=state.checked;
-        if (!state.budget.available()) { ++state.stats.dropped; return Result::Dropped; }
+        if (reservedToken ? !state.budget.pendingToken(reservedToken) : !state.budget.available()) { ++state.stats.dropped; return Result::Dropped; }
     }
     // No dispatch yet: these failures can safely fall back for this candidate.
     std::optional<MolangVariableMap> vars;
-    uint32_t token=0;
+    uint32_t token=reservedToken;
     try {
         if (!system) throw std::runtime_error("particle provider unavailable");
         if (!checked) {
@@ -178,11 +196,15 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
         set(*vars,"variable.tacz_trail_vy",float(params->velocity.y),sample);
         set(*vars,"variable.tacz_trail_vz",float(params->velocity.z),sample);
         set(*vars,"variable.tacz_trail_life",float(params->life),sample);
+        set(*vars,"variable.tacz_trail_age_offset",float(ageOffsetTicks*.05),sample);
         {
             std::lock_guard lock(mutex);
-            if (epoch!=state.epoch || state.reloading || state.failed) return Result::Native;
+            if (epoch!=state.epoch || state.reloading || state.failed) {
+                if (reservedToken) state.budget.cancelBeforeDispatch(reservedToken);
+                return Result::Native;
+            }
             state.checked=true;
-            token=state.budget.reserve(state.tick,nowMs(),life);
+            if (!token) token=state.budget.reserve(state.tick,nowMs(),life);
             if (!token) { ++state.stats.dropped; return Result::Dropped; }
             observing.store(true,std::memory_order_release);
         }
@@ -209,6 +231,13 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
         d::write(sample,"effectName.after",token);
         Vec3 position{float(candidate.position.x),float(candidate.position.y),float(candidate.position.z)};
         d::write(sample,"addParticleEffect.before",token);
+        // Resource validation/Molang preparation can itself cross the replay
+        // deadline. Recheck at the native call boundary, not just reservation.
+        if (deadlineMs && nowMs()>deadlineMs) {
+            std::lock_guard lock(mutex); state.budget.cancelBeforeDispatch(token);
+            observing.store(state.budget.pending(),std::memory_order_release);
+            ++state.stats.dropped; return Result::Dropped;
+        }
         auto start=Clock::now();
         try { system->addParticleEffect(effect,position,*vars); }
         catch (...) { error=true; }

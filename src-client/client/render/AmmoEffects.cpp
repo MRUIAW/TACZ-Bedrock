@@ -68,6 +68,7 @@
 #include "client/gameplay/ClientShooter.h"
 #include "model/AmmoVisual.h"
 #include "model/AmmoDiagnostic.h"
+#include "model/FirstSegment.h"
 #include "model/BulletHole.h"
 #include "model/PackedUV.h"
 #include "model/RenderResourceKey.h"
@@ -79,6 +80,8 @@ namespace tacz::client::ammo {
 struct DiagnosticParams { int count; };
 namespace {
 namespace a=model::ammo;
+namespace f=model::firstsegment;
+int64_t firstNowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 using E=ParticleSystem::ParticleEmitterActual;
 using Access=ParticleSystem::ComponentAccessParticleEmitter;
 using Emit=void(E::*)(ParticleSystem::ParticleEffect const&,Vec3 const&,Vec3 const&,float,float);
@@ -167,6 +170,7 @@ struct Visual {
     int rotationAge=-1,particleAge=-1;
     uint64_t seen=0;
     bool driven=false,diagnostic=false,drawLogged=false;
+    f::CaptureGate firstGate;
 };
 struct Asset {
     bool failed=false;
@@ -182,6 +186,10 @@ struct State {
     std::map<std::pair<pack::ResourceId,pack::ResourceId>,std::unique_ptr<Asset>> assets;
     std::set<std::string> diagnostics;
     a::Reservations reservations;
+    f::Machine firstSegments;
+    uint64_t firstCaptured=0,firstReplayed=0,firstCandidates=0,firstLastLogTick=0;
+    std::map<std::string,uint64_t> firstDropped;
+    int64_t firstLastLogMs=0;
     std::optional<model::RenderResourceKey> resources;
     uint64_t world=0,tick=0,pack=0,textureSerial=0;
     int dimension=0;
@@ -194,6 +202,25 @@ std::recursive_mutex mutex;
 ll::event::ListenerPtr command;
 bool initializedHook=false;
 std::mt19937_64 random{std::random_device{}()};
+void firstDrop(char const* reason) { ++state.firstDropped[reason]; }
+void cancelFirstLocked(uint64_t serial,f::DropReason reason) {
+    if (state.firstSegments.cancel(serial,reason)) firstDrop(f::reasonName(reason));
+}
+void firstSummary() {
+    auto now=firstNowMs();
+    if (state.tick-state.firstLastLogTick<20 || now-state.firstLastLogMs<1000) return;
+    state.firstLastLogTick=state.tick; state.firstLastLogMs=now;
+    if (state.firstCaptured || state.firstReplayed || !state.firstDropped.empty()) {
+        std::string reasons;
+        for (auto const& [reason,count]:state.firstDropped) reasons+=reason+":"+std::to_string(count)+",";
+        log().info("[ammo-first-segment] captured={} replayed={} namedRequests={} pending={} dropped={} historicalPosition=true lifeDebitTicks=1",
+            state.firstCaptured,state.firstReplayed,state.firstCandidates,state.firstSegments.pendingCount(),reasons);
+    }
+    state.firstCaptured=state.firstReplayed=state.firstCandidates=0; state.firstDropped.clear();
+}
+f::Identity firstIdentity(Visual const& v) {
+    return {state.world,state.pack,v.message.serial,v.message.runtime,state.dimension,v.message.unique};
+}
 void release() {
     for (auto& [key,asset]:state.assets) {
         asset->meshes.clear(); asset->texture={};
@@ -228,6 +255,8 @@ void metadataArrived(a::Message const& m) {
         m.serial,m.runtime,m.unique,state.tick,m.age,m.owner,m.dimension,glm::length(m.velocity));
 }
 void clearLocked() {
+    for (auto const& [serial,v]:state.visuals) cancelFirstLocked(serial,f::DropReason::Scope);
+    state.firstSegments.clear();
     particleprobe::clear();
     campfiretrail::clear();
     finishDiagnostics("scope-clear");
@@ -245,6 +274,13 @@ public:
         auto world=shooter::worldToken(); if (!world || !p.message) return;
         std::lock_guard lock(mutex);
         if (state.enabled && world==shooter::worldToken()) {
+            if (p.message->removed) {
+                if (auto it=state.visuals.find(p.message->serial);it!=state.visuals.end() &&
+                    it->second.message.runtime==p.message->runtime && it->second.message.unique==p.message->unique) {
+                    it->second.firstGate.cancel();
+                    cancelFirstLocked(p.message->serial,f::DropReason::Removed);
+                }
+            }
             metadataArrived(*p.message);
             state.inbox.emplace_back(world,*p.message);
         }
@@ -257,8 +293,67 @@ Actor* resolve(ClientLevel& level,Visual const& v) {
     auto* actor=level.getRuntimeEntity(ActorRuntimeID{v.message.runtime},false);
     return actor && actor->getOrCreateUniqueID().rawID==v.message.unique ? actor : nullptr;
 }
+bool firstActorValid(Visual const& v,Actor* actor,IClientInstance& client) {
+    if (!actor || actor->mRemoved || v.message.removed || state.world!=shooter::worldToken() ||
+        state.pack!=TaczMod::getInstance().gunPacks().generation() || state.dimension!=v.message.dimension ||
+        !shooter::ownsClient(&client) || client.getLevel()!=&actor->getLevel()) return false;
+    return actor->getOrCreateUniqueID().rawID==v.message.unique && int(actor->getDimensionId())==state.dimension &&
+        actor->getLevel().getRuntimeEntity(ActorRuntimeID{v.message.runtime},false)==actor;
+}
+void captureFirst(Visual& v,glm::dvec3 position,glm::dvec3 velocity,int age,bool allowed) {
+    bool named=v.assets.particle && campfiretrail::route(*v.assets.particle)==model::campfiretrail::Route::Named;
+    if (!v.firstGate.beforeDrive(age,v.message.age,true,true,named,allowed) || v.particleAge>=0) return;
+    auto const& config=*v.assets.particle;
+    if (campfiretrail::route(config)!=model::campfiretrail::Route::Named) return;
+    if (config.count<0 || config.count>int(f::MaximumCandidates)) { firstDrop("count-limit"); return; }
+    if (!state.firstSegments.available()) { firstDrop("pending-limit"); return; }
+    auto client=ll::service::getClientInstance();
+    if (!client || !shooter::ownsClient(&*client) || !client->getLevel()) return;
+    std::optional<glm::dvec3> owner;
+    if (auto* found=client->getLevel()->fetchEntity(ActorUniqueID{v.message.owner},false)) owner=vector(found->getPosition());
+    std::uniform_real_distribution<double> uniform(0,1); std::normal_distribution<double> normal(0,1);
+    auto gauss=[&] { return glm::dvec3(normal(random),normal(random),normal(random)); };
+    f::Entry entry;
+    entry.identity=firstIdentity(v); entry.captureTick=state.tick; entry.captureMs=firstNowMs();
+    entry.captureAge=age; entry.life=config.lifetime; entry.position=position; entry.velocity=velocity;
+    entry.ownerId=v.message.owner; entry.owner=owner;
+    entry.candidates=f::freeze(config,position,velocity,owner,[&] { return uniform(random); },gauss);
+    if (entry.candidates.empty()) { firstDrop("owner-excluded"); return; }
+    if (state.firstSegments.capture(std::move(entry),true,true,true,false)) ++state.firstCaptured;
+    else firstDrop("pending-limit");
+}
+void replayFirst(Visual& v,Actor* actor,int age,bool allowed) {
+    auto* entry=state.firstSegments.find(v.message.serial);
+    if (!entry || entry->state!=f::State::Pending || state.tick==entry->captureTick) return;
+    if (v.particleAge>=0) { cancelFirstLocked(v.message.serial,f::DropReason::Duplicate); return; }
+    auto client=ll::service::getClientInstance();
+    bool valid=client && firstActorValid(v,actor,*client);
+    auto decision=state.firstSegments.replay(v.message.serial,firstIdentity(v),state.tick,firstNowMs(),age,valid,
+        !allowed || v.firstGate.isCancelled());
+    if (!decision.replay) { firstDrop(f::reasonName(decision.reason)); return; }
+    if (!v.assets.particle || campfiretrail::route(*v.assets.particle)!=model::campfiretrail::Route::Named) {
+        firstDrop("route-changed"); return;
+    }
+    // Mark consumed before any native dispatch, and freeze local data across callbacks.
+    auto candidates=entry->candidates; auto life=entry->life; auto capturedAt=entry->captureMs;
+    v.particleAge=std::max(v.particleAge,0);
+    ++state.firstReplayed;
+    auto* system=actor->getLevel().mParticleProvider.get()->mParticleSystemInterface.get();
+    state.firstCandidates+=f::dispatch(candidates,[&]() -> uint32_t {
+        if (firstNowMs()-capturedAt>f::MaximumDelayMs) { firstDrop("late"); return 0; }
+        if (!firstActorValid(v,actor,*client) || v.firstGate.isCancelled()) { firstDrop("residency"); return 0; }
+        auto token=campfiretrail::reserveReplay(life-1);
+        if (!token) firstDrop("particle-capacity");
+        return token;
+    },[&](a::Candidate const& candidate,uint32_t token) {
+        auto result=campfiretrail::submit(*client,system,candidate,life,0,token,decision.replayTicks,capturedAt+f::MaximumDelayMs);
+        if (result==campfiretrail::Result::Submitted) return true;
+        campfiretrail::cancelReserved(token); firstDrop("submit-rejected"); return false;
+    });
+}
 void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
     if (v.particleAge>=age) return;
+    if (age==0) cancelFirstLocked(v.message.serial,f::DropReason::Duplicate); // normal age0 won: never replay it
     v.particleAge=age;
     if (!v.assets.particle) return;
     auto const& p=*v.assets.particle; auto name=a::bedrockParticle(p.name);
@@ -454,7 +549,10 @@ void beginTick(ClientLevel& level) {
     if (state.diagnostic.expired(state.tick) || (!diagnosticWindow() && !state.diagnostic.shots.empty())) finishDiagnostics("window-expired");
     for (auto& [world,m]:state.inbox) {
         if (world!=state.world || m.dimension!=state.dimension) continue;
-        if (m.removed) { finishDiagnostic(m.serial,"server-remove"); state.visuals.erase(m.serial); continue; }
+        if (m.removed) {
+            cancelFirstLocked(m.serial,f::DropReason::Removed); state.firstSegments.forget(m.serial);
+            finishDiagnostic(m.serial,"server-remove"); state.visuals.erase(m.serial); continue;
+        }
         auto [it,created]=state.visuals.try_emplace(m.serial); auto& v=it->second;
         if (!created && (v.message.runtime!=m.runtime || v.message.unique!=m.unique || m.age<v.message.age)) continue;
         v.message=m; v.seen=state.tick;
@@ -477,6 +575,7 @@ void beginTick(ClientLevel& level) {
         }
     }
     state.inbox.clear();
+    state.firstSegments.expire(state.tick,firstNowMs(),[](uint64_t,f::DropReason reason) { firstDrop(f::reasonName(reason)); });
     for (auto& [serial,v]:state.visuals) v.driven=false;
 }
 void endTick(ClientLevel& level) {
@@ -487,7 +586,12 @@ void endTick(ClientLevel& level) {
     sync(player->getDimensionId());
     for (auto it=state.visuals.begin();it!=state.visuals.end();) {
         auto& v=it->second;
-        if (state.tick-v.seen>uint64_t(std::max(1,v.message.life-v.message.age))+2) { finishDiagnostic(it->first,"visual-expire"); it=state.visuals.erase(it); continue; }
+        if (state.tick-v.seen>uint64_t(std::max(1,v.message.life-v.message.age))+2) {
+            cancelFirstLocked(it->first,f::DropReason::Expired); state.firstSegments.forget(it->first);
+            finishDiagnostic(it->first,"visual-expire"); it=state.visuals.erase(it); continue;
+        }
+        if (auto* pending=state.firstSegments.find(it->first);pending && pending->state==f::State::Pending && state.tick>pending->captureTick)
+            cancelFirstLocked(it->first,f::DropReason::NoActor); // no matching driver callback this tick: never fallback replay
         if (!v.driven) {
             if (auto* actor=resolve(level,v)) try {
                 step(v,actor,vector(actor->getPosition()),v.message.velocity,v.message.age,"fallback");
@@ -498,6 +602,7 @@ void endTick(ClientLevel& level) {
         }
         ++it;
     }
+    firstSummary();
 }
 void driverArrived(uint64_t serial,uint64_t runtime,int64_t unique,int age) {
     if (!shooter::worldToken()) return;
@@ -506,7 +611,15 @@ void driverArrived(uint64_t serial,uint64_t runtime,int64_t unique,int age) {
     d->driverAge=age; d->driverTick=state.tick;
     log().info("[ammo-client-arrival] serial={} runtime={} unique={} phase=driver-inbox tick={} age={}",serial,runtime,unique,state.tick,age);
 }
-void beforeDrive(uint64_t serial,uint64_t runtime,int64_t unique,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
+void cancelFirst(uint64_t serial,uint64_t runtime,int64_t unique,FirstCancel reason) {
+    std::lock_guard lock(mutex);
+    if (auto it=state.visuals.find(serial);it!=state.visuals.end() && it->second.message.runtime==runtime && it->second.message.unique==unique) {
+        it->second.firstGate.cancel();
+        cancelFirstLocked(serial,reason==FirstCancel::Correction ? f::DropReason::Correction :
+            reason==FirstCancel::Removed ? f::DropReason::Removed : f::DropReason::Expired);
+    }
+}
+void beforeDrive(uint64_t serial,uint64_t runtime,int64_t unique,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age,bool firstAllowed) {
     if (!shooter::worldToken()) return;
     std::lock_guard lock(mutex); if (!state.enabled) return;
     if (auto* d=state.diagnostic.find(serial,runtime,unique);d && diagnosticWindow()) {
@@ -522,8 +635,18 @@ void beforeDrive(uint64_t serial,uint64_t runtime,int64_t unique,Actor* actor,gl
     if (auto it=state.visuals.find(serial);it!=state.visuals.end()) {
         it->second.driven=true;
         if (it->second.assets.particle && model::campfiretrail::matches(it->second.assets.particle->name) &&
-            (it->second.message.runtime!=runtime || it->second.message.unique!=unique)) return;
-        try { step(it->second,actor,position,velocity,age,"driver"); }
+            (it->second.message.runtime!=runtime || it->second.message.unique!=unique)) {
+            cancelFirstLocked(serial,f::DropReason::Identity); return;
+        }
+        try {
+            auto& v=it->second;
+            if (v.message.runtime==runtime && v.message.unique==unique) {
+                if (!actor) captureFirst(v,position,velocity,age,firstAllowed);
+                else v.firstGate.beforeDrive(age,v.message.age,true,false,false,firstAllowed);
+                replayFirst(v,actor,age,firstAllowed);
+            }
+            step(v,actor,position,velocity,age,"driver");
+        }
         catch (std::exception const& e) {
             diagnosticOnce("emission:"+it->second.message.ammo,e.what()); it->second.assets.particle.reset();
         }
