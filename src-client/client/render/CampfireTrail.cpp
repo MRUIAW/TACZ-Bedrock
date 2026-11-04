@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <type_traits>
 #include "mc/client/game/IClientInstance.h"
+#include "mc/client/player/LocalPlayer.h"
 #include "mc/client/particlesystem/particle/ParticleEmitterActual.h"
 #include "mc/deps/core/file/PathView.h"
 #include "mc/deps/core/resource/ResourceLocation.h"
@@ -18,6 +19,7 @@
 #include "mc/util/MolangVariableMap.h"
 #include "mc/world/ParticleSystemInterface.h"
 #include "mod/TaczMod.h"
+#include "client/gameplay/ClientShooter.h"
 
 namespace tacz::client::campfiretrail {
 namespace {
@@ -39,9 +41,10 @@ struct Stats {
 struct State {
     c::Budget budget;
     Stats stats;
-    uint64_t tick=0,lastLogTick=0,epoch=0;
+    uint64_t tick=0,lastLogTick=0;
+    c::Preparation preparation;
     int64_t lastLogMs=0;
-    bool failed=false,reported=false,checked=false,reloading=false;
+    bool failed=false,reported=false,checked=false;
     std::string reason;
 };
 State state;
@@ -110,10 +113,84 @@ void checkResources(IClientInstance& client,unsigned sample) {
     // Source presence is not proof that the engine parsed/appended it. The
     // bounded initializer acknowledgment below also catches silent no-appends.
 }
+// The source remains alive until the caller sets the final request token, just
+// as in the validated submission path. Warmup uses this exact construction too;
+// no retained/shared map, dummy emitter, particle request or budget reservation.
+std::unique_ptr<MolangVariableMap> prepareMap(std::optional<MolangVariableMap>& vars,
+    c::Parameters const& params,int ageOffsetTicks,unsigned sample) {
+    auto source=[&] {
+        d::write(sample,"map.jsonArray.before");
+        Json::Value array(Json::ValueType::ArrayValue);
+        d::write(sample,"map.jsonArray.after");
+        d::write(sample,"map.deserialize.before");
+        auto result=MolangSerializer::deserializeVariableMap(array);
+        d::write(sample,"map.deserialize.after");
+        d::write(sample,"map.jsonArray.destroy.before");
+        return result;
+    }();
+    d::write(sample,"map.jsonArray.destroy.after");
+    if (!source || !source->mVariables->empty()) throw std::runtime_error("native empty Molang map creation failed");
+    set(*source,c::Token,-123.f,sample);
+    d::write(sample,"map.copy.before"); vars.emplace(*source); d::write(sample,"map.copy.after");
+    d::write(sample,"map.clear.before"); vars->clear(); d::write(sample,"map.clear.after");
+    if (!vars->mVariables->empty() || get(*source,c::Token)!=-123.f) throw std::runtime_error("Molang copy/clear invariant failed");
+    set(*vars,"variable.tacz_trail_vx",float(params.velocity.x),sample);
+    set(*vars,"variable.tacz_trail_vy",float(params.velocity.y),sample);
+    set(*vars,"variable.tacz_trail_vz",float(params.velocity.z),sample);
+    set(*vars,"variable.tacz_trail_life",float(params.life),sample);
+    set(*vars,"variable.tacz_trail_age_offset",float(ageOffsetTicks*.05),sample);
+    return source;
+}
+c::PreparationScope preparationScope(IClientInstance& client) {
+    auto* player=client.getLocalPlayer(); auto* level=client.getLevel();
+    if (!shooter::ownsClient(&client) || !player || !level) return {};
+    return {shooter::worldToken(),TaczMod::getInstance().gunPacks().generation(),
+        reinterpret_cast<uintptr_t>(&client),reinterpret_cast<uintptr_t>(level),int(player->getDimensionId())};
+}
+void prepare(IClientInstance& client) {
+    auto scope=preparationScope(client);
+    std::optional<uint64_t> ticket;
+    {
+        std::lock_guard lock(mutex);
+        ticket=state.preparation.begin(scope,c::Enabled && !state.failed && diagnosticsReady);
+        if (!ticket) return;
+        state.checked=false;
+    }
+    auto start=nowMs(); int64_t resourcesMs=0,mapMs=0;
+    std::string error;
+    try {
+        checkResources(client,0);
+        resourcesMs=nowMs()-start;
+        auto mapStart=nowMs();
+        {
+            std::optional<MolangVariableMap> vars;
+            {
+                auto source=prepareMap(vars,c::Parameters{{0,0,0},4.95},1,0);
+                set(*vars,c::Token,1.f); // local map only: no issued token/lease
+            }
+            vars.reset();
+            HashedString effect(c::Effect); // prepare the name, never call particle API
+        }
+        mapMs=nowMs()-mapStart;
+    } catch (std::exception const& e) { error=e.what(); }
+    catch (...) { error="native preflight exception"; }
+    auto current=preparationScope(client);
+    std::lock_guard lock(mutex);
+    if (!state.preparation.finish(*ticket,current,error.empty())) return;
+    state.checked=error.empty();
+    if (!error.empty()) { fail(error.c_str()); report(); return; }
+    d::prepared(*ticket,resourcesMs,mapMs,nowMs()-start);
+}
+void clearLocked() {
+    state.preparation.clear(); state.budget.settlePending();
+    observing.store(false,std::memory_order_release);
+    state.failed=false; state.reported=false; state.checked=false; state.reason.clear();
+    // Retain leases across scope/reload/stop. No assumption of native cleanup.
+}
 } // namespace
 c::Route route(model::ammo::ParticleConfig const& config) {
     std::lock_guard lock(mutex);
-    auto result=c::route(config.name,config.lifetime,c::Enabled,state.failed||state.reloading||!diagnosticsReady);
+    auto result=c::route(config.name,config.lifetime,c::Enabled,state.failed||!state.checked||state.preparation.reloading()||!diagnosticsReady);
     if (result==c::Route::Skip) ++state.stats.invalid;
     report(); return result;
 }
@@ -137,7 +214,7 @@ void initializeDiagnostics() {
 }
 uint32_t reserveReplay(int life) {
     std::lock_guard lock(mutex);
-    if (state.failed || state.reloading || !diagnosticsReady) return 0;
+    if (state.failed || !state.checked || state.preparation.reloading() || !diagnosticsReady) return 0;
     return state.budget.reserve(state.tick,nowMs(),life);
 }
 void cancelReserved(uint32_t token) {
@@ -155,15 +232,15 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
         if (reservedToken) state.budget.cancelBeforeDispatch(reservedToken);
         return Result::Dropped;
     }
-    uint64_t epoch; bool checked;
+    uint64_t epoch;
     {
         std::lock_guard lock(mutex);
         if (!reservedToken && !state.budget.tokensAvailable()) fail("exact Molang request token space exhausted; restart client to reenable named");
-        if (!c::Enabled || state.failed || state.reloading || !diagnosticsReady) {
+        if (!c::Enabled || state.failed || !state.checked || state.preparation.reloading() || !diagnosticsReady || !shooter::ownsClient(&client)) {
             if (reservedToken) state.budget.cancelBeforeDispatch(reservedToken);
             report(); return Result::Native;
         }
-        epoch=state.epoch; checked=state.checked;
+        epoch=state.preparation.epoch();
         if (reservedToken ? !state.budget.pendingToken(reservedToken) : !state.budget.available()) { ++state.stats.dropped; return Result::Dropped; }
     }
     // No dispatch yet: these failures can safely fall back for this candidate.
@@ -171,39 +248,16 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
     uint32_t token=reservedToken;
     try {
         if (!system) throw std::runtime_error("particle provider unavailable");
-        if (!checked) {
-            d::write(sample,"checkResources.before"); checkResources(client,sample); d::write(sample,"checkResources.after");
-        } else d::write(sample,"checkResources.cached");
+        d::write(sample,"checkResources.cached");
         // Same native-owned deserialize/copy/clear route validated by ParticleProbe.
         // Keep the temporary JSON value's original lifetime (destroy before map setup).
-        auto source=[&] {
-            d::write(sample,"map.jsonArray.before");
-            Json::Value array(Json::ValueType::ArrayValue);
-            d::write(sample,"map.jsonArray.after");
-            d::write(sample,"map.deserialize.before");
-            auto result=MolangSerializer::deserializeVariableMap(array);
-            d::write(sample,"map.deserialize.after");
-            d::write(sample,"map.jsonArray.destroy.before");
-            return result;
-        }();
-        d::write(sample,"map.jsonArray.destroy.after");
-        if (!source || !source->mVariables->empty()) throw std::runtime_error("native empty Molang map creation failed");
-        set(*source,c::Token,-123.f,sample);
-        d::write(sample,"map.copy.before"); vars.emplace(*source); d::write(sample,"map.copy.after");
-        d::write(sample,"map.clear.before"); vars->clear(); d::write(sample,"map.clear.after");
-        if (!vars->mVariables->empty() || get(*source,c::Token)!=-123.f) throw std::runtime_error("Molang copy/clear invariant failed");
-        set(*vars,"variable.tacz_trail_vx",float(params->velocity.x),sample);
-        set(*vars,"variable.tacz_trail_vy",float(params->velocity.y),sample);
-        set(*vars,"variable.tacz_trail_vz",float(params->velocity.z),sample);
-        set(*vars,"variable.tacz_trail_life",float(params->life),sample);
-        set(*vars,"variable.tacz_trail_age_offset",float(ageOffsetTicks*.05),sample);
+        auto source=prepareMap(vars,*params,ageOffsetTicks,sample);
         {
             std::lock_guard lock(mutex);
-            if (epoch!=state.epoch || state.reloading || state.failed) {
+            if (epoch!=state.preparation.epoch() || state.preparation.reloading() || !state.checked || state.failed) {
                 if (reservedToken) state.budget.cancelBeforeDispatch(reservedToken);
                 return Result::Native;
             }
-            state.checked=true;
             if (!token) token=state.budget.reserve(state.tick,nowMs(),life);
             if (!token) { ++state.stats.dropped; return Result::Dropped; }
             observing.store(true,std::memory_order_release);
@@ -215,12 +269,12 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
         d::write(sample,"prepare.exception",token,e.what());
         std::lock_guard lock(mutex); if (token) state.budget.cancelBeforeDispatch(token);
         observing.store(state.budget.pending(),std::memory_order_release);
-        fail(e.what()); report(); return Result::Native;
+        if (epoch==state.preparation.epoch()) { fail(e.what()); report(); } return Result::Native;
     } catch (...) {
         d::write(sample,"prepare.native-exception",token);
         std::lock_guard lock(mutex); if (token) state.budget.cancelBeforeDispatch(token);
         observing.store(state.budget.pending(),std::memory_order_release);
-        fail("native preparation exception"); report(); return Result::Native;
+        if (epoch==state.preparation.epoch()) { fail("native preparation exception"); report(); } return Result::Native;
     }
     d::write(sample,"map.source.destroy.after",token);
     bool error=false;
@@ -231,12 +285,20 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
         d::write(sample,"effectName.after",token);
         Vec3 position{float(candidate.position.x),float(candidate.position.y),float(candidate.position.z)};
         d::write(sample,"addParticleEffect.before",token);
-        // Resource validation/Molang preparation can itself cross the replay
-        // deadline. Recheck at the native call boundary, not just reservation.
-        if (deadlineMs && nowMs()>deadlineMs) {
-            std::lock_guard lock(mutex); state.budget.cancelBeforeDispatch(token);
-            observing.store(state.budget.pending(),std::memory_order_release);
-            ++state.stats.dropped; return Result::Dropped;
+        {
+            std::lock_guard lock(mutex);
+            if (epoch!=state.preparation.epoch() || state.preparation.reloading() || !state.checked || state.failed) {
+                state.budget.cancelBeforeDispatch(token);
+                observing.store(state.budget.pending(),std::memory_order_release);
+                return Result::Native;
+            }
+            // Even warm submissions can stall (including diagnostic disk I/O).
+            // Never rebase or extend a captured replay's deadline.
+            if (deadlineMs && nowMs()>deadlineMs) {
+                state.budget.cancelBeforeDispatch(token);
+                observing.store(state.budget.pending(),std::memory_order_release);
+                ++state.stats.dropped; return Result::Deadline;
+            }
         }
         auto start=Clock::now();
         try { system->addParticleEffect(effect,position,*vars); }
@@ -249,7 +311,7 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
     {
         std::lock_guard lock(mutex);
         ++state.stats.requests; ++state.stats.thisTick; state.stats.apiNs+=ns; state.stats.apiMaxNs=std::max(state.stats.apiMaxNs,ns);
-        if (error && epoch==state.epoch) { fail("named API exception (possibly dispatched)"); report(); }
+        if (error && epoch==state.preparation.epoch()) { fail("named API exception (possibly dispatched)"); report(); }
     }
     // void return/exception cannot prove no queued emitter. Never replay this
     // token via enum; latch switches following candidates to native instead.
@@ -257,7 +319,8 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
     d::write(sample,"submit.return",token);
     return Result::Submitted;
 }
-void tick(uint64_t tick) {
+void tick(IClientInstance& client,uint64_t tick) {
+    prepare(client); // owning client tick only, before metadata/first-segment capture
     std::lock_guard lock(mutex); auto ms=nowMs(); state.tick=tick;
     if (state.budget.advance(tick,ms)) fail("no initializer acknowledgment within 20 ticks AND 1 second");
     observing.store(state.budget.pending(),std::memory_order_release);
@@ -272,13 +335,10 @@ void tick(uint64_t tick) {
     state.stats={};
 }
 void clear() {
-    std::lock_guard lock(mutex); ++state.epoch; state.budget.settlePending();
-    observing.store(false,std::memory_order_release);
-    state.failed=false; state.reported=false; state.checked=false; state.reason.clear();
-    // Retain leases across scope/reload/stop. No assumption of native cleanup.
+    std::lock_guard lock(mutex); clearLocked();
 }
 void resourceReload(bool inProgress) {
-    clear(); std::lock_guard lock(mutex); state.reloading=inProgress;
+    std::lock_guard lock(mutex); clearLocked(); state.preparation.reload(inProgress);
 }
 Capture capture(ParticleSystem::ParticleEmitterActual& emitter) noexcept {
     try {

@@ -16,6 +16,40 @@ inline constexpr char Effect[]="tacz:trail_campfire_signal_smoke";
 inline constexpr char Token[]="variable.tacz_trail_token";
 inline constexpr char Resource[]="particles/tacz/trail_campfire_signal_smoke.particle.json";
 enum class Route { Native, Named, Skip };
+struct PreparationScope {
+    uint64_t world=0,pack=0;
+    uintptr_t client=0,level=0;
+    int dimension=0;
+    bool valid() const { return world && client && level; }
+    friend bool operator==(PreparationScope const&,PreparationScope const&)=default;
+};
+// Only the owning tick runs native preparation, outside the observer lock.
+// A reset/reload invalidates both successful and failed in-flight completions.
+class Preparation {
+    enum class Phase { Idle, Preparing, Ready, Failed };
+    Phase phase=Phase::Idle;
+    PreparationScope scope;
+    uint64_t generation=0;
+    bool loading=false;
+public:
+    uint64_t epoch() const { return generation; }
+    bool reloading() const { return loading; }
+    bool ready() const { return !loading && phase==Phase::Ready; }
+    bool failed() const { return phase==Phase::Failed; }
+    void clear() { ++generation; phase=Phase::Idle; scope={}; } // preserve reload exclusion
+    void reload(bool inProgress) { clear(); loading=inProgress; }
+    std::optional<uint64_t> begin(PreparationScope current,bool allowed=true) {
+        if (!allowed || loading || !current.valid()) return {};
+        if (!(current==scope)) { clear(); scope=current; }
+        if (phase!=Phase::Idle) return {};
+        phase=Phase::Preparing; return generation;
+    }
+    bool finish(uint64_t ticket,PreparationScope current,bool success) {
+        if (ticket!=generation || loading || phase!=Phase::Preparing) return false;
+        if (!(scope==current)) { clear(); return false; }
+        phase=success ? Phase::Ready : Phase::Failed; return true;
+    }
+};
 // ResourcePack::getResource asserts resourceStream.empty() on Windows. Both
 // successful reads and failed/partial reads may leave bytes; always clear at
 // the actual native call boundary, including when reusing a buffer for textures.

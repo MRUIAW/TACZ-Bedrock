@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <Windows.h>
 
@@ -14,6 +15,7 @@ struct File {
     ~File() { if (handle!=INVALID_HANDLE_VALUE) CloseHandle(handle); }
 } file;
 uint64_t sequence=0,run=0;
+std::optional<uint64_t> preparedEpoch;
 bool attempted=false,healthy=false;
 bool experimentArmed=false;
 unsigned experimentLines=0;
@@ -82,5 +84,14 @@ unsigned claim(uint32_t token,model::trailbreadcrumb::Phase phase) noexcept {
 void write(unsigned sample,char const* stage,uint32_t token,std::string_view detail) noexcept {
     if (!sample) return;
     try { std::lock_guard lock(mutex); append(sample,stage,token,detail); } catch (...) {}
+}
+void prepared(uint64_t epoch,int64_t resourcesMs,int64_t mapMs,int64_t totalMs) noexcept {
+    try {
+        std::lock_guard lock(mutex);
+        if (preparedEpoch && epoch<=*preparedEpoch) return;
+        preparedEpoch=epoch;
+        append(0,"warmup.complete",0,"epoch="+std::to_string(epoch)+" resourcesMs="+std::to_string(resourcesMs)+
+            " mapMs="+std::to_string(mapMs)+" totalMs="+std::to_string(totalMs)+" particleAPICalls=0");
+    } catch (...) {}
 }
 } // namespace tacz::client::trailbreadcrumb

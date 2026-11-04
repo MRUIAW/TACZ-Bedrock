@@ -348,7 +348,8 @@ void replayFirst(Visual& v,Actor* actor,int age,bool allowed) {
     },[&](a::Candidate const& candidate,uint32_t token) {
         auto result=campfiretrail::submit(*client,system,candidate,life,0,token,decision.replayTicks,capturedAt+f::MaximumDelayMs);
         if (result==campfiretrail::Result::Submitted) return true;
-        campfiretrail::cancelReserved(token); firstDrop("submit-rejected"); return false;
+        campfiretrail::cancelReserved(token);
+        firstDrop(result==campfiretrail::Result::Deadline ? "submit-rejected-deadline" : "submit-rejected-other"); return false;
     });
 }
 void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
@@ -436,7 +437,7 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
         if (named) {
             auto result=campfiretrail::submit(*client,particleSystem,c,p.lifetime,routeSample);
             if (result==campfiretrail::Result::Submitted) { ++namedRequests; continue; }
-            if (result==campfiretrail::Result::Dropped) { ++counts.reservation; continue; }
+            if (result==campfiretrail::Result::Dropped || result==campfiretrail::Result::Deadline) { ++counts.reservation; continue; }
             named=false; // preparation failed: this candidate has not been dispatched
         }
         Emission emission{name,c.velocity,p.lifetime};
@@ -543,7 +544,7 @@ void beginTick(ClientLevel& level) {
     auto* player=client->getLocalPlayer(); if (!player) return;
     std::lock_guard lock(mutex); if (!state.enabled) return;
     sync(player->getDimensionId()); ++state.tick; state.reservations.retire(state.tick);
-    campfiretrail::tick(state.tick);
+    campfiretrail::tick(*client,state.tick); // prepare before inbox/age0 capture, never emit here
     auto* particleSystem=level.mParticleProvider.get()->mParticleSystemInterface.get();
     particleprobe::tick(*client,*player,particleSystem,state.world,state.dimension,state.pack);
     if (state.diagnostic.expired(state.tick) || (!diagnosticWindow() && !state.diagnostic.shots.empty())) finishDiagnostics("window-expired");

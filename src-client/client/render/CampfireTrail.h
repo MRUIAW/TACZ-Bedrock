@@ -6,7 +6,7 @@ class ParticleSystemInterface;
 namespace ParticleSystem { class ParticleEmitterActual; }
 
 namespace tacz::client::campfiretrail {
-enum class Result { Submitted, Dropped, Native };
+enum class Result { Submitted, Dropped, Native, Deadline };
 model::campfiretrail::Route route(model::ammo::ParticleConfig const& config);
 bool dropRemainingIfFull(unsigned remaining);
 void rememberNativeAppend(int life);
@@ -15,7 +15,7 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
 uint32_t reserveReplay(int life);
 void cancelReserved(uint32_t token);
 void initializeDiagnostics();
-void tick(uint64_t tick);
+void tick(IClientInstance& client,uint64_t tick);
 void clear();
 void resourceReload(bool inProgress);
 struct Capture { uint32_t token=0; unsigned sample=0; };

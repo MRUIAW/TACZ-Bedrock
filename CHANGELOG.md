@@ -12,6 +12,28 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ### Fixed - Named trail missing birth segment (pending in-game validation)
 
+- Same-version cold-first-shot correction (0.4.23b artifacts, pending retest): user
+  hi2/RTX/RPG test of d63b9b5 had no first-shot segment (`submit-rejected:1`),
+  while shot2 replayed8 requests with no drops and smoke from the owner3-block boundary.
+  Supplied breadcrumbs show ~75ms first-submit preparation including resource checks;
+  the capture-based100ms deadline rejected it. This is not acceptance.
+- Move resource checks and one disposable, identical deserialize/copy/clear/set/readback
+  Molang preparation into the existing first owning client tick, before age0 capture.
+  No particle API calls or leases; preserve per-submit map construction semantics.
+  Reload excludes preparation; scope/epoch validation prevents stale success/failure
+  publication, and reload completion re-prepares on the next owning tick. Failures
+  keep existing scope fail/native fallback semantics (never enum-replay a first segment).
+- Keep capture-based100ms and next-tick/age1 bounds unchanged. Distinguish late,
+  submit-rejected-deadline and submit-rejected-other; one warmup.complete breadcrumb
+  per epoch includes completion UTC and resource/map/total elapsed time. Warm-path
+  allocation/synchronous diagnostic I/O can still exceed the bound: pending restart/
+  first-RPG3–8-block retest, not a guarantee. See FIRST-SEGMENT-0.4.23.md.
+- Correction validation:478 cases /1,254,894 assertions passed,0 failed/skipped,
+  including5 pure preparation-state cases and bounded warmup breadcrumb writer checks.
+  Windows x64 Release staged server-first/final-client, DLL/PDB identity, complete
+  packs and SHA256 evidence in `trail-campfire-0.4.23b-artifacts`; version stays0.4.23.
+  No deployment/game operation/push/dev merge in this correction work.
+
 - Follow the accepted0.4.22c hi2/RTX RPG smoke with a bounded birth-segment fix.
   Metadata/driver age0 previously advanced without a resolvable native actor;
   first particles at age1 missed about8.17 blocks of RPG travel. Existing endTick

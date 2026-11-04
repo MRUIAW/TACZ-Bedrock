@@ -86,4 +86,12 @@ TEST_CASE("production breadcrumb writer makes complete bounded records immediate
     CHECK(tail.find("phase=over-limit")==std::string::npos);
     CHECK(tail.find("token=8 stage=experiment phase=result effect=test:effect captured=1 appended=1\r\n")!=std::string::npos);
     CHECK(tail.find("nativeRegistry=unverified MolangCompile=unverified")!=std::string::npos);
+    d::prepared(10,25,75,100); d::prepared(10,25,75,100); d::prepared(9,25,75,100);
+    d::prepared(11,1,2,3);
+    std::ifstream warmed(dir/"campfire-trail-breadcrumb.log",std::ios::binary); REQUIRE(warmed.good());
+    text.assign(std::istreambuf_iterator<char>(warmed),{});
+    tail=text.substr(text.rfind("stage=session.begin"));
+    CHECK(std::count(tail.begin(),tail.end(),'\n')==88); // once per epoch, no submit samples consumed
+    CHECK(tail.find("stage=warmup.complete epoch=10 resourcesMs=25 mapMs=75 totalMs=100 particleAPICalls=0\r\n")!=std::string::npos);
+    CHECK(tail.ends_with("stage=warmup.complete epoch=11 resourcesMs=1 mapMs=2 totalMs=3 particleAPICalls=0\r\n"));
 }
