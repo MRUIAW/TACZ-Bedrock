@@ -10,6 +10,32 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.20] - 2026-11-03
 
+### Investigated - production particle integration design (2026-11-04)
+
+- Add `docs/PARTICLE-INTEGRATION-PLAN.md` with local TACZ/1.20.1 bytecode
+  evidence: direct createParticle has no camera/settings gate; these kinds have
+  no ParticleGroup, use shared 16,384 queues per render type with oldest eviction,
+  retain distinct lifetime/tick behavior, and clear on world changes.
+- Trace once expiry, empty-particle hasExpired, engine erase/deleting destructor
+  and delayed count refresh in the owned Education copy. Actual SDK effect counts
+  and the existing render context offer a no-new-hook observation candidate;
+  target Windows tick/render serialization and dynamic drain remain unverified.
+  Leases are not native reclamation evidence; incomplete manual-handle ABI remains blocked.
+- Recommend campfire-only named migration after validation, preserving smoke and
+  mycelium routes and 200/50 bounds, with conservative batches waiting for complete
+  native drain before reuse rather than presumed per-token reclamation.
+  Removing the named route's old particle radius
+  while retaining native bullet residency is an explicit review item, with no
+  artificial 256-block ceiling. AWP remains unfixed; document birth-boundary checks
+  and a bounded, separately reviewed age-0 snapshot alternative.
+- Quantify RPG nominal demand at 1,000 live particles/emitters versus the tested
+  eight and retained cap200. Propose gated 16/32/64/128/200-request windows,
+  native drain and CPU/API/frame/GPU observations with circuit breakers; no budget
+  increase is authorized or implemented. Existing probe remains 8/window, 64/process.
+- Documentation only in the independent worktree, clean ff-only dev@6836cee.
+  Version remains 0.4.20; no code/RP changes, build, deployment, game operation,
+  push, merge into dev or rerun of accepted isolated tests.
+
 ### Sampled - isolated acceleration/range/stream capabilities passed (2026-11-04 12:00–12:02)
 
 - User confirms normal falling, all four far particles visible, and no stutter
