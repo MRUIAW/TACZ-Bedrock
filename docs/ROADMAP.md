@@ -4,6 +4,8 @@
 >
 > 0.4.22 参数、Java 差异、软限/回退及精简 RPG 实测见 [CAMPFIRE-TRAIL-0.4.22](CAMPFIRE-TRAIL-0.4.22.md)。0.4.21 独立斜握修复不代表经典皮肤绑定获验收。
 >
+> 首发实测更新：RTX / tacz:rpg7 第一发崩溃；dump确认资源预检将非空JSON字符串交给纹理load，触发原生empty断言。0.4.22b修复、同步breadcrumb已加，粒子定义不变，待部署复测、未验收；见[转储定位](CAMPFIRE-CRASH-0.4.22b.md)。版本不bump。
+>
 > 本文件每个版本更新一次。逐版的详细改动见 [`CHANGELOG.md`](../CHANGELOG.md)，各项调查与设计见 `docs/` 下的专题文档。
 
 图例：✅ 已完成并通过实机验收　🟡 已实现，部分验收 / 有已知问题　🔧 进行中　⬜ 未开始　→ 已移交其他阶段
@@ -324,4 +326,5 @@
 | `SKIN-0.4.20.md` | 经典皮肤 Option A、双平台关联证据、保守默认策略、线程边界与实机验收清单 |
 | `CROUCH-SLIDE-0.4.21.md` | 蹲下斜握 Java 对照、can_slide 上下文与 Lua 触发修复、离线验证及实机清单 |
 | `CAMPFIRE-TRAIL-0.4.22.md` | campfire生产named参数、Java差异/官方每帧Molang证据、200本地估算与回退、RPG实测步骤 |
+| `CAMPFIRE-CRASH-0.4.22b.md` | 首发RPG崩溃真实unwind栈、非空资源输出断言根因、最小修复、同步breadcrumb与再测步骤；待复测 |
 | `SKIN-0.3.12.md`、`SKIN-0.3.13.md` | 皮肤调查 |

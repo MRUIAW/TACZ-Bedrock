@@ -130,6 +130,9 @@ target("tacz-tests")
     end
     add_packages("doctest", "nlohmann_json", "glm", "lua", "sol2")
     add_includedirs("src")
+    -- OS-only synchronous crash breadcrumbs; no game/LL API dependencies.
+    add_includedirs("src-client")
+    add_files("src-client/client/render/TrailBreadcrumb.cpp")
     -- Only sources that do not touch the game or LeviLamina.
     add_files("src/pack/**.cpp", "src/model/**.cpp", "src/lua/**.cpp", "tests/**.cpp")
     add_defines(format('TACZ_PROJECT_DIR="%s"', os.projectdir():gsub("\\", "/")))

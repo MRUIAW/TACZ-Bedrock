@@ -10,6 +10,29 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.22] - 2026-11-04
 
+### Fixed - First-shot RPG crash, dump-confirmed resource preflight assertion (0.4.22b, pending retest)
+
+- RTX / `tacz:rpg7` reproducibly exited on the first shot. Match the deployed DLL/PDB
+  and unwind the dump with `.pdata/.xdata`: `checkResources` reused JSON's nonempty
+  string for the texture load. Windows `ResourcePack::getResource` asserts
+  `resourceStream.empty()` then deliberately writes DEADC0DE to address zero.
+  The dump's output length1843 matches the loaded JSON, before Molang or named API.
+- Clear every resource output at the actual loader boundary, including partial
+  failed reads. Keep particle JSON/collision, residency, sampling, budget and
+  native view settings unchanged. No speculative RTX/JSON workaround.
+- Add synchronous `mods/tacz/data/campfire-trail-breadcrumb.log` checkpoints for the
+  first12 submit attempts, plus bounded route/capture entries; WriteFile and
+  FlushFileBuffers per record, not the asynchronous logger. Track native steps,
+  map lifetimes and token-correlated initializer observations without new hooks.
+  No-pending-request guard avoids querying every vanilla emitter's effect name.
+- Version stays0.4.22; this fixes the identified code defect, not visual acceptance.
+  See `docs/CAMPFIRE-CRASH-0.4.22b.md` for verified frames and the one-shot retest.
+- Validation: server Release built/staged first, final client Release built;
+  all460 tests /1,254,049 assertions passed. Added regression coverage for the
+  production clear-before-load helper, process breadcrumb limits/token dedup,
+  pending observers and immediately readable CRLF file records. New artifacts:
+  `trail-campfire-0.4.22b-artifacts` (DLL/PDB, manifests, packs, SHA256SUMS).
+
 ### Added - Campfire named production ammo trail (pending in-game validation)
 
 - Default only `campfire_signal_smoke` to `tacz:trail_campfire_signal_smoke`:

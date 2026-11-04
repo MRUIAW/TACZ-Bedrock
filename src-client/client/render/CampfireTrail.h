@@ -10,10 +10,12 @@ enum class Result { Submitted, Dropped, Native };
 model::campfiretrail::Route route(model::ammo::ParticleConfig const& config);
 bool dropRemainingIfFull(unsigned remaining);
 void rememberNativeAppend(int life);
-Result submit(IClientInstance& client,ParticleSystemInterface* system,model::ammo::Candidate const& candidate,int life);
+Result submit(IClientInstance& client,ParticleSystemInterface* system,model::ammo::Candidate const& candidate,int life,unsigned routeSample=0);
+void initializeDiagnostics();
 void tick(uint64_t tick);
 void clear();
 void resourceReload(bool inProgress);
-uint32_t capture(ParticleSystem::ParticleEmitterActual& emitter) noexcept;
+struct Capture { uint32_t token=0; unsigned sample=0; };
+Capture capture(ParticleSystem::ParticleEmitterActual& emitter) noexcept;
 void observed(uint32_t token,bool appended) noexcept;
 } // namespace tacz::client::campfiretrail

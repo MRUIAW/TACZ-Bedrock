@@ -1,5 +1,9 @@
 # Campfire 生产弹药尾迹 — 0.4.22
 
+> 首发实测：hi2 / RTX / tacz:rpg7 第一发崩溃。转储已定位为资源预检复用非空输出字符串
+> 触发原生`resourceStream.empty()`断言，0.4.22b修复并加同步breadcrumb，待部署复测，**未验收**。
+> 真实栈、证据与取证文件见[崩溃修复](CAMPFIRE-CRASH-0.4.22b.md)。粒子JSON不变。
+
 默认将 Java kind `campfire_signal_smoke`（接受 `minecraft:` 前缀）接到
 `tacz:trail_campfire_signal_smoke`；不按枪、ammo ID 或命名空间特判。
 `smoke`、`mycelium`、未知 kind 保持原路线/行为。生产轨迹尚待用户实测。

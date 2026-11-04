@@ -2,6 +2,8 @@
 
 #include "model/AmmoVisual.h"
 #include <limits>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace tacz::model::campfiretrail {
@@ -14,6 +16,13 @@ inline constexpr char Effect[]="tacz:trail_campfire_signal_smoke";
 inline constexpr char Token[]="variable.tacz_trail_token";
 inline constexpr char Resource[]="particles/tacz/trail_campfire_signal_smoke.particle.json";
 enum class Route { Native, Named, Skip };
+// ResourcePack::getResource asserts resourceStream.empty() on Windows. Both
+// successful reads and failed/partial reads may leave bytes; always clear at
+// the actual native call boundary, including when reusing a buffer for textures.
+template<typename Loader> bool readResource(std::string& bytes,Loader&& loader) {
+    bytes.clear();
+    return std::forward<Loader>(loader)(bytes);
+}
 inline bool matches(std::string_view kind) {
     return kind=="campfire_signal_smoke" || kind=="minecraft:campfire_signal_smoke";
 }
@@ -43,6 +52,7 @@ class Budget {
 public:
     bool available() const { return leases.size()<Maximum; }
     bool tokensAvailable() const { return next<LastToken; }
+    bool pending() const { return std::any_of(leases.begin(),leases.end(),[](auto const& l) { return l.pending; }); }
     uint32_t reserve(uint64_t tick,int64_t ms,int life) {
         if (!available() || !tokensAvailable() || !validLife(life)) return 0;
         auto token=++next; leases.push_back({token,tick,ms,life}); return token;

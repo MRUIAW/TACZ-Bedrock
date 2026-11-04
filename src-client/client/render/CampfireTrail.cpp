@@ -1,5 +1,7 @@
 #include "client/render/CampfireTrail.h"
+#include "client/render/TrailBreadcrumb.h"
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <stdexcept>
@@ -19,11 +21,17 @@
 namespace tacz::client::campfiretrail {
 namespace {
 namespace c=model::campfiretrail;
+namespace d=trailbreadcrumb;
 using Clock=std::chrono::steady_clock;
 using Named=void(ParticleSystemInterface::*)(HashedString const&,Vec3 const&,MolangVariableMap const&);
 static_assert(std::is_same_v<decltype(&ParticleSystemInterface::addParticleEffect),Named>);
 static_assert(std::is_copy_constructible_v<MolangVariableMap>);
 static_assert(std::is_same_v<decltype(&MolangVariableMap::clear),MolangVariableMap&(MolangVariableMap::*)()>);
+using Load=bool(ResourcePackManager::*)(ResourceLocation const&,std::string&) const;
+static_assert(std::is_same_v<decltype(static_cast<Load>(&ResourcePackManager::load)),Load>);
+static_assert(std::is_same_v<decltype(&ResourcePackManager::loadText),Load>);
+static_assert(int(ResourceFileSystem::UserPackage)==0);
+static_assert(std::is_constructible_v<ResourceLocation,Core::PathView,ResourceFileSystem>);
 struct Stats {
     uint64_t requests=0,dropped=0,invalid=0,appends=0,nativeAppends=0,apiNs=0,apiMaxNs=0,peakPerTick=0,thisTick=0;
 };
@@ -36,6 +44,8 @@ struct State {
     std::string reason;
 };
 State state;
+std::atomic<bool> observing=false;
+bool diagnosticsReady=false;
 // The existing initializer hook only uses this lock, never the ammo lock. No
 // observer lock is held over native API dispatch or resource loading.
 std::mutex mutex;
@@ -51,19 +61,50 @@ float get(MolangVariableMap const& map,char const* name) {
     HashedString key(name); auto const& value=map.getMolangVariable(key.getHash(),key.c_str());
     return value.mType==MolangScriptArgType::Float ? value.mPOD.mFloat : std::numeric_limits<float>::quiet_NaN();
 }
-void set(MolangVariableMap& map,char const* name,float value) {
+void set(MolangVariableMap& map,char const* name,float value,unsigned sample=0) {
+    d::write(sample,"map.set.before",0,name);
     HashedString key(name); map.setMolangVariable(key.getHash(),key.c_str(),MolangScriptArg(value),false);
     if (get(map,name)!=value) throw std::runtime_error("trail Molang roundtrip failed");
+    d::write(sample,"map.set.after",0,name);
 }
-void checkResources(IClientInstance& client) {
-    auto& packs=client.getResourcePackManager(); std::string bytes;
-    if (!packs.loadText(ResourceLocation(Core::PathView(c::Resource),ResourceFileSystem::UserPackage),bytes))
+void checkResources(IClientInstance& client,unsigned sample) {
+    d::write(sample,"resource.manager.before");
+    auto& packs=client.getResourcePackManager();
+    d::write(sample,"resource.manager.after");
+    std::string bytes; bool loaded=false;
+    {
+        d::write(sample,"resource.json.location.before");
+        ResourceLocation location(Core::PathView(c::Resource),ResourceFileSystem::UserPackage);
+        d::write(sample,"resource.json.location.after",0,"fileSystem=UserPackage(0)");
+        loaded=c::readResource(bytes,[&](std::string& output) {
+            d::write(sample,"resource.loadText.before",0,"outputBytes="+std::to_string(output.size()));
+            return packs.loadText(location,output);
+        });
+        d::write(sample,"resource.loadText.after",0,"loaded="+std::to_string(loaded)+" outputBytes="+std::to_string(bytes.size()));
+        d::write(sample,"resource.json.location.destroy.before");
+    }
+    d::write(sample,"resource.json.location.destroy.after");
+    if (!loaded)
         throw std::runtime_error("trail particle resource missing from active RP stack");
+    d::write(sample,"resource.json.parse.before");
     auto j=nlohmann::json::parse(bytes);
     auto const& effect=j.at("particle_effect");
     if (effect.at("description").at("identifier")!=c::Effect)
         throw std::runtime_error("trail particle identifier mismatch");
-    if (!packs.load(ResourceLocation(Core::PathView("textures/particle/campfire_smoke.png"),ResourceFileSystem::UserPackage),bytes) || bytes.empty())
+    d::write(sample,"resource.json.parse.after");
+    {
+        d::write(sample,"resource.texture.location.before");
+        ResourceLocation location(Core::PathView("textures/particle/campfire_smoke.png"),ResourceFileSystem::UserPackage);
+        d::write(sample,"resource.texture.location.after",0,"fileSystem=UserPackage(0)");
+        loaded=c::readResource(bytes,[&](std::string& output) {
+            d::write(sample,"resource.load.before",0,"outputBytes="+std::to_string(output.size()));
+            return packs.load(location,output);
+        });
+        d::write(sample,"resource.load.after",0,"loaded="+std::to_string(loaded)+" outputBytes="+std::to_string(bytes.size()));
+        d::write(sample,"resource.texture.location.destroy.before");
+    }
+    d::write(sample,"resource.texture.location.destroy.after");
+    if (!loaded || bytes.empty())
         throw std::runtime_error("trail smoke texture missing from active RP stack");
     // Source presence is not proof that the engine parsed/appended it. The
     // bounded initializer acknowledgment below also catches silent no-appends.
@@ -71,7 +112,7 @@ void checkResources(IClientInstance& client) {
 } // namespace
 c::Route route(model::ammo::ParticleConfig const& config) {
     std::lock_guard lock(mutex);
-    auto result=c::route(config.name,config.lifetime,c::Enabled,state.failed||state.reloading);
+    auto result=c::route(config.name,config.lifetime,c::Enabled,state.failed||state.reloading||!diagnosticsReady);
     if (result==c::Route::Skip) ++state.stats.invalid;
     report(); return result;
 }
@@ -87,14 +128,22 @@ void rememberNativeAppend(int life) {
     state.budget.reserveNative(state.tick,nowMs(),life);
     ++state.stats.nativeAppends;
 }
-Result submit(IClientInstance& client,ParticleSystemInterface* system,model::ammo::Candidate const& candidate,int life) {
+void initializeDiagnostics() {
+    auto ready=d::initialize(TaczMod::getInstance().getSelf().getDataDir());
+    std::lock_guard lock(mutex); diagnosticsReady=ready;
+    if (!ready) { fail("synchronous breadcrumb file unavailable; named route stays disabled"); report(); }
+    else log().info("[campfire-trail] diagnostic build=0.4.22b collision=on breadcrumbs=data/campfire-trail-breadcrumb.log firstSubmissions=12 synchronousFlush=true");
+}
+Result submit(IClientInstance& client,ParticleSystemInterface* system,model::ammo::Candidate const& candidate,int life,unsigned routeSample) {
+    auto sample=d::submit();
+    d::write(sample,"submit.enter",0,"routeSample="+std::to_string(routeSample)+" lifeTicks="+std::to_string(life));
     auto params=c::parameters(candidate.velocity,life);
     if (!params || !c::validPosition(candidate.position)) { std::lock_guard lock(mutex); ++state.stats.invalid; return Result::Dropped; }
     uint64_t epoch; bool checked;
     {
         std::lock_guard lock(mutex);
         if (!state.budget.tokensAvailable()) fail("exact Molang request token space exhausted; restart client to reenable named");
-        if (!c::Enabled || state.failed || state.reloading) { report(); return Result::Native; }
+        if (!c::Enabled || state.failed || state.reloading || !diagnosticsReady) { report(); return Result::Native; }
         epoch=state.epoch; checked=state.checked;
         if (!state.budget.available()) { ++state.stats.dropped; return Result::Dropped; }
     }
@@ -103,38 +152,70 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
     uint32_t token=0;
     try {
         if (!system) throw std::runtime_error("particle provider unavailable");
-        if (!checked) checkResources(client);
+        if (!checked) {
+            d::write(sample,"checkResources.before"); checkResources(client,sample); d::write(sample,"checkResources.after");
+        } else d::write(sample,"checkResources.cached");
         // Same native-owned deserialize/copy/clear route validated by ParticleProbe.
-        auto source=MolangSerializer::deserializeVariableMap(Json::Value(Json::ValueType::ArrayValue));
+        // Keep the temporary JSON value's original lifetime (destroy before map setup).
+        auto source=[&] {
+            d::write(sample,"map.jsonArray.before");
+            Json::Value array(Json::ValueType::ArrayValue);
+            d::write(sample,"map.jsonArray.after");
+            d::write(sample,"map.deserialize.before");
+            auto result=MolangSerializer::deserializeVariableMap(array);
+            d::write(sample,"map.deserialize.after");
+            d::write(sample,"map.jsonArray.destroy.before");
+            return result;
+        }();
+        d::write(sample,"map.jsonArray.destroy.after");
         if (!source || !source->mVariables->empty()) throw std::runtime_error("native empty Molang map creation failed");
-        set(*source,c::Token,-123.f);
-        vars.emplace(*source); vars->clear();
+        set(*source,c::Token,-123.f,sample);
+        d::write(sample,"map.copy.before"); vars.emplace(*source); d::write(sample,"map.copy.after");
+        d::write(sample,"map.clear.before"); vars->clear(); d::write(sample,"map.clear.after");
         if (!vars->mVariables->empty() || get(*source,c::Token)!=-123.f) throw std::runtime_error("Molang copy/clear invariant failed");
-        set(*vars,"variable.tacz_trail_vx",float(params->velocity.x));
-        set(*vars,"variable.tacz_trail_vy",float(params->velocity.y));
-        set(*vars,"variable.tacz_trail_vz",float(params->velocity.z));
-        set(*vars,"variable.tacz_trail_life",float(params->life));
+        set(*vars,"variable.tacz_trail_vx",float(params->velocity.x),sample);
+        set(*vars,"variable.tacz_trail_vy",float(params->velocity.y),sample);
+        set(*vars,"variable.tacz_trail_vz",float(params->velocity.z),sample);
+        set(*vars,"variable.tacz_trail_life",float(params->life),sample);
         {
             std::lock_guard lock(mutex);
             if (epoch!=state.epoch || state.reloading || state.failed) return Result::Native;
             state.checked=true;
             token=state.budget.reserve(state.tick,nowMs(),life);
             if (!token) { ++state.stats.dropped; return Result::Dropped; }
+            observing.store(true,std::memory_order_release);
         }
-        set(*vars,c::Token,float(token));
+        d::bind(sample,token);
+        set(*vars,c::Token,float(token),sample);
+        d::write(sample,"map.source.destroy.before",token);
     } catch (std::exception const& e) {
+        d::write(sample,"prepare.exception",token,e.what());
         std::lock_guard lock(mutex); if (token) state.budget.cancelBeforeDispatch(token);
+        observing.store(state.budget.pending(),std::memory_order_release);
         fail(e.what()); report(); return Result::Native;
     } catch (...) {
+        d::write(sample,"prepare.native-exception",token);
         std::lock_guard lock(mutex); if (token) state.budget.cancelBeforeDispatch(token);
+        observing.store(state.budget.pending(),std::memory_order_release);
         fail("native preparation exception"); report(); return Result::Native;
     }
-    HashedString effect(c::Effect);
-    Vec3 position{float(candidate.position.x),float(candidate.position.y),float(candidate.position.z)};
-    auto start=Clock::now(); bool error=false;
-    try { system->addParticleEffect(effect,position,*vars); }
-    catch (...) { error=true; }
-    auto ns=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count());
+    d::write(sample,"map.source.destroy.after",token);
+    bool error=false;
+    uint64_t ns=0;
+    {
+        d::write(sample,"effectName.before",token);
+        HashedString effect(c::Effect);
+        d::write(sample,"effectName.after",token);
+        Vec3 position{float(candidate.position.x),float(candidate.position.y),float(candidate.position.z)};
+        d::write(sample,"addParticleEffect.before",token);
+        auto start=Clock::now();
+        try { system->addParticleEffect(effect,position,*vars); }
+        catch (...) { error=true; }
+        ns=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count());
+        d::write(sample,error ? "addParticleEffect.exception" : "addParticleEffect.after",token);
+        d::write(sample,"effectName.destroy.before",token);
+    }
+    d::write(sample,"effectName.destroy.after",token);
     {
         std::lock_guard lock(mutex);
         ++state.stats.requests; ++state.stats.thisTick; state.stats.apiNs+=ns; state.stats.apiMaxNs=std::max(state.stats.apiMaxNs,ns);
@@ -142,11 +223,14 @@ Result submit(IClientInstance& client,ParticleSystemInterface* system,model::amm
     }
     // void return/exception cannot prove no queued emitter. Never replay this
     // token via enum; latch switches following candidates to native instead.
+    d::write(sample,"map.vars.destroy.before",token); vars.reset(); d::write(sample,"map.vars.destroy.after",token);
+    d::write(sample,"submit.return",token);
     return Result::Submitted;
 }
 void tick(uint64_t tick) {
     std::lock_guard lock(mutex); auto ms=nowMs(); state.tick=tick;
     if (state.budget.advance(tick,ms)) fail("no initializer acknowledgment within 20 ticks AND 1 second");
+    observing.store(state.budget.pending(),std::memory_order_release);
     report();
     state.stats.peakPerTick=std::max(state.stats.peakPerTick,state.stats.thisTick); state.stats.thisTick=0;
     if (tick-state.lastLogTick<20 || ms-state.lastLogMs<1000) return;
@@ -159,27 +243,44 @@ void tick(uint64_t tick) {
 }
 void clear() {
     std::lock_guard lock(mutex); ++state.epoch; state.budget.settlePending();
+    observing.store(false,std::memory_order_release);
     state.failed=false; state.reported=false; state.checked=false; state.reason.clear();
     // Retain leases across scope/reload/stop. No assumption of native cleanup.
 }
 void resourceReload(bool inProgress) {
     clear(); std::lock_guard lock(mutex); state.reloading=inProgress;
 }
-uint32_t capture(ParticleSystem::ParticleEmitterActual& emitter) noexcept {
+Capture capture(ParticleSystem::ParticleEmitterActual& emitter) noexcept {
     try {
-        if (!c::Enabled || emitter.getEffectName().getString()!=c::Effect) return 0;
+        if (!c::Enabled || !observing.load(std::memory_order_acquire)) return {};
+        auto attempt=d::captureAttempt();
+        d::write(attempt,"capture.name.before");
+        bool match=emitter.getEffectName().getString()==c::Effect;
+        d::write(attempt,"capture.name.after",0,match ? "match=true" : "match=false");
+        if (!match) return {};
+        d::write(attempt,"capture.map.before");
         auto value=get(emitter.mMolangVariableMap.get(),c::Token);
-        if (!std::isfinite(value) || value<1 || value>c::LastToken || std::floor(value)!=value) return 0;
-        return uint32_t(value);
-    } catch (...) { return 0; }
+        d::write(attempt,"capture.map.after");
+        if (!std::isfinite(value) || value<1 || value>c::LastToken || std::floor(value)!=value) return {};
+        auto token=uint32_t(value);
+        auto sample=d::claim(token,model::trailbreadcrumb::Phase::Capture);
+        d::write(sample,"capture.hit",token);
+        return {token,sample};
+    } catch (...) { return {}; }
 }
 void observed(uint32_t token,bool appended) noexcept {
     try {
         if (!token) return;
-        std::lock_guard lock(mutex);
-        if (!state.budget.acknowledge(token)) return;
-        if (appended) ++state.stats.appends;
-        else fail("initializer appended no particle");
+        auto sample=d::claim(token,model::trailbreadcrumb::Phase::Observed);
+        d::write(sample,"observed.enter",token,appended ? "appended=true" : "appended=false");
+        {
+            std::lock_guard lock(mutex);
+            if (!state.budget.acknowledge(token)) return;
+            observing.store(state.budget.pending(),std::memory_order_release);
+            if (appended) ++state.stats.appends;
+            else fail("initializer appended no particle");
+        }
+        d::write(sample,"observed.after",token);
     } catch (...) {}
 }
 } // namespace tacz::client::campfiretrail
