@@ -187,6 +187,8 @@
 | `/tacz reload` | ⬜ | — | 重新加载枪包并触发客户端资源重载（类似切换资源包），尚未实现 |
 | 创造模式物品分组/页签 | ⬜ | — | 列出已加载枪包全部枪械、配件和弹药（对应 Java creative tabs），尚未实现 |
 | attachable-based muzzle flash experiment (RTX translucency) | ⬜ | — | 后续可选，用户决定暂缓 |
+| 升级到 LeviLamina 26.60 / MC 1.26.60 | ⬜ 等 API 就绪 | — | **用户决定（2026-11-05）：等 mcapi-requests 与 LeviLamina 主仓库的请求通过后再升级。** 26.60 起 MCAPI 不再整类开放，需逐函数申请；模板类（带 `<>`）须在 LeviLamina 主仓库请求人工还原。申请稿在 `Temp/opencode/mcapi-requests-final.md`（A：1 个 mcapi-requests issue，62 个符号＋20 个成员布局类；B：1 个 LeviLamina feature request，3 个模板），**尚未提交**。链接探针实测我们现有 14 项 API 在 26.60 全部链接失败，升级保功能需 38 项符号。升级时要改：服务端 `tooth.json` 安装目录 `plugins/tacz/` → `mods/tacz/` 且依赖对齐 26.60.0；`ResourcePackManager::loadText`、`_isCursorSelectedActive` 已无声明需替代；`addModifier` 改用 `shared_ptr<AttributeModifier>`；`drawText` 取地址加显式重载转换；恢复符号后全量重编译复核皮肤等布局变化。26.51.9 是 26.51 的最后一版，升级前继续在 26.51.9 上开发 |
+| 粒子后续（暂缓） | ⬜ 等粒子 API 完善 | — | **用户决定（2026-11-05）：粒子相关等粒子 API 完善后再做。** 包含：campfire 尾迹碰撞（含碰撞组件的定义被引擎丢弃，原因未定位）、`smoke` / `mycelium` 迁移为自定义粒子（解决 AWP 距离与首段）、Java 任意粒子到 Bedrock 的映射（枪包扫描见下）、运行时直接注册粒子定义（TACZ 1.2.0 枪包可能自带粒子）、回收监控。**已完成的 campfire 尾迹保持现状。** 现有枪包实际用到的 Java 粒子：`mycelium` 17、`campfire_signal_smoke` 3、`lava` 4、`end_rod` 2、`crit` 2、`smoke` 1（另 11 处名字为空，模板未填，忽略） |
 
 ### 阶段 8：服务端 ⬜
 
