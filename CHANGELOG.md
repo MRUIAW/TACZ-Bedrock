@@ -10,6 +10,28 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.20] - 2026-11-03
 
+### Added - isolated custom particle probe (2026-11-04, live acceptance pending)
+
+- Default-off `/taczparticle start|sample|distance|stop|status` queues bounded
+  owning-client-tick requests through the typed named particle API. The generic
+  `tacz:smoke_probe` RP definition uses one instant particle per once emitter,
+  vanilla smoke texture, blend material, parameterized motion/lifetime/fade and
+  explicit approximations to Java smoke. No production ammo mapping is changed.
+- Create owned Molang maps through the native deserializer; verify float parameter
+  roundtrips and source/copy/clear isolation. Extend the existing initializer hook
+  with read-only token observations; distinguish requests, appends and visibility.
+- Cap each window at 8 requests and 10 seconds/200 ticks, retain conservative
+  dual-clock leases across cancellation, and cap each process at 64 requests.
+  Lifecycle changes cancel pending work; native emitter cleanup remains unmeasured.
+- Only explicit `distance` mode omits the mirrored non-global distance gate for
+  the 4/31/33/48-block comparison. Production `isGlobal=false`, caps, actor guards
+  and AWP timing remain unchanged. Probe visibility, motion, fade, actual named-API
+  range and natural cleanup await deployment/review and user testing; see
+  `docs/PARTICLE-PROBE-0.4.20.md`.
+- Validation: sequential server/client Windows x64 Release builds passed; final
+  configuration is client. All 441 cases / 1,244,949 assertions passed with zero
+  failed/skipped. Version remains 0.4.20; no deployment or merge into dev.
+
 ### Changed - bounded generic ammo arrival and rejection diagnostics
 
 - Reuse `/taczammo diag 0..16` to correlate driver/visual inbox arrival, metadata

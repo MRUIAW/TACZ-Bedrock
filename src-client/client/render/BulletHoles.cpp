@@ -1,5 +1,6 @@
 #include "client/render/BulletHoles.h"
 #include "client/render/AmmoEffects.h"
+#include "client/render/ParticleProbe.h"
 
 #include <chrono>
 #include <fstream>
@@ -324,7 +325,13 @@ LL_TYPE_INSTANCE_HOOK(HoleEffects,ll::memory::HookPriority::Normal,LevelRenderer
 LL_TYPE_INSTANCE_HOOK(HolePacksChanged,ll::memory::HookPriority::Normal,ClientInstance,
     &ClientInstance::$onActiveResourcePacksChanged,void,
     Bedrock::NotNullNonOwnerPtr<ActorResourceDefinitionGroup> const& definitions) {
-    if (shooter::ownsClient(thisFor<IClientInstance>())) clear();
+    bool owned=shooter::ownsClient(thisFor<IClientInstance>());
+    struct ProbeReloadScope {
+        bool owned;
+        explicit ProbeReloadScope(bool value):owned(value) { if (owned) particleprobe::resourceReload(true); }
+        ~ProbeReloadScope() { if (owned) particleprobe::resourceReload(false); }
+    } probeReload(owned);
+    if (owned) clear();
     origin(definitions);
 }
 } // namespace

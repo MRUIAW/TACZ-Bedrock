@@ -1,4 +1,5 @@
 #include "client/render/AmmoEffects.h"
+#include "client/render/ParticleProbe.h"
 
 #include <chrono>
 #include <climits>
@@ -108,6 +109,8 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
     &E::_emitNewParticle,void,ParticleSystem::ParticleEffect const& effect,
     Vec3 const& offset,Vec3 const& velocity,float scale,float alpha) {
     auto* active=matches(*this) ? request : nullptr;
+    auto probeToken=particleprobe::capture(*this);
+    size_t probeBefore=probeToken ? mParticles->size() : 0;
     size_t before=active ? mParticles->size() : 0;
     struct Restore {
         Emission* active;
@@ -118,6 +121,7 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
     } restore{active};
     if (active) active->busy=true; // nested native effect emissions are not ours
     origin(effect,offset,velocity,scale,alpha); // always unchanged and first
+    if (probeToken) particleprobe::observed(probeToken,*this,probeBefore);
     if (!active) return;
     auto& particles=mParticles.get();
     active->entered=true;
@@ -208,6 +212,7 @@ void metadataArrived(a::Message const& m) {
         m.serial,m.runtime,m.unique,state.tick,m.age,m.owner,m.dimension,glm::length(m.velocity));
 }
 void clearLocked() {
+    particleprobe::clear();
     finishDiagnostics("scope-clear");
     release(); state.visuals.clear(); state.inbox.clear(); state.reservations.clear();
     state.diagnostics.clear(); state.world=0; state.failed=false;
@@ -374,6 +379,8 @@ void beginTick(ClientLevel& level) {
     auto* player=client->getLocalPlayer(); if (!player) return;
     std::lock_guard lock(mutex); if (!state.enabled) return;
     sync(player->getDimensionId()); ++state.tick; state.reservations.retire(state.tick);
+    auto* particleSystem=level.mParticleProvider.get()->mParticleSystemInterface.get();
+    particleprobe::tick(*player,particleSystem,state.world,state.dimension,state.pack);
     if (state.diagnostic.expired(state.tick) || (!diagnosticWindow() && !state.diagnostic.shots.empty())) finishDiagnostics("window-expired");
     for (auto& [world,m]:state.inbox) {
         if (world!=state.world || m.dimension!=state.dimension) continue;
@@ -502,6 +509,7 @@ void draw(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
 void enable() {
     initializedHook=AmmoInitialize::hook()==0;
     state.enabled=initializedHook;
+    if (state.enabled) particleprobe::enable();
     if (!state.enabled) log().error("[ammo-client] particle initialization hook unavailable; ammo effects disabled");
     command=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
         auto& cmd=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczammo","TACZ ammo model/particle diagnostics");
@@ -518,6 +526,7 @@ void enable() {
     });
 }
 void disable() {
+    particleprobe::disable();
     if (command) ll::event::EventBus::getInstance().removeListener(command); command=nullptr;
     if (initializedHook) AmmoInitialize::unhook();
     initializedHook=false;
