@@ -1,6 +1,7 @@
 #include "client/render/BulletHoles.h"
 #include "client/render/AmmoEffects.h"
 #include "client/render/ParticleProbe.h"
+#include "client/render/ParticleTickObserver.h"
 
 #include <chrono>
 #include <fstream>
@@ -308,6 +309,7 @@ void draw(BaseActorRenderContext& context) {
 // Fresh production hook. Primary LevelRendererCamera override, original always first.
 LL_TYPE_INSTANCE_HOOK(HoleEffects,ll::memory::HookPriority::Normal,LevelRendererPlayer,
     &LevelRendererPlayer::$renderEntityEffects,void,BaseActorRenderContext& context) {
+    auto boundary=particleboundary::Scope::render(context);
     origin(context);
     if (!shooter::worldToken() || !shooter::ownsClient(&context.mClientInstance)) return;
     ammo::draw(*this,context);

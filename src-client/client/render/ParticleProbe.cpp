@@ -1,4 +1,5 @@
 #include "client/render/ParticleProbe.h"
+#include "client/render/ParticleTickObserver.h"
 
 #include <atomic>
 #include <chrono>
@@ -75,6 +76,7 @@ int64_t milliseconds() { return std::chrono::duration_cast<std::chrono::millisec
 Vec3 native(glm::dvec3 v) { return {float(v.x),float(v.y),float(v.z)}; }
 glm::dvec3 vector(Vec3 const& v) { return {v.x,v.y,v.z}; }
 void finish(char const* reason) {
+    particleboundary::stop(reason);
     observing=false;
     if (state.run||state.queued||!state.records.empty()) {
         unsigned entries=0,completed=0,appends=0;
@@ -102,6 +104,7 @@ bool queue(p::Config c,CommandOutput& out) {
     state.queued=c;
     ++state.windowId;
     state.deadline=Clock::now()+std::chrono::seconds(10);
+    particleboundary::arm(state.windowId,state.world,state.dimension,state.pack);
     log().info("[particle-probe-control] window={} mode={} queued={} spacingTicks={} sizeScale={} world={} pack={} units=blocks-seconds defaultOff=true maxRequests=8 processMaximum=64 windowLimit=10s/200ticks visibility=unobserved",
         state.windowId,p::modeName(c),c.count,p::spacing(c),c.sizeScale,state.world,state.pack);
     out.success("Particle probe queued; see [particle-probe] logs; /taczparticle stop cancels pending requests"); return true;
@@ -270,6 +273,7 @@ void resourceReload(bool inProgress) {
     finish(inProgress?"resource-reload-begin":"resource-reload-end"); state.ready=false;
 }
 void enable() {
+    if (!particleboundary::enable()) log().error("[particle-boundary] tick hook unavailable; boundary observations disabled; E/P unread");
     { std::lock_guard lock(mutex); state.enabled=true; }
     command=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
         auto& cmd=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczparticle","Bounded opt-in custom particle probe");
@@ -296,12 +300,13 @@ void enable() {
         });
         cmd.overload().text("status").execute([](CommandOrigin const&,CommandOutput& out) {
             std::lock_guard lock(mutex);
-            log().info("[particle-probe-status] ready={} active={} queued={} world={} pack={} leases={} requests={} processTotal={} render=unobserved liveEmitters=unknown",state.ready,state.run.has_value(),state.queued.has_value(),state.world,state.pack,state.budget.size(),state.issued,state.budget.total());
+            log().info("[particle-probe-status] ready={} active={} queued={} world={} pack={} leases={} requests={} processTotal={} render=unobserved liveEmitters=unknown boundaryHook={} E=unread P=unread drain=unknown",state.ready,state.run.has_value(),state.queued.has_value(),state.world,state.pack,state.budget.size(),state.issued,state.budget.total(),particleboundary::available());
             out.success("Particle probe status logged");
         });
     });
 }
 void disable() {
+    particleboundary::disable();
     if (command) ll::event::EventBus::getInstance().removeListener(command);
     command=nullptr;
     std::lock_guard lock(mutex); clear(); state.enabled=false;
