@@ -70,6 +70,7 @@
 #include "mc/client/gui/screens/UIScene.h"
 #include "mc/client/gui/screens/controllers/ContainerScreenController.h"
 #include "mc/world/actor/player/Inventory.h"
+#include "mc/world/item/ItemGroup.h"
 #include "mc/deps/minecraft_renderer/resources/OffscreenCaptureDescription.h"
 #include "pack/ItemTooltip.h"
 #include "mc/client/gui/controls/UIControl.h"
@@ -92,7 +93,7 @@ using DrawText=void (MinecraftUIRenderContext::*)(Font&,RectangleArea const&,std
 static_assert(std::is_same_v<decltype(&MinecraftUIRenderContext::drawImage),DrawImage>);
 static_assert(std::is_same_v<decltype(&MinecraftUIRenderContext::flushImages),FlushImages>);
 static_assert(std::is_same_v<decltype(&MinecraftUIRenderContext::fillRectangle),Fill>);
-static_assert(std::is_same_v<decltype(&MinecraftUIRenderContext::drawText),DrawText>);
+static_assert(std::is_same_v<decltype(static_cast<DrawText>(&MinecraftUIRenderContext::drawText)),DrawText>);
 static_assert(std::is_same_v<decltype(&MinecraftUIRenderContext::getLineLength),int (MinecraftUIRenderContext::*)(Font&,std::string const&,float,bool) const>);
 using GuiDataGetter=Bedrock::NotNullNonOwnerPtr<GuiData> (IClientInstance::*)();
 static_assert(std::is_same_v<decltype(static_cast<GuiDataGetter>(&IClientInstance::getGuiData)),GuiDataGetter>);
@@ -140,7 +141,7 @@ thread_local std::optional<TooltipImage> tooltipImage;
 
 class HitHandler final : public ll::network::PacketHandlerBase<HitHandler,net::HitFeedbackPacket> {
 public:
-    void handlePacket(NetworkIdentifier const&,NetEventCallback&,net::HitFeedbackPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const&,NetEventCallback&,ll::network::PacketSide,net::HitFeedbackPacket const& packet) const {
         auto generation=shooter::worldToken(); if (!enabled || !generation) return;
         auto gun=pack::ResourceId::parse(packet.gunId); if (!gun) return;
         {
@@ -253,7 +254,6 @@ static_assert(std::is_same_v<decltype(&UIControl::findAllCollectionIndices),void
 static_assert(std::is_same_v<decltype(&UIControl::findCollectionIndex),int (UIControl::*)(std::string const&) const>);
 static_assert(std::is_same_v<decltype(&ContainerScreenController::_getVisualItemStack),ItemStackBase const& (ContainerScreenController::*)(std::string const&,int) const>);
 static_assert(std::is_same_v<decltype(&ContainerScreenController::mCursorSlotData),SlotData const& (*)()>);
-static_assert(std::is_same_v<decltype(&ContainerScreenController::_isCursorSelectedActive),bool (ContainerScreenController::*)() const>);
 std::optional<pack::ItemIdentity> slotIdentity(InventoryItemRenderer const* renderer,UIControl const* owner=nullptr) {
     std::lock_guard lock(cacheMutex);
     auto it=slotIdentities.find(renderer);
@@ -338,8 +338,11 @@ bool refreshSlotIdentity(InventoryItemRenderer& renderer,IClientInstance& client
     // Nearest collection scope wins, even if unresolved: do not silently fall
     // through to an unrelated outer grid when this slot is empty/ambiguous.
     if (cursorIcon && containers) {
-        if (containers->_isCursorSelectedActive()) {
-            auto const& slot=ContainerScreenController::mCursorSlotData();
+        auto player=client.getLocalPlayer();
+        auto const& slot=ContainerScreenController::mCursorSlotData();
+        auto const& selected=containers->mSelectedSlotData.get();
+        if (player && !player->mCursorSelectedItemGroup->mItemTemplate->isNull()
+            && selected.mCollectionName.get()==slot.mCollectionName.get() && selected.mCollectionIndex==slot.mCollectionIndex) {
             visit(slot.mCollectionName.get(),slot.mCollectionIndex);
             if (diagnose) logger().info("[item-icons] cursor-source screen={} collection={}[{}] identity={}",client.getScreenName(),slot.mCollectionName.get(),slot.mCollectionIndex,selection.identity ? selection.identity->id.toString() : "none");
         }

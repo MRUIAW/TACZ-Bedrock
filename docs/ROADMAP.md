@@ -1,11 +1,11 @@
 # TACZ-Bedrock 路线图
 
-> 当前版本 **0.4.24**（2026-11-05，皮肤调查/保护修正，未验收）。目标：Minecraft Bedrock 1.26.51.01 + LeviLamina 26.51.9（26.51 的最后一版）。
+> 当前适配版本 **0.4.26**（2026-11-05，26.60 升级进行中，链接阻塞，未发布/未验收）。新目标：Minecraft Bedrock 1.26.60 + LeviLamina 26.60.1；既有 26.51 实测结论不算新版本验收。
 >
-> - **近期进展**：0.4.25 把袖层 UV 向内收半个皮肤像素，用户实测右手细线**看不到了，仅初步验收**（默认手臂根部袖层没有像素，有袖层贴图时的表现未验），见 [SLEEVE-INSET](SLEEVE-INSET.md)。0.4.24 复核皮肤 SDK/Windows 发布链，补更新中纹理拒绝，经典皮肤仍未绑定，见 [SKIN-0.4.24](SKIN-0.4.24.md)。0.4.23 campfire 连续/淡出、不卡、枪口前第 3 格起烟与 6000 容量已获 RTX / RPG 实测确认，**其他后端与其他枪未验收**；见 [FIRST-SEGMENT-0.4.23](FIRST-SEGMENT-0.4.23.md)。
+> - **近期进展**：26.60.1 双端 Release 已编译，client 链接缺 2 项、server 缺 3 项；484 用例 / 1,330,026 断言通过，尚无可部署 DLL，见 [PORT-26.60](PORT-26.60.md)。0.4.25 袖层细线消失仅初步验收，带袖层贴图皮肤仍待复查，见 [SLEEVE-INSET](SLEEVE-INSET.md)。
 > - **已知缺口**：烟遇墙无碰撞（含碰撞组件的粒子定义会被引擎丢弃，原因未定位）；经典皮肤仍未绑定；右手袖层末端细线已初步消除（0.4.25），有袖层贴图的皮肤上是否正常待经典皮肤绑定后复查。
 > - **烟能飘多远**：未装 UtilityRenderDistanceExpansion 时，约 80 格后随原生追踪范围停止（与 Java 的 80 格一致）；装了该模组（服务端 `actor_interest_chunks`、客户端 `entity_range`）后可延伸到很远，这是扩展，不是 Java 行为。
-> - **搁置项**：升级到 26.60、粒子后续工作、经典皮肤绑定，见第四节。
+> - **升级进行中 / 搁置项**：26.60 升级已恢复适配但被剩余符号阻塞；粒子后续工作、经典皮肤绑定仍暂缓，见第四节。曳光弹顺延 **0.4.27+**。
 >
 > 本文件每个版本更新一次。逐版的详细改动见 [`CHANGELOG.md`](../CHANGELOG.md)，各项调查与设计见 `docs/` 下的专题文档。
 
@@ -147,7 +147,7 @@
 | Campfire named 生产尾迹 | 🟡 c首发/不卡已验，d远距容量待复测 | 0.4.22c–0.4.23 | c首发第3格起烟且不卡；用户UtilityRenderDistanceExpansion0.1.6扩距后两发各200触顶、丢389/387，d改本地6000软限并加peakLive，不删保护；actor/100ms/map校验不变。远距依赖独立mod，超Java80格为扩展非一致；其他kind/AWP不改；见[首段规则](FIRST-SEGMENT-0.4.23.md) |
 | Windows 回收采样边界 | 🔘 🔧 已追链，同步阻塞 | 0.4.20 | [Windows调查](PARTICLE-WINDOWS-SAMPLING-0.4.20.md)：直接getter/tick、三层caller及render effects父边界已匹配，覆盖create/clear/析构的串行/job join未证；getter含缓存写入，paused也推进timestamp。未加native读取/hook/专项命令，8/64不变；仅文档，不构建、不重测已验样例 |
 | 恢复 Java 飞行粒子全计数与淘汰语义 | ⬜ | — | 后续独立研究；当前保留原生容量限制，接受全计数/淘汰差异，不新增 hook 或修改原生 maximum；RPG 本次烟距截断已另行确认为距离门 |
-| 曳光弹 | ⬜ | 0.4.26+ | 发光光束，第一人称偏移到枪口，依赖客户端子弹模拟；0.4.24 皮肤调查、0.4.25 袖层试验已先行，生产曳光弹顺延 |
+| 曳光弹 | ⬜ | 0.4.27+ | 发光光束，第一人称偏移到枪口，依赖客户端子弹模拟；0.4.26 为 26.60 升级适配，生产曳光弹顺延 |
 
 ### 阶段 6：皮肤 🟡
 
@@ -212,13 +212,13 @@
 
 ## 四、搁置中的工作
 
-用户明确决定暂缓的内容。**这些不是已完成项，也不会在没有新决定的情况下自行开工。**
+用户明确决定暂缓的内容；26.60 升级已获新授权恢复，仍在此保留状态入口。**这些不是已完成项，也不会在没有新决定的情况下自行开工。**
 
 | 项目 | 搁置原因 | 说明 |
 | --- | --- | --- |
-| 升级到 LeviLamina 26.60 / MC 1.26.60 | 等 LeviLamina / mcapi 请求通过 | **用户决定（2026-11-05）：等 mcapi-requests 与 LeviLamina 主仓库的请求通过后再升级。** 26.60 起 MCAPI 不再整类开放，需逐函数申请；模板类（带 `<>`）须在 LeviLamina 主仓库请求人工还原。申请稿在 `Temp/opencode/mcapi-requests-final.md`（A：1 个 mcapi-requests issue，62 个符号＋20 个成员布局类；B：1 个 LeviLamina feature request，3 个模板），**尚未提交**。链接探针实测我们现有 14 项 API 在 26.60 全部链接失败，升级保功能需 38 项符号。升级时要改：服务端 `tooth.json` 安装目录 `plugins/tacz/` → `mods/tacz/` 且依赖对齐 26.60.0；`ResourcePackManager::loadText`、`_isCursorSelectedActive` 已无声明需替代；`addModifier` 改用 `shared_ptr<AttributeModifier>`；`drawText` 取地址加显式重载转换；恢复符号后全量重编译复核皮肤等布局变化。26.51.9 是 26.51 的最后一版，升级前继续在 26.51.9 上开发 |
+| 升级到 LeviLamina 26.60 / MC 1.26.60 | 🔧 进行中，剩余符号阻塞 | **用户新决定（2026-11-05）：以 26.60.1 开始适配。** 0.4.26 已同步 SDK/版本/服务端 mods 目录，完成签名、资源读取、HUD 与皮肤布局适配；双端编译完成，client 尚缺伤害来源构造/析构 2 项，server 另缺 TargetBlock vftable（头文件 MCAPI、库仍缺失）。484 用例 / 1,330,026 断言通过。未部署、未发布，BDS 1.26.60 版本须用户提供/确认。原始链接器文本、分类和实机清单见 [PORT-26.60](PORT-26.60.md) |
 | 粒子后续（暂缓） | 等粒子 API 完善 | **用户决定（2026-11-05）：粒子相关等粒子 API 完善后再做。** 包含：campfire 尾迹碰撞（含碰撞组件的定义被引擎丢弃，原因未定位）、`smoke` / `mycelium` 迁移为自定义粒子（解决 AWP 距离与首段）、Java 任意粒子到 Bedrock 的映射（枪包扫描见下）、运行时直接注册粒子定义（TACZ 1.2.0 枪包可能自带粒子）、回收监控。**已完成的 campfire 尾迹保持现状。** 现有枪包实际用到的 Java 粒子：`mycelium` 17、`campfire_signal_smoke` 3、`lava` 4、`end_rod` 2、`crit` 2、`smoke` 1（另 11 处名字为空，模板未填，忽略） |
-| 经典皮肤绑定 | 等 API（ThreadOwner / SerializedSkin 读取接口等） | **用户决定（2026-11-05）：继续等 API，不放宽资格判断、不批准 hook。** 0.4.24 复核结论：现有 SDK 能描述颜色纹理，但"经典还是 Persona、宽手还是细手"这些资格信息被锁在线程保护的结构里；`GeometryPtr`、`SkinProcessingRequest`、`PersonaNetworkHandlerDelegate`、`FrameUpdateContext` 仍是空占位；引擎按 serialized full ID 创建独立皮肤资源，不能直接当本地玩家组件读取。需要的 API 与可审的 hook 候选（`ClientSkinSystem::frameUpdate`）见 [SKIN-0.4.24](SKIN-0.4.24.md)，该 hook 单独不足以解决资格读取。现状：始终显示默认 Steve/Alex，已补"更新中拒绝旧纹理"保护 |
+| 经典皮肤绑定 | 等 API / 线程与发布契约复核 | **用户决定（2026-11-05）：继续等 API，不放宽资格判断、不批准 hook。** 0.4.24 的 26.51 SDK 中四个关键类型为空；26.60.1 已补 `GeometryPtr`、`SkinProcessingRequest`、`PersonaNetworkHandlerDelegate`、`FrameUpdateContext` 成员，但不代表 ThreadOwner 跨线程读取与发布契约已经验证，本轮仅升级，不开展绑定。引擎按 serialized full ID 创建独立皮肤资源，不能直接当本地玩家组件读取。见 [SKIN-0.4.24](SKIN-0.4.24.md) 与 [PORT-26.60](PORT-26.60.md)。现状：保留默认 Steve/Alex 和"更新中拒绝旧纹理"保护 |
 
 ---
 
@@ -228,6 +228,7 @@
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| 0.4.26 | 11-05 | LeviLamina 26.60.1 / MC 1.26.60 升级适配进行中：双端 Release 编译完成、链接缺 2/3 项；服务端 mods 目录；皮肤 SDK 大小 384/328；484 用例 / 1,330,026 断言通过。未发布/未部署/未实机验收；见 [PORT-26.60](PORT-26.60.md)，曳光弹 0.4.27+ |
 | 0.4.25 | 11-05 | 右手袖层末端细线试验：袖层每面四边向内收 0.5 个**皮肤像素**（64 图 0.5/64，128 图 0.5/128，按实际图尺寸），基础手臂不变；常量 `sleeveUVInsetTexels` 为 0 即恢复原样。离线：48 个袖面、104,544 个采样点面外 bilinear 权重 0，常量 0 时 384 顶点与原值逐位相同。代价：64 图 3/4/12 跨度保留约 66.64%/74.98%/91.66%、袖口色行位移、自定义皮肤棱边可能色差；Java 不收缩，属有意偏离。**用户实测细线看不到了，仅初步验收**（默认手臂根部袖层无像素，有贴图时的表现未验，见阶段 6）。484 用例/1,330,022 断言通过。见 [SLEEVE-INSET](SLEEVE-INSET.md)；曳光弹0.4.26+ |
 | 0.4.24 | 11-05 | 经典皮肤SDK/Windows复核仍阻塞：独立资源entity按full ID匹配，四个关键类型仍为空；保留owner门禁、不新增hook。补valid但dirty时拒绝旧loaded纹理及A→B→A回归；调查/保护修正，未绑定未验收；曳光弹0.4.25+ |
 | 0.4.23 | 11-04 | named首段下一tick/≤100ms/age1/身份/取消/64条/50候选；c关闭细步同步取证后首发第3格起烟且不卡已验。扩距后200容量截断两发丢389/387，d改6000有限预算、加peakLive，远距/连发待测，未整体验收；超Java80格依赖用户独立扩距mod。AWP/mycelium、smoke、袖层不改，曳光弹0.4.24+ |

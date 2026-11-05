@@ -32,7 +32,6 @@ static_assert(std::is_copy_constructible_v<MolangVariableMap>);
 static_assert(std::is_same_v<decltype(&MolangVariableMap::clear),MolangVariableMap&(MolangVariableMap::*)()>);
 using Load=bool(ResourcePackManager::*)(ResourceLocation const&,std::string&) const;
 static_assert(std::is_same_v<decltype(static_cast<Load>(&ResourcePackManager::load)),Load>);
-static_assert(std::is_same_v<decltype(&ResourcePackManager::loadText),Load>);
 static_assert(int(ResourceFileSystem::UserPackage)==0);
 static_assert(std::is_constructible_v<ResourceLocation,Core::PathView,ResourceFileSystem>);
 struct Stats {
@@ -83,10 +82,10 @@ void checkResources(IClientInstance& client,unsigned sample) {
         ResourceLocation location(Core::PathView(c::Resource),ResourceFileSystem::UserPackage);
         TACZ_TRAIL_WRITE(sample,"resource.json.location.after",0,"fileSystem=UserPackage(0)");
         loaded=c::readResource(bytes,[&](std::string& output) {
-            TACZ_TRAIL_WRITE(sample,"resource.loadText.before",0,"outputBytes="+std::to_string(output.size()));
-            return packs.loadText(location,output);
+            TACZ_TRAIL_WRITE(sample,"resource.load.before",0,"outputBytes="+std::to_string(output.size()));
+            return packs.load(location,output);
         });
-        TACZ_TRAIL_WRITE(sample,"resource.loadText.after",0,"loaded="+std::to_string(loaded)+" outputBytes="+std::to_string(bytes.size()));
+        TACZ_TRAIL_WRITE(sample,"resource.load.after",0,"loaded="+std::to_string(loaded)+" outputBytes="+std::to_string(bytes.size()));
         TACZ_TRAIL_WRITE(sample,"resource.json.location.destroy.before");
     }
     TACZ_TRAIL_WRITE(sample,"resource.json.location.destroy.after");

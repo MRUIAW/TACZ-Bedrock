@@ -175,7 +175,7 @@ struct Visual {
 struct Asset {
     bool failed=false;
     pack::LoadedAmmoModel cpu;
-    mce::TexturePtr texture;
+    std::optional<mce::TexturePtr> texture;
     std::unique_ptr<ResourceLocation> location;
     std::weak_ptr<mce::TextureGroup> owner;
     std::map<int,std::unique_ptr<mce::Mesh>> meshes; // sampled sky0..15
@@ -223,7 +223,7 @@ f::Identity firstIdentity(Visual const& v) {
 }
 void release() {
     for (auto& [key,asset]:state.assets) {
-        asset->meshes.clear(); asset->texture={};
+        asset->meshes.clear(); asset->texture.reset();
         if (auto owner=asset->owner.lock();owner && asset->location) owner->unloadTexture(*asset->location,false);
     }
     state.assets.clear(); state.resources.reset();
@@ -270,7 +270,7 @@ void sync(int dimension) {
 }
 class Handler final:public ll::network::PacketHandlerBase<Handler,net::AmmoVisualPacket> {
 public:
-    void handlePacket(NetworkIdentifier const&,NetEventCallback&,net::AmmoVisualPacket const& p) const {
+    void handlePacket(NetworkIdentifier const&,NetEventCallback&,ll::network::PacketSide,net::AmmoVisualPacket const& p) const {
         auto world=shooter::worldToken(); if (!world || !p.message) return;
         std::lock_guard lock(mutex);
         if (state.enabled && world==shooter::worldToken()) {
@@ -504,7 +504,7 @@ Asset* assetFor(Visual const& v,IClientInstance& client) {
         asset.location=std::make_unique<ResourceLocation>(Core::PathView(name),ResourceFileSystem::Raw);
         cg::ImageBuffer buffer(std::move(image));
         auto& texture=group->uploadTexture(*asset.location,std::move(buffer));
-        asset.texture=mce::TexturePtr(texture,*asset.location,cg::TextureSetLayerType::Color); asset.owner=group;
+        asset.texture.emplace(texture,*asset.location,cg::TextureSetLayerType::Color); asset.owner=group;
         asset.cpu.png.clear();
     } catch (std::exception const& e) {
         asset.failed=true; diagnosticOnce("asset:"+key.first.toString()+":"+key.second.toString(),e.what()); return nullptr;
@@ -685,7 +685,8 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
         MatrixScope matrix(stack);
         matrix.ref.mat->_m=glm::translate(base,glm::vec3(position.x-camera.x,position.y-camera.y,position.z-camera.z))*a::pose(v.rotation,context.mFrameAlpha);
         model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
-        Texture texture=asset->texture;
+        if (!asset->texture) continue;
+        Texture texture=*asset->texture;
         mesh.renderMesh(screen,material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
         if (v.diagnostic && diagnosticWindow() && !v.drawLogged) {
             v.drawLogged=true;

@@ -69,7 +69,7 @@ void clearLocked(char const* reason) {
 }
 class Handler final : public ll::network::PacketHandlerBase<Handler,net::BulletPacket> {
 public:
-    void handlePacket(NetworkIdentifier const&, NetEventCallback&, net::BulletPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const&, NetEventCallback&, ll::network::PacketSide, net::BulletPacket const& packet) const {
         auto world = shooter::worldToken(); if (!world || !packet.message) return;
         std::lock_guard lock(mutex);
         if (!driver.available) return;
@@ -88,7 +88,7 @@ bool addPlacement(gun::bullet::Placement const& m, uint64_t world) {
 }
 class PlacementHandler final : public ll::network::PacketHandlerBase<PlacementHandler,net::BulletPlacementPacket> {
 public:
-    void handlePacket(NetworkIdentifier const&,NetEventCallback&,net::BulletPlacementPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const&,NetEventCallback&,ll::network::PacketSide,net::BulletPlacementPacket const& packet) const {
         auto world = shooter::worldToken(); if (!world || !packet.placement) return;
         std::lock_guard lock(mutex);
         if (!driver.available) return;

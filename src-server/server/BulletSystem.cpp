@@ -108,7 +108,7 @@ std::chrono::steady_clock::time_point holeDeadline;
 std::chrono::steady_clock::time_point holeRearmAfter;
 class HoleDiagnosticHandler final:public ll::network::PacketHandlerBase<HoleDiagnosticHandler,net::HoleDiagnosticPacket> {
 public:
-    void handlePacket(NetworkIdentifier const&,NetEventCallback&,net::HoleDiagnosticPacket const& p) const {
+    void handlePacket(NetworkIdentifier const&,NetEventCallback&,ll::network::PacketSide,net::HoleDiagnosticPacket const& p) const {
         std::lock_guard lock(mutex);
         if (std::chrono::steady_clock::now()<holeRearmAfter) return;
         holeRearmAfter=std::chrono::steady_clock::now()+std::chrono::seconds(1);

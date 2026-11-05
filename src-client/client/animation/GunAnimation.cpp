@@ -212,7 +212,7 @@ void trigger(std::string const& input) {
 
 class AnimationDebugHandler final : public ll::network::PacketHandlerBase<AnimationDebugHandler, net::AnimationDebugPacket> {
 public:
-    void handlePacket(NetworkIdentifier const&, NetEventCallback&, net::AnimationDebugPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const&, NetEventCallback&, ll::network::PacketSide, net::AnimationDebugPacket const& packet) const {
         auto world = shooter::worldToken();
         if (!world) return;
         std::lock_guard lock(mutex);

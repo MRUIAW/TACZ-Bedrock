@@ -1,8 +1,9 @@
+includes("symbol_missing.lua")
 add_rules("mode.debug", "mode.release")
 
 -- Single source of the mod version. Keep tooth.json "version" in sync.
 -- Patch +1 per small item / test round; minor +1 per finished feature or phase.
-local tacz_version = "0.4.25"
+local tacz_version = "0.4.26"
 set_version(tacz_version)
 
 add_repositories("levimc-repo https://github.com/LiteLDev/xmake-repo.git")
@@ -16,7 +17,7 @@ option_end()
 -- add_requires("levilamina x.x.x") for a specific version
 -- add_requires("levilamina develop") to use develop version
 -- please note that you should add bdslibrary yourself if using dev version
-add_requires("levilamina 26.51.9", {configs = {target_type = get_config("target_type")}})
+add_requires("levilamina 26.60.1", {configs = {target_type = get_config("target_type")}})
 
 add_requires("levibuildscript")
 
@@ -71,6 +72,24 @@ rule("tacz.builtin_assets")
 rule_end()
 
 target("tacz")
+    add_rules("symbol_missing")
+    -- 26.60.1 removed the descriptor copy declaration without providing a move
+    -- constructor. A local header overlay permits returning its owned value;
+    -- no shared package/cache file is modified and no native symbol is invented.
+    on_load(function (target)
+        local pkg = target:pkg("levilamina")
+        assert(tostring(pkg:version()) == "26.60.1", "Review ItemDescriptor overlay before upgrading SDK")
+        local relative = "mc/world/item/ItemDescriptor.h"
+        local header = io.readfile(path.join(pkg:installdir(), "include", relative))
+        local anchor = "    ItemDescriptor() { mImpl = nullptr; }"
+        assert(header:find(anchor, 1, true), "Review ItemDescriptor overlay for this SDK")
+        header = header:replace(anchor, anchor .. "\n\n    ItemDescriptor(ItemDescriptor&&) = default;", {plain = true})
+        local dir = path.join(os.projectdir(), "build/sdk-overlay")
+        os.mkdir(path.directory(path.join(dir, relative)))
+        local output = path.join(dir, relative)
+        if not os.isfile(output) or io.readfile(output) ~= header then io.writefile(output, header) end
+        target:add("includedirs", dir, {before = true})
+    end)
     add_rules("tacz.builtin_assets")
     add_rules("@levibuildscript/linkrule")
     add_rules("@levibuildscript/modpacker", {modVersion = tacz_version})

@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.26] - 2026-11-05
+
+### Changed - 26.60.1 compatibility work (link-blocked, not released)
+
+- Target LeviLamina 26.60.1 / Minecraft 1.26.60; server packages install under
+  `mods/tacz/`, matching the client. No deployment or game/BDS operation performed.
+- Adapt packet handlers to the new PacketSide parameter, shared attribute modifiers,
+  inherited resource loading, HUD text overloads, cursor item state and font handles.
+  Preserve existing hooks, secondary-base handling and menu/world lifetime guards.
+- Verify ClientSkin's actual SDK size as 384 bytes (skin info 328), rather than
+  carrying the previous 352-byte assertion. Keep the skin owner-thread guard.
+- Use optional texture pointers instead of the unavailable default constructor.
+  A 26.60.1-only, generated local header overlay supplies a defaulted descriptor
+  move constructor; it does not patch the shared SDK cache or call guessed symbols.
+- Preserve the user's symbol_missing rule; scope it to the mod target because its
+  LL link-rule ordering is not valid for standalone unit-test/tool targets.
+- Both Release variants compile, but client linking lacks two damage-source symbols;
+  server linking additionally lacks TargetBlock's vftable accessor. No mod DLL/PDB
+  is staged or approved for deployment. See `docs/PORT-26.60.md` for exact evidence,
+  API changes and remaining risks. 484 tests / 1,330,026 assertions pass, exit 0.
+- Tracers move to 0.4.27+. This patch is an upgrade checkpoint, not a new feature.
+
 ## [0.4.25] - 2026-11-05
 
 ### Changed - sleeve UV half-texel inset experiment (preliminary user acceptance)

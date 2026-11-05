@@ -24,7 +24,7 @@ uint64_t ticks = 0, armedAt = 0;
 std::optional<unsigned> feedback;
 class HitDiagnosticHandler final : public ll::network::PacketHandlerBase<HitDiagnosticHandler, net::HitDiagnosticPacket> {
 public:
-    void handlePacket(NetworkIdentifier const&, NetEventCallback&, net::HitDiagnosticPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const&, NetEventCallback&, ll::network::PacketSide, net::HitDiagnosticPacket const& packet) const {
         std::lock_guard lock(mutex);
         world = shooter::worldToken();
         budget.arm(world ? packet.shots : 0);

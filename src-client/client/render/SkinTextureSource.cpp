@@ -39,7 +39,8 @@ using CreateSkinSignature = void (*)(IClientInstance&, AnimationComponent&, Seri
     mce::Image const*, mce::Image const*, bool, std::function<void()>);
 static_assert(std::is_same_v<decltype(&ClientSkinSystem::frameUpdate), FrameUpdateSignature>);
 static_assert(std::is_same_v<decltype(&ClientSkinSystem::createOrUpdate), CreateSkinSignature>);
-static_assert(sizeof(ClientSkin) == 0x160);
+static_assert(sizeof(ClientSkin) == 0x180); // 26.60.1 SDK: clang reports 384 bytes.
+static_assert(sizeof(ClientSkinInfoData) == 328);
 using Arm = SharedTypes::persona::ArmSizeType;
 static_assert(static_cast<unsigned>(Arm::Slim) == static_cast<unsigned>(model::SkinArmSize::Slim));
 static_assert(static_cast<unsigned>(Arm::Wide) == static_cast<unsigned>(model::SkinArmSize::Wide));

@@ -618,7 +618,7 @@ static_assert(sizeof(MutableAttributeWithContext) == 16);
 static_assert(sizeof(mce::UUID) == 16);
 static_assert(std::is_same_v<decltype(&Actor::getMutableAttribute), MutableAttributeWithContext (Actor::*)(Attribute const&)>);
 static_assert(std::is_same_v<decltype(&Mob::$setSprinting), void (Mob::*)(bool)>);
-using AddModifier = void (AttributeInstance::*)(AttributeModifier const&, AttributeModificationContext);
+using AddModifier = void (AttributeInstance::*)(std::shared_ptr<AttributeModifier>, AttributeModificationContext);
 static_assert(std::is_same_v<decltype(static_cast<AddModifier>(&AttributeInstance::addModifier)), AddModifier>);
 
 mce::UUID const& speedModifierId() {
@@ -637,9 +637,9 @@ void applyMovement(Player& player, std::optional<float> amount) {
     }
     if (existing != modifiers.end() && existing->mAmount == *amount) return;
     if (existing != modifiers.end()) instance->removeModifier(speedModifierId(), attribute.mContext.get());
-    AttributeModifier modifier{speedModifierId(), "TACZ extra gun speed", *amount,
-        AttributeModifierOperation::OperationMultiplyTotal, AttributeOperands::OperandCurrent, false};
-    instance->addModifier(modifier, attribute.mContext.get());
+    auto modifier = std::make_shared<AttributeModifier>(speedModifierId(), "TACZ extra gun speed", *amount,
+        AttributeModifierOperation::OperationMultiplyTotal, AttributeOperands::OperandCurrent, false);
+    instance->addModifier(std::move(modifier), attribute.mContext.get());
 }
 void tickAim(Player& player, ShooterState& s) {
     auto item = nbt::readGun(player.getSelectedItem());
@@ -746,7 +746,7 @@ void tick(Level& level) {
 
 class AimHandler final : public ll::network::PacketHandlerBase<AimHandler, net::AimPacket> {
 public:
-    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, net::AimPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::AimPacket const& packet) const {
         auto* player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
         std::lock_guard lock(mutex);
@@ -761,7 +761,7 @@ public:
 
 class ShootSprintHandler final : public ll::network::PacketHandlerBase<ShootSprintHandler, net::ShootSprintPacket> {
 public:
-    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, net::ShootSprintPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::ShootSprintPacket const& packet) const {
         auto* player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
         std::lock_guard lock(mutex);
@@ -775,7 +775,7 @@ public:
 
 class ShootHandler final : public ll::network::PacketHandlerBase<ShootHandler, net::ShootPacket> {
 public:
-    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, net::ShootPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::ShootPacket const& packet) const {
         auto* player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
         hitdiag::shootHandler(*player);
@@ -788,7 +788,7 @@ public:
 
 class DrawHandler final : public ll::network::PacketHandlerBase<DrawHandler, net::DrawPacket> {
 public:
-    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, net::DrawPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::DrawPacket const& packet) const {
         auto player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
         std::lock_guard lock(mutex);
@@ -798,7 +798,7 @@ public:
 
 class FireSelectHandler final : public ll::network::PacketHandlerBase<FireSelectHandler, net::FireSelectPacket> {
 public:
-    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, net::FireSelectPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::FireSelectPacket const& packet) const {
         auto* player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
         auto item = nbt::readGun(player->getSelectedItem());
@@ -817,7 +817,7 @@ public:
 
 class ReloadHandler final : public ll::network::PacketHandlerBase<ReloadHandler, net::ReloadPacket> {
 public:
-    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, net::ReloadPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::ReloadPacket const& packet) const {
         auto* player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
         if (char const* refused = handleReload(*player)) {
@@ -829,7 +829,7 @@ public:
 
 class BoltHandler final : public ll::network::PacketHandlerBase<BoltHandler, net::BoltPacket> {
 public:
-    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, net::BoltPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::BoltPacket const& packet) const {
         auto player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
         if (auto refused = handleBolt(*player)) logger().info("[bolt] {} refused: {}", player->getRealName(), refused);
@@ -838,7 +838,7 @@ public:
 
 class CancelReloadHandler final : public ll::network::PacketHandlerBase<CancelReloadHandler, net::CancelReloadPacket> {
 public:
-    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, net::CancelReloadPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::CancelReloadPacket const& packet) const {
         if (auto* player = senderOf(netId, packet.mSenderSubId)) handleCancelReload(*player);
     }
 };

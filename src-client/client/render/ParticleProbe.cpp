@@ -90,7 +90,7 @@ void checkExperimentResources(IClientInstance& client) {
         auto path="particles/tacz/"+std::string(name)+".particle.json";
         std::string bytes;
         ResourceLocation location(Core::PathView(path),ResourceFileSystem::UserPackage);
-        bool loaded=model::campfiretrail::readResource(bytes,[&](std::string& output) { return packs.loadText(location,output); });
+        bool loaded=model::campfiretrail::readResource(bytes,[&](std::string& output) { return packs.load(location,output); });
         auto error=loaded ? model::trailparticle::validate(nlohmann::json::parse(bytes),effect) : "active RP resource missing: "+path;
         trailbreadcrumb::experiment(0,error.empty() ? "resource.structural-ok" : "resource.invalid",effect);
         if (!error.empty()) throw std::runtime_error(error);

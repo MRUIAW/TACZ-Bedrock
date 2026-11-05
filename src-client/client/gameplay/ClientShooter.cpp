@@ -520,7 +520,7 @@ void frame() {
 
 class SyncedShooterDataHandler final : public ll::network::PacketHandlerBase<SyncedShooterDataHandler, net::SyncedShooterDataPacket> {
 public:
-    void handlePacket(NetworkIdentifier const&, NetEventCallback&, net::SyncedShooterDataPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const&, NetEventCallback&, ll::network::PacketSide, net::SyncedShooterDataPacket const& packet) const {
         auto world = worldSession.current();
         if (!world) return;
         auto decoded = packet.transportError == gun::sync::DecodeError::None

@@ -18,6 +18,11 @@ For detailed instructions, see the [LeviLamina Documentation](https://docs.levim
 
 After a successful build, you will find mod in `bin/`
 
+The current 0.4.26 compatibility branch targets LeviLamina **26.60.1** /
+Minecraft **1.26.60**. Both client and server install under `mods/tacz/`.
+The upgrade is currently **link-blocked**, not released or runtime-validated;
+see [the port report](docs/PORT-26.60.md) before packaging or deployment.
+
 ## Contributing
 
 Ask questions by creating an issue.

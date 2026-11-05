@@ -59,7 +59,7 @@ std::atomic<unsigned int> nextSeq{1};
 // Server -> client reply. Handlers may run off the render thread.
 class AckHandler final : public ll::network::PacketHandlerBase<AckHandler, net::DebugAckPacket> {
 public:
-    void handlePacket(NetworkIdentifier const&, NetEventCallback&, net::DebugAckPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const&, NetEventCallback&, ll::network::PacketSide, net::DebugAckPacket const& packet) const {
         std::lock_guard lock(replyMutex);
         lastReply = packet.info;
     }
@@ -115,8 +115,10 @@ void enable() {
     listeners[1] = bus.emplaceListener<ll::event::AfterUIRenderEvent>([](ll::event::AfterUIRenderEvent& event) {
         if (!debug::probeHud || !shooter::worldToken() || !hudView(event.screenView())) return;
         auto& context = event.uiRenderContext();
-        auto& font =
-            context.mClient.getMinecraftGame_DEPRECATED().getFontRepository()->getFontFromFontType("default").getFont();
+        auto fontOwner = context.mClient.getMinecraftGame_DEPRECATED().getFontRepository()
+            ->getFontFromFontType("default").mDefaultFont.get();
+        if (!fontOwner) return;
+        auto& font = *fontOwner;
         std::string held = "-";
         if (auto client = ll::service::getClientInstance(); client && client->getLocalPlayer()) {
             auto& player = *client->getLocalPlayer();

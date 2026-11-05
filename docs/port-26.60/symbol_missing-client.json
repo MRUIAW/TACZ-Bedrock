@@ -1,0 +1,26 @@
+{
+  "defaultLibs": [],
+  "missing": [
+    {
+      "demangled": "public: virtual __cdecl ActorDamageByChildActorSource::~ActorDamageByChildActorSource(void)",
+      "name": "??1ActorDamageByChildActorSource@@UEAA@XZ",
+      "referencedBy": [
+        "build\\.objs\\tacz\\windows\\x64\\release\\src-server\\server\\BulletSystem.cpp.obj"
+      ]
+    },
+    {
+      "name": "??0ActorDamageByChildActorSource@@QEAA@AEBVActor@@0W4ActorDamageCause@Legacy@SharedTypes@@@Z",
+      "referencedBy": [
+        "build\\.objs\\tacz\\windows\\x64\\release\\src-server\\server\\BulletSystem.cpp.obj"
+      ]
+    }
+  ],
+  "summary": {
+    "archiveMembers": 8809,
+    "defaultLibsLoaded": 7,
+    "missing": 2,
+    "plainObjects": 62,
+    "pulledObjects": 754,
+    "weak": 0
+  }
+}

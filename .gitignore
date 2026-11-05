@@ -554,3 +554,7 @@ fabric.properties
 /_reference/
 # Source directory, not a build output (overrides the [Dd]ebug/ rule above)
 !/src/debug/
+
+# Generated pre-link symbol reports (the rule source remains tracked).
+/symbol_missing.txt
+/symbol_missing.json

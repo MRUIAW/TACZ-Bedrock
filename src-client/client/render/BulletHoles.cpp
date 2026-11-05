@@ -126,7 +126,7 @@ void clearLocked(char const* reason) {
 }
 class Handler final:public ll::network::PacketHandlerBase<Handler,net::BulletHolePacket> {
 public:
-    void handlePacket(NetworkIdentifier const&,NetEventCallback&,net::BulletHolePacket const& p) const {
+    void handlePacket(NetworkIdentifier const&,NetEventCallback&,ll::network::PacketSide,net::BulletHolePacket const& p) const {
         auto world=shooter::worldToken(); if (!world || !p.message) return;
         std::lock_guard lock(mutex);
         if (!state.enabled || world!=shooter::worldToken()) return;
@@ -278,11 +278,11 @@ void draw(BaseActorRenderContext& context) {
                     // Resolve through the typed native layer API, not a guessed
                     // texture-set translation layout. This comparison is CPU
                     // resource evidence, not a GPU capture.
-                    auto color=location ? textures->getTexture(*location,false,std::nullopt,cg::TextureSetLayerType::Color)
-                                        : mce::TexturePtr{};
+                    std::optional<mce::TexturePtr> color;
+                    if (location) color.emplace(textures->getTexture(*location,false,std::nullopt,cg::TextureSetLayerType::Color));
                     log().info("[hole-client] atlas block=({},{},{}) resource={} requestedLayer=Color(0) colorResourceMatch={} loaded={} boundSize={}x{}",
                         m.block.x,m.block.y,m.block.z,location ? location->mPath->value : "<unavailable>",
-                        data && data==color.mClientTexture.get(),bool(data),
+                        data && color && data==color->mClientTexture.get(),bool(data),
                         data ? data->mTextureDescription->mWidth : 0,data ? data->mTextureDescription->mHeight : 0);
                 }
             }

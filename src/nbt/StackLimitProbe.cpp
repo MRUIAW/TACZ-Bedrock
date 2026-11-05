@@ -219,14 +219,15 @@ LL_TYPE_INSTANCE_HOOK(ProbeInternalClone,ll::memory::HookPriority::Normal,Intern
     if (token && !inspecting) try { transfer(reinterpret_cast<uintptr_t>(result.get()),std::move(hit),token); } catch (...) { ++errors; }
     return result;
 }
-using Assign=void (ItemDescriptor::*)(ItemDescriptor const&);
+using Assign=ItemDescriptor& (ItemDescriptor::*)(ItemDescriptor const&);
 auto const assign=static_cast<Assign>(&ItemDescriptor::operator=);
 static_assert(std::is_same_v<decltype(assign),Assign const>);
-LL_TYPE_INSTANCE_HOOK(ProbeDescriptorAssign,ll::memory::HookPriority::Normal,ItemDescriptor,assign,void,ItemDescriptor const& rhs) {
+LL_TYPE_INSTANCE_HOOK(ProbeDescriptorAssign,ll::memory::HookPriority::Normal,ItemDescriptor,assign,ItemDescriptor&,ItemDescriptor const& rhs) {
     auto token=session(); probe::Lookup hit;
     if (token && !inspecting) try { hit=lookup(reinterpret_cast<uintptr_t>(rhs.mImpl.get()),reinterpret_cast<uintptr_t>(rhs.getItem()),rhs.getAuxValue(),token); } catch (...) { ++errors; }
-    origin(rhs);
+    auto& result=origin(rhs);
     if (token && !inspecting) try { transfer(reinterpret_cast<uintptr_t>(mImpl.get()),std::move(hit),token); } catch (...) { ++errors; }
+    return result;
 }
 }
 void releaseStackLimitProbe() { try { close(); } catch (...) { active=0; ++errors; } }

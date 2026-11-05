@@ -312,7 +312,7 @@ void registerCommands() {
 // Client -> server ping used by the probe HUD (R key). Replies with what the server sees.
 class ActionHandler final : public ll::network::PacketHandlerBase<ActionHandler, net::DebugActionPacket> {
 public:
-    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, net::DebugActionPacket const& packet) const {
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::DebugActionPacket const& packet) const {
         auto handler = ll::service::getServerNetworkHandler();
         if (!handler) return;
         auto* player = handler->_getServerPlayer(netId, packet.mSenderSubId);
