@@ -75,7 +75,7 @@
 | 默认枪包 54 把枪加载 | ✅ | |
 | 第三方枪包加载（ClassicRCCRP、MS-Mobius、Cyber Armorer、TWX） | ✅ | 共 325 把枪全部加载（0.3.19） |
 | 换弹时的额外弹匣、开膛枪显示、手枪收枪 | ✅ | 0.3.19 |
-| `/tacz guns [命名空间]`、枪包素材缺失诊断 | ✅ | 0.3.19 |
+| `/tacz guns [命名空间]`、枪包素材缺失诊断 | 🔘 ✅ | 0.3.19 | Java 没有 `guns` 子命令，这是本移植为列枪与排查缺素材加的开发命令 |
 | 325 把枪离线审计 | ✅ | `docs/GUNS-0.3.19.md`，脚本 `scripts/audit-gunpacks.py` |
 | 多包同路径覆盖顺序 | ✅ | 0.3.34：原生枚举包序C→D→T→R→M；声音/display/index/Lua取最后包，模型/动画/贴图/gunpack_info取首包，语言按ResourceStack合并；音效、5.7x28图标、彩色名称、TWX换弹脚本实机与Java一致 |
 | FN EVOLYS 换弹彩蛋 | — | 已调研：战术/空仓各有2%（`math.random(1,1000)<=20`）的`_easter`变体，动画`filp`（整个上机匣）而非`cap`，时长和音效相同；未实机验证 |
@@ -86,7 +86,7 @@
 | 项目 | 状态 | 版本 | 备注 |
 | --- | :---: | --- | --- |
 | 真实物品 `tacz:modern_kinetic_gun` / `tacz:ammo` / `tacz:attachment` | ✅ | 0.3.23 | 单一物品 + NBT，与 TACZ 一致 |
-| `/tacz give gun|ammo` | ✅ | 0.3.23 – 0.3.24 | 满包时溢出掉在脚边 |
+| `/tacz give gun|ammo` | 🔘 ✅ | 0.3.23 – 0.3.24 | 满包时溢出掉在脚边。Java 没有 `give` 子命令（Java 靠创造模式页签与原版 `/give`），这是本移植在创造页签实现前用来拿枪和弹药的开发命令 |
 | 按语言显示名称 | ✅ | 0.3.24 | 0.4.0 用户验收：切换语言后多把枪名称显示正确 |
 | 物品描述（tooltip）及弹药小图 | ✅ | 0.3.24 – 0.3.25 | 弹药数 31/31 规则与 Java 一致；行距保持原版 |
 | 生存模式部分拾取（余量留在地上） | ✅ | 0.3.25 – 0.3.30 | 0.3.30原生路径已验收；部分拾取无声保持原版 |
@@ -166,7 +166,14 @@
 | 枪械工作台 | ⬜ | — | 后续里程碑 |
 | 第三人称持枪、手持与掉落物外观 | ⬜ | — | 0.4.0 从阶段 3 并入；TACZ 部分弹药在物品栏是 2D 图标，手持/掉落时是 3D 模型 |
 | 自己的第三人称抛壳与枪口火焰 | ⬜ | — | 阶段 5 移交；其他玩家效果见阶段 8 |
-| `/tacz reload` | ⬜ | — | 重新加载枪包并触发客户端资源重载（类似切换资源包），尚未实现 |
+| `/tacz reload` | ⬜ | — | 重新加载枪包并触发客户端资源重载（类似切换资源包），尚未实现。Java：客户端调 `ClientAssetsManager.reloadAllPack`，专用服务端调 `CommonAssetsManager.reloadAllPack`，完成后回报耗时毫秒 |
+| `/tacz attachment_lock <目标> <布尔>` | ⬜ | — | Java `AttachmentLockCommand`：对目标实体主手枪设置配件锁定标记（`setAttachmentLock`），返回受影响数量。依赖配件与改装界面（阶段 7）；我们目前没有该 NBT 字段 |
+| `/tacz dummy <目标> <数量>` | ⬜ | — | Java `DummyAmmoCommand`：对目标实体主手枪设置虚拟弹药数量（`setDummyAmmoAmount`）。我们的物品读取已能识别 NBT 里的 `DummyAmmo`（`src/nbt/PackItem.cpp`），但还没有设置命令，供弹逻辑里"使用虚拟弹药"的分支是否完整另核 |
+| `/tacz hide_tooltip_part <目标> <掩码>` | ⬜ | — | Java `HideTooltipPartCommand`：对目标实体主手枪写入 NBT `HideFlags`（整数掩码）。我们的 tooltip 已按 `HideFlags` 位过滤（`src/pack/ItemTooltip.cpp`），缺的只是设置命令 |
+| `/tacz config <key> <布尔>` | ⬜ | — | Java `ConfigCommand`：键为 `defaultTableLimit`、`serverShootNetworkCheck`、`serverShootCooldownCheck`，分别写同步配置。我们没有对应的配置系统，射击网络与冷却校验的实现方式不同，需先确认这三项在 Bedrock 上有没有意义 |
+| `/tacz overwrite <布尔>` | ⬜ | — | Java `OverwriteCommand`：开关"启动时是否用模组自带内容覆盖 `.minecraft/tacz` 下的默认枪包"。参数 `enable=true` 表示允许覆盖，命令内部存的是 `PreLoadConfig.override = !enable`（配置项 `DefaultPackDebug`，为 true 时不覆盖，便于调试自己改过的默认包），`GunPackLoader` 读取该值；只在启动客户端或专用服务端时运行覆盖。我们的默认包随模组分发，是否需要该开关待定 |
+| `/tacz debug <布尔>` | ⬜ | — | Java `DebugCommand`：开关全局 `DEBUG` 标志并提示。我们另有若干诊断命令（`/taczskin diag`、`/taczammo diag` 等），是否需要等价的统一开关待定 |
+| `/tacz convert` | → 不需要 | — | Java `ConvertCommand`：把旧格式枪包（`config/tacz/custom` 下）转换为新格式。我们直接读取 TACZ 原格式枪包，不做转换；只有在需要支持旧格式包时才考虑 |
 | 创造模式物品分组/页签 | ⬜ | — | 列出已加载枪包全部枪械、配件和弹药（对应 Java creative tabs），尚未实现 |
 | attachable-based muzzle flash experiment (RTX translucency) | 🔘 ⬜ | — | 后续可选，用户决定暂缓 |
 
