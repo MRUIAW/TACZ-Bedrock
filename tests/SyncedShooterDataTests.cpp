@@ -9,7 +9,8 @@ using namespace tacz;
 namespace {
 namespace sync = gun::sync;
 constexpr std::array allKeys{sync::Key::ShootCoolDown, sync::Key::MeleeCoolDown, sync::Key::ReloadState,
-    sync::Key::AimingProgress, sync::Key::DrawCoolDown, sync::Key::IsAiming, sync::Key::SprintTime, sync::Key::IsBolting};
+    sync::Key::AimingProgress, sync::Key::DrawCoolDown, sync::Key::IsAiming, sync::Key::SprintTime, sync::Key::IsBolting,
+    sync::Key::HeatAmount, sync::Key::IsOverheatLocked, sync::Key::HeatIdentity};
 constexpr uint64_t actorId = 0xfedcba9876543210ull;
 constexpr std::array reloadSprintKeys{sync::Key::ReloadState, sync::Key::SprintTime};
 sync::Snapshot active() {
@@ -29,7 +30,7 @@ void checkRejected(std::string const& bytes, sync::DecodeError expected) {
 
 TEST_CASE("Shooter sync schema follows Java declaration order types defaults and ALL") {
     sync::Snapshot state;
-    REQUIRE(sync::KeyCount == 8);
+    REQUIRE(sync::KeyCount == 11);
     for (size_t i = 0; i < allKeys.size(); ++i) {
         CHECK(static_cast<size_t>(allKeys[i]) == i);
         CHECK(sync::mode(allKeys[i]) == sync::SyncMode::All);
@@ -40,8 +41,9 @@ TEST_CASE("Shooter sync schema follows Java declaration order types defaults and
     CHECK(state.reload().countDown == -1);
     CHECK(state.sprintTime() == 0);
     CHECK(sync::ProducedKeys == std::array{sync::Key::ShootCoolDown, sync::Key::MeleeCoolDown,
-        sync::Key::ReloadState, sync::Key::AimingProgress, sync::Key::DrawCoolDown, sync::Key::IsAiming, sync::Key::SprintTime, sync::Key::IsBolting});
-    CHECK(sync::full(actorId, state).entries.size() == 8);
+        sync::Key::ReloadState, sync::Key::AimingProgress, sync::Key::DrawCoolDown, sync::Key::IsAiming, sync::Key::SprintTime, sync::Key::IsBolting,
+        sync::Key::HeatAmount, sync::Key::IsOverheatLocked, sync::Key::HeatIdentity});
+    CHECK(sync::full(actorId, state).entries.size() == 11);
 }
 
 TEST_CASE("Shooter sync codec round trips empty partial and all typed values") {
@@ -95,10 +97,10 @@ TEST_CASE("Shooter sync codec rejects every truncation without a partial message
 
 TEST_CASE("Shooter sync codec rejects revision unknown duplicate count ordinal bool trailing and oversize") {
     auto bytes = sync::encode(sync::full(actorId, active(), reloadSprintKeys));
-    auto bad = bytes; bad[0] = 2; checkRejected(bad, sync::DecodeError::Revision);
-    bad = bytes; bad[13] = 8; checkRejected(bad, sync::DecodeError::UnknownKey);
+    auto bad = bytes; bad[0] = 1; checkRejected(bad, sync::DecodeError::Revision);
+    bad = bytes; bad[13] = 11; checkRejected(bad, sync::DecodeError::UnknownKey);
     bad = bytes; bad[23] = bad[13]; checkRejected(bad, sync::DecodeError::DuplicateKey);
-    bad = bytes; bad[12] = 9; checkRejected(bad, sync::DecodeError::Count);
+    bad = bytes; bad[12] = 12; checkRejected(bad, sync::DecodeError::Count);
     bad = bytes; bad[14] = 5; checkRejected(bad, sync::DecodeError::ReloadOrdinal);
     bad = sync::encode({actorId, {{sync::Key::IsAiming, false}}});
     bad[14] = 2; checkRejected(bad, sync::DecodeError::Bool);
@@ -153,7 +155,7 @@ TEST_CASE("Shooter sync dirty comparison uses Java Float equals and reload count
 
 TEST_CASE("Shooter sync each key changes and returns to its Java default independently") {
     std::array<sync::Value, sync::KeyCount> values{int64_t{120}, int64_t{22},
-        gun::ReloadState{gun::ReloadStateType::EmptyFinishing, 55}, .6f, int64_t{12}, true, .3f, true};
+        gun::ReloadState{gun::ReloadStateType::EmptyFinishing, 55}, .6f, int64_t{12}, true, .3f, true, 25.f, true, int64_t{123}};
     for (size_t i = 0; i < allKeys.size(); ++i) {
         sync::Snapshot state;
         sync::Baseline baseline;

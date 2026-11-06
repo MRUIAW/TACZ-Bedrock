@@ -3,6 +3,8 @@
 #include <cstdint>
 
 #include "gun/Reload.h"
+#include "gun/HeatRules.h"
+#include "pack/ResourceId.h"
 
 class IClientInstance;
 
@@ -26,6 +28,7 @@ void disable();
 gun::ReloadStateType reloadState();
 float syncedAimingProgress();
 bool syncedIsAiming();
+gun::HeatState syncedHeat(pack::ResourceId const& gun, int slot, gun::HeatState fallback = {});
 
 struct AnimationTiming {
     int64_t interval = 0;

@@ -6,6 +6,7 @@
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/deps/nbt/CompoundTagVariant.h"
 #include "mc/deps/nbt/IntTag.h"
+#include "mc/deps/nbt/FloatTag.h"
 #include "mc/deps/nbt/StringTag.h"
 #include "mc/network/packet/InventorySlotPacket.h"
 #include "mc/world/ContainerID.h"
@@ -53,6 +54,11 @@ std::optional<GunItemState> readGun(ItemStack const& item) {
     }
     if (tag->contains(GunCurrentAmmoCount, Tag::Int)) state.ammo = static_cast<int>((*tag)[GunCurrentAmmoCount]);
     if (tag->contains(HasBulletInBarrel, Tag::Byte)) state.barrel = static_cast<int>((*tag)[HasBulletInBarrel]) != 0;
+    if (tag->contains("HeatAmount", Tag::Float) || tag->contains("OverHeated", Tag::Byte)) {
+        state.heat = gun::HeatState{};
+        if (tag->contains("HeatAmount", Tag::Float)) state.heat->amount = gun::storedHeat((*tag)["HeatAmount"].get<FloatTag>().data);
+        if (tag->contains("OverHeated", Tag::Byte)) state.heat->locked = static_cast<int>((*tag)["OverHeated"]) != 0;
+    }
     return state;
 }
 
@@ -86,6 +92,10 @@ bool writeSelectedGun(Player& player, GunItemState const& state) {
     (*tag)[GunFireMode]         = StringTag{fireModeName(state.fireMode)};
     (*tag)[GunCurrentAmmoCount] = IntTag{state.ammo};
     (*tag)[HasBulletInBarrel]   = ByteTag{state.barrel ? 1 : 0};
+    if (state.heat) {
+        (*tag)["HeatAmount"] = FloatTag{gun::storedHeat(state.heat->amount)};
+        (*tag)["OverHeated"] = ByteTag{state.heat->locked ? 1 : 0};
+    }
     item.setUserData(std::move(tag));
     // NBT is part of the native transaction balance key. A plain
     // setSelectedItem -> Inventory::setItem leaves old-gun -1 / new-gun +1
@@ -106,6 +116,7 @@ GunItemState freshGun(pack::ResourceId const& gunId, pack::GunData const& data) 
     auto ammo=gun::initialAmmo(data);
     state.ammo     = ammo.magazine;
     state.barrel   = ammo.barrel;
+    if (data.heat) state.heat = gun::HeatState{};
     return state;
 }
 

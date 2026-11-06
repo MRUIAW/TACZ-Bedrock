@@ -44,6 +44,7 @@
 #include "gun/ShootRules.h"
 #include "gun/ShooterCooldowns.h"
 #include "gun/ShooterInaccuracy.h"
+#include "gun/HeatSync.h"
 #include "gun/Sprint.h"
 #include "model/Aiming.h"
 #include "lua/GunLogic.h"
@@ -198,6 +199,8 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     api.gunId          = item.gunId;
     api.data           = &entry.data;
     api.ammo           = {item.ammo, item.barrel};
+    api.heat           = item.heat.value_or(gun::HeatState{});
+    api.heatStored     = item.heat.has_value();
     api.maxAmmo        = entry.data.ammoAmount;
     api.magExtentLevel = 0; // extended magazines come with attachments
     api.fireMode       = item.fireMode;
@@ -236,6 +239,8 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
             context->tag = tag ? std::shared_ptr<CompoundTag>(tag->clone()) : nullptr;
         }
         a.ammo = {context->item.ammo, context->item.barrel};
+        a.heat = context->item.heat.value_or(gun::HeatState{});
+        a.heatStored = context->item.heat.has_value();
         a.fireMode = context->item.fireMode;
         if (p) a.needCheckAmmo = !p->isCreative();
         if (auto found = states.find(key); found != states.end()) {
@@ -251,6 +256,10 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         bool changed = a.ammo != gun::GunAmmo{context->item.ammo, context->item.barrel};
         context->item.ammo = a.ammo.magazine;
         context->item.barrel = a.ammo.barrel;
+        if (a.heat != context->item.heat.value_or(gun::HeatState{}) || (a.heatStored && !context->item.heat)) {
+            changed = true;
+            context->item.heat = a.heat;
+        }
         if (changed && sameHold(key, *context)) if (auto p = taskPlayer(key)) nbt::writeSelectedGun(*p, context->item);
         if (auto found = states.find(key); found != states.end()) found->second.boltTimestamp = a.boltTimestamp;
     };
@@ -260,7 +269,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         // ModernKineticGunScriptAPI:128-151: select before creating the cycle,
         // retain its result through burst callbacks; a later shootOnce prepares again.
         auto inaccuracy = gun::authInputInaccuracy(hitinput::snapshot(*p), *a.data, a.fireMode,
-            model::fullyAimed(a.aimingProgress), p->isSneaking());
+            model::fullyAimed(a.aimingProgress), p->isSneaking(), a.heat.amount);
         // Shared immutable registry object, as in Java (not a per-shot copy).
         // reloadGunPacks is called only by mod load, before shooter enable;
         // all tasks are destroyed on world end/disable. Runtime pack reload is
@@ -302,6 +311,7 @@ void observeSelection(Player& player, ShooterState& s) {
         // already captured in the new dimension before this observation.
         (void)hitinput::snapshot(player);
         queueFullSync(player, "dimension");
+        s.heatTimestamp = boltNowMs();
     }
     s.observedDimension = dimension;
     auto item = nbt::readGun(player.getSelectedItem());
@@ -310,6 +320,7 @@ void observeSelection(Player& player, ShooterState& s) {
         std::lock_guard lock(sprintMutex);
         if (sprintLifeResets.erase(keyOf(player))) {
             s.shootSprintIntent = {};
+            s.heatTimestamp = boltNowMs();
             if (logic) logic->clearTasks(keyOf(player));
         }
         if (s.sprintOwner != static_cast<Mob*>(&player)) {
@@ -361,6 +372,16 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
     item->barrel = ammo.barrel;
     if (consume) nbt::writeSelectedGun(player, *item);
     context->item = *item;
+    if (data.heat) {
+        auto found = states.find(key);
+        if (found == states.end()) return false;
+        auto api = scriptApi(player, *item, *gunEntry(item->gunId), found->second, context->diagnostic);
+        bool heated = gunLogic().handleShootHeat(api); // after successful ammo reduction, once per cycle, not per pellet
+        api.commitView();
+        if (!heated) return false; // Java exception skips projectile emission; pre-error writes persist
+        if (!sameHold(key, *context)) return false;
+        context->item = *nbt::readGun(player.getSelectedItem());
+    }
     bullet::fire(player,item->gunId, data, mode, inaccuracy, context->diagnostic);
     return true;
 }
@@ -378,7 +399,7 @@ char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClient
     observeSelection(player, s);
     if (drawing(s, *entry)) return "IS_DRAWING";
     if (gunLogic().pendingShots(keyOf(player))) return "COOL_DOWN";
-    if (gun::serverCooldownMs(data, item->fireMode, timestamp, s.lastShot) > 0) return "COOL_DOWN";
+    if (gun::serverCooldownMs(data, item->fireMode, timestamp, s.lastShot, item->heat.value_or(gun::HeatState{}).amount) > 0) return "COOL_DOWN";
 
     // TACZ SERVER_SHOOT_NETWORK_V: the client clock must stay within -300 / +300 ms + 2 ticks of
     // the server's. A jump re-syncs the offset and drops this pull.
@@ -394,6 +415,7 @@ char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClient
     if (gun::sprintBlocksShot(s.sprintTimeS)) return "IS_SPRINTING";
 
     gun::GunAmmo ammo{item->ammo, item->barrel};
+    if (data.heat && item->heat && item->heat->locked && gun::availableRounds(*data.bolt, ammo) > 0) return "OVERHEATED";
     switch (gun::prepareShot(*data.bolt, ammo)) {
     case gun::ShotCheck::NoAmmo:
         return "NO_AMMO";
@@ -448,7 +470,7 @@ char const* handleReload(Player& player) {
     if (gun::isReloading(s.reloadState)) return "ALREADY_RELOADING";
     // LivingEntityReload uses the same getter as synced publication, not receipt
     // time. Pending burst rounds remain an explicitly retained port restriction.
-    if (gun::syncedShootCooldownMs(true, &data, item->fireMode, serverNowMs(), s.clockOffset, s.lastShot) != 0) {
+    if (gun::syncedShootCooldownMs(true, &data, item->fireMode, serverNowMs(), s.clockOffset, s.lastShot, item->heat.value_or(gun::HeatState{}).amount) != 0) {
         return "COOL_DOWN";
     }
     if (gunLogic().pendingShots(keyOf(player))) return "COOL_DOWN";
@@ -533,6 +555,7 @@ void tickReload(Player& player, ShooterState& s) {
     if (api.ammo != gun::GunAmmo{item->ammo, item->barrel}) {
         item->ammo   = api.ammo.magazine;
         item->barrel = api.ammo.barrel;
+        if (auto live = nbt::readGun(player.getSelectedItem())) item->heat = live->heat;
         nbt::writeSelectedGun(player, *item);
         logger().info("[reload] {} loaded: {}{} rounds", player.getRealName(), item->ammo, gun::hasChamberedRound(entry->data.bolt, item->barrel) ? "+1" : "");
     }
@@ -551,6 +574,7 @@ void commitBoltAmmo(Player& player, nbt::GunItemState& item, lua::ScriptApi cons
     bool chambered = !item.barrel && api.ammo.barrel;
     item.ammo = api.ammo.magazine;
     item.barrel = api.ammo.barrel;
+    if (auto live = nbt::readGun(player.getSelectedItem())) item.heat = live->heat;
     nbt::writeSelectedGun(player, item); // same balanced NBT path as tickReload
     if (chambered) logger().info("[bolt] {} chambered", player.getRealName());
 }
@@ -566,7 +590,7 @@ char const* handleBolt(Player& player) {
     observeSelection(player, s);
     auto api = scriptApi(player, *item, *entry, s);
     gun::BoltCheck check;
-    check.shootCooldown = gun::syncedShootCooldownMs(true, &entry->data, item->fireMode, serverNowMs(), s.clockOffset, s.lastShot);
+    check.shootCooldown = gun::syncedShootCooldownMs(true, &entry->data, item->fireMode, serverNowMs(), s.clockOffset, s.lastShot, item->heat.value_or(gun::HeatState{}).amount);
     check.drawCooldown = gun::syncedDrawCooldownMs(true, &entry->data, s.draw, serverNowMs());
     check.reload = s.reloadState;
     check.serverBolting = s.isBolting;
@@ -606,7 +630,7 @@ void tickBolt(Player& player, ShooterState& s) {
 void tickHeat(Player& player, ShooterState& s) {
     auto item = nbt::readGun(player.getSelectedItem());
     auto entry = item ? gunEntry(item->gunId) : nullptr;
-    if (!entry || !entry->data.script) return; // no hook and default cooling is deferred
+    if (!entry || (!entry->data.script && !entry->data.heat)) return;
     auto api = scriptApi(player, *item, *entry, s);
     gunLogic().tickHeat(api, s.heatTimestamp);
     api.commitView();
@@ -681,7 +705,7 @@ void publishShooterData(Player& player, ShooterState& s) {
     auto data = entry ? &entry->data : nullptr;
     auto now = serverNowMs();
     snapshot.set({gun::sync::Key::ShootCoolDown, gun::syncedShootCooldownMs(item.has_value(), data,
-        item ? item->fireMode : std::nullopt, now, s.clockOffset, s.lastShot)});
+        item ? item->fireMode : std::nullopt, now, s.clockOffset, s.lastShot, item && item->heat ? item->heat->amount : 0)});
     snapshot.set({gun::sync::Key::MeleeCoolDown, gun::syncedMeleeCooldownMs(item.has_value(), data)});
     snapshot.set({gun::sync::Key::ReloadState, s.reloadValue});
     snapshot.set({gun::sync::Key::AimingProgress, s.aimingProgress});
@@ -689,6 +713,10 @@ void publishShooterData(Player& player, ShooterState& s) {
     snapshot.set({gun::sync::Key::IsAiming, s.isAiming});
     snapshot.set({gun::sync::Key::SprintTime, s.sprintTimeS});
     snapshot.set({gun::sync::Key::IsBolting, s.isBolting});
+    auto heat = item && data && data->heat ? item->heat.value_or(gun::HeatState{}) : gun::HeatState{};
+    snapshot.set({gun::sync::Key::HeatAmount, heat.amount});
+    snapshot.set({gun::sync::Key::IsOverheatLocked, heat.locked});
+    snapshot.set({gun::sync::Key::HeatIdentity, item && data && data->heat ? gun::heatIdentity(item->gunId, player.getSelectedItemSlot()) : int64_t{0}});
     char const* fullReason = nullptr;
     {
         std::lock_guard lock(syncQueueMutex);
@@ -735,7 +763,7 @@ void tick(Level& level) {
         else gunLogic().tickTasks(id);
         tickReload(player, s);
         tickBolt(player, s); // LivingEntityMixin:223-236, after reload/aim/sprint, before publication
-        tickHeat(player, s); // dispatch even without heat data; default cooling deferred
+        tickHeat(player, s); // dispatch even without heat data; nil hook defaults to Java cooling
     }
     // After every player's aim/sprint/burst/reload simulation, not from producers.
     level.forEachPlayer([&](Player& player) {

@@ -25,6 +25,8 @@ struct ScriptApi {
     pack::ResourceId        gunId;
     pack::GunData const*    data = nullptr;
     gun::GunAmmo            ammo;
+    gun::HeatState          heat;
+    bool                    heatStored = false;
     int                     maxAmmo        = 0; // ammo_amount (extended magazines come with attachments)
     int                     magExtentLevel = 0;
     std::optional<pack::FireMode> fireMode;
@@ -63,8 +65,29 @@ struct ScriptApi {
     void commitView() const { if (commit) commit(*this); }
     [[nodiscard]] int64_t getCurrentTimestamp() const { return wallClock ? wallClock() : nowMs; }
     [[nodiscard]] int64_t getLastShootTimestamp() const { return previousShot ? previousShot() : -1; }
-    [[nodiscard]] int64_t getShootInterval() const { return std::max<int64_t>(gun::triggerIntervalMs(*data, fireMode) - 5, 0); }
+    [[nodiscard]] int64_t getShootInterval() const { return std::max<int64_t>(gun::triggerIntervalMs(*data, fireMode, heat.amount) - 5, 0); }
     void adjustShootInterval(int64_t alpha) { if (adjustShot) adjustShot(alpha); }
+
+    [[nodiscard]] bool hasHeatData() const { return data && data->heat.has_value(); }
+    [[nodiscard]] float getHeatAmount() const { return heat.amount; }
+    void setHeatAmount(float amount) { heat.amount = gun::storedHeat(amount); heatStored = true; }
+    [[nodiscard]] bool isOverheatLocked() const { return heat.locked; }
+    void setOverheatLocked(bool locked) { heat.locked = locked; heatStored = true; }
+    [[nodiscard]] float getHeatMax() const { return hasHeatData() ? data->heat->max : 0.f; }
+    [[nodiscard]] float getHeatPerShot() const { return hasHeatData() ? data->heat->perShot : 0.f; }
+    [[nodiscard]] float getHeatMinRpm() const { return hasHeatData() ? data->heat->minRpmMod : 0.f; }
+    [[nodiscard]] float getHeatMaxRpm() const { return hasHeatData() ? data->heat->maxRpmMod : 0.f; }
+    [[nodiscard]] float getHeatMinInaccuracy() const { return hasHeatData() ? data->heat->minInaccuracy : 0.f; }
+    [[nodiscard]] float getHeatMaxInaccuracy() const { return hasHeatData() ? data->heat->maxInaccuracy : 0.f; }
+    [[nodiscard]] int64_t getOverheatTime() const { return hasHeatData() ? data->heat->overHeatTime : 0; }
+    [[nodiscard]] int64_t getCoolingDelay() const { return hasHeatData() ? data->heat->coolingDelay : 0; }
+    [[nodiscard]] float calcHeatReduction(int64_t timestamp) const {
+        return hasHeatData() ? gun::heatReduction(*data->heat, getCurrentTimestamp(), timestamp) : 0.f;
+    }
+    void handleShootHeat() { if (hasHeatData()) { gun::addShotHeat(*data->heat, heat); heatStored = true; } }
+    void defaultTickHeat(int64_t timestamp) {
+        if (hasHeatData()) gun::coolHeat(*data->heat, heat, getCurrentTimestamp(), timestamp);
+    }
 
     // Set by GunLogic for the script data cache (ShooterDataHolder.scriptData).
     GunLogic* logic      = nullptr;

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "pack/GunData.h"
+#include "gun/HeatRules.h"
 
 // Per-shot gun values derived from GunData, following TACZ's attachment-free cache
 // initialisers (resource/modifier/custom/*Modifier.initCache) and EntityKineticBullet.
@@ -30,9 +31,10 @@ inline int roundsPerMinute(GunData const& data, std::optional<FireMode> mode) {
     return rpm <= 0 ? 300 : rpm;
 }
 
-// GunData.getShootInterval without heat: 60000 / clamp(rpm, 1, 1200) ms.
-inline int64_t shootIntervalMs(GunData const& data, std::optional<FireMode> mode) {
-    return 60'000 / std::clamp(roundsPerMinute(data, mode), 1, 1200);
+// GunData.getShootInterval: heat modifies the clamped cache RPM before division.
+inline int64_t shootIntervalMs(GunData const& data, std::optional<FireMode> mode, float heat = 0) {
+    int rpm = std::clamp(roundsPerMinute(data, mode), 1, 1200);
+    return 60'000 / (data.heat ? heatRpm(rpm, *data.heat, heat) : rpm);
 }
 
 // GunData.getBurstShootInterval.

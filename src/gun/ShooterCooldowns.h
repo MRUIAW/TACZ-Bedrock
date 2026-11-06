@@ -8,10 +8,10 @@ namespace tacz::gun {
 // LivingEntityShoot.java:228-262, translated onto our existing client timestamp
 // timeline. Unlike receipt time, serverNow - clockOffset is comparable to lastShot.
 inline int64_t syncedShootCooldownMs(bool hasGun, GunData const* data, std::optional<FireMode> mode,
-    int64_t serverNow, std::optional<int64_t> clockOffset, std::optional<int64_t> lastShot) {
+    int64_t serverNow, std::optional<int64_t> clockOffset, std::optional<int64_t> lastShot, float heat = 0) {
     if (!hasGun) return 0;
     if (!data) return -1;
-    return serverCooldownMs(*data, mode, serverNow - clockOffset.value_or(0), lastShot);
+    return serverCooldownMs(*data, mode, serverNow - clockOffset.value_or(0), lastShot, heat);
 }
 
 // LivingEntityDrawGun.java:59-77, including future timestamps during put-away.

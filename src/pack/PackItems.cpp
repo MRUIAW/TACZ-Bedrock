@@ -44,6 +44,7 @@ nlohmann::json itemUserData(ItemIdentity const& identity,GunData const* gun) {
         tag["GunFireMode"]=mode==FireMode::Auto ? "AUTO" : mode==FireMode::Semi ? "SEMI" : mode==FireMode::Burst ? "BURST" : "UNKNOWN";
         tag["GunCurrentAmmoCount"]=ammo.magazine;
         tag["HasBulletInBarrel"]=ammo.barrel; // native bridge writes ByteTag
+        if (gun->heat) tag["HeatAmount"]=0.f; // native bridge writes FloatTag
     }
     return tag;
 }

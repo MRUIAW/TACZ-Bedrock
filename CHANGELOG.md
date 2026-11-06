@@ -8,6 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.30] - 2026-11-07
+
+### Added - authoritative gun heat (live acceptance pending)
+
+- Implement TACZ heat per successful round, total-elapsed tick cooling with normal
+  and overheat delays, overheat trigger lock until zero, persistent HeatAmount /
+  OverHeated item NBT, heat RPM and preparation-time inaccuracy multipliers.
+- Provide heat Lua APIs and strict handle_shoot_heat / tick_heat overrides with
+  default fallback only for nil; retain mutations before script errors. Extend
+  existing shooter sync (codec/LL packet revision 2) with heat/lock/held identity;
+  wire real animation inputs and heat HUD with percentage and blinking lock.
+- Add synthetic state-machine, timing, Lua, sync, lifecycle, animation and HUD
+  coverage. Split heat from inventory-direct feed in ROADMAP; the latter remains
+  independent work. See docs/HEAT-0.4.30.md for Java parity and manual checks.
+- No new hook, RVA, deployment, game launch or LL symbol request. Version 0.4.29
+  is reserved for the parallel explosion task.
+- Server Release then client Release link successfully, zero missing symbols on
+  both; 506 cases / 1,330,302 assertions pass. Stage both variants and packs in
+  mech-heat-artifacts; final configuration is client Release. Runtime acceptance
+  remains pending, including Minigun after the independent inventory-feed merge.
+
 ## [0.4.29] - 2026-11-07
 
 ### Added - server-authoritative explosive ammunition (pending runtime acceptance)

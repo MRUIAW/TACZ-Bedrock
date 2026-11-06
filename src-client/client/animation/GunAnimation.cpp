@@ -137,6 +137,10 @@ void refresh() {
     auto& c = session->context;
     auto const& data = session->entry->data;
     c.allowedAttachmentTypes = &data.allowAttachmentTypes;
+    auto heat = gun->heat.value_or(gun::HeatState{});
+    if (!hand.puttingAway) heat = shooter::syncedHeat(gun->gunId, player->getSelectedItemSlot(), heat);
+    c.overHeat = data.heat && heat.locked;
+    c.heatProgress = data.heat ? gun::heatProgress(*data.heat, heat.amount) : 0.f;
     c.ammo = gun->ammo;
     c.barrel = data.bolt != pack::Bolt::OpenBolt && gun->barrel;
     c.maxAmmo = data.ammoAmount;

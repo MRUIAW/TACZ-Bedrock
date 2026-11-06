@@ -57,6 +57,7 @@ bool giveGun(Player& player,pack::ResourceId const& id) {
     for (auto it=values.begin();it!=values.end();++it) {
         if (it->is_boolean()) (*tag)[it.key()]=ByteTag{it->get<bool>() ? 1 : 0};
         else if (it->is_number_integer()) (*tag)[it.key()]=IntTag{it->get<int>()};
+        else if (it->is_number_float()) (*tag)[it.key()]=FloatTag{it->get<float>()};
         else (*tag)[it.key()]=StringTag{it->get<std::string>()};
     }
     // No language-fixed display.Name: clients resolve the pack name at hover time.

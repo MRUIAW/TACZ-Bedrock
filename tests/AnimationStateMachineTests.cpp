@@ -166,6 +166,15 @@ TEST_CASE("Animation VM: LuaJ compatibility, sandbox and neutral context API") {
     CHECK(delta == -1);
 }
 
+TEST_CASE("Animation VM exposes real overheat and clamped heat progress") {
+    auto packs = registryWith(R"(return {initialize=function(self,c)
+        assert(c:isOverHeat() and c:getHeatProgress()==1)
+    end})");
+    auto clips=testClips(); lua::AnimationContext ctx; ctx.overHeat=true; ctx.heatProgress=1.5f;
+    lua::AnimationStateMachine machine(packs,clips,{"test","machine"},ctx);
+    CHECK(machine.initialize(0)); CHECK(machine.healthy());
+}
+
 TEST_CASE("Animation VM: read-only typed NBT accessor") {
     auto packs = registryWith(R"(
         return {initialize=function(self,c)

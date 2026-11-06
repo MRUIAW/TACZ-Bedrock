@@ -46,24 +46,24 @@ inline bool firesContinuously(GunData const& data, std::optional<FireMode> mode)
 }
 
 // Minimum time between trigger pulls, ms: burst min_interval, otherwise the shoot interval.
-inline int64_t triggerIntervalMs(GunData const& data, std::optional<FireMode> mode) {
+inline int64_t triggerIntervalMs(GunData const& data, std::optional<FireMode> mode, float heat = 0) {
     // Java LivingEntityShoot.java:251 / LocalPlayerShoot.java:328 multiply as float
     // before truncating (promoting e.g. 0.57F to double would yield 569, not 570).
     if (mode == FireMode::Burst) return static_cast<int64_t>(static_cast<float>(data.burst.minInterval) * 1000.f);
-    return shootIntervalMs(data, mode);
+    return shootIntervalMs(data, mode, heat);
 }
 
 // LivingEntityShoot.getShootCoolDown: remaining cooldown at `now` (client timestamps), less
 // TACZ's 5 ms latency window. No previous shot means no cooldown.
-inline int64_t serverCooldownMs(GunData const& data, std::optional<FireMode> mode, int64_t now, std::optional<int64_t> lastShot) {
+inline int64_t serverCooldownMs(GunData const& data, std::optional<FireMode> mode, int64_t now, std::optional<int64_t> lastShot, float heat = 0) {
     if (!lastShot) return 0;
-    return std::max<int64_t>(triggerIntervalMs(data, mode) - (now - *lastShot) - 5, 0);
+    return std::max<int64_t>(triggerIntervalMs(data, mode, heat) - (now - *lastShot) - 5, 0);
 }
 
 // LocalPlayerShoot.getCoolDown: the client's own view, without the window.
-inline int64_t clientCooldownMs(GunData const& data, std::optional<FireMode> mode, int64_t now, std::optional<int64_t> lastShot) {
+inline int64_t clientCooldownMs(GunData const& data, std::optional<FireMode> mode, int64_t now, std::optional<int64_t> lastShot, float heat = 0) {
     if (!lastShot) return 0;
-    return std::max<int64_t>(triggerIntervalMs(data, mode) - (now - *lastShot), 0);
+    return std::max<int64_t>(triggerIntervalMs(data, mode, heat) - (now - *lastShot), 0);
 }
 
 // Magazine-fed ammo state as stored on the gun item.
