@@ -1,0 +1,8 @@
+[Prelink]: Generating bedrock_runtime_api.lib...
+[Prelink]: Processing archive: C:\Users\MRUIAW\AppData\Local\.xmake\packages\l\levilamina\26.60.3\e3a0a9d742d44b83830e98abef0229d6\lib\LeviLamina.lib
+[Prelink]: Processing archive: C:\Users\MRUIAW\AppData\Local\.xmake\packages\f\fmt\11.2.0\ee1902dd7cff4195a287949f80dbce70\lib\fmt.lib
+[Prelink]: Processing archive: C:\Users\MRUIAW\AppData\Local\.xmake\packages\l\leveldb\1.23\2532d000dc9d47cbb618c80ba0e6d806\lib\leveldb.lib
+[Prelink]: Processing archive: C:\Users\MRUIAW\AppData\Local\.xmake\packages\s\snappy\1.2.2\b3244272357b4994abb43dc0aa939d28\lib\snappy.lib
+[Prelink]: Processing archive: C:\Users\MRUIAW\AppData\Local\.xmake\packages\s\symbolprovider\v1.3.0\8ef9d781a7854895b90a561f7f9be0ea\lib\SymbolProvider.lib
+[Prelink]: Processing archive: C:\Users\MRUIAW\AppData\Local\.xmake\packages\l\lua\v5.4.8\142eee504b0a4c12a133823d0000dbe9\lib\lua.lib
+[Prelink]: Done.

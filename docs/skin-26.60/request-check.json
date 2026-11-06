@@ -1,0 +1,21 @@
+{
+  "requests": 2,
+  "duplicates": 0,
+  "not_in_link_output": 0,
+  "per_symbol": [
+    {
+      "symbol": "__imp_?_applyPlayerSkin@PersonaNetworkHandlerDelegate@@QEAAXAEAVIClientInstance@@AEBVSkinProcessingRequest@@AEBVSerializedSkinRef@@PEBUImage@mce@@3@Z",
+      "exact_link_output_match": true,
+      "platform": "Client",
+      "marker": "MCNAPI",
+      "native_existence": "unverified; requires separately authorized IDA investigation"
+    },
+    {
+      "symbol": "__imp_?_removeOldSkinProcessRequests@PersonaNetworkHandlerDelegate@@QEAAXAEBVUUID@mce@@@Z",
+      "exact_link_output_match": true,
+      "platform": "Client",
+      "marker": "MCNAPI",
+      "native_existence": "unverified; requires separately authorized IDA investigation"
+    }
+  ]
+}

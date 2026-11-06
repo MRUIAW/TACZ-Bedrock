@@ -1,0 +1,28 @@
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\fields.cpp(29,12): warning: 'skin_owner' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   29 | PROBE auto skin_owner(Player const& p) { return p.mSkin.get()->mSkinImpl.get(); }
+      |            ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\fields.cpp(31,12): warning: 'cpu_image' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   31 | PROBE auto cpu_image(SerializedSkinImpl const& s) { return &s.mSkinImage.get().mImageBytes; }
+      |            ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\fields.cpp(32,12): warning: 'texture_data' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   32 | PROBE auto texture_data(ClientSkin const& s) { return s.mSkinInfoData->mSkinTexture->mBedrockTextureData.get(); }
+      |            ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\fields.cpp(33,12): warning: 'geometry_info' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   33 | PROBE auto geometry_info(GeometryPtr const& p) { return p.mGeometryInfoPtr.get(); }
+      |            ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\fields.cpp(34,12): warning: 'geometry' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   34 | PROBE auto geometry(GeometryInfo const& i) { return i.mPtr.get(); }
+      |            ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\fields.cpp(35,12): warning: 'actor' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   35 | PROBE auto actor(ActorRenderData const& d) { return d.mActor; }
+      |            ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\fields.cpp(36,12): warning: 'request' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   36 | PROBE auto request(SkinProcessingRequest const& r) { return r.mRequestId; }
+      |            ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\fields.cpp(37,12): warning: 'appearance_arm' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   37 | PROBE auto appearance_arm(PersonaAppearance const& a) { return a.mCustomSkinArmSize; }
+      |            ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\fields.cpp(38,12): warning: 'thread_marker' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   38 | PROBE auto thread_marker(SerializedSkinRef const& s) { return s.mSkinImpl.get()->mThreadIdInitialized; }
+      |            ^
+9 warnings generated.

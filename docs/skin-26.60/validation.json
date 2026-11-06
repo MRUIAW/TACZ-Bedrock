@@ -1,0 +1,47 @@
+{
+  "sdk_headers_rehashed": 41,
+  "sdk_changes_detected": 0,
+  "probe_steps_checked": 16,
+  "link_success": [
+    "api",
+    "virtual",
+    "fields"
+  ],
+  "expected_link_failure": {
+    "missing": 1120,
+    "game_symbols": 5
+  },
+  "symbol_missing_counts": {
+    "api": 0,
+    "virtual": 0,
+    "fields": 0,
+    "missing": 5
+  },
+  "request_check": {
+    "requests": 2,
+    "duplicates": 0,
+    "not_in_link_output": 0,
+    "per_symbol": [
+      {
+        "symbol": "__imp_?_applyPlayerSkin@PersonaNetworkHandlerDelegate@@QEAAXAEAVIClientInstance@@AEBVSkinProcessingRequest@@AEBVSerializedSkinRef@@PEBUImage@mce@@3@Z",
+        "exact_link_output_match": true,
+        "platform": "Client",
+        "marker": "MCNAPI",
+        "native_existence": "unverified; requires separately authorized IDA investigation"
+      },
+      {
+        "symbol": "__imp_?_removeOldSkinProcessRequests@PersonaNetworkHandlerDelegate@@QEAAXAEBVUUID@mce@@@Z",
+        "exact_link_output_match": true,
+        "platform": "Client",
+        "marker": "MCNAPI",
+        "native_existence": "unverified; requires separately authorized IDA investigation"
+      }
+    ]
+  },
+  "main_tree_clean": true,
+  "main_tree_head": "3460455e9838049e8b970a145f02dd6db522a1f4",
+  "roadmap_only_changed_line": 222,
+  "utf8_no_bom_crlf": true,
+  "symbol_missing_exe_sha256": "8d5c351076fb99b0762462501f970d90b7aa24601f1bb45c2ed903c4cf72622c",
+  "symbol_missing_lua_sha256": "41a0bc2af4782690764f11941d71760a80d2a03f883513bef10e0fead39c0e32"
+}

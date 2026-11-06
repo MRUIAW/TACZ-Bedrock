@@ -1,0 +1,10 @@
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\api.cpp(34,26): warning: 'handle_copy' has C-linkage specified, but returns user-defined type 'mce::ClientTexture' which is incompatible with C [-Wreturn-type-c-linkage]
+   34 | PROBE mce::ClientTexture handle_copy(mce::ClientTexture const& h) { return h; }
+      |                          ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\api.cpp(35,23): warning: 'texture' has C-linkage specified, but returns user-defined type 'mce::TexturePtr' which is incompatible with C [-Wreturn-type-c-linkage]
+   35 | PROBE mce::TexturePtr texture(BedrockTexture const& b, ResourceLocation const& r, cg::TextureSetLayerType l) { return mce::TexturePtr(b,r,l); }
+      |                       ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\api.cpp(37,23): warning: 'upload' has C-linkage specified, but returns user-defined type 'BedrockTexture &' which is incompatible with C [-Wreturn-type-c-linkage]
+   37 | PROBE BedrockTexture& upload(mce::TextureGroup& g, ResourceLocation const& r, cg::ImageBuffer b) { return g.uploadTexture(r,std::move(b)); }
+      |                       ^
+3 warnings generated.

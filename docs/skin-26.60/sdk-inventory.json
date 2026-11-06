@@ -1,0 +1,207 @@
+[
+  {
+    "path": "mc/client/components/ClientSkin.h",
+    "sha256": "600ea47a7dae710afb1c13f41660195e62a7a39cab0316847d3285144c00eed9",
+    "lines": 26
+  },
+  {
+    "path": "mc/client/components/ClientSkinSystem.h",
+    "sha256": "4c92360f234231e22db77c240e9532ec23677456949c16e4f477be944385f3c2",
+    "lines": 101
+  },
+  {
+    "path": "mc/client/model/Geometry.h",
+    "sha256": "c2b5934eb78f2010ab6bd6be295c5c8b957e1b1b5a7d378f6c17ba3f6f167001",
+    "lines": 244
+  },
+  {
+    "path": "mc/client/model/GeometryGroup.h",
+    "sha256": "b2da8462246458b8fdfa0b4702fa0d37d1ce2a98ba369ba7d67a25ef74acc0dd",
+    "lines": 192
+  },
+  {
+    "path": "mc/client/model/GeometryInfo.h",
+    "sha256": "6e2fc51627d92258347d139a2f36b8e4f1a19a7be6155bf714d8a0dc6aeb8e52",
+    "lines": 20
+  },
+  {
+    "path": "mc/client/model/GeometryPtr.h",
+    "sha256": "64abf851f943fcfdba3b38bf2e911e689b44fb288d4078d7cf222e8e8b8d1ca3",
+    "lines": 58
+  },
+  {
+    "path": "mc/client/network/IPersonaNetworkHandlerDelegate.h",
+    "sha256": "fb69051fae5ff4a86537ad82acfe70831c0dc263556bf0d1297de1820fad171b",
+    "lines": 48
+  },
+  {
+    "path": "mc/client/network/PersonaNetworkHandlerDelegate.h",
+    "sha256": "ef768c8118f03993e17c4bd77cc57a850d83c74bdc00c9d14afc4013ddb772c5",
+    "lines": 186
+  },
+  {
+    "path": "mc/client/network/SkinProcessingRequest.h",
+    "sha256": "0c9e2b1d504f76172f4ce82beb0a948d9596511f0a17546f3af3b7f6599105ba",
+    "lines": 18
+  },
+  {
+    "path": "mc/client/persona/character/PersonaAppearance.h",
+    "sha256": "8e928226393e37adb0ad868f56e24ae5f85ffc20189622c948528089ccdd4c0e",
+    "lines": 179
+  },
+  {
+    "path": "mc/client/persona/ClientSkinInfoData.h",
+    "sha256": "8b825433263fc20de83e93e4688543c122a81cb5951b5f145a50ddbac18fb9d4",
+    "lines": 81
+  },
+  {
+    "path": "mc/client/persona/Skin.h",
+    "sha256": "e7bdab95ef3a2e3dc3682efe35f16e1da1ac6131a6f9a464ac46d1b5a45f50a7",
+    "lines": 111
+  },
+  {
+    "path": "mc/client/persona/SkinRepository.h",
+    "sha256": "aeba4b06c13781703eea52aca20b5071c28319fe9fe90b511148043c8afc3d2b",
+    "lines": 414
+  },
+  {
+    "path": "mc/client/player/LocalPlayer.h",
+    "sha256": "c95789a56cf31037f8ea16873339cba45ffeade378cdd4f5f1060c1110a11e20",
+    "lines": 698
+  },
+  {
+    "path": "mc/client/renderer/actor/ActorRenderData.h",
+    "sha256": "0a1fb8978b629cfa01fde86a8f097ff511a6b4ac2fbb8ba8c8e93337d18cf6ec",
+    "lines": 81
+  },
+  {
+    "path": "mc/client/renderer/FrameUpdateContext.h",
+    "sha256": "b0470f118b8a7134abd03c8e4c19bab6e1824db2b2068047ae73e0edbb9b1255",
+    "lines": 43
+  },
+  {
+    "path": "mc/client/renderer/FrameUpdateContextBase.h",
+    "sha256": "ee9db7f69fe7375f6089fffda142105acf1b854dd1d14571d2ea0e45347eae9c",
+    "lines": 5
+  },
+  {
+    "path": "mc/client/renderer/TextureGroup.h",
+    "sha256": "2e78567178b88e18b6ee621c8c4b85819e597a0e0a090ac4b50dc883a64657b7",
+    "lines": 216
+  },
+  {
+    "path": "mc/client/world/actor/animation/ClientAnimationComponent.h",
+    "sha256": "b7b57ef2c83dfb67cbb8cf09d47bd374024a692e2f6d475e61199d6faeac5374",
+    "lines": 116
+  },
+  {
+    "path": "mc/deps/core/checked_resource_service/ClientResourcePointer.h",
+    "sha256": "df183434d609f91e9e7d6cb4d1828066a96a136c2d770756b4e3a3b866eb6310",
+    "lines": 17
+  },
+  {
+    "path": "mc/deps/core/image/Image.h",
+    "sha256": "c91954b107a3e40460870f12c7620e8f5fa197523566813131cf8fc436d0aa22",
+    "lines": 44
+  },
+  {
+    "path": "mc/deps/minecraft_renderer/renderer/BedrockTexture.h",
+    "sha256": "fe16a3575bf3ac9925dc871277ef84d0d5d01b71f9be29ca7b4988b925f0db2e",
+    "lines": 99
+  },
+  {
+    "path": "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h",
+    "sha256": "b7e940739ef5d3e7d4caac18d9981d2cd0f38bfa40d3fbf041a6535ce2004c76",
+    "lines": 22
+  },
+  {
+    "path": "mc/deps/minecraft_renderer/renderer/TexturePtr.h",
+    "sha256": "8f422c8b056d323ff2384ba770a8c9c15903c58beba824bb95d6bf727c27009d",
+    "lines": 71
+  },
+  {
+    "path": "mc/deps/minecraft_renderer/resources/ClientTexture.h",
+    "sha256": "08773b39299079744db3fa14c62555ff7f3c66d4d08a3d71b45f58b81f66c10e",
+    "lines": 53
+  },
+  {
+    "path": "mc/deps/shared_types/persona/ArmSizeType.h",
+    "sha256": "b05620cd63401079b42ab87401b2b4dd985e811f7bf8474171c28a8ef26dc31a",
+    "lines": 14
+  },
+  {
+    "path": "mc/external/render_dragon/resources/ResourceBlockTemplate.h",
+    "sha256": "d08e061b17968ae9af89a093b0a0623a7b516e3a61a545ab652869a9d0fdd770",
+    "lines": 124
+  },
+  {
+    "path": "mc/external/render_dragon/resources/ResourcePointer.h",
+    "sha256": "0b32d14a21404a74ab179f2e80d5e0a2c0b937d9afecb06f34a8a3988ff8e050",
+    "lines": 38
+  },
+  {
+    "path": "mc/util/gltf/Image.h",
+    "sha256": "92280e461b2169ad7dde893ffee5c2c16618734edec5543fd0cec3e8cd456fcb",
+    "lines": 31
+  },
+  {
+    "path": "mc/util/ThreadOwner.h",
+    "sha256": "69bc7dcc2946f47491ad5811ac975f15dccdcd993365f04d3fce0fe4239a0f2f",
+    "lines": 22
+  },
+  {
+    "path": "mc/world/actor/animation/AnimationComponent.h",
+    "sha256": "f719c56f438eb70d66819278afa6f62ef3fb060fa41f0b62111d59913bc0f362",
+    "lines": 293
+  },
+  {
+    "path": "mc/world/actor/player/persona/ArmSize.h",
+    "sha256": "42bd2d75de48371fc7b5ac06512a5bdd730f98aa2ce25133a3b763e85ebf23b6",
+    "lines": 37
+  },
+  {
+    "path": "mc/world/actor/player/SerializedSkinImpl.h",
+    "sha256": "b384326d647cce2d196cad1e038d1118b11baecb48b3cfbfbb490688bd6e7b0e",
+    "lines": 135
+  },
+  {
+    "path": "mc/world/actor/player/SerializedSkinRef.h",
+    "sha256": "f6d273dd6dc6d4a1059ffff3759181455d0508ded0879a34c351ac0e333e4eec",
+    "lines": 167
+  },
+  {
+    "path": "mc/world/actor/player/SkinImage.h",
+    "sha256": "3094ecf27e9ae7cb6f06c9e0ed026607a3f10b0243e1d774d826f120be941b7b",
+    "lines": 16
+  },
+  {
+    "path": "mc/world/actor/player/SkinInfoData.h",
+    "sha256": "9db6596955c63d3f7818a594549e99c3bf520e3a755dcb5621297d42b83eebe3",
+    "lines": 45
+  },
+  {
+    "path": "mc/world/actor/RenderParams.h",
+    "sha256": "a8517169f39fdf6be1b4495eea8098894f06c769f545b16b0f91ae7c449d5df8",
+    "lines": 134
+  },
+  {
+    "path": "mc/world/actor/player/Player.h",
+    "sha256": "2e1e5850d8520f0e26c774d006d7566bbe0fe32dfce5f3f3625b391504896f72",
+    "lines": 1478
+  },
+  {
+    "path": "mc/client/game/IClientInstance.h",
+    "sha256": "78627abb9be58deb1068237a37ac940ecbcde8b72a713fa9f4d8291d5ed1c370",
+    "lines": 1098
+  },
+  {
+    "path": "mc/client/game/ClientInstance.h",
+    "sha256": "17b6ab1b3a52ca218ac432bf38276910b271cc6017da75aed9ec9ebb712e01bd",
+    "lines": 2329
+  },
+  {
+    "path": "mc/client/network/LegacyClientNetworkHandler.h",
+    "sha256": "d5323c276f7cc7af58e9391a99d11ca4bda393ad3a42eb069b578be0cd79f417",
+    "lines": 435
+  }
+]

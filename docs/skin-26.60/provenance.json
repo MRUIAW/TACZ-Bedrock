@@ -1,0 +1,10 @@
+{
+  "sdk": "C:\\Users\\MRUIAW\\AppData\\Local\\.xmake\\packages\\l\\levilamina\\26.60.3\\e3a0a9d742d44b83830e98abef0229d6",
+  "sdk_manifest_sha256": "4981618dd58903ffa484719c16f3614410f85f0c59dd20dfcf9b523036724dfc",
+  "actual_project_cache": "C:\\Users\\MRUIAW\\AppData\\Local\\Temp\\opencode\\port-2660\\.xmake\\windows\\x64\\cache\\package",
+  "actual_cache_sha256": "f5126a0431f3fe6907153f8eb562450d2aacb17a073a29dcbb5984ecfa079fa7",
+  "actual_build_log": "C:\\Users\\MRUIAW\\AppData\\Local\\Temp\\opencode\\port-2660-artifacts\\evidence\\26.60.3-cursor-fix\\build-client.txt",
+  "actual_build_log_sha256": "81ab226a0e3ab18262680d4bcba287ae1787d0d24abb8e6c58475c6d62614905",
+  "main_tree_stale_cache": "26.51.9; compile_commands.json=26.51.7; not used",
+  "baseline": "3460455e9838049e8b970a145f02dd6db522a1f4"
+}

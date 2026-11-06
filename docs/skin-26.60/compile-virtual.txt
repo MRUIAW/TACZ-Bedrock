@@ -1,0 +1,10 @@
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\virtual.cpp(24,12): warning: 'subclient' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   24 | PROBE auto subclient(IClientInstance& c) { return c.getClientSubId(); }
+      |            ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\virtual.cpp(25,12): warning: 'textures' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   25 | PROBE auto textures(IClientInstance& c) { return c.getTextureGroup(); }
+      |            ^
+C:\Users\MRUIAW\AppData\Local\Temp\opencode\skin-api-2660\build\skin-audit\virtual.cpp(26,12): warning: 'geometries' has C-linkage specified, but returns user-defined type 'auto' which is incompatible with C [-Wreturn-type-c-linkage]
+   26 | PROBE auto geometries(IClientInstance& c) { return c.getGeometryGroup(); }
+      |            ^
+3 warnings generated.

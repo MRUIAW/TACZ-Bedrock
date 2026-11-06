@@ -1,0 +1,43 @@
+{
+  "defaultLibs": [],
+  "missing": [
+    {
+      "name": "?$tryGetRemoteAppearance@PersonaNetworkHandlerDelegate@@QEBAPEBVPersonaAppearance@@AEBVUUID@mce@@@Z",
+      "referencedBy": [
+        "C:\\Users\\MRUIAW\\AppData\\Local\\Temp\\opencode\\skin-api-2660\\build\\skin-audit\\missing.obj"
+      ]
+    },
+    {
+      "name": "?_applyPlayerSkin@PersonaNetworkHandlerDelegate@@QEAAXAEAVIClientInstance@@AEBVSkinProcessingRequest@@AEBVSerializedSkinRef@@PEBUImage@mce@@3@Z",
+      "referencedBy": [
+        "C:\\Users\\MRUIAW\\AppData\\Local\\Temp\\opencode\\skin-api-2660\\build\\skin-audit\\missing.obj"
+      ]
+    },
+    {
+      "name": "?_removeOldSkinProcessRequests@PersonaNetworkHandlerDelegate@@QEAAXAEBVUUID@mce@@@Z",
+      "referencedBy": [
+        "C:\\Users\\MRUIAW\\AppData\\Local\\Temp\\opencode\\skin-api-2660\\build\\skin-audit\\missing.obj"
+      ]
+    },
+    {
+      "name": "?getNode@Geometry@@QEBAPEBUNode@1@V?$basic_string_view@DU?$char_traits@D@std@@@std@@@Z",
+      "referencedBy": [
+        "C:\\Users\\MRUIAW\\AppData\\Local\\Temp\\opencode\\skin-api-2660\\build\\skin-audit\\missing.obj"
+      ]
+    },
+    {
+      "name": "?getSkinImage@Skin@@QEBAPEBUImage@mce@@AEBV?$not_null@V?$NonOwnerPointer@VMinecraftGraphics@@@Bedrock@@@gsl@@@Z",
+      "referencedBy": [
+        "C:\\Users\\MRUIAW\\AppData\\Local\\Temp\\opencode\\skin-api-2660\\build\\skin-audit\\missing.obj"
+      ]
+    }
+  ],
+  "summary": {
+    "archiveMembers": 7468,
+    "defaultLibsLoaded": 7,
+    "missing": 5,
+    "plainObjects": 1,
+    "pulledObjects": 36,
+    "weak": 0
+  }
+}

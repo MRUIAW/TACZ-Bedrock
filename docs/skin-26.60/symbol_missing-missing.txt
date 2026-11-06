@@ -1,0 +1,5 @@
+?$tryGetRemoteAppearance@PersonaNetworkHandlerDelegate@@QEBAPEBVPersonaAppearance@@AEBVUUID@mce@@@Z
+?_applyPlayerSkin@PersonaNetworkHandlerDelegate@@QEAAXAEAVIClientInstance@@AEBVSkinProcessingRequest@@AEBVSerializedSkinRef@@PEBUImage@mce@@3@Z
+?_removeOldSkinProcessRequests@PersonaNetworkHandlerDelegate@@QEAAXAEBVUUID@mce@@@Z
+?getNode@Geometry@@QEBAPEBUNode@1@V?$basic_string_view@DU?$char_traits@D@std@@@std@@@Z
+?getSkinImage@Skin@@QEBAPEBUImage@mce@@AEBV?$not_null@V?$NonOwnerPointer@VMinecraftGraphics@@@Bedrock@@@gsl@@@Z
