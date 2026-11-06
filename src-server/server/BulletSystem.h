@@ -14,7 +14,7 @@ class Player;
 // Per tick the authoritative path is ray-traced against
 // blocks and entities; entity hits deal TACZ damage (distance falloff, headshot, armour
 // ignore, pierce). Accepted damage sends hit/kill feedback to the shooter.
-// Not yet: player latency rewind, explosions.
+// Explosion ammo uses server damage/fuses and native effects. Not yet: player latency rewind.
 namespace tacz::server::bullet {
 
 void enable();

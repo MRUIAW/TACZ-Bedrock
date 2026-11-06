@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "gun/GunStats.h"
+#include "gun/Explosion.h"
 #include "pack/GunPackLoader.h"
 
 using namespace tacz;
@@ -46,6 +47,24 @@ TEST_CASE("Default gun pack loads every gun and ammo without warnings") {
     for (auto const& [gunId, gun] : pack.registry.guns()) {
         CAPTURE(gunId.toString());
         CHECK(pack.registry.ammo(*gun.data.ammoId) != nullptr);
+    }
+}
+
+TEST_CASE("Default M320 and RPG7 opt into different explosion destruction rules") {
+    for (auto name:{"tacz:m320","tacz:rpg7"}) {
+        auto const* gun=defaultPack().registry.gun(id(name));
+        REQUIRE(gun);
+        REQUIRE(gun->data.bullet.explosion);
+        auto const& explosion=*gun->data.bullet.explosion;
+        CHECK(explosion.explode);
+        CHECK(explosion.knockback);
+        CHECK(gun::explosion::delayTicks(explosion.delay)==600);
+        CHECK(gun->data.bullet.life*20<gun::explosion::delayTicks(explosion.delay));
+        if (std::string_view(name)=="tacz:m320") {
+            CHECK(explosion.damage==50); CHECK(explosion.radius==6); CHECK_FALSE(explosion.destroyBlock);
+        } else {
+            CHECK(explosion.damage==120); CHECK(explosion.radius==3); CHECK(explosion.destroyBlock);
+        }
     }
 }
 

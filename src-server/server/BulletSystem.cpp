@@ -66,6 +66,8 @@
 #include "ll/api/event/command/ServerCommandRegisterEvent.h"
 #include "mc/server/commands/CommandOrigin.h"
 #include "mc/server/commands/CommandOutput.h"
+#include "gun/Explosion.h"
+#include "server/AmmoExplosion.h"
 
 namespace tacz::server::bullet {
 struct HoleDiagnosticParams { int count; };
@@ -89,6 +91,8 @@ struct Bullet {
     pack::ResourceId  gunId;
     std::string ammoId,displayId;
     bool explosive=false;
+    pack::ExplosionData explosion;
+    int explosionDelay=0;
     debug::hit::Tag diagnostic;
     uint64_t runtime = 0;
     int dimension = 0;
@@ -263,6 +267,17 @@ struct EntityHit {
     bool       headshot;
 };
 
+struct PendingExplosion {
+    Bullet bullet;
+    ActorUniqueID target{};
+    bool headshot=false;
+};
+void queueExplosion(Bullet& b,glm::dvec3 position,std::vector<PendingExplosion>& pending,
+    ActorUniqueID target={},bool headshot=false) {
+    b.motion.pos=position;
+    pending.push_back({b,target,headshot});
+}
+
 std::vector<EntityHit> findEntityHits(
     BlockSource& region,
     Actor const& bulletActor,
@@ -350,7 +365,7 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
 }
 
 // Advances one bullet by a tick. Returns false when it should be removed.
-bool tick(Level& level, Bullet& b, std::string& reason) {
+bool tick(Level& level, Bullet& b, std::string& reason,std::vector<PendingExplosion>& pending) {
     ++b.observedTicks; b.placed = false; b.water = false;
     Actor* actor = level.fetchEntity(b.entity, false);
     if (!actor) {
@@ -359,6 +374,11 @@ bool tick(Level& level, Bullet& b, std::string& reason) {
     }
     Actor* shooter = level.fetchEntity(b.shooter, false);
     auto&  region  = actor->getDimensionBlockSource();
+    if (b.explosive && gun::explosion::fuseDue(b.explosionDelay)) {
+        queueExplosion(b,b.motion.pos,pending);
+        reason="explosion fuse";
+        return false;
+    }
     auto   from    = b.motion.pos;
     auto   to      = b.motion.next();
     if (!region.hasChunksAt(BlockPos{toVec3(to)}, 0, false)) {
@@ -386,8 +406,13 @@ bool tick(Level& level, Bullet& b, std::string& reason) {
     hitdiag::segment(b.diagnostic, b.serial, b.motion.age, from, end, to, hitBlock);
 
     for (auto const& hit : findEntityHits(region, *actor, shooter, from, end, b)) {
+        if (b.explosive) {
+            queueExplosion(b,hit.pos,pending,hit.actor->getOrCreateUniqueID(),hit.headshot);
+            reason="explosion entity";
+            return false;
+        }
         hitEntity(b, *actor, shooter, hit);
-        if (--b.pierce < 1) {
+        if (gun::explosion::stopsAfterEntity(b.explosive,--b.pierce)) {
             b.motion.pos = hit.pos;
             reason = "stopped in " + hit.actor->getTypeName();
             removeActor(*actor, b);
@@ -411,6 +436,11 @@ bool tick(Level& level, Bullet& b, std::string& reason) {
             bool alive=b.motion.step(b.water);
             if (alive) placeBullet(*actor,b); else { reason="lifetime"; removeActor(*actor,b); }
             return alive;
+        }
+        if (b.explosive) {
+            queueExplosion(b,end,pending);
+            reason="explosion block";
+            return false;
         }
         auto const& struck=region.getBlock(blockHit.mBlock);
         bool target=native::holeTarget(struck);
@@ -444,7 +474,8 @@ bool tick(Level& level, Bullet& b, std::string& reason) {
 }
 
 void tickAll(Level& level) {
-    std::lock_guard lock(mutex);
+    std::vector<PendingExplosion> pending;
+    std::unique_lock lock(mutex);
     ++experimentTick;
     std::erase_if(experimentArms, [](auto const& entry) { return experimentTick >= entry.second.budget.until; });
     if (historyLevel != &level) { targetHistory.clear(); historyLevel = &level; }
@@ -462,7 +493,7 @@ void tickAll(Level& level) {
     for (auto it = bullets.begin(); it != bullets.end();) {
         sendVisual(level,*it); // pre-movement velocity, as Java's particle/pose tick
         std::string reason;
-        bool alive = tick(level, *it, reason);
+        bool alive = tick(level, *it, reason,pending);
         if (it->experimentDiagnostic) experimentLog(*it, level.fetchEntity(it->entity, true), alive);
         if (alive) {
             ++it;
@@ -480,7 +511,22 @@ void tickAll(Level& level) {
     }
     // Whole-map replacement drops despawned actors at the next checkpoint;
     // getOrCreateUniqueID avoids sharing the unassigned legacy sentinel (-1).
+    gun::DisplacementHistory explosionHistory;
+    if (!pending.empty()) explosionHistory=targetHistory;
     targetHistory.sample(std::move(positions));
+    lock.unlock();
+    // Native explosions and their damage/block/plugin callbacks may re-enter fire
+    // or shooter state. Only values/IDs cross this boundary; no bullet mutex held.
+    for (auto& request:pending) {
+        auto& b=request.bullet;
+        auto* actor=level.fetchEntity(b.entity,false);
+        if (!actor || actor->getDimensionId()!=b.dimension) continue;
+        placeBullet(*actor,b,true);
+        auto* shooter=level.fetchEntity(b.shooter,false);
+        if (auto* target=level.fetchEntity(request.target,false);target && target->getDimensionId()==b.dimension)
+            hitEntity(b,*actor,shooter,{target,b.motion.pos,0,request.headshot});
+        explodeAmmo(level,{b.entity,b.shooter,request.target,b.dimension,b.motion.pos,b.explosion},explosionHistory);
+    }
 }
 
 } // namespace
@@ -548,6 +594,11 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         if (auto state=nbt::readGun(shooter.getSelectedItem());state && state->displayId)
             b.displayId=state->displayId->toString();
         b.explosive=gun.bullet.explosion && gun.bullet.explosion->explode;
+        if (b.explosive) {
+            b.explosion=*gun.bullet.explosion;
+            b.explosionDelay=gun::explosion::delayTicks(b.explosion.delay);
+            b.pierce=1;
+        }
         b.diagnostic    = diagnostic;
         b.runtime       = actor->getRuntimeID().rawID;
         b.dimension     = actor->getDimensionId();

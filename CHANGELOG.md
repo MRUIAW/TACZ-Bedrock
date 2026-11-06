@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.29] - 2026-11-07
+
+### Added - server-authoritative explosive ammunition (pending runtime acceptance)
+
+- Explosive rounds detonate on the first entity or uncancelled block hit, or at
+  their launch-time fuse; preserve Java's countdown ordering, lifetime expiry,
+  direct bullet damage and single-target pierce rule. Cancelled block events
+  continue flight without effects, discard or resetting the fuse. No bullet holes.
+- Apply Java's fifteen-ray visibility/minimum-distance damage falloff and separate
+  radial impulse, including blast protection. Include shooter/nearby players;
+  native EntityExplosion hurt handles armour, immunity and PvP rules.
+- Use the SDK ExplodeComponent MCAPI with zero native damage/knockback scaling for
+  native visuals and pack-controlled block destruction (Java defaults: destruction
+  allowed, fire disabled). Execute after releasing bullet mutex; add no hooks.
+- Add synthetic falloff, obstruction, impulse, fuse and pierce tests; synchronize
+  release/BP/RP versions. Server then client Release pass with zero missing symbols;
+  499 test cases / 1,330,659 assertions pass. Stage DLL/PDB/manifests/packs and
+  hashes, retain client Release configuration. See docs/EXPLOSION-0.4.29.md for API
+  evidence, differences and the required client/BDS acceptance matrix. No deployment.
+
 ## [0.4.28] - 2026-11-06
 
 ### Fixed - cursor-held gun and ammo icons on 26.60
