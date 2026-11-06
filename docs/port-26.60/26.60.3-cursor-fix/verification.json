@@ -1,0 +1,21 @@
+{
+  "version": "0.4.28",
+  "new_hooks": 0,
+  "server_and_bullet_json_unchanged": true,
+  "selected_slot_gate_removed": true,
+  "source_group_identity_conflict_rejected": true,
+  "cursor_log_quota": 16,
+  "world_owner_binding_preserved": true,
+  "final_config": "client Release",
+  "tests": {
+    "cases": 493,
+    "assertions": 1330084,
+    "failures": 0,
+    "skipped": 0,
+    "exit_code": 0
+  },
+  "dll_sha256": {
+    "server": "3F56A0D445F26D95E86E4E85BBAFDBA69D42D48E51D6CAC4DFBD169F89FA7540",
+    "client": "CB3AE1B634C3B5524FA7D16E61BD8A132C26FC9A1F93738546F9E6C063B665C1"
+  }
+}

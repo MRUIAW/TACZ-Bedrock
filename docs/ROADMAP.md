@@ -1,8 +1,8 @@
 # TACZ-Bedrock 路线图
 
-> 当前适配版本 **0.4.27**（2026-11-06，补齐子弹玩家候选，26.60 双端链接通过，未发布/未验收）。新目标：Minecraft Bedrock 1.26.60 + LeviLamina 26.60.3；server 临时按 ID 判断靶方块，待 LL 修复导出后恢复 vftable；既有 26.51 实测结论不算新版本验收。
+> 当前适配版本 **0.4.28**（2026-11-06，修复鼠标拿起枪/弹药的图标门禁，待实机验收；0.4.27 玩家命中已由用户验收）。新目标：Minecraft Bedrock 1.26.60 + LeviLamina 26.60.3；server 临时按 ID 判断靶方块，待 LL 修复导出后恢复 vftable；既有 26.51 实测结论不算新版本验收。
 >
-> - **近期进展**：0.4.27 修复子弹候选漏玩家：LL 26.51.9/26.60.3 的 getEntities 同样只扫 chunk 实体，dev 也有该遗漏；补同维度/扫描盒内玩家并去重，保留伤害/方块逻辑。双端 Release 缺失符号均为 0，487 用例 / 1,330,052 断言通过，产物已刷新、未部署，见 [PORT-26.60](PORT-26.60.md)。原生手臂 D2 崩溃仍搁置，D1 记录保留。0.4.25 袖层细线消失仅初步验收，见 [SLEEVE-INSET](SLEEVE-INSET.md)。
+> - **近期进展**：用户 hi2 诊断确认鼠标拿起物品时 selected=[-1]，旧 selected/cursor 相等门禁始终失败。0.4.28 改为 controller cursor source 与 renderer、cursor group 的 id+aux/identity 严格匹配，移除逐槽位诊断，保留 world/owner/歧义保护；待修复版实机验收，见 [PORT-26.60](PORT-26.60.md)。原生方块弹射物回调因 ProjectileComponent 门禁搁置。0.4.27 玩家命中已验收；原生手臂 D2 仍搁置，D1 记录保留。0.4.25 袖层细线消失仅初步验收，见 [SLEEVE-INSET](SLEEVE-INSET.md)。
 > - **已知缺口**：烟遇墙无碰撞（含碰撞组件的粒子定义会被引擎丢弃，原因未定位）；经典皮肤仍未绑定；右手袖层末端细线已初步消除（0.4.25），有袖层贴图的皮肤上是否正常待经典皮肤绑定后复查。
 > - **烟能飘多远**：未装 UtilityRenderDistanceExpansion 时，约 80 格后随原生追踪范围停止（与 Java 的 80 格一致）；装了该模组（服务端 `actor_interest_chunks`、客户端 `entity_range`）后可延伸到很远，这是扩展，不是 Java 行为。
 > - **升级进行中 / 搁置项**：26.60 升级双端已链接，server 靶方块临时方案待 LL 修复导出后撤回，玩家命中修复实机验收待做；粒子后续工作、经典皮肤绑定仍暂缓，见第四节。曳光弹顺延 **0.4.28+**。
@@ -147,7 +147,7 @@
 | Campfire named 生产尾迹 | 🟡 c首发/不卡已验，d远距容量待复测 | 0.4.22c–0.4.23 | c首发第3格起烟且不卡；用户UtilityRenderDistanceExpansion0.1.6扩距后两发各200触顶、丢389/387，d改本地6000软限并加peakLive，不删保护；actor/100ms/map校验不变。远距依赖独立mod，超Java80格为扩展非一致；其他kind/AWP不改；见[首段规则](FIRST-SEGMENT-0.4.23.md) |
 | Windows 回收采样边界 | 🔘 🔧 已追链，同步阻塞 | 0.4.20 | [Windows调查](PARTICLE-WINDOWS-SAMPLING-0.4.20.md)：直接getter/tick、三层caller及render effects父边界已匹配，覆盖create/clear/析构的串行/job join未证；getter含缓存写入，paused也推进timestamp。未加native读取/hook/专项命令，8/64不变；仅文档，不构建、不重测已验样例 |
 | 恢复 Java 飞行粒子全计数与淘汰语义 | ⬜ | — | 后续独立研究；当前保留原生容量限制，接受全计数/淘汰差异，不新增 hook 或修改原生 maximum；RPG 本次烟距截断已另行确认为距离门 |
-| 曳光弹 | ⬜ | 0.4.28+ | 发光光束，第一人称偏移到枪口，依赖客户端子弹模拟；0.4.26 为 26.60 升级适配，0.4.27 修复玩家候选遗漏，生产曳光弹顺延 |
+| 曳光弹 | ⬜ | 0.4.29+ | 发光光束，第一人称偏移到枪口，依赖客户端子弹模拟；0.4.26 为 26.60 升级适配，0.4.27 修复玩家候选遗漏，0.4.28 修复光标图标，生产曳光弹顺延 |
 
 ### 阶段 6：皮肤 🟡
 
@@ -216,6 +216,7 @@
 
 | 项目 | 搁置原因 | 说明 |
 | --- | --- | --- |
+| 子弹命中方块时调用原版 onProjectileHit（标靶红石、钟等） | ⬜ 搁置（2026-11-06） | **Bedrock TargetBlock 需要 ProjectileComponent，当前 tacz:bullet 没有该组件；按用户要求停止接入。** Java TACZ 在 AmmoHitBlockEvent 未取消后、爆炸/弹孔前调用原版行为。仅移动 actor 到命中点不能通过门禁；可选方案与资格/命中数据要求见 [PROJECTILE-BLOCK-26.60](PROJECTILE-BLOCK-26.60.md)。未改子弹组件/类型，未接入回调。 |
 | 升级到 LeviLamina 26.60 / MC 1.26.60 | 🔧 双端链接通过，待实机验收 | **用户新决定（2026-11-06）：server 临时按方块 ID 判断靶方块，client 保留 vftable，待 LL 修复 server 导出后恢复。** 0.4.26 双端 Release 编译/链接成功，缺失符号均为 0；484 用例 / 1,330,026 断言通过，双端产物与 BP/RP 已 stage。未部署/未发布；hi2 与 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60` 的 LL 由用户自行升到 26.60.3，本轮不操作实例。保留 overlay/helper/cursor 风险和原生手臂搁置状态，详见 [PORT-26.60](PORT-26.60.md) |
 | 粒子后续（暂缓） | 等粒子 API 完善 | **用户决定（2026-11-05）：粒子相关等粒子 API 完善后再做。** 包含：campfire 尾迹碰撞（含碰撞组件的定义被引擎丢弃，原因未定位）、`smoke` / `mycelium` 迁移为自定义粒子（解决 AWP 距离与首段）、Java 任意粒子到 Bedrock 的映射（枪包扫描见下）、运行时直接注册粒子定义（TACZ 1.2.0 枪包可能自带粒子）、回收监控。**已完成的 campfire 尾迹保持现状。** 现有枪包实际用到的 Java 粒子：`mycelium` 17、`campfire_signal_smoke` 3、`lava` 4、`end_rod` 2、`crit` 2、`smoke` 1（另 11 处名字为空，模板未填，忽略） |
 | 经典皮肤绑定 | 等 API / 线程与发布契约复核 | **用户决定（2026-11-05）：继续等 API，不放宽资格判断、不批准 hook。** 0.4.24 的 26.51 SDK 中四个关键类型为空；26.60.1 已补 `GeometryPtr`、`SkinProcessingRequest`、`PersonaNetworkHandlerDelegate`、`FrameUpdateContext` 成员，但不代表 ThreadOwner 跨线程读取与发布契约已经验证，本轮仅升级，不开展绑定。引擎按 serialized full ID 创建独立皮肤资源，不能直接当本地玩家组件读取。见 [SKIN-0.4.24](SKIN-0.4.24.md) 与 [PORT-26.60](PORT-26.60.md)。现状：保留默认 Steve/Alex 和"更新中拒绝旧纹理"保护。**用户判断（2026-11-06）：所需 API 里有涉及 marketplace 的部分，那些不会下放，改为优先走下面的原生手臂路线** |
@@ -230,6 +231,7 @@
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| 0.4.28 | 11-06 | 用户 hi2 日志确认 selected=[-1] 阻断鼠标图标；改用 controller cursor source 与 renderer/group 的 id+aux 和完整 identity 严格匹配，冲突拒绝且不回退。删除 cursor-diag-v1 逐槽位日志，cursor 日志每世界最多 16 种状态。双端 Release 缺失 0/0，493 用例 / 1,330,084 断言通过；版本与 BP/RP 同步，方块原生回调记录为搁置；待修复版实机验收，见 [PORT-26.60](PORT-26.60.md) |
 | 0.4.27 | 11-06 | 子弹候选补同维度/扫描盒内玩家，与 chunk 来源按指针去重后复用原 isTarget/位移/clip/爆头，伤害与方块逻辑不变。LL 26.51.9/26.60.3 getEntities 相同，dev 也有静态遗漏，本轮不回补。487 用例 / 1,330,052 断言通过，双端 Release 缺失 0/0，产物已 stage，未部署/未实机复测；详见 [PORT-26.60](PORT-26.60.md) |
 | 0.4.26 | 11-05/06 | LeviLamina 26.60.3 / MC 1.26.60 双端 Release 编译/链接通过、缺失符号均为 0：server 经用户批准临时按 ID 判靶方块，待 LL 修复导出后恢复 vftable，client 原判断不变；双端产物与 BP/RP 已 stage；服务端 mods 目录；皮肤 SDK 大小 384/328；484 用例 / 1,330,026 断言通过。合入 dev D1/D2 文档，原生手臂路线仍搁置；未发布/未部署/未实机验收；见 [PORT-26.60](PORT-26.60.md)，曳光弹 0.4.27+ |
 | 0.4.25 | 11-05 | 右手袖层末端细线试验：袖层每面四边向内收 0.5 个**皮肤像素**（64 图 0.5/64，128 图 0.5/128，按实际图尺寸），基础手臂不变；常量 `sleeveUVInsetTexels` 为 0 即恢复原样。离线：48 个袖面、104,544 个采样点面外 bilinear 权重 0，常量 0 时 384 顶点与原值逐位相同。代价：64 图 3/4/12 跨度保留约 66.64%/74.98%/91.66%、袖口色行位移、自定义皮肤棱边可能色差；Java 不收缩，属有意偏离。**用户实测细线看不到了，仅初步验收**（默认手臂根部袖层无像素，有贴图时的表现未验，见阶段 6）。484 用例/1,330,022 断言通过。见 [SLEEVE-INSET](SLEEVE-INSET.md)；曳光弹0.4.26+ |

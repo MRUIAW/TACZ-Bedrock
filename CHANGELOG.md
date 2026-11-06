@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.28] - 2026-11-06
+
+### Fixed - cursor-held gun and ammo icons on 26.60
+
+- User's hi2 cursor-diag-v1 results (23:36–23:38) established that selected slot
+  stays [-1] while cursor_items[0] contains the correct NBT identity. Remove the
+  selected-slot equality gate. Require a cursor-specific control, container
+  controller and nonempty local cursor group/source; source id+aux must match
+  both renderer and group, and both full identities must agree. Conflicts fail
+  closed without another slot fallback; retain world/owner and ambiguity guards.
+- Remove cursor-diag-v1 probes/ancestor/slot logging; retain one deduplicated
+  [item-icons] cursor resolution message, capped at 16 states per world. Keep
+  existing hooks and flying ABI. Add four cursor gate regression cases; update
+  sampling tests for the reduced quota and release manifests to 0.4.28.
+- Record native block projectile callbacks as deferred in ROADMAP; TargetBlock's
+  component gate remains unresolved. No gameplay change for block hits.
+- Server then client Release link with zero missing symbols; 493 test cases /
+  1,330,084 assertions pass. Stage both 0.4.28 variants and packs, retain client
+  Release configuration. Fix build remains pending user runtime verification.
+
 ## Unreleased investigation - 2026-11-06
 
 - Stop native block projectile-hit integration at the requested compatibility

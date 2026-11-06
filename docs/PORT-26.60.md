@@ -1,6 +1,6 @@
-# 0.4.27 — LeviLamina 26.60.3 / Minecraft 1.26.60 移植
+# 0.4.28 — LeviLamina 26.60.3 / Minecraft 1.26.60 移植
 
-日期：2026-11-06。**玩家候选修复 0.4.27 已由用户部署验收；独立 cursor 诊断尚待实机日志；后续方块原版回调调查发现 ProjectileComponent/烟花类型门禁，依用户要求停止接入，未发布 0.4.28。** 双端 Release 与测试结果分别见下面的原发布记录及独立诊断说明。
+日期：2026-11-06。**0.4.28 修复鼠标拿起枪/弹药时的 cursor 身份门禁：用户 hi2 日志确认 selected=[-1] 导致旧判断失败，改为 controller cursor source 与 renderer/group 严格匹配；修复版待用户实机验收。** 0.4.27 玩家候选已由用户部署验收；方块原版 onProjectileHit 因 ProjectileComponent 门禁继续搁置，未接入。
 
 前轮 `5990eec` 按用户决定，仅 server 的 `holeTarget()` 临时改为 `block.getTypeName()=="minecraft:target"`，client 保留原 vftable 判断。LL 26.60.3 的 server `TargetBlock::$vftable` 导出缺陷仍存在；导出修复并通过 server 链接复核后恢复 vftable。`117bde8` 已修复 19 个网络包的握手元数据；本轮基于该提交补齐玩家候选，不改靶方块方案、网络包 ID/PacketVersion/序列化、伤害或方块碰撞。
 
@@ -18,9 +18,9 @@
 | 工具链 | Windows x64 Release，clang-cl 22、MSVC 14.51 link、MD、C++20 |
 | Server（先构建并 stage） | 全量编译 40 个对象（含 PacketContract）并链接成功，构建退出码 0；symbol_missing 为 0 |
 | Client（后构建） | 全量编译 63 个对象（含 PacketContract）并链接成功，构建退出码 0；symbol_missing 为 0 |
-| 纯逻辑测试 | `tacz-tests` 构建成功，487 用例 / 1,330,052 断言，0 失败、0 跳过，真实进程退出码 0 |
+| 纯逻辑测试 | 0.4.28 `tacz-tests` 构建成功，493 用例 / 1,330,084 断言，0 失败、0 跳过，真实进程退出码 0 |
 | 其它工具 | `tacz-pack-audit`、`tacz-pack-resolve` 的成功记录属于前轮 26.60.1，本轮未重跑；未运行部署或联机脚本 |
-| DLL/PDB | server 成功后立即 stage，再构建并 stage client；两端 DLL/PDB/manifest 和 BP/RP 已在外部产物目录，manifest 均为 0.4.27、platform 分别 server/client |
+| DLL/PDB | server 成功后立即 stage，再构建并 stage client；两端 DLL/PDB/manifest 和 BP/RP 已在外部主产物目录，manifest 均为 0.4.28、platform 分别 server/client |
 
 SDK 安装目录（相对 `C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levilamina/26.60.3/`）：
 
@@ -36,7 +36,7 @@ SDK 安装目录（相对 `C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levil
 | `ResourcePackManager::loadText(location, out)` | 继承的 `ResourcePackLoader::load(location, out)` 普通虚调用，保留成员函数指针断言、`UserPackage`、空输出缓冲与 JSON 解析；SDK `mc/resources/ResourcePackLoader.h`；CampfireTrail 与 ParticleProbe 同步，breadcrumb 改为 `resource.load.*` |
 | `AttributeInstance::addModifier(AttributeModifier const&, context)` | `shared_ptr<AttributeModifier>`；`make_shared` 后 move 给原生 API，UUID 去重/移除、transient 标志、速度语义保持，SDK `mc/world/attribute/AttributeInstance.h` |
 | `&MinecraftUIRenderContext::drawText` 歧义 | 显式 `static_cast<DrawText>` 选择原 `string&&` 重载，原 hook/绘制调用不变 |
-| `_isCursorSelectedActive()` 声明消失 | 当前仍要求 cursor group 非空且 selected/cursor slot 相等；用户报告 26.60 拿起物品图标回归，具体失败条件未证实。仅在现有 update/render/flying 路径增加独立限量诊断，完整祖先链与 cursor probe 不参与身份绑定；详见 [诊断说明](CURSOR-26.60-DIAG.md)。暂不作为 0.4.28 修复 |
+| `_isCursorSelectedActive()` 声明消失 | 0.4.28 删除已由实机证伪的 selected/cursor slot 相等条件；cursor 专用控件 + controller + 非空本地 group/source，source id+aux 同时匹配 visual/group，source/group 完整 identity 相等才采用。冲突拒绝不回退；详见 [诊断结论](CURSOR-26.60-DIAG.md) |
 | `FontHandle::getFont()` 消失 | 调试 HUD 借用 `mDefaultFont` 的 shared_ptr 并检查非空，沿用生产 HUD 已有的默认 bitmap font 策略；不构造 dummy FontHandle |
 | 空 `mce::TexturePtr{}` | AmmoEffects 资源改为 `optional<TexturePtr>`，只用已开放的真实纹理构造函数，清理时 reset；BulletHoles 的可选诊断结果同样改为 optional。不伪造默认构造 |
 | `ItemDescriptor::operator=` 返回 void | SDK 现为手写 `LLAPI ItemDescriptor& operator=(... const&)`；原赋值 hook 与显式签名断言改为引用返回，调用 origin 后返回原引用，保留桥传播代码。**现目标变成 LL helper，不能据此证明仍覆盖引擎所有赋值调用**，见下方风险 |
@@ -55,11 +55,11 @@ SDK 安装目录（相对 `C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levil
 
 赋值 hook 也需独立核查：26.51.9 是 `MCAPI void operator=(...)`，26.60.3 仍是 LL 自身的 `LLAPI ItemDescriptor&` helper（源码 `src/mc/world/item/ItemDescriptor.cpp:3–7` 通过 `mImpl->clone()` 实现）。当前 `StackLimitProbe.cpp:222–230` 的既有 hook 指向这个 helper，但 **hook LL helper 不等于截获原生引擎赋值函数**；尚未证明 native assignment 对桥的传播覆盖。原 InternalItemDescriptor clone hook（第 215 行）仍在，但不能把它当全部赋值路径证明。主代理应重点审阅；本轮未新增 hook 或套旧 RVA。
 
-### Cursor 替代依据与限制
+### 0.4.28 Cursor 根因、修复与限制
 
-既有实现要求 `Player::mCursorSelectedItemGroup` 中物品非空，且 `ContainerScreenController::mSelectedSlotData` 的 collection/index 等于静态 `mCursorSlotData()`，随后调用 `_getVisualItemStack`。26.60.3 SDK 分别提供 `Player.h:398`、`ContainerScreenController.h:66/298/227`；`_isCursorSelectedActive` 仍无声明。用户已验收 0.4.27 玩家命中，但报告鼠标拿起枪/弹药时占位图标；dev 原实现使用 `_isCursorSelectedActive()`，不能从 SDK 声明证明替代等价。
+用户提供 hi2 `latest.log`（2026-11-06 23:36–23:38）实机结果：`selected_item_icon` 与 cursor 祖先已识别，group 非空，有 `tacz:ak47` identity，renderer/group 为 id=855、aux=0，controller cursor 为 `cursor_items[0]`；但 selected=[-1]，equal/gate/resolved 均为 false。因此根因是旧 selected-slot 相等门禁，不是 Shift flying（后者解析正确）。本轮使用用户摘录，没有访问游戏实例。SDK 的 `_isCursorSelectedActive` 仍无声明，无需申请替代 API。
 
-本轮不改变解析条件，只加入 `[cursor-diag-v1]` 限量日志，区分 group 空、selected 不等、未识别 cursor 控件/祖先提前停止、source NBT/视觉不匹配与 flying 路径。只读的 hi2 日志实际在 `2026-11-06 18:19:49.158` 有 `cursor=controller-slot`，它是 enable 安装状态而非分支执行；旧日志无法确定失败谓词。诊断 probe 和完整祖先链不参与图标绑定。诊断产物单独存放在 `port-2660-artifacts/diagnostics/cursor-v1/`，保留 0.4.27；尚未作为修复发布或实机运行。操作步骤和证据判读见 [CURSOR-26.60-DIAG](CURSOR-26.60-DIAG.md)。
+0.4.28 删除 selected-slot 判断。只在 cursor 专用控件且 container controller/本地玩家可用时，要求 cursor group 与 `_getVisualItemStack(mCursorSlotData())` 非空；source id+aux 同时匹配 renderer 和 group，source/group 的 ItemIdentity（kind + ResourceId）都存在且一致才采用 source identity，冲突直接拒绝，不回退其它来源。保留 world/client owner、绑定 owner、visual id+aux、普通槽位歧义拒绝与生命周期清理。删除 cursor-diag-v1 与逐槽位 ancestor/index/probe/resolve 日志，仅保留每世界最多 16 种去重状态的 `[item-icons] cursor resolve`，enable 改 `cursor=controller-group-match`。新 helper 与四个回归用例覆盖 selected=[-1]、空 group/source、各方向 id/aux 不符和 identity 冲突。无新 hook、RVA 或 placeholder-by-value，七参数 flying ABI/次基类处理不变。完整规则与用户复测步骤见 [CURSOR-26.60-DIAG](CURSOR-26.60-DIAG.md)。
 
 ### 用户 symbol_missing 工具
 
@@ -132,7 +132,7 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 
 ## 缺失符号：严格区分端与声明标记
 
-**本轮 0.4.27 玩家候选修复后的双端缺失均为 0**，[server 报告](port-26.60/26.60.3-player-hit/symbol_missing-server.json) / [client 报告](port-26.60/26.60.3-player-hit/symbol_missing-client.json)；[构建/测试退出码](port-26.60/26.60.3-player-hit/exit-codes.json) 全为 0。完整原始输出见外部 `evidence/26.60.3-player-hit/`。以下保留原 vftable 路线的失败证据及恢复依据，不能将历史缺失数当作本轮结果。
+**本轮 0.4.28 cursor 修复后的双端缺失均为 0**，[server 报告](port-26.60/26.60.3-cursor-fix/symbol_missing-server.json) / [client 报告](port-26.60/26.60.3-cursor-fix/symbol_missing-client.json)；[构建/测试退出码](port-26.60/26.60.3-cursor-fix/exit-codes.json) 全为 0。完整原始输出见外部 `evidence/26.60.3-cursor-fix/`；0.4.27 玩家候选的独立证据仍在 `26.60.3-player-hit/`。以下保留原 vftable 路线的失败证据及恢复依据，不能将历史缺失数当作本轮结果。
 
 ### 客户端符号（只属于 client）
 
@@ -182,16 +182,17 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 
 - `tooth.json` server placement 改 `mods/tacz/`；client 本来就是相同路径。
 - 全仓库 tracked 脚本、`tools/e2e`、README、文档已搜索 `plugins`，旧实际安装引用只有 tooth 与 ROADMAP 旧升级条目，均已更新。没有修改用户机器的目录。
-- xmake、tooth、BP/RP header/modules/dependency、manifest 测试同步 **0.4.27**；pack UUID 不变，manifest 模板仍由 modpacker代入版本。独立玩家候选 bug 修复 patch bump，曳光弹顺延 **0.4.28+**。
+- xmake、tooth、BP/RP header/modules/dependency、manifest 测试同步 **0.4.28**；pack UUID 不变，manifest 模板仍由 modpacker代入版本。独立 cursor 修复 patch bump，曳光弹顺延 **0.4.29+**。
 
 ## 产物与复现
 
 外部产物与证据目录：`C:/Users/MRUIAW/AppData/Local/Temp/opencode/port-2660-artifacts`。
 
-- `server/tacz/{tacz.dll,tacz.pdb,manifest.json}`、`client/tacz/{tacz.dll,tacz.pdb,manifest.json}`：本轮 Release 产物，manifest 版本 0.4.27、platform 对应。
-- `packs/{behavior_packs,resource_packs}`：从项目 tracked packs 原样复制的 25 个文件，BP/RP header/modules 与 BP→RP 依赖均为 0.4.27，UUID 保持不变。
+- `server/tacz/{tacz.dll,tacz.pdb,manifest.json}`、`client/tacz/{tacz.dll,tacz.pdb,manifest.json}`：本轮 Release 产物，manifest 版本 0.4.28、platform 对应。
+- `packs/{behavior_packs,resource_packs}`：从项目 tracked packs 原样复制的 25 个文件，BP/RP header/modules 与 BP→RP 依赖均为 0.4.28，UUID 保持不变。
 - `STATUS.json`：双端构建/缺失符号/测试/staging 状态与产物哈希，明确未部署/未实机验收。
-- `evidence/26.60.3-player-hit/`：本轮两端构建、测试、symbol_missing、真实进程退出码、候选源码/测试和两版 SDK 对照快照。
+- `evidence/26.60.3-cursor-fix/`：0.4.28 两端构建、测试、symbol_missing、真实进程退出码、修复源码/测试与用户提供的诊断摘要。
+- `evidence/26.60.3-player-hit/`：前轮 0.4.27 两端构建与玩家候选源码/测试和两版 SDK 对照快照；用户已验收。旧主 payload/STATUS/docs/哈希保存于 `evidence/history-0.4.27-player-hit/`，独立 `diagnostics/cursor-v1/` 保留历史诊断版。
 - `evidence/26.60.3-handshake/`：前轮握手修复的构建和 SDK 证据；其产物、报告和哈希清单归档到 `evidence/history-26.60.3-handshake/`。
 - `evidence/26.60.3-target-id/`：前轮靶方块临时方案的构建与 SDK 证据；该轮产物、报告和哈希清单已归档到 `evidence/history-26.60.3-target-id/`，本轮未覆盖旧 evidence。
 - `evidence/26.60.3/`：临时方案之前的 client 成功/server 失败记录，保留不覆盖。旧状态、报告、文档副本与哈希清单已另存 `evidence/history-26.60.3-pre-target-id/`。
@@ -201,12 +202,12 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 
 | 当前产物文件 | SHA256 |
 | --- | --- |
-| server `tacz.dll` | `0CE8DFA3A61245BD3E4AFECA598CAD1DB339CBA0BD5EA516305290EAE0643B45` |
-| server `tacz.pdb` | `140F7633FDD9E53EFD3B822765A88F9E1F5949D9DFF3E2ABD0A6F92A7E6BA97A` |
-| server `manifest.json` | `3FF0D0DC01B086CE98A60C0D092F903EC7E5768B98EE6E3DB61E49F8C6F63914` |
-| client `tacz.dll` | `8ECB9A675FFDC7B816F62784EA16EEEC53FCE36539B4B09539FBD17BFDF06C34` |
-| client `tacz.pdb` | `DB13D4FF69931E0D6D463DCA7C4D2CE57BF49EF89E4B9939E05806F4353AF674` |
-| client `manifest.json` | `A5B3759B94FE80BF3414BC3AB3B5B55DDDF1D4A218F2E6DC569DB666026E68C8` |
+| server `tacz.dll` | `3F56A0D445F26D95E86E4E85BBAFDBA69D42D48E51D6CAC4DFBD169F89FA7540` |
+| server `tacz.pdb` | `52D8933FDF07A028416E68804C8CA617869FD1A3F50789EFA0FAAEE39ED582E9` |
+| server `manifest.json` | `3A7AB1FC9065730F1A6C3E3E990F9B4471C87EDE4982C283C9F06AE8AB3B15AA` |
+| client `tacz.dll` | `CB3AE1B634C3B5524FA7D16E61BD8A132C26FC9A1F93738546F9E6C063B665C1` |
+| client `tacz.pdb` | `179E7319016F6EE53131F21D4CF8890E3200281376A790A2CE78A7A34CF60B6A` |
+| client `manifest.json` | `441836213B1799D2BF5A002F3E3B57ACD7F66FF859C64B4A51A9E7389C650A62` |
 
 ### Packs 的安装位置（仅说明，未执行部署）
 
@@ -230,18 +231,18 @@ xmake build tacz-tests
 xmake run tacz-tests
 ```
 
-前轮处理 SDK 编译迁移、server 靶方块临时方案与包握手声明。本轮修复子弹玩家候选，按 server 全量 Release → stage server → client 全量 Release → stage client → tacz-tests 执行，双端编译/链接退出 0、缺失符号均为 0，19 个包的编译期断言继续双端通过；测试 487 用例 / 1,330,052 断言全通过，0 失败/跳过，build/run 退出 0。最外层 shell 曾在全部子进程退出/日志写入后报告 120 秒超时，但 `tests-exit.json` 和原始输出均确认真实测试退出 0，不把 shell 超时冒充测试失败或忽略测试返回值。最终 xmake 保持 `target_type=client`、Release。玩家命中修复需用户复测。
+前轮处理 SDK 迁移、server 靶方块临时方案、包握手和玩家候选（已由用户验收）。本轮 0.4.28 修复 cursor 门禁，按 server 全量 Release → stage server → client 全量 Release → stage client → tacz-tests 执行，双端编译/链接退出 0、缺失符号均为 0，19 个包的编译期断言继续双端通过；测试 493 用例 / 1,330,084 断言全通过，0 失败/跳过，build/run 退出 0。新增四个 cursor gate 用例，并更新两个配额/生命周期用例；既有 world/owner/ambiguity 回归继续通过。最终 xmake 保持 `target_type=client`、Release。修复版画面仍待用户实机复测。
 
 PowerShell 的 `*>` 会用 UTF-16 写日志，并把测试预期 sol2 异常 stderr 当作 shell error；最终用 Python subprocess 原始字节捕获并确认测试真实退出码 **0**。sol2 的无效脚本/overflow/参数错误是已有负向测试，不是失败。
 
 ## 风险、下一步与用户实机清单
 
 1. **用户向 LL 报告 server TargetBlock 导出缺陷**；本任务不发 issue。导出修复后恢复 `holeTarget()` server vftable 判断，并重新 server → client Release、测试、staging；client vftable 路线一直保留。该 ID 判断仅管弹孔规则，不会触发红石；原生回调尚未接入，资格阻塞见 [独立调查](PROJECTILE-BLOCK-26.60.md)。
-2. overlay 的 ODR/按值 hook ABI、LL helper 对原生赋值路径的覆盖、cursor 替代等价性仍需主代理审阅/用户实机，双端链接成功不解决这些风险，也不等于已发布验收。
+2. overlay 的 ODR/按值 hook ABI、LL helper 对原生赋值路径的覆盖仍需主代理审阅/用户实机；cursor 根因已由诊断实机确认，0.4.28 修复版尚待画面复测。双端链接成功不等于已发布验收。
 3. 用户自行将 `F:/Games/Minecraft/LeviLauncher/versions/1.26.60.05-LeviLamina-hi2` 与 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60` 的 LL 从用户告知的 `26.60.2+ec76722309` 升至 26.60.3。本任务未访问或更改两个实例，未自行下载 BDS，部署不在本次授权范围。
-4. `5990eec` 的握手失败已在 `117bde8` 修正；用户本轮在已部署的 `117bde8` 报告玩家候选遗漏。请用户用 0.4.27 复测模拟/真实玩家命中、同/跨维度、射手自身/同载具/旁观者/死亡排除、移动/蹲下玩家、PvP/gamerule 原生拒绝以及 husk 回归，同时保留进服/重连/单人分发与 Optional 回归。未重新读取 exe hash 或访问实例。
+4. `5990eec` 的握手失败已在 `117bde8` 修正，玩家候选修复 `925dcf1` 已由用户验收；0.4.28 未改玩家伤害/方块/网络逻辑。后续仍保留进服/重连/单人分发、Optional 和原生 PvP 回归。本轮未访问实例。
 5. 枪/手臂：切枪、ADS、冲刺/蹲下/换弹、HUD 字体与文字、默认 Steve/Alex 及宽细手臂回退；不放宽经典皮肤 owner 门禁。菜单换肤、资源重载、正常/deferred/RTX 后端分别回归；袖层已有实验效果另行记录，不把旧结果算新 SDK 通过。
-6. 物品/伤害：背包/快捷栏/容器拖放 cursor 图标与 tooltip、相同 id/aux 不同 NBT 枪/弹药身份、堆叠上限与桥 errors、射手归属/爆头/穿甲/死亡文本、靶方块红石信号。
+6. cursor 修复版：背包/箱子拿起枪/弹药、右键半组/放下一个、空 cursor、同 id/aux 不同 GunId/AmmoId 交替、Shift flying 与退出重进；确认新 `cursor=controller-group-match` 标记及图标不串槽。tooltip、堆叠上限/桥 errors 保留回归；靶方块红石尚未实现，不能列作本版验收目标。
 7. 粒子/弹孔：campfire active-RP JSON/纹理读取、命名粒子原生初始化确认、首段/连续/淡出/预算、AWP/RPG、子弹贴图与弹孔、资源/世界 generation 退出清理。读取字节可 parse 不等于 native registry 加载成功，必须检查当前已有 acknowledgment。
 8. BDS：确认 `mods/tacz` 加载、命令重注册、带/不带 client mod 的联机协商、两人射击/弹药同步/伤害归属与退出重连。单人实测不能替代 BDS 验收。
 

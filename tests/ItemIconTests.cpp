@@ -25,6 +25,50 @@ TEST_CASE("Only cursor-specific UI controls may borrow the authoritative cursor 
     CHECK_FALSE(model::cursorIconControl("grid_item_for_inventory"));
     CHECK_FALSE(model::cursorIconControl("hover_text"));
 }
+TEST_CASE("Cursor identity resolves with the 26.60 unselected slot sentinel") {
+    pack::SlotCollectionIndex selected{"",-1},cursor{"cursor_items",0};
+    CHECK(selected.index==-1);
+    CHECK(selected.collection!=cursor.collection);
+    CHECK(selected.index!=cursor.index);
+    pack::ItemIdentity gun{pack::ItemKind::Gun,{"tacz","ak47"}};
+    pack::CursorIconSource held{855,0,gun};
+    // Production gate deliberately has no selected-slot input.
+    CHECK(pack::cursorIconIdentity(true,true,855,0,held,held)==gun);
+    pack::ItemIdentity ammo{pack::ItemKind::Ammo,{"tacz","762x39"}};
+    pack::CursorIconSource rounds{856,3,ammo};
+    CHECK(pack::cursorIconIdentity(true,true,856,3,rounds,rounds)==ammo);
+}
+TEST_CASE("Cursor identity requires cursor control controller and nonempty group and source") {
+    pack::CursorIconSource held{855,0,pack::ItemIdentity{pack::ItemKind::Gun,{"tacz","ak47"}}};
+    CHECK_FALSE(pack::cursorIconIdentity(false,true,855,0,held,held));
+    CHECK_FALSE(pack::cursorIconIdentity(true,false,855,0,held,held));
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,std::nullopt,held));
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,held,std::nullopt));
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,std::nullopt,std::nullopt));
+}
+TEST_CASE("Cursor source must match renderer and group id and aux independently") {
+    pack::CursorIconSource held{855,0,pack::ItemIdentity{pack::ItemKind::Gun,{"tacz","ak47"}}};
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,854,0,held,held));
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,1,held,held));
+    auto other=held; other.id=854;
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,other,held));
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,held,other));
+    other=held; other.aux=1;
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,other,held));
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,held,other));
+}
+TEST_CASE("Cursor identity conflicts and missing NBT fail closed without another source") {
+    pack::CursorIconSource held{855,0,pack::ItemIdentity{pack::ItemKind::Gun,{"tacz","ak47"}}};
+    auto other=held; other.identity=pack::ItemIdentity{pack::ItemKind::Gun,{"tacz","m4a1"}};
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,held,other));
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,other,held));
+    other=held; other.identity->kind=pack::ItemKind::Ammo;
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,held,other));
+    other=held; other.identity.reset();
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,held,other));
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,other,held));
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,855,0,other,other));
+}
 TEST_CASE("Flying icons use native eased slot scale without normalizing or adding an alpha curve") {
     CHECK(model::flyingIconSize(275.49625f,230.58562f,1.0f)==16.0f);
     CHECK(model::flyingIconSize(0,0,1.125f)==18.0f);

@@ -18,6 +18,20 @@ struct SlotIdentitySelection {
     bool ambiguous=false;
     bool offer(int renderId,int renderAux,int sourceId,int sourceAux,std::optional<ItemIdentity> const& source);
 };
+struct CursorIconSource {
+    int id=0,aux=0;
+    std::optional<ItemIdentity> identity;
+};
+// Selected-slot state is unrelated to the cursor in 26.60 (normally [-1]).
+// Require both authoritative cursor views to agree; never recover from a
+// conflict by taking the group, renderer NBT or an ordinary slot instead.
+inline std::optional<ItemIdentity> cursorIconIdentity(bool cursorControl,bool controller,int visualId,int visualAux,
+    std::optional<CursorIconSource> const& group,std::optional<CursorIconSource> const& source) {
+    if (!cursorControl || !controller || !group || !source
+        || source->id!=visualId || source->aux!=visualAux || source->id!=group->id || source->aux!=group->aux
+        || !source->identity || !group->identity || source->identity!=group->identity) return std::nullopt;
+    return source->identity;
+}
 struct SlotCollectionIndex { std::string collection; int index=-1; };
 bool validSlotCollectionIndex(std::string_view collection,int index);
 std::optional<size_t> nearestSlotCollectionLevel(std::vector<std::vector<SlotCollectionIndex>> const& ownerToRoot);
