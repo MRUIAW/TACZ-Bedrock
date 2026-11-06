@@ -53,6 +53,8 @@ std::optional<GunItemState> readGun(ItemStack const& item) {
     }
     if (tag->contains(GunCurrentAmmoCount, Tag::Int)) state.ammo = static_cast<int>((*tag)[GunCurrentAmmoCount]);
     if (tag->contains(HasBulletInBarrel, Tag::Byte)) state.barrel = static_cast<int>((*tag)[HasBulletInBarrel]) != 0;
+    if (tag->contains("DummyAmmo", Tag::Int)) state.dummyAmmo = std::max(0, static_cast<int>((*tag)["DummyAmmo"]));
+    if (tag->contains("MaxDummyAmmo", Tag::Int)) state.maxDummyAmmo = std::max(0, static_cast<int>((*tag)["MaxDummyAmmo"]));
     return state;
 }
 
@@ -86,6 +88,7 @@ bool writeSelectedGun(Player& player, GunItemState const& state) {
     (*tag)[GunFireMode]         = StringTag{fireModeName(state.fireMode)};
     (*tag)[GunCurrentAmmoCount] = IntTag{state.ammo};
     (*tag)[HasBulletInBarrel]   = ByteTag{state.barrel ? 1 : 0};
+    if (state.dummyAmmo) (*tag)["DummyAmmo"] = IntTag{std::max(0, *state.dummyAmmo)};
     item.setUserData(std::move(tag));
     // NBT is part of the native transaction balance key. A plain
     // setSelectedItem -> Inventory::setItem leaves old-gun -1 / new-gun +1

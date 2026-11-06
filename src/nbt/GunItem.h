@@ -21,6 +21,8 @@ struct GunItemState {
     int                           ammo   = 0;
     bool                          barrel = false;
     std::optional<pack::ResourceId> displayId;
+    std::optional<int>             dummyAmmo; // presence selects virtual reserve, including zero
+    std::optional<int>             maxDummyAmmo;
 };
 
 // "AUTO" / "SEMI" / "BURST" / "UNKNOWN".

@@ -161,6 +161,47 @@ TEST_CASE("Shoot nil defaults missing module and non-function hook errors withou
     Fixture f; f.data.script.reset(); f.shoot(); CHECK(f.shots.size() == 1);
 }
 
+TEST_CASE("Inventory Lua API consumes reserve and exposes reduceAmmoOnce without magazine fallback") {
+    Fixture f(R"(return {shoot=function(api)
+        assert(api:useInventoryAmmo())
+        assert(api:useDummyAmmo())
+        assert(api:getDummyAmmoAmount() == 3)
+        assert(api:hasAmmoToConsume())
+        assert(api:consumeAmmoFromPlayer(2) == 2)
+        assert(api:reduceAmmoOnce())
+        assert(not api:hasAmmoToConsume())
+        assert(not api:reduceAmmoOnce())
+    end})");
+    f.data.reload.type = pack::FeedType::Inventory;
+    int reserve = 3;
+    auto a = f.api();
+    a.dummyAmmo = 3;
+    a.inventoryHasAmmo = [&] { return reserve > 0; };
+    a.extractAmmo = [&](int n) { return gun::extractDummyAmmo(reserve, n); };
+    f.logic->shoot(a);
+    CHECK(reserve == 0); CHECK(f.ammo.magazine == 20); CHECK(f.warnings.empty());
+}
+
+TEST_CASE("Inventory scheduled burst rechecks live reserves and stops without phantom rounds") {
+    Fixture f;
+    f.data.reload.type = pack::FeedType::Inventory;
+    int reserve = 2, fired = 0;
+    auto a = f.api(pack::FireMode::Burst);
+    a.prepareRound = [&](lua::ScriptApi&, bool consume) -> std::function<bool()> {
+        return [&, consume] {
+            if (!f.alive) return false;
+            if (consume && !gun::reduceInventoryAmmoOnce(pack::Bolt::OpenBolt, f.ammo, reserve > 0,
+                [&](int n) { return gun::extractDummyAmmo(reserve, n); })) return false;
+            ++fired; return true;
+        };
+    };
+    f.logic->shoot(a); CHECK(fired == 1); CHECK(reserve == 1);
+    // Simulate dropping/moving the remaining stack before the next server cycle.
+    reserve = 0; f.tick(1101);
+    CHECK(fired == 1); CHECK_FALSE(f.logic->pendingShots(1));
+    CHECK(f.ammo.magazine == 20); CHECK(f.warnings.empty());
+}
+
 TEST_CASE("ShootOnce uses LuaJ boolean arguments and each bolt ammo rule") {
     for (auto bolt : {pack::Bolt::OpenBolt, pack::Bolt::ClosedBolt, pack::Bolt::ManualAction}) {
         for (auto argument : {"true", "false", "0", "nil", "'text'", "{}"}) {

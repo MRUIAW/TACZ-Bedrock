@@ -34,6 +34,7 @@
 #include "debug/RenderDebug.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
+#include "nbt/InventoryAmmo.h"
 #include "nbt/GunItem.h"
 #include "net/DebugPackets.h"
 #include "pack/GunAnimations.h"
@@ -138,10 +139,12 @@ void refresh() {
     auto const& data = session->entry->data;
     c.allowedAttachmentTypes = &data.allowAttachmentTypes;
     c.ammo = gun->ammo;
+    if (data.reload.type == pack::FeedType::Inventory)
+        c.ammo = nbt::gunReserve(*player, *gun, data, !player->isCreative());
     c.barrel = data.bolt != pack::Bolt::OpenBolt && gun->barrel;
     c.maxAmmo = data.ammoAmount;
     c.magExtent = 0; // attachments are not implemented, not a guessed extension level
-    c.ammoToConsume = player->isCreative() || data.reload.infinite || (data.ammoId && nbt::countAmmo(*player, *data.ammoId) > 0);
+    c.ammoToConsume = player->isCreative() || data.reload.infinite || nbt::gunReserve(*player, *gun, data, true) > 0;
     if (!hand.puttingAway) {
         session->itemState = gun;
         auto const& tag = player->getSelectedItem().mUserData;

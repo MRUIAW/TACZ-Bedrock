@@ -16,6 +16,7 @@
 #include "mc/world/item/ItemStack.h"
 
 #include "nbt/GunNbt.h"
+#include "gun/InventoryAmmoRules.h"
 #include "nbt/InventorySync.h"
 #include "pack/PackItems.h"
 #include "mod/TaczMod.h"
@@ -122,22 +123,20 @@ std::optional<pack::ResourceId> readAmmoId(ItemStackBase const& item) {
 
 int countAmmo(Player const& player, pack::ResourceId const& ammoId) {
     auto& inventory = player.getInventory();
-    int   total     = 0;
-    for (int slot = 0; slot < inventory.getContainerSize(); ++slot) {
+    return gun::countInventoryAmmo(inventory.getContainerSize(), [&](int slot) {
         auto const& item = inventory.getItem(slot);
-        if (readAmmoId(item) == ammoId) total += item.mCount;
-    }
-    return total;
+        return readAmmoId(item) == ammoId ? int(item.mCount) : 0;
+    });
 }
 
 int extractAmmo(Player& player, pack::ResourceId const& ammoId, int needed) {
     if (needed <= 0) return 0;
     auto& inventory = player.getInventory();
-    int   taken     = 0;
-    for (int slot = 0; slot < inventory.getContainerSize() && taken < needed; ++slot) {
+    return gun::extractInventoryAmmo(inventory.getContainerSize(), needed, [&](int slot) {
         auto const& item = inventory.getItem(slot);
-        if (readAmmoId(item) != ammoId) continue;
-        int amount = std::min<int>(item.mCount, needed - taken);
+        return readAmmoId(item) == ammoId ? int(item.mCount) : 0;
+    }, [&](int slot, int amount) {
+        auto const& item = inventory.getItem(slot);
         int before=item.mCount;
         // External server-authoritative consumption must not remain an ordinary
         // unbalanced inventory action that can coalesce with the next pickup.
@@ -145,9 +144,7 @@ int extractAmmo(Player& player, pack::ResourceId const& ammoId, int needed) {
         remaining.remove(amount);
         inventory.setItemWithForceBalance(slot,remaining,true);
         sendTrackedInventorySlot(player,slot,before,"extract");
-        taken += amount;
-    }
-    return taken;
+    });
 }
 
 int giveAmmo(Player& player, pack::ResourceId const& ammoId, int count) {

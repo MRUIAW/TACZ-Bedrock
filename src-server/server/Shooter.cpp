@@ -49,6 +49,7 @@
 #include "lua/GunLogic.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
+#include "nbt/InventoryAmmo.h"
 #include "nbt/GunItem.h"
 #include "net/GunPackets.h"
 #include "server/BulletSystem.h"
@@ -198,6 +199,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     api.gunId          = item.gunId;
     api.data           = &entry.data;
     api.ammo           = {item.ammo, item.barrel};
+    api.dummyAmmo      = item.dummyAmmo;
     api.maxAmmo        = entry.data.ammoAmount;
     api.magExtentLevel = 0; // extended magazines come with attachments
     api.fireMode       = item.fireMode;
@@ -212,9 +214,20 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     api.boltTimestamp = s.boltTimestamp;
     api.boltClock     = boltNowMs;
     api.readNbt = [context](auto const& path, auto const& key, int mode) { return nbt::readNbt(context->tag.get(), path, key, mode); };
-    auto ammoId        = entry.data.ammoId;
-    api.extractAmmo = [key, ammoId](int n) { auto p = taskPlayer(key); return p && ammoId ? nbt::extractAmmo(*p, *ammoId, n) : 0; };
-    api.inventoryHasAmmo = [key, ammoId] { auto p = taskPlayer(key); return p && ammoId && nbt::countAmmo(*p, *ammoId) > 0; };
+    api.extractAmmo = [key, context, data = &entry.data](int n) {
+        auto p = taskPlayer(key); if (!p || !sameHold(key, *context)) return 0;
+        auto item = nbt::readGun(p->getSelectedItem()); if (!item) return 0;
+        auto before = item->dummyAmmo;
+        int taken = nbt::extractGunReserve(*p, *item, *data, n, !p->isCreative());
+        if (before != item->dummyAmmo) nbt::writeSelectedGun(*p, *item);
+        context->item = *item;
+        return taken;
+    };
+    api.inventoryHasAmmo = [key, context, data = &entry.data] {
+        auto p = taskPlayer(key); if (!p || !sameHold(key, *context)) return false;
+        auto item = nbt::readGun(p->getSelectedItem());
+        return item && nbt::gunReserve(*p, *item, *data, !p->isCreative()) > 0;
+    };
     api.alive = [key] { auto p = taskPlayer(key); return p && p->isAlive() && !p->isDead(); };
     api.sameHold = [key, context] { return sameHold(key, *context); };
     api.wallClock = boltNowMs;
@@ -236,6 +249,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
             context->tag = tag ? std::shared_ptr<CompoundTag>(tag->clone()) : nullptr;
         }
         a.ammo = {context->item.ammo, context->item.barrel};
+        a.dummyAmmo = context->item.dummyAmmo;
         a.fireMode = context->item.fireMode;
         if (p) a.needCheckAmmo = !p->isCreative();
         if (auto found = states.find(key); found != states.end()) {
@@ -356,10 +370,19 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
     if (!item || !gunEntry(item->gunId)) return false;
 
     gun::GunAmmo ammo{item->ammo, item->barrel};
-    if (consume && !gun::reduceAmmoOnce(*data.bolt, ammo)) return false;
+    auto ammoBefore = ammo;
+    auto dummyBefore = item->dummyAmmo;
+    if (consume) {
+        bool reduced = data.reload.type == pack::FeedType::Inventory
+            ? gun::reduceInventoryAmmoOnce(*data.bolt, ammo, nbt::gunReserve(player, *item, data, !player.isCreative()) > 0,
+                [&](int n) { return nbt::extractGunReserve(player, *item, data, n, !player.isCreative()); })
+            : gun::reduceAmmoOnce(*data.bolt, ammo);
+        if (!reduced) return false;
+    }
     item->ammo   = ammo.magazine;
     item->barrel = ammo.barrel;
-    if (consume) nbt::writeSelectedGun(player, *item);
+    if (consume && (ammo != ammoBefore || dummyBefore != item->dummyAmmo))
+        nbt::writeSelectedGun(player, *item);
     context->item = *item;
     bullet::fire(player,item->gunId, data, mode, inaccuracy, context->diagnostic);
     return true;
@@ -394,7 +417,12 @@ char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClient
     if (gun::sprintBlocksShot(s.sprintTimeS)) return "IS_SPRINTING";
 
     gun::GunAmmo ammo{item->ammo, item->barrel};
-    switch (gun::prepareShot(*data.bolt, ammo)) {
+    auto dummyBefore = item->dummyAmmo;
+    auto check = data.reload.type == pack::FeedType::Inventory
+        ? gun::prepareInventoryShot(*data.bolt, ammo, nbt::gunReserve(player, *item, data, !player.isCreative()) > 0,
+            [&](int n) { return nbt::extractGunReserve(player, *item, data, n, !player.isCreative()); })
+        : gun::prepareShot(*data.bolt, ammo);
+    switch (check) {
     case gun::ShotCheck::NoAmmo:
         return "NO_AMMO";
     case gun::ShotCheck::NeedBolt:
@@ -402,7 +430,7 @@ char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClient
     case gun::ShotCheck::Ok:
         break;
     }
-    if (ammo.magazine != item->ammo || ammo.barrel != item->barrel) {
+    if (ammo.magazine != item->ammo || ammo.barrel != item->barrel || dummyBefore != item->dummyAmmo) {
         item->ammo   = ammo.magazine;
         item->barrel = ammo.barrel;
         nbt::writeSelectedGun(player, *item);
@@ -429,7 +457,7 @@ bool canReload(Player& player, nbt::GunItemState const& item, pack::GunEntry con
     if (item.ammo >= data.ammoAmount) return false;
     if (data.reload.type == pack::FeedType::Inventory) return false;
     if (player.isCreative() || data.reload.infinite) return true;
-    return data.ammoId && nbt::countAmmo(player, *data.ammoId) > 0;
+    return nbt::gunReserve(player, item, data, true) > 0;
 }
 
 // LivingEntityReload.reload. Returns a reason when the request is refused.
@@ -533,7 +561,7 @@ void tickReload(Player& player, ShooterState& s) {
     if (api.ammo != gun::GunAmmo{item->ammo, item->barrel}) {
         item->ammo   = api.ammo.magazine;
         item->barrel = api.ammo.barrel;
-        nbt::writeSelectedGun(player, *item);
+        api.commitView(); // retains virtual reserve already consumed by the API
         logger().info("[reload] {} loaded: {}{} rounds", player.getRealName(), item->ammo, gun::hasChamberedRound(entry->data.bolt, item->barrel) ? "+1" : "");
     }
     // LivingEntityMixin.java:223,237 publishes tickReloadState's WHOLE result.
@@ -551,7 +579,7 @@ void commitBoltAmmo(Player& player, nbt::GunItemState& item, lua::ScriptApi cons
     bool chambered = !item.barrel && api.ammo.barrel;
     item.ammo = api.ammo.magazine;
     item.barrel = api.ammo.barrel;
-    nbt::writeSelectedGun(player, item); // same balanced NBT path as tickReload
+    api.commitView(); // same balanced path; preserve updated virtual reserve
     if (chambered) logger().info("[bolt] {} chambered", player.getRealName());
 }
 

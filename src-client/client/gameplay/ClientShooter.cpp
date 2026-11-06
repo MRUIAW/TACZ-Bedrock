@@ -56,6 +56,7 @@
 #include "gun/BoltRules.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
+#include "nbt/InventoryAmmo.h"
 #include "nbt/StackLimitProbe.h"
 #include "nbt/GunItem.h"
 #include "net/GunPackets.h"
@@ -245,7 +246,7 @@ void bolt() {
     check.ammo = {gun->state.ammo, gun->state.barrel};
     check.inventoryFed = data.reload.type == pack::FeedType::Inventory;
     check.needCheckAmmo = !player->isCreative();
-    check.inventoryHasAmmo = data.ammoId && nbt::countAmmo(*player, *data.ammoId) > 0;
+    check.inventoryHasAmmo = nbt::gunReserve(*player, gun->state, data, check.needCheckAmmo) > 0;
     if (gun::clientBoltRefusal(check)) return;
     acquireStateLock(gun::LockCondition::Bolt);
     boltLatch.isBolting = true;
@@ -274,7 +275,7 @@ void reload(HeldGun const& gun) {
     if (!player) return;
     if (gun.state.ammo >= data.ammoAmount) return;
     bool creative = player->isCreative();
-    if (!creative && !data.reload.infinite && !(data.ammoId && nbt::countAmmo(*player, *data.ammoId) > 0)) return;
+    if (!creative && !data.reload.infinite && nbt::gunReserve(*player, gun.state, data, true) <= 0) return;
 
     acquireStateLock(gun::LockCondition::Reload);
     net::ReloadPacket{}.sendToServer();
@@ -298,6 +299,13 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
 
     gun::GunAmmo ammo{gun.state.ammo, gun.state.barrel};
     int          rounds = gun::availableRounds(*data.bolt, ammo);
+    if (data.reload.type == pack::FeedType::Inventory) {
+        auto client = ll::service::getClientInstance();
+        auto player = client ? client->getLocalPlayer() : nullptr;
+        if (!player) return false;
+        rounds = nbt::gunReserve(*player, gun.state, data, !player->isCreative());
+        if (gun::hasChamberedRound(data.bolt, ammo.barrel) && rounds < std::numeric_limits<int>::max()) ++rounds;
+    }
     if (rounds < 1) {
         if (dryFireArmed) {
             if (auto id = displaySound(gun, "dry_fire")) sound::play(*id, 1.0f, soundPitch(), sound::Category::Default);
@@ -496,6 +504,8 @@ void frame() {
     // Inspect checks at execution (reload above can acquire), but never acquires.
     if (wantsInspect && !stateLocked()) {
         bool empty = gun->entry->data.bolt == pack::Bolt::OpenBolt ? gun->state.ammo <= 0 : !gun->state.barrel;
+        if (gun->entry->data.reload.type == pack::FeedType::Inventory && gun->entry->data.bolt == pack::Bolt::OpenBolt)
+            empty = nbt::gunReserve(*player, gun->state, gun->entry->data, !player->isCreative()) <= 0;
         sound::stopTemporary(); // LocalPlayerInspect.java:51
         sound::playGunSound(gun->state.gunId, empty ? "inspect_empty" : "inspect", 1.f, 1.f, true);
         anim::inspect();

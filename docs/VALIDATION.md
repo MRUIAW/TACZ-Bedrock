@@ -1,5 +1,7 @@
 # 技术验证记录
 
+当前实现版本 **0.4.32**（2026-11-07）：背包直接供弹双端 Release 编译/链接成功，symbol_missing 0/0；501 用例 / 1,330,152 断言通过，0 失败/跳过，最终配置 client Release。未部署、未实机验收，行为对照与清单见 [INVENTORY-AMMO-0.4.32](INVENTORY-AMMO-0.4.32.md)。以下保留 0.4.28 与更早版本的验证记录，不能当作本次供弹验收。
+
 当前版本 0.4.28，目标 LeviLamina 26.60.3 / Minecraft 1.26.60（2026-11-06）。用户已部署 `925dcf1` 并通过玩家命中验收；LL 26.51.9/26.60.3 getEntities 实现相同、dev 也有候选遗漏，不将旧“命中实体”记录当玩家射击验证。server 靶方块 ID 临时方案保持，待 LL 修复导出后恢复 vftable。用户 hi2 cursor-diag-v1（23:36–23:38）证实 selected=[-1] 阻断 cursor 解析；0.4.28 改为 controller source 与 renderer/group 的 id+aux 和完整 identity 严格匹配，修复版未部署、待实机验收，见 [CURSOR-26.60-DIAG](CURSOR-26.60-DIAG.md) 与 [PORT-26.60](PORT-26.60.md)。下表是原 LeviLamina 26.51.9 / 客户端 1.26.51.01 单人世界的历史实测，不回写为新 SDK 验收；旧记录中的 26.51.7 亦保留当时环境。
 
 | # | 项目 | 结果 | 实现位置 |
