@@ -59,6 +59,7 @@
 #include "nbt/StackLimitProbe.h"
 #include "nbt/GunItem.h"
 #include "net/GunPackets.h"
+#include "net/ChargeInputPacket.h"
 
 namespace tacz::client::shooter {
 namespace {
@@ -175,6 +176,22 @@ struct PredictedMode {
     Clock::time_point at;
 };
 std::optional<PredictedMode> predictedMode; // frame thread only, as LocalPlayerFireSelect
+std::optional<bool> chargeInputHeld;
+bool chargeInputActive = false;
+int64_t consumedChargeSequence = 0;
+int64_t chargeScope = 1;
+
+void clearChargeView() {
+    ++chargeScope;
+    chargeInputHeld.reset();
+    chargeInputActive = false;
+    consumedChargeSequence = 0;
+    // Prevent a previously held gun's ready grant from driving this gun's effects.
+    auto world = worldSession.current();
+    if (world && localRuntimeId) syncedEntities.apply(world, {localRuntimeId, {
+        {gun::sync::Key::ChargeProgress, 0.f}, {gun::sync::Key::IsCharging, false},
+        {gun::sync::Key::ChargeReady, false}}});
+}
 
 std::mt19937& rng() {
     static std::mt19937 engine{std::random_device{}()};
@@ -187,6 +204,14 @@ struct HeldGun {
     nbt::GunItemState     state;
     pack::GunEntry const* entry;
 };
+
+void chargeInput(HeldGun const& gun, int slot, bool active, bool held) {
+    if (!chargeInputHeld || *chargeInputHeld != held || chargeInputActive != active) {
+        net::ChargeInputPacket{active, held, slot, gun.state.gunId.toString(), chargeScope}.sendToServer();
+        chargeInputHeld = held;
+        chargeInputActive = active;
+    }
+}
 
 std::optional<HeldGun> heldGun(bool predict = false) {
     if (!worldSession.current()) return std::nullopt;
@@ -277,6 +302,7 @@ void reload(HeldGun const& gun) {
     if (!creative && !data.reload.infinite && !(data.ammoId && nbt::countAmmo(*player, *data.ammoId) > 0)) return;
 
     acquireStateLock(gun::LockCondition::Reload);
+    clearChargeView();
     net::ReloadPacket{}.sendToServer();
     bool noAmmo = data.bolt == pack::Bolt::OpenBolt ? gun.state.ammo <= 0 : !gun.state.barrel;
     sound::stopTemporary(); // LocalPlayerReload.java:106, not animation keyframes
@@ -320,7 +346,9 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     acquireStateLock(gun::LockCondition::Shoot); // once per packet, not burst presentation round
     auto inputTick = hitinput::lastSentTick();
     hitdiag::shot(shotAt, inputTick);
-    net::ShootPacket{shotAt, inputTick}.sendToServer();
+    auto chargeSequence = data.chargeDataFor(mode) ? localSyncedState().chargeSequence() : 0;
+    net::ShootPacket{shotAt, inputTick, chargeSequence}.sendToServer();
+    if (chargeSequence) consumedChargeSequence = chargeSequence;
     recoil::shot(data.recoil, gun.state.gunId, shotAt);
     anim::shoot();
     auto muzzleEpoch=anim::presentedShot(gun.state.gunId);
@@ -400,6 +428,7 @@ void frame() {
         shotTimestamp.reset();
         previousShotTimestamp.reset();
         predictedMode.reset();
+        clearChargeView();
         lastShotSucceeded = false;
         dryFireArmed      = true;
         reloadTypePublished = 0;
@@ -426,7 +455,10 @@ void frame() {
     // ordinary dimension/spectator change. Observe actual life, not usability.
     if (sprintLife && (sprintLife->actor != life.actor || (previousAlive && !*previousAlive && alive))) resetStateLock();
     previousAlive = alive;
-    if (sprintLife && *sprintLife != life) triggerDown = false; // no stale press across death/respawn or dimension/player replacement
+    if (sprintLife && *sprintLife != life) {
+        triggerDown = false; // no stale press across death/respawn or dimension/player replacement
+        clearChargeView();
+    }
     sprintLife = life;
     auto mainHand = nbt::readGun(player->getSelectedItem());
     gun::HandSelection selection{mainHand ? std::optional{mainHand->gunId} : std::nullopt, player->getSelectedItemSlot()};
@@ -435,6 +467,7 @@ void frame() {
     auto gun = heldGun(true);
     bool selectionChanged = anim::held(gun ? std::optional{gun->state.gunId} : std::nullopt, player->getSelectedItemSlot());
     if (selectionChanged) {
+        clearChargeView();
         recoil::clear();
         boltLatch.reset(); // LocalPlayerDraw.java:115-116
         acquireStateLock(gun::LockCondition::Draw); // LocalPlayerDraw.java:104-116
@@ -451,7 +484,8 @@ void frame() {
     aim::frame(*client, *player, gun ? std::optional{gun->state.gunId} : std::nullopt,
         gun ? &gun->entry->data : nullptr, display, selectionChanged || sprintSelectionChanged, anim::aimAllowed(),
         gun::shootStopsSprint(inGameplay(), mainHand.has_value(),
-            player->isSpectator(), triggerDown.load()));
+            player->isSpectator(), triggerDown.load() || (chargeInputActive
+                && localSyncedState().chargeScope() == chargeScope && localSyncedState().chargeReady())));
     applyServerData(*player);
     // Observe every frame before shooting can consume a newly synced chambered round.
     boltLatch.observeItem(mainHand.has_value(), mainHand && mainHand->barrel);
@@ -480,6 +514,11 @@ void frame() {
     bool wantsReload     = reloadKeyPressed.exchange(false);
     bool wantsFireSelect = fireSelectPressed.exchange(false);
     bool wantsInspect = inspectPressed.exchange(false);
+    if (gun && gun->entry->data.chargeDataFor(gun->state.fireMode)) {
+        bool active = inGameplay() && life.usable;
+        if (!active && chargeInputActive) { clearChargeView(); triggerDown = false; }
+        chargeInput(*gun, player->getSelectedItemSlot(), active, active && triggerDown.load());
+    }
     if (!inGameplay() || player->isSpectator()) return;
     if (!gun) {
         lastShotSucceeded = false;
@@ -489,6 +528,7 @@ void frame() {
         if (auto id = displaySound(*gun, "fire_select")) sound::play(*id, 1.0f, 1.0f, sound::Category::Default);
         net::FireSelectPacket{}.sendToServer();
         gun->state.fireMode = gun::nextFireMode(gun->entry->data.fireModes, gun->state.fireMode);
+        clearChargeView();
         predictedMode = PredictedMode{gun->state.gunId, player->getSelectedItemSlot(), gun->state.fireMode, Clock::now()};
         anim::fireSelect();
     }
@@ -501,13 +541,26 @@ void frame() {
         anim::inspect();
     }
 
+    bool chargeGun = gun->entry->data.chargeDataFor(gun->state.fireMode) != nullptr;
+    if (chargeGun && triggerDown && dryFireArmed
+        && gun::availableRounds(*gun->entry->data.bolt, {gun->state.ammo, gun->state.barrel}) < 1) {
+        if (auto id = displaySound(*gun, "dry_fire")) sound::play(*id, 1.f, soundPitch(), sound::Category::Default);
+        dryFireArmed = false;
+    }
     if (!triggerDown) {
         lastShotSucceeded = false;
         dryFireArmed      = true;
-        return;
+        if (!chargeGun) return;
     }
     bool continuous = gun::firesContinuously(gun->entry->data, gun->state.fireMode);
-    if (!continuous && lastShotSucceeded) return;
+    if (!chargeGun && !continuous && lastShotSucceeded) return;
+    if (auto charge = gun->entry->data.chargeDataFor(gun->state.fireMode)) {
+        if ((charge->type == pack::ChargeType::Auto && !triggerDown)
+            || (charge->type == pack::ChargeType::Hold && triggerDown)) return;
+    }
+    if (chargeGun && (!localSyncedState().chargeReady()
+        || localSyncedState().chargeScope() != chargeScope
+        || localSyncedState().chargeSequence() == consumedChargeSequence)) return;
     // Java's shoot attempts/cancellation run once per client tick (ShootKey.java:
     // 40-43, LocalPlayerMixin.java:34-36). Only cancel side effects are tick-gated;
     // retain frame-driven shooting and success-only semi-auto press consumption.
@@ -567,6 +620,7 @@ void clearSyncedData() {
     reloadCancelTickGate.reset();
     autoBoltTickGate.reset();
     boltLatch.reset();
+    clearChargeView();
     reloadTypePublished = 0;
     aimingProgressPublished = 0;
     isAimingPublished = false;
@@ -624,6 +678,12 @@ bool ownsClient(IClientInstance const* client) { return worldSession.current() &
 AnimationTiming animationTiming() {
     AnimationTiming result;
     if (auto gun = heldGun(true)) {
+        if (auto charge = gun->entry->data.chargeDataFor(gun->state.fireMode)) {
+            result.charging = localSyncedState().chargeScope() == chargeScope && localSyncedState().isCharging();
+            result.chargeProgress = localSyncedState().chargeScope() == chargeScope ? localSyncedState().chargeProgress() : 0;
+            result.maxCharge = charge->maxCharge;
+            result.chargeThreshold = charge->fireThreshold;
+        }
         result.interval = gun::triggerIntervalMs(gun->entry->data, gun->state.fireMode);
         result.cooldown = gun::clientCooldownMs(gun->entry->data, gun->state.fireMode, nowMs(), lastShot);
         result.fireMode = gun->state.fireMode ? static_cast<int>(*gun->state.fireMode) : 3;

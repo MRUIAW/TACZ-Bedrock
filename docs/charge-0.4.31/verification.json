@@ -1,0 +1,15 @@
+{
+  "version": "0.4.31",
+  "baseline": "aa92235",
+  "branch": "mech-charge",
+  "sdk": "26.60.3",
+  "minecraft": "1.26.60",
+  "configuration": "client Release",
+  "tests": {"cases": 505, "assertions": 1330376, "failed": 0, "skipped": 0, "exitCode": 0},
+  "server": {"missing": 0, "buildExitCode": 0, "sha256": "334C2CDEA0C96489E6B516C97159B3995F8111C786874FAB8904D3C0BB2CF423"},
+  "client": {"missing": 0, "buildExitCode": 0, "sha256": "B1A907A81FAF9BDBEF4FF9F56A6DE8A558EDB8B12C4D79885238589AF98C33CC"},
+  "newHooks": 0,
+  "symbolRequests": 0,
+  "runtimeAccepted": false,
+  "artifactDirectory": "C:/Users/MRUIAW/AppData/Local/Temp/opencode/mech-charge-artifacts"
+}

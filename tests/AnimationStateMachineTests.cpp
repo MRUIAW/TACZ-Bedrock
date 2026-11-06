@@ -72,6 +72,32 @@ TEST_CASE("Animation VM: lifecycle, state entry/update/exit, nested triggers and
     CHECK(ctx.hideCrossHair);
 }
 
+TEST_CASE("Animation VM: charge inputs expose changing synchronized amounts and mode thresholds") {
+    auto packs = registryWith(R"(
+        local s={}
+        local M={}
+        function M:initialize(c) end
+        function M:states() return {s} end
+        function s.update(self,c)
+            assert(c:getMaxCharge()==2)
+            assert(c:getChargeThreshold()==0.5)
+            if c:isCharging() then assert(c:getChargeProgress()==0.75)
+            else assert(c:getChargeProgress()==0) end
+        end
+        return M
+    )");
+    auto clips = testClips();
+    lua::AnimationContext ctx;
+    ctx.maxCharge = 2; ctx.chargeThreshold = .5f;
+    lua::AnimationStateMachine m(packs, clips, {"test","machine"}, ctx);
+    REQUIRE(m.initialize(0));
+    m.update(.05); CHECK(m.healthy());
+    ctx.charging = true; ctx.chargeProgress = .75f;
+    m.update(.1); CHECK(m.healthy());
+    ctx.charging = false; ctx.chargeProgress = 0;
+    m.update(.15); CHECK(m.healthy());
+}
+
 TEST_CASE("Animation VM: tick movement classification follows TickAnimationEvent") {
     lua::AnimationContext ctx;
     ctx.sprinting = true;

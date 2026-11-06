@@ -40,6 +40,8 @@
 #include "mc/world/attribute/SharedAttributes.h"
 
 #include "gun/Reload.h"
+#include "gun/ChargeRules.h"
+#include "net/ChargeInputPacket.h"
 #include "gun/DrawRules.h"
 #include "gun/ShootRules.h"
 #include "gun/ShooterCooldowns.h"
@@ -84,6 +86,9 @@ int64_t boltNowMs() {
 
 // ShooterDataHolder, reduced to what is implemented.
 struct ShooterState {
+    gun::ChargeState charge;
+    bool chargeActive = false;
+    int64_t chargeScope = 0;
     unsigned recoilLookSamples = 0;
     bool isAiming = false;
     float aimingProgress = 0;
@@ -208,6 +213,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     api.reloadTimeMs   = s.reloadStartedMs < 0 ? 0 : api.nowMs - s.reloadStartedMs;
     api.shooterKey     = keyOf(player);
     api.aimingProgress = s.aimingProgress;
+    api.chargeProgress = s.charge.firedProgress;
     api.isBolting     = s.isBolting;
     api.boltTimestamp = s.boltTimestamp;
     api.boltClock     = boltNowMs;
@@ -243,6 +249,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
             a.reloadState = state.reloadState;
             a.reloadTimeMs = state.reloadStartedMs < 0 ? 0 : serverNowMs() - state.reloadStartedMs;
             a.aimingProgress = state.aimingProgress;
+            a.chargeProgress = state.charge.firedProgress;
             a.isBolting = state.isBolting;
             a.boltTimestamp = state.boltTimestamp;
         }
@@ -298,6 +305,8 @@ void observeSelection(Player& player, ShooterState& s) {
     // LL 26.51.9 has no typed player dimension-change event. Observation is also
     // used by actions, but publication always waits for the next shooter tick.
     if (s.observedDimension && *s.observedDimension != dimension) {
+        s.charge.clear();
+        s.chargeActive = false;
         // Scope bind discards old-dimension input, but preserves any fresh input
         // already captured in the new dimension before this observation.
         (void)hitinput::snapshot(player);
@@ -309,6 +318,8 @@ void observeSelection(Player& player, ShooterState& s) {
     {
         std::lock_guard lock(sprintMutex);
         if (sprintLifeResets.erase(keyOf(player))) {
+            s.charge.clear();
+            s.chargeActive = false;
             s.shootSprintIntent = {};
             if (logic) logic->clearTasks(keyOf(player));
         }
@@ -321,6 +332,8 @@ void observeSelection(Player& player, ShooterState& s) {
         player.isAlive() && !player.isDead() && !player.isSpectator() && item.has_value()}, next != s.selection);
     if (next == s.selection) return;
     ++s.selectionGeneration;
+    s.charge.clear();
+    s.chargeActive = false;
     gunLogic().clearScriptData(keyOf(player));
     gunLogic().cancelShots(keyOf(player));
     s.heatTimestamp = -1; // initialData, then LivingEntityDrawGun.draw wall time
@@ -366,7 +379,7 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
 }
 
 // LivingEntityShoot.shoot. Returns a reason when the trigger pull is refused.
-char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClientTick) {
+char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClientTick, int64_t chargeSequence) {
     auto item = nbt::readGun(player.getSelectedItem());
     if (!item) return "NOT_GUN";
     auto const* entry = gunEntry(item->gunId);
@@ -376,6 +389,9 @@ char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClient
     std::lock_guard lock(mutex);
     auto&           s = stateOf(player);
     observeSelection(player, s);
+    if (!player.isAlive() || player.isDead() || player.isSpectator()) return "NOT_ALIVE";
+    auto chargeData = data.chargeDataFor(item->fireMode);
+    if (chargeData && !s.charge.accepts(chargeSequence)) return "NOT_CHARGED";
     if (drawing(s, *entry)) return "IS_DRAWING";
     if (gunLogic().pendingShots(keyOf(player))) return "COOL_DOWN";
     if (gun::serverCooldownMs(data, item->fireMode, timestamp, s.lastShot) > 0) return "COOL_DOWN";
@@ -411,6 +427,8 @@ char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClient
     s.previousShot = s.lastShot.value_or(-1);
     s.heatTimestamp = boltNowMs();
     s.lastShot = timestamp;
+    if (chargeData) s.charge.fired(*chargeData);
+    else s.charge.firedProgress = 0;
     auto api = scriptApi(player, *item, *entry, s, hitdiag::trigger(player, timestamp, packetClientTick));
     gunLogic().shoot(api);
     api.commitView();
@@ -474,6 +492,7 @@ char const* handleReload(Player& player) {
         s.reloadValue     = {};
         return "SCRIPT_REFUSED";
     }
+    s.charge.clear(); // LocalPlayerReload clears charge only after reload actually starts
     // Error is not success, but Java's exception skips the reset above: keep
     // the initialized state/timestamp so tick_reload can run on following ticks.
     logger().info(
@@ -612,6 +631,24 @@ void tickHeat(Player& player, ShooterState& s) {
     api.commitView();
 }
 
+void tickCharge(Player& player, ShooterState& s) {
+    auto item = nbt::readGun(player.getSelectedItem());
+    auto entry = item ? gunEntry(item->gunId) : nullptr;
+    if (!s.chargeActive || !entry || !player.isAlive() || player.isDead() || player.isSpectator()) {
+        s.charge.clear();
+        s.chargeActive = false;
+        return;
+    }
+    auto const& data = entry->data;
+    auto charge = data.chargeDataFor(item->fireMode);
+    bool canCharge = !drawing(s, *entry) && !gun::isReloading(s.reloadState) && !s.isBolting
+        && gun::availableRounds(*data.bolt, {item->ammo, item->barrel}) > 0
+        && !(*data.bolt == pack::Bolt::ManualAction && !item->barrel);
+    auto cooldown = gun::syncedShootCooldownMs(true, &data, item->fireMode, serverNowMs(), s.clockOffset, s.lastShot);
+    s.charge.tick(charge, canCharge, cooldown == 0 && !gunLogic().pendingShots(keyOf(player)),
+        gun::firesContinuously(data, item->fireMode));
+}
+
 // All native value arguments here are fully defined SDK types, never an opaque container.
 static_assert(sizeof(AttributeModificationContext) == 8);
 static_assert(sizeof(MutableAttributeWithContext) == 16);
@@ -689,6 +726,11 @@ void publishShooterData(Player& player, ShooterState& s) {
     snapshot.set({gun::sync::Key::IsAiming, s.isAiming});
     snapshot.set({gun::sync::Key::SprintTime, s.sprintTimeS});
     snapshot.set({gun::sync::Key::IsBolting, s.isBolting});
+    snapshot.set({gun::sync::Key::ChargeProgress, s.charge.progress});
+    snapshot.set({gun::sync::Key::IsCharging, s.charge.charging});
+    snapshot.set({gun::sync::Key::ChargeReady, s.charge.ready});
+    snapshot.set({gun::sync::Key::ChargeSequence, s.charge.readySequence});
+    snapshot.set({gun::sync::Key::ChargeScope, s.chargeActive ? s.chargeScope : int64_t{0}});
     char const* fullReason = nullptr;
     {
         std::lock_guard lock(syncQueueMutex);
@@ -736,6 +778,7 @@ void tick(Level& level) {
         tickReload(player, s);
         tickBolt(player, s); // LivingEntityMixin:223-236, after reload/aim/sprint, before publication
         tickHeat(player, s); // dispatch even without heat data; default cooling deferred
+        tickCharge(player, s);
     }
     // After every player's aim/sprint/burst/reload simulation, not from producers.
     level.forEachPlayer([&](Player& player) {
@@ -773,13 +816,41 @@ public:
     }
 };
 
+class ChargeInputHandler final : public ll::network::PacketHandlerBase<ChargeInputHandler, net::ChargeInputPacket> {
+public:
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::ChargeInputPacket const& packet) const {
+        auto player = senderOf(netId, packet.mSenderSubId);
+        if (!player) return;
+        std::lock_guard lock(mutex);
+        auto& s = stateOf(*player);
+        observeSelection(*player, s);
+        auto item = nbt::readGun(player->getSelectedItem());
+        if (!item || packet.slot != player->getSelectedItemSlot() || packet.gunId != item->gunId.toString()) return;
+        auto entry = gunEntry(item->gunId);
+        if (!packet.active || !player->isAlive() || player->isDead() || player->isSpectator()
+            || !entry || !entry->data.chargeDataFor(item->fireMode)) {
+            s.charge.clear(); s.chargeActive = false; return;
+        }
+        if (s.chargeScope != packet.scope) s.charge.clear();
+        s.chargeActive = true;
+        s.chargeScope = packet.scope;
+        s.charge.input(packet.held);
+        auto charge = entry->data.chargeDataFor(item->fireMode);
+        if ((charge->type == pack::ChargeType::Auto && !packet.held)
+            || (charge->type == pack::ChargeType::Hold && packet.held)) s.charge.ready = false;
+    }
+};
+
 class ShootHandler final : public ll::network::PacketHandlerBase<ShootHandler, net::ShootPacket> {
 public:
     void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::ShootPacket const& packet) const {
         auto* player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
         hitdiag::shootHandler(*player);
-        if (char const* refused = handleShoot(*player, packet.timestamp, packet.inputTick)) {
+        if (char const* refused = handleShoot(*player, packet.timestamp, packet.inputTick, packet.chargeSequence)) {
+            // A refused predicted shot must receive a fresh grant on the next
+            // eligible tick (network clock resync / sprint recovery included).
+            { std::lock_guard lock(mutex); stateOf(*player).charge.ready = false; }
             // Cooldown refusals are routine at high fire rates; everything else is worth a line.
             if (std::string_view(refused) != "COOL_DOWN") logger().info("[shoot] {} refused: {}", player->getRealName(), refused);
         }
@@ -810,6 +881,7 @@ public:
         observeSelection(*player, s);
         if (drawing(s, *entry) || gun::isReloading(s.reloadState)) return;
         item->fireMode = gun::nextFireMode(entry->data.fireModes, item->fireMode);
+        s.charge.clear();
         nbt::writeSelectedGun(*player, *item);
         logger().info("[shoot] {} fire mode -> {}", player->getRealName(), nbt::fireModeName(item->fireMode));
     }

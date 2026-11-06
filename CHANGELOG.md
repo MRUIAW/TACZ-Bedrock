@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.31] - 2026-11-07
+
+### Added - charged triggers (pending runtime acceptance)
+
+- Parse per-fire-mode charging and implement AUTO/HOLD/DELAY on the authoritative
+  server tick, including thresholds, decay, fire consumption, cooldown and the
+  successful semi-auto press latch.
+- Add required Server-side ChargeInputPacket; synchronize charge/grants through
+  SyncedShooterData, with scope isolation and one-shot consumption. Version the
+  modified Shoot/SyncedShooterData packets to reject incompatible old peers.
+- Connect four animation inputs and five Java data Lua APIs; clear charging at
+  world/menu/life/dimension/selection/reload boundaries through existing adapters.
+- Add synthetic state/codec/Lua/animation and reference revolver tests. Document
+  Java comparison, parallel heat/inventory merge points and runtime checks in
+  docs/CHARGE-0.4.31.md. No new native hooks or symbol requests.
+- Full tacz-tests: 505 cases / 1,330,376 assertions, zero failures or skips.
+- Server then client Release build successfully with zero missing symbols on both
+  sides; stage DLL/PDB/manifests/packs and SHA256SUMS, retain client configuration.
+
 ## [0.4.28] - 2026-11-06
 
 ### Fixed - cursor-held gun and ammo icons on 26.60

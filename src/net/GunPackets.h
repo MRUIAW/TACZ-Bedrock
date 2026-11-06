@@ -58,16 +58,19 @@ public:
 // server compares it with the previous shot for the rate limit, as TACZ does.
 class ShootPacket final : public ll::network::PacketBase<ShootPacket> {
 public:
+    static constexpr uint PacketVersion{1};
     static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
     int64_t timestamp = 0;
     uint64_t inputTick = 0; // last SENT auth input; diagnostic only
+    int64_t chargeSequence = 0; // server-issued one-shot grant, zero for ordinary guns
 
     ShootPacket() = default;
-    explicit ShootPacket(int64_t ts, uint64_t tick = 0) : timestamp(ts), inputTick(tick) {}
+    explicit ShootPacket(int64_t ts, uint64_t tick = 0, int64_t charge = 0) : timestamp(ts), inputTick(tick), chargeSequence(charge) {}
 
     void write(BinaryStream& stream) const override {
         stream.writeSignedInt64(timestamp, nullptr, nullptr);
         stream.writeUnsignedInt64(inputTick, nullptr, nullptr);
+        stream.writeSignedInt64(chargeSequence, nullptr, nullptr);
     }
 
     Bedrock::Result<void> read(ReadOnlyBinaryStream& stream) override {
@@ -77,6 +80,9 @@ public:
         auto tick = stream.getUnsignedInt64();
         if (!tick) return nonstd::make_unexpected(tick.error());
         inputTick = *tick;
+        auto charge = stream.getSignedInt64();
+        if (!charge) return nonstd::make_unexpected(charge.error());
+        chargeSequence = *charge;
         return {};
     }
 };
@@ -118,6 +124,7 @@ public:
 // payloads are dropped there, never exposed as partial entity state.
 class SyncedShooterDataPacket final : public ll::network::PacketBase<SyncedShooterDataPacket> {
 public:
+    static constexpr uint PacketVersion{1};
     static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
     std::string payload;
     gun::sync::DecodeError transportError = gun::sync::DecodeError::None;

@@ -26,6 +26,8 @@ struct AnimationContext {
     bool canSlide = true; // GunData.can_slide defaults to true, as in Java.
     bool aiming = false;
     float aimingProgress = 0;
+    bool charging = false;
+    float chargeProgress = 0, maxCharge = 0, chargeThreshold = 0;
     bool hideCrossHair = false;
     std::vector<int> shells; // requested ejection windows; rendering deferred
     std::function<void(int)> emitShell; // client sink at the actual Lua call; tests may inspect shells instead

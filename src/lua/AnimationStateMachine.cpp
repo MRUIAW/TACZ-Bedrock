@@ -308,8 +308,12 @@ struct AnimationStateMachine::Impl {
         a["getAttachment"] = &AnimationContext::getAttachment;
         a["isAiming"] = [](AnimationContext& c) { return c.aiming; };
         a["getAimingProgress"] = [](AnimationContext& c) { return c.aimingProgress; };
-        for (auto key : {"isCrawl", "isOverHeat", "isCharging"}) a[key] = [](AnimationContext&) { return false; };
-        for (auto key : {"getHeatProgress", "getChargeProgress", "getMaxCharge", "getChargeThreshold"}) a[key] = [](AnimationContext&) { return 0.f; };
+        a["isCharging"] = [](AnimationContext& c) { return c.charging; };
+        a["getChargeProgress"] = [](AnimationContext& c) { return c.chargeProgress; };
+        a["getMaxCharge"] = [](AnimationContext& c) { return c.maxCharge; };
+        a["getChargeThreshold"] = [](AnimationContext& c) { return c.chargeThreshold; };
+        for (auto key : {"isCrawl", "isOverHeat"}) a[key] = [](AnimationContext&) { return false; };
+        for (auto key : {"getHeatProgress"}) a[key] = [](AnimationContext&) { return 0.f; };
 
         auto n = lua.new_usertype<NbtView>("LuaNbtAccessor", sol::no_constructor);
         n["contains"] = [](NbtView& v, std::string const& key, sol::optional<double> type) {

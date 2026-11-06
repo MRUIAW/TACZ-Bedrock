@@ -110,6 +110,7 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 | `ShootSprintPacket` | C2S / Server | false | 同文件 ShootSprintHandler；射击时停止冲刺意图，正常玩法必需 |
 | `DrawPacket` | C2S / Server | false | 同文件 DrawHandler；切枪通知，服务端读取自己的物品 |
 | `ShootPacket` | C2S / Server | false | 同文件 ShootHandler；射击触发与频率校验 |
+| `ChargeInputPacket`（0.4.31） | C2S / Server | false | 同文件 ChargeInputHandler；active/held/槽位身份/scope，不接受客户端充能量 |
 | `FireSelectPacket` | C2S / Server | false | 同文件 FireSelectHandler；切换开火模式 |
 | `BoltPacket` | C2S / Server | false | 同文件 BoltHandler；拉栓意图 |
 | `ReloadPacket` | C2S / Server | false | 同文件 ReloadHandler；开始换弹 |
@@ -127,6 +128,8 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 | `AnimationDebugPacket` | S2C / Client | true | `src-client/client/animation/GunAnimation.cpp` AnimationDebugHandler；`/tacz anim` 调试播放，正式动画状态走正常同步 |
 
 合计 19 包：Server 10（required 8 / Optional 2），Client 9（required 6 / Optional 3），Both 0。Optional 只解除“缺该诊断 handler 则登录失败”的约束，不保证缺失 handler 时调试功能仍可用，不改变鉴权或收发实现。正常玩法仍要求对端支持对应的 14 个 required 包，不能宣称无客户端模组或旧版误声明 Both 的模组也能连接。用户复测应同时替换本轮两端产物。
+
+0.4.31补充：新增ChargeInput后共20包，Server11（required9/optional2）、Client9（required6/optional3）、Both0。ShootPacket与SyncedShooterDataPacket改为PacketVersion=1，后者payload revision=2；旧端应握手拒绝，详情见[CHARGE-0.4.31](CHARGE-0.4.31.md)。下述19包回归数字属于0.4.26历史记录。
 
 回归检查：新增 `src/net/PacketContract.cpp`，对全部 19 个真实包类型逐个 `static_assert(Side==预期 && Optional==预期)`，由现有 `src/**.cpp` glob 在 server/client target 各编译一次；没有将 LL 注册器和游戏依赖引入纯逻辑 `tacz-tests`。删除 Side 声明以恢复 Both、把玩法包设为 Optional 或反向声明均会触发断言并编译失败。两端全量构建日志均包含该 TU，纯逻辑测试保持 484 用例 / 1,330,026 断言全通过。包类名、CustomPacketId/PacketVersion 默认值、字段、read/write 字节协议原样保留。
 

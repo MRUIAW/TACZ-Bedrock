@@ -85,6 +85,26 @@ TEST_CASE("Cycle scheduler immediate strict period compensation and positive cyc
     now = 1401; tasks.tick(); CHECK(calls == 4); CHECK(tasks.size() == 0);
 }
 
+TEST_CASE("Shoot Lua bridge receives accepted charge amount and current-mode data") {
+    Fixture f(R"(
+        local M={}
+        function M.shoot(api)
+            assert(api:hasChargeData())
+            assert(api:getChargeProgress()==0.75)
+            assert(api:getMaxCharge()==1)
+            assert(math.abs(api:getFireThreshold()-0.6)<0.0001)
+            assert(api:getChargeRatio()==0.75)
+            api:shootOnce(true)
+        end
+        return M
+    )");
+    f.data.charging[pack::FireMode::Semi] = {};
+    auto api = f.api(); api.chargeProgress = .75f;
+    f.logic->shoot(api);
+    CHECK(f.warnings.empty());
+    CHECK(f.shots.size() == 1);
+}
+
 TEST_CASE("Cycle scheduler delayed branch retains cumulative elapsed and zero-before-subtract quirks") {
     int64_t now = 1000; int calls = 0;
     gun::CycleTasks tasks([&] { return now; });

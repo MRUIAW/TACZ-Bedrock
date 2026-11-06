@@ -28,6 +28,8 @@ float syncedAimingProgress();
 bool syncedIsAiming();
 
 struct AnimationTiming {
+    bool charging = false;
+    float chargeProgress = 0, maxCharge = 0, chargeThreshold = 0;
     int64_t interval = 0;
     int64_t cooldown = 0;
     int64_t lastShootTimestamp = -1;
