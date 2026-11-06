@@ -1,0 +1,19 @@
+{
+  "defaultLibs": [],
+  "missing": [
+    {
+      "name": "?$vftable@TargetBlock@@SAPEAPEAXXZ",
+      "referencedBy": [
+        "build\\.objs\\tacz\\windows\\x64\\release\\src-server\\server\\BulletSystem.cpp.obj"
+      ]
+    }
+  ],
+  "summary": {
+    "archiveMembers": 7612,
+    "defaultLibsLoaded": 7,
+    "missing": 1,
+    "plainObjects": 39,
+    "pulledObjects": 561,
+    "weak": 0
+  }
+}

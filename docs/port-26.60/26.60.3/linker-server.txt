@@ -1,0 +1,2 @@
+BulletSystem.cpp.obj : error LNK2019: 无法解析的外部符号 "__declspec(dllimport) vftable<union argetBlock,void * * * const volatile,void, ?? >" (__imp_?$vftable@TargetBlock@@SAPEAPEAXXZ)，函数 "void __cdecl tacz::server::bullet::`anonymous namespace'::tickAll(class Level &)" (?tickAll@?A0xA459DDC0@bullet@server@tacz@@YAXAEAVLevel@@@Z) 中引用了该符号
+build\windows\x64\release\tacz.dll : fatal error LNK1120: 1 个无法解析的外部命令

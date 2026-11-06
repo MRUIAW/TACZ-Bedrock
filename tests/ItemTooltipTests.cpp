@@ -39,8 +39,8 @@ TEST_CASE("Release manifests agree on 0.4.26 and category identity stays languag
     auto root=std::filesystem::path(TACZ_PROJECT_DIR);
     std::ifstream toothFile(root/"tooth.json"); auto tooth=nlohmann::json::parse(toothFile);
     CHECK(tooth.at("version")=="0.4.26");
-    CHECK(tooth.at("variants").at(0).at("dependencies").at("github.com/LiteLDev/LeviLamina")=="26.60.1");
-    CHECK(tooth.at("variants").at(1).at("dependencies").at("github.com/LiteLDev/LeviLamina#client")=="26.60.1");
+    CHECK(tooth.at("variants").at(0).at("dependencies").at("github.com/LiteLDev/LeviLamina")=="26.60.3");
+    CHECK(tooth.at("variants").at(1).at("dependencies").at("github.com/LiteLDev/LeviLamina#client")=="26.60.3");
     for (auto const& variant:tooth.at("variants"))
         CHECK(variant.at("assets").at(0).at("placements").at(0).at("dest")=="mods/tacz/");
     for (auto relative:{"packs/behavior_packs/tacz_bp/manifest.json","packs/resource_packs/tacz_rp/manifest.json"}) {

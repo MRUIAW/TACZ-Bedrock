@@ -8,11 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
-## [0.4.26] - 2026-11-05
+## [0.4.26] - 2026-11-06
 
-### Changed - 26.60.1 compatibility work (link-blocked, not released)
+### Changed - 26.60.3 compatibility work (server link-blocked, not released)
 
-- Target LeviLamina 26.60.1 / Minecraft 1.26.60; server packages install under
+- Target LeviLamina 26.60.3 / Minecraft 1.26.60; server packages install under
   `mods/tacz/`, matching the client. No deployment or game/BDS operation performed.
 - Adapt packet handlers to the new PacketSide parameter, shared attribute modifiers,
   inherited resource loading, HUD text overloads, cursor item state and font handles.
@@ -20,15 +20,22 @@ round, the minor number goes up by 1 for each finished feature or phase.
 - Verify ClientSkin's actual SDK size as 384 bytes (skin info 328), rather than
   carrying the previous 352-byte assertion. Keep the skin owner-thread guard.
 - Use optional texture pointers instead of the unavailable default constructor.
-  A 26.60.1-only, generated local header overlay supplies a defaulted descriptor
+  A 26.60.3-only, generated local header overlay supplies a defaulted descriptor
   move constructor; it does not patch the shared SDK cache or call guessed symbols.
 - Preserve the user's symbol_missing rule; scope it to the mod target because its
   LL link-rule ordering is not valid for standalone unit-test/tool targets.
-- Both Release variants compile, but client linking lacks two damage-source symbols;
-  server linking additionally lacks TargetBlock's vftable accessor. No mod DLL/PDB
-  is staged or approved for deployment. See `docs/PORT-26.60.md` for exact evidence,
+- Both Release variants compile. Client links with zero missing symbols; the two
+  damage-source symbols now resolve on both platforms. Server still lacks
+  TargetBlock's MCAPI vftable accessor. Keep the existing target-block behavior;
+  no server DLL is staged and the upgrade remains unreleased. Client DLL/PDB are
+  retained for review only. See `docs/PORT-26.60.md` for exact evidence,
   API changes and remaining risks. 484 tests / 1,330,026 assertions pass, exit 0.
 - Tracers move to 0.4.27+. This patch is an upgrade checkpoint, not a new feature.
+- Merge dev `5123dba` documentation, preserving the native-arm D1 observations and
+  D2 crash/parked-route decision. No native-arm code or new hooks are included.
+- Recheck the descriptor workaround: removing the overlay still fails compilation;
+  LL's assignment helper still does not prove coverage of native assignment calls.
+  Cursor replacement uses declared fields but its equivalence remains unverified.
 
 ## [0.4.25] - 2026-11-05
 

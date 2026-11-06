@@ -17,7 +17,7 @@ option_end()
 -- add_requires("levilamina x.x.x") for a specific version
 -- add_requires("levilamina develop") to use develop version
 -- please note that you should add bdslibrary yourself if using dev version
-add_requires("levilamina 26.60.1", {configs = {target_type = get_config("target_type")}})
+add_requires("levilamina 26.60.3", {configs = {target_type = get_config("target_type")}})
 
 add_requires("levibuildscript")
 
@@ -73,12 +73,11 @@ rule_end()
 
 target("tacz")
     add_rules("symbol_missing")
-    -- 26.60.1 removed the descriptor copy declaration without providing a move
-    -- constructor. A local header overlay permits returning its owned value;
-    -- no shared package/cache file is modified and no native symbol is invented.
+    -- 26.60.3 still lacks descriptor copy/move support. Generate a local move
+    -- declaration without modifying the installed SDK or resolving new symbols.
     on_load(function (target)
         local pkg = target:pkg("levilamina")
-        assert(tostring(pkg:version()) == "26.60.1", "Review ItemDescriptor overlay before upgrading SDK")
+        assert(tostring(pkg:version()) == "26.60.3", "Review ItemDescriptor overlay before upgrading SDK")
         local relative = "mc/world/item/ItemDescriptor.h"
         local header = io.readfile(path.join(pkg:installdir(), "include", relative))
         local anchor = "    ItemDescriptor() { mImpl = nullptr; }"
