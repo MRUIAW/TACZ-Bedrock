@@ -47,6 +47,7 @@ public:
 
     void shoot(ScriptApi& api);
     void tickHeat(ScriptApi& api, int64_t heatTimestamp);
+    bool handleShootHeat(ScriptApi& api);
     void tickTasks(int64_t shooterKey);
     void clearTasks(int64_t shooterKey);
     void removeShooter(int64_t shooterKey);

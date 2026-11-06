@@ -75,6 +75,7 @@
 #include "pack/ItemTooltip.h"
 #include "mc/client/gui/controls/UIControl.h"
 #include "model/GunHudLayout.h"
+#include "model/HeatHud.h"
 #include "model/ItemIcon.h"
 #include "model/CursorIconDiagnostics.h"
 #include "debug/RenderDebug.h"
@@ -121,6 +122,7 @@ std::weak_ptr<mce::TextureGroup> textureOwner;
 std::string crosshair="dot_1",ammoGun;
 int64_t countAt=-1;
 int reserve=0;
+float heatScale=.25f;
 uint64_t loggedHudRevision=~uint64_t(0);
 std::atomic<bool> warned{false};
 std::atomic<bool> enabled{false};
@@ -567,6 +569,8 @@ void draw(MinecraftUIRenderContext& context) {
             : data.ammoId ? nbt::countAmmo(*player,*data.ammoId) : 0;
     }
     bool inventory=data.reload.type==pack::FeedType::Inventory;
+    auto heat=shooter::syncedHeat(gun->gunId,player->getSelectedItemSlot(),gun->heat.value_or(gun::HeatState{}));
+    bool overheated=data.heat && heat.locked;
     int amount=model::hud::currentAmmo(inventory ? reserve : gun->ammo,gun->barrel,data.bolt);
     auto current=model::hud::ammoText(amount,data.ammoAmount,display->ammoPercent);
     auto spare=model::hud::reserveText(reserve,player->isCreative(),data.reload.infinite,inventory);
@@ -574,17 +578,31 @@ void draw(MinecraftUIRenderContext& context) {
     auto hud=model::hud::layout(width,height,currentWidth);
     context.fillRectangle(RectangleArea{hud.line.x,hud.line.z,hud.line.y,hud.line.w},White,1);
     context.flushImages(White,1,HashedString{"ui_fillColor"});
-    text(context,font,current,hud.current,fontUnit*model::hud::Layout::CurrentScale,rgb(model::hud::currentColor(amount,data.ammoAmount,inventory,dummy)));
+    text(context,font,current,hud.current,fontUnit*model::hud::Layout::CurrentScale,rgb(model::hud::currentColor(amount,data.ammoAmount,inventory,dummy,overheated)));
     text(context,font,spare,hud.reserve,fontUnit*model::hud::Layout::ReserveScale,rgb(model::hud::reserveColor(inventory,dummy)));
     auto gameVersion=std::to_string(SharedConstants::MajorVersion())+"."+std::to_string(SharedConstants::MinorVersion())
         +"."+std::to_string(SharedConstants::PatchVersion());
     auto version=model::hud::versionText(gameVersion,TACZ_VERSION);
     text(context,font,version,hud.version,fontUnit*model::hud::Layout::VersionScale,Gray,true);
     context.flushText(0,std::nullopt);
-    auto icon=amount<=0 && display->hudEmpty ? display->hudEmpty : display->hud;
-    if (icon) image(context,pack::assetPath(*icon,"textures",".png"),hud.gunIcon,model::hud::Layout::GunSize,amount<=0 && !display->hudEmpty ? mce::Color{1.f,.3f,.3f,1.f} : White);
+    auto icon=(amount<=0 || overheated) && display->hudEmpty ? display->hudEmpty : display->hud;
+    if (icon) image(context,pack::assetPath(*icon,"textures",".png"),hud.gunIcon,model::hud::Layout::GunSize,(amount<=0 || overheated) && !display->hudEmpty ? mce::Color{1.f,.3f,.3f,1.f} : White);
     auto mode=gun->fireMode==pack::FireMode::Auto ? "auto" : gun->fireMode==pack::FireMode::Burst ? "burst" : "semi";
     image(context,std::string("assets/tacz/textures/hud/fire_mode_")+mode+".png",hud.fireMode,model::hud::Layout::ModeSize);
+    if (data.heat) {
+        float progress=gun::heatProgress(*data.heat,heat.amount);
+        float scale=heatScale=model::heatHud::scale(heatScale,progress);
+        auto tint=rgb(model::heatHud::color(progress,overheated,static_cast<int>((now/50)%20)));
+        auto label=model::heatHud::label(progress,overheated);
+        float x=width/2,y=height/2;
+        context.fillRectangle(RectangleArea{x-30*scale,x-30*scale+static_cast<int>(progress*60)*scale,y+30*scale,y+34*scale},tint,.62f);
+        context.flushImages(White,1,HashedString{"ui_fillColor"});
+        image(context,"assets/tacz/textures/hud/heat_base.png",{x-64*scale,y-44*scale},{128*scale,128*scale},overheated ? tint : White);
+        float labelScale=fontUnit*scale;
+        float labelWidth=static_cast<float>(context.getLineLength(font,label,labelScale,false));
+        text(context,font,label,{x-labelWidth/2,y+38*scale},labelScale,overheated ? tint : White,true);
+        context.flushText(0,std::nullopt);
+    }
     auto hudRevision=debug::hudRevision.load();
     if (loggedHudRevision!=hudRevision) {
         loggedHudRevision=hudRevision;
@@ -639,6 +657,7 @@ void releaseWorld(IClientInstance const* client) {
     std::lock_guard lock(cacheMutex);
     if (clientOwner && clientOwner!=reinterpret_cast<uintptr_t>(client)) return;
     releaseTextures(); world=0; clientOwner=0; countAt=-1; ammoGun.clear(); marker={};
+    heatScale=.25f;
     tooltipIcons.clear(); tooltipWorld=0; tooltipImage.reset();
     slotIdentities.clear();
     cursorDiagnostics.clear();

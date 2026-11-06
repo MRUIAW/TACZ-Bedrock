@@ -6,6 +6,7 @@
 #include "pack/GunData.h"
 #include "pack/ResourceId.h"
 #include "gun/AttachmentRules.h"
+#include "gun/HeatRules.h"
 
 class ItemStack;
 class Player;
@@ -21,6 +22,7 @@ struct GunItemState {
     int                           ammo   = 0;
     bool                          barrel = false;
     std::optional<pack::ResourceId> displayId;
+    std::optional<gun::HeatState> heat; // HeatAmount float + OverHeated byte; absent on old/non-heat items
 };
 
 // "AUTO" / "SEMI" / "BURST" / "UNKNOWN".

@@ -119,6 +119,7 @@ public:
 class SyncedShooterDataPacket final : public ll::network::PacketBase<SyncedShooterDataPacket> {
 public:
     static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
+    static constexpr uint PacketVersion{gun::sync::ProtocolRevision};
     std::string payload;
     gun::sync::DecodeError transportError = gun::sync::DecodeError::None;
     SyncedShooterDataPacket() = default;

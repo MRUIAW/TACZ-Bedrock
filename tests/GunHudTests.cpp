@@ -187,6 +187,6 @@ TEST_CASE("HUD PNGs are authorized TACZ jar assets and embedded byte-for-byte") 
         CHECK(bytes==reference); CHECK(*embedded==bytes); REQUIRE(embedded->size()>8);
         CHECK(embedded->substr(0,8)==std::string_view("\x89PNG\r\n\x1a\n",8)); ++count;
     }
-    CHECK(count==26);
+    CHECK(count==27);
 }
 #endif

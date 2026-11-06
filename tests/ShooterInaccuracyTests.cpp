@@ -16,6 +16,20 @@ gun::RoundInaccuracy select(gun::AuthInputRing const& input, bool aim = false, b
 }
 }
 
+TEST_CASE("Prepared heat spread multiplies stance value and stays captured through burst") {
+    auto data=fixtureData(); data.heat=pack::GunHeatData{};
+    data.heat->max=10; data.heat->minInaccuracy=1; data.heat->maxInaccuracy=3;
+    gun::AuthInputRing input;
+    auto prepared=gun::authInputInaccuracy(input,data,pack::FireMode::Auto,false,false,5);
+    auto round=[prepared] { return prepared.value; };
+    CHECK(round()==9);
+    CHECK(gun::authInputInaccuracy(input,data,pack::FireMode::Auto,false,false,10).value==13.5f);
+    CHECK(round()==9);
+    CHECK(gun::authInputInaccuracy(input,data,pack::FireMode::Auto,true,true,10).value==doctest::Approx(.45f));
+    data.heat->minInaccuracy=data.heat->maxInaccuracy=-1;
+    CHECK(gun::authInputInaccuracy(input,data,pack::FireMode::Auto,false,false,5).value==0);
+}
+
 TEST_CASE("Identical received positions select STAND despite native ground gravity residue") {
     gun::AuthInputRing input;
     input.receive({{3, 1.62, 4}});

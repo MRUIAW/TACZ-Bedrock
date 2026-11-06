@@ -19,6 +19,7 @@ static_assert(BoltPacket::Side == PacketSide::Server && !BoltPacket::Optional);
 static_assert(ReloadPacket::Side == PacketSide::Server && !ReloadPacket::Optional);
 static_assert(CancelReloadPacket::Side == PacketSide::Server && !CancelReloadPacket::Optional);
 static_assert(SyncedShooterDataPacket::Side == PacketSide::Client && !SyncedShooterDataPacket::Optional);
+static_assert(SyncedShooterDataPacket::PacketVersion == gun::sync::ProtocolRevision);
 static_assert(BulletPacket::Side == PacketSide::Client && !BulletPacket::Optional);
 static_assert(BulletPlacementPacket::Side == PacketSide::Client && !BulletPlacementPacket::Optional);
 static_assert(BulletHolePacket::Side == PacketSide::Client && !BulletHolePacket::Optional);

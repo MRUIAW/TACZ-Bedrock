@@ -27,6 +27,7 @@ struct Fixture {
     bool alive = true;
     gun::HoldIdentity hold{1, 0, {"fixture", "gun"}};
     gun::GunAmmo ammo{20, true};
+    gun::HeatState heat;
     pack::GunData data;
     pack::GunPackRegistry registry;
     std::vector<std::string> warnings;
@@ -43,24 +44,30 @@ struct Fixture {
     }
     lua::ScriptApi api(std::optional<pack::FireMode> mode = pack::FireMode::Semi) {
         lua::ScriptApi a; a.data = &data; a.gunId = hold.gunId; a.shooterKey = 1;
-        a.ammo = ammo; a.maxAmmo = 20; a.fireMode = mode;
+        a.ammo = ammo; a.maxAmmo = 20; a.fireMode = mode; a.heat = heat;
         auto identity = hold;
         auto detached = std::make_shared<gun::GunAmmo>(ammo);
+        auto detachedHeat = std::make_shared<gun::HeatState>(heat);
         a.alive = [&] { return alive; };
         a.sameHold = [this, identity] { return hold == identity; };
-        a.refresh = [this, identity, detached](lua::ScriptApi& a) {
+        a.refresh = [this, identity, detached, detachedHeat](lua::ScriptApi& a) {
             if (hold == identity) *detached = ammo;
             a.ammo = *detached;
+            if (hold == identity) *detachedHeat = heat;
+            a.heat = *detachedHeat;
         };
-        a.commit = [this, identity, detached](lua::ScriptApi const& a) {
+        a.commit = [this, identity, detached, detachedHeat](lua::ScriptApi const& a) {
             *detached = a.ammo;
             if (hold == identity) ammo = a.ammo;
+            *detachedHeat = a.heat;
+            if (hold == identity) heat = a.heat;
         };
         a.prepareRound = [this, identity](lua::ScriptApi& a, bool consume) {
             auto bolt = a.bolt(); auto mode = a.fireMode; int bullets = a.data->bullet.bulletAmount;
             return [this, identity, bolt, mode, bullets, consume] {
                 if (!alive || hold != identity) return false;
                 if (consume && !gun::reduceAmmoOnce(bolt, ammo)) return false;
+                if (data.heat) { auto heatApi=api(mode); if (!logic->handleShootHeat(heatApi)) return false; heatApi.commitView(); }
                 shots.emplace_back(mode, bullets, consume);
                 return true;
             };
@@ -73,6 +80,60 @@ struct Fixture {
     void shoot(std::optional<pack::FireMode> mode = pack::FireMode::Semi) { auto a = api(mode); logic->shoot(a); }
     void tick(int64_t ms) { now = ms; logic->tickTasks(1); }
 };
+}
+
+TEST_CASE("Heat Lua API defaults getter values and nil hook cooling") {
+    Fixture f(R"(return {tick_heat=function(a,t)
+        assert(a:hasHeatData() and a:getHeatMax()==10 and a:getHeatPerShot()==3)
+        assert(a:getHeatMinRpm()==1 and a:getHeatMaxRpm()==1)
+        assert(a:getHeatMinInaccuracy()==1 and a:getHeatMaxInaccuracy()==1)
+        assert(a:getOverheatTime()==3000 and a:getCoolingDelay()==1000)
+        assert(a:calcHeatReduction(t)==1)
+        a:setHeatAmount(14); a:setOverheatLocked(true)
+    end})");
+    f.data.heat=pack::GunHeatData{}; f.data.heat->max=10; f.now=10000;
+    auto a=f.api(); f.logic->tickHeat(a,0); CHECK(f.warnings.empty()); CHECK(f.heat.amount==14); CHECK(f.heat.locked);
+    Fixture defaults; defaults.data.heat=f.data.heat; defaults.heat={5,false}; defaults.now=10000;
+    auto b=defaults.api(); defaults.logic->tickHeat(b,0); CHECK(defaults.heat.amount==4);
+    pack::GunData noHeat; lua::ScriptApi absent; absent.data=&noHeat;
+    CHECK_FALSE(absent.hasHeatData()); CHECK(absent.getHeatMax()==0); CHECK(absent.getCoolingDelay()==0);
+    CHECK(absent.calcHeatReduction(0)==0); absent.setHeatAmount(-2); CHECK(absent.getHeatAmount()==0);
+}
+
+TEST_CASE("Heat Lua shooting runs per successful cycle after ammo including non-consuming shots") {
+    Fixture f; f.data.heat=pack::GunHeatData{}; f.data.heat->max=5; f.data.heat->perShot=3;
+    f.shoot(pack::FireMode::Burst); CHECK(f.heat.amount==3); CHECK(f.ammo.magazine==19);
+    f.tick(1250); CHECK(f.heat.amount==5); CHECK(f.heat.locked); CHECK(f.shots.size()==3);
+    // Existing burst cycles are not re-gated by the trigger's overheat lock, as Java.
+    Fixture dry; dry.data.heat=f.data.heat; dry.ammo={0,false}; dry.shoot(); CHECK(dry.heat.amount==0);
+    Fixture free("return {shoot=function(a) a:shootOnce(false) end}"); free.data.heat=f.data.heat;
+    free.shoot(); CHECK(free.heat.amount==3); CHECK(free.ammo.magazine==20);
+}
+
+TEST_CASE("Heat custom hooks override defaults errors do not cool and pre-error writes persist") {
+    Fixture custom("return {handle_shoot_heat=function(a) a:setHeatAmount(2) end, tick_heat=function(a,t) a:setHeatAmount(a:getHeatAmount()+1) end}");
+    custom.data.heat=pack::GunHeatData{}; custom.shoot(); CHECK(custom.heat.amount==2);
+    auto a=custom.api(); custom.logic->tickHeat(a,0); CHECK(custom.heat.amount==3); CHECK(custom.warnings.empty());
+    for (auto script : {"return {tick_heat=false}", "return {tick_heat=function(a) error('stop') end}"}) {
+        Fixture bad(script); bad.data.heat=pack::GunHeatData{}; bad.heat={10,false}; bad.now=100000;
+        auto b=bad.api(); bad.logic->tickHeat(b,0); bad.logic->tickHeat(b,0);
+        CHECK(bad.heat.amount==10); CHECK(bad.warnings.size()==1);
+    }
+    Fixture bad("return {handle_shoot_heat=function(a) a:setHeatAmount(7); a:setOverheatLocked(true); error('stop') end}");
+    bad.data.heat=pack::GunHeatData{}; bad.shoot(); CHECK(bad.heat.amount==7); CHECK(bad.heat.locked); CHECK(bad.warnings.size()==1);
+    CHECK(bad.ammo.magazine==19); CHECK(bad.shots.empty());
+    Fixture invalid("return {handle_shoot_heat=1}"); invalid.data.heat=pack::GunHeatData{};
+    invalid.shoot(); CHECK(invalid.heat.amount==0); CHECK(invalid.ammo.magazine==19);
+    CHECK(invalid.shots.empty()); CHECK(invalid.warnings.size()==1);
+}
+
+TEST_CASE("Heat retained API mutates detached old state and never replacement or returned selection") {
+    Fixture f; f.data.heat=pack::GunHeatData{}; f.heat={6,true}; auto a=f.api();
+    ++f.hold.generation; f.heat={1,false};
+    a.refreshView(); CHECK(a.getHeatAmount()==6); a.setHeatAmount(20); a.setOverheatLocked(false); a.commitView();
+    CHECK(f.heat.amount==1); CHECK_FALSE(f.heat.locked);
+    ++f.hold.generation; a.refreshView(); CHECK(a.getHeatAmount()==20);
+    CHECK(f.heat.amount==1);
 }
 
 TEST_CASE("Cycle scheduler immediate strict period compensation and positive cycle limit") {

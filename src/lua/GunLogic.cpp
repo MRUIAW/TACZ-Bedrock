@@ -256,6 +256,23 @@ struct GunLogic::Impl {
             live(&ScriptApi::adjustBoltTime),
             "getAttachment",
             live(&ScriptApi::getAttachment),
+            "hasHeatData", live(&ScriptApi::hasHeatData),
+            "getHeatAmount", live(&ScriptApi::getHeatAmount),
+            "setHeatAmount", live(&ScriptApi::setHeatAmount),
+            "isOverheatLocked", live(&ScriptApi::isOverheatLocked),
+            "setOverheatLocked",
+            [](ScriptApi& a, sol::object value) { a.refreshView(); a.setOverheatLocked(luaJBoolean(value)); a.commitView(); },
+            "getHeatMax", live(&ScriptApi::getHeatMax),
+            "getHeatPerShot", live(&ScriptApi::getHeatPerShot),
+            "getHeatMinRpm", live(&ScriptApi::getHeatMinRpm),
+            "getHeatMaxRpm", live(&ScriptApi::getHeatMaxRpm),
+            "getHeatMinInaccuracy", live(&ScriptApi::getHeatMinInaccuracy),
+            "getHeatMaxInaccuracy", live(&ScriptApi::getHeatMaxInaccuracy),
+            "getOverheatTime", live(&ScriptApi::getOverheatTime),
+            "getCoolingDelay", live(&ScriptApi::getCoolingDelay),
+            "calcHeatReduction",
+            [](ScriptApi& a, sol::object timestamp) { a.refreshView(); return a.calcHeatReduction(luaJLong(timestamp)); },
+            "handleShootHeat", live(&ScriptApi::handleShootHeat),
             "getScriptParams",
             [this](ScriptApi& a, sol::this_state) -> sol::table { return paramsFor(a); },
             "cacheScriptData",
@@ -363,6 +380,18 @@ struct GunLogic::Impl {
         auto result = call(a, voidDispatch, name, *table, name, timestamp);
         if (result.valid() && !result.get<bool>() && shoot) shootOnce(a, a.consumesAmmo);
     }
+    bool dispatchHeat(ScriptApi& a, char const* name, int64_t timestamp, bool shot) {
+        auto fallback = [&] {
+            a.refreshView();
+            if (shot) a.handleShootHeat(); else a.defaultTickHeat(timestamp);
+            a.commitView();
+        };
+        auto table = a.data->script ? script(*a.data->script) : std::nullopt;
+        if (!table) { fallback(); return true; }
+        auto result = call(a, voidDispatch, name, *table, name, timestamp);
+        if (result.valid() && !result.get<bool>()) fallback();
+        return result.valid();
+    }
 };
 
 GunLogic::GunLogic(pack::GunPackRegistry const& packs, LogFn warn, gun::CycleTasks::Clock clock)
@@ -417,7 +446,8 @@ bool GunLogic::tickBolt(ScriptApi& api) {
 }
 
 void GunLogic::shoot(ScriptApi& api) { api.logic = this; mImpl->dispatchVoid(api, "shoot", 0, true); }
-void GunLogic::tickHeat(ScriptApi& api, int64_t timestamp) { api.logic = this; mImpl->dispatchVoid(api, "tick_heat", timestamp, false); }
+void GunLogic::tickHeat(ScriptApi& api, int64_t timestamp) { api.logic = this; mImpl->dispatchHeat(api, "tick_heat", timestamp, false); }
+bool GunLogic::handleShootHeat(ScriptApi& api) { api.logic = this; return mImpl->dispatchHeat(api, "handle_shoot_heat", 0, true); }
 void GunLogic::tickTasks(int64_t key) {
     auto found = mImpl->tasks.find(key);
     if (found != mImpl->tasks.end()) found->second->tick();
