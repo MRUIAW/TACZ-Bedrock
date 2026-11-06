@@ -1,6 +1,8 @@
 # 0.4.26 — LeviLamina 26.60.3 / Minecraft 1.26.60 移植
 
-日期：2026-11-06。**Client Release 链接成功，server 仍被 1 项符号阻塞；未发布、未部署、未实机验收。**
+日期：2026-11-06。**双端 Release 编译/链接成功，symbol_missing 均为 0，产物已 stage；未发布、未部署、未实机验收。**
+
+用户决定：仅 server 的 `holeTarget()` 临时改为 `block.getTypeName()=="minecraft:target"`，client 保留原 vftable 判断。LL 26.60.3 的 server `TargetBlock::$vftable` 导出缺陷仍存在；用户将向 LL 报告，导出修复并通过 server 链接复核后恢复 vftable。本轮基于 `1ce33b1`，唯一生产代码改动在 `src/native/BulletHole.h`，未改变其他行为。
 
 26.60.1 的原报告与失败证据保留在 [PORT-26.60.1](PORT-26.60.1.md)，不能将其中的 2/3 项缺失数当成本轮结果。
 
@@ -12,11 +14,11 @@
 | SDK | 标准 `add_requires("levilamina 26.60.3", {configs = {target_type = get_config("target_type")}})` 成功，无需 hash 回退；先 `xmake repo --update` 刷新包定义 |
 | SDK 源码 commit | `61aecec283d0b3cc18e6ddf89ccd8f87ab4b56d3`，tag `v26.60.3`（已核对 xmake 下载源码） |
 | 工具链 | Windows x64 Release，clang-cl 22、MSVC 14.51 link、MD、C++20 |
-| Server（先构建） | 全量编译 39 个对象成功，0 条编译 error；链接 LNK1120，1 个未解析符号，构建退出码 4294967295 |
+| Server（先构建并 stage） | 全量编译 39 个对象并链接成功，构建退出码 0；symbol_missing 为 0 |
 | Client（后构建） | 全量编译 62 个对象并链接成功，构建退出码 0；symbol_missing 为 0 |
 | 纯逻辑测试 | `tacz-tests` 构建成功，484 用例 / 1,330,026 断言，0 失败、0 跳过，真实进程退出码 0 |
 | 其它工具 | `tacz-pack-audit`、`tacz-pack-resolve` 的成功记录属于前轮 26.60.1，本轮未重跑；未运行部署或联机脚本 |
-| DLL/PDB | client 的 `bin/tacz/{tacz.dll,tacz.pdb,manifest.json}` 成功生成，manifest 0.4.26 / client；server 无有效 DLL/PDB，双端 staging 条件未满足 |
+| DLL/PDB | server 成功后立即 stage，再构建并 stage client；两端 DLL/PDB/manifest 和 BP/RP 已在外部产物目录，manifest 均为 0.4.26、platform 分别 server/client |
 
 SDK 安装目录（相对 `C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levilamina/26.60.3/`）：
 
@@ -66,19 +68,21 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 
 ## 缺失符号：严格区分端与声明标记
 
+**本轮临时方案后的双端缺失均为 0**，[server 报告](port-26.60/26.60.3-target-id/symbol_missing-server.json) / [client 报告](port-26.60/26.60.3-target-id/symbol_missing-client.json)；[构建/测试退出码](port-26.60/26.60.3-target-id/exit-codes.json) 全为 0。完整原始输出见外部 `evidence/26.60.3-target-id/`。以下保留原 vftable 路线的失败证据及恢复依据，不能将历史缺失数当作本轮结果。
+
 ### 客户端符号（只属于 client）
 
 **当前剩余 0 项。** 初轮 `TexturePtr()` 是 client default ctor 缺失声明实现，无 MCAPI 标记；已用 optional 避免空构造，不列待申请。
 
 ### 双端符号
 
-当前仅余下列一项；其装饰名直接复制自真实链接器输出。
+原 vftable 路线曾在 server 缺下列一项；其装饰名直接复制自真实链接器输出。当前 server 不再引用该符号，client 保留原引用并可链接；不代表 LL 已修复导出。
 
 | 链接器原样 symbol | 实际缺失端 / 依据 |
 | --- | --- |
 | `__imp_?$vftable@TargetBlock@@SAPEAPEAXXZ` | **只有 server 链接缺失**，但符号类型属于双端；source `src/mc/world/level/block/TargetBlock.h:72`，无端限制，**MCAPI**。client 实际可解析，server 包/prelink 库仍缺失，不应当作 MCNAPI 重复申请 |
 
-原始链接文本已随源码保存：
+临时方案之前的原始链接文本已随源码保存：
 
 - [26.60.3 server linker 原文](port-26.60/26.60.3/linker-server.txt)（1 LNK2019 + LNK1120）。
 - [server symbol_missing](port-26.60/26.60.3/symbol_missing-server.json) 缺 1 项、39 objects；[client symbol_missing](port-26.60/26.60.3/symbol_missing-client.json) 缺 0 项、62 objects。工具装饰名不含 import 前缀，不能冒称链接器拼写。
@@ -87,7 +91,7 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 
 26.60.3 中 `ActorDamageByChildActorSource` 构造/析构双端已解析，SDK shared 头的 ctor / `$ctor` / `$dtor`（第 60/70/76 行）现为 MCAPI，不再列为待申请项。
 
-保留原射手与 projectile 的伤害归属。TargetBlock 是既有靶方块处理，不因 server 缺失而撤销功能，未擅自改为按名字判断。**未绕过、未 RVA、未新增 hook、未 strip MCNAPI。** 当前升级不可发布。
+保留原射手与 projectile 的伤害归属。用户本轮明确批准 server 按规范方块 ID 判断靶方块；代码只在 `TACZ_SERVER` 分支执行，非 server 的 include 和 vftable 实现保持原路径。SDK `Block.h:62` 的 `getTypeName()` 是内联转发，`BlockType.h:334` 为 LLNDAPI，`BlockType.cpp:6` 从 `mNameInfo->mFullName` 返回名称，无需新增游戏导出或 hook。按 ID 的资格判断与按 native 类型判断不同，不宣称运行时完全等价；修复后恢复 server vftable 并重新双端构建/测试。没有针对 `holeTarget` 的纯逻辑测试，未新建模拟测试；构建验证不代替实机靶方块回归。**未 RVA、未新增 hook、未 strip MCNAPI；本任务未提交 issue。**
 
 证据等级：SDK 声明与真实 linker 缺失为确凿构建证据；目标 26.60 游戏中的 native 函数存在性、具体地址与 server vftable 可用性**未验证**，未静态分析用户 exe/他人 IDA/运行游戏，故这些记录不是可直接提交的已核实申请稿。
 
@@ -118,20 +122,36 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 
 ## 产物与复现
 
-外部证据目录：`C:/Users/MRUIAW/AppData/Local/Temp/opencode/port-2660-artifacts`。双端 staging 条件未满足，未生成本轮 `server/`、`client/`、`packs/` 交付包。
+外部产物与证据目录：`C:/Users/MRUIAW/AppData/Local/Temp/opencode/port-2660-artifacts`。
 
-- `STATUS.json`：当前部分成功状态与 client 文件路径/哈希；server DLL/PDB 为 N/A。
-- `evidence/26.60.3/`：本轮两端构建、测试、symbol_missing 与 SDK 快照。`tests-exit-codes.json` 确认依赖断言更新后的 build/run 均为 0。
+- `server/tacz/{tacz.dll,tacz.pdb,manifest.json}`、`client/tacz/{tacz.dll,tacz.pdb,manifest.json}`：本轮 Release 产物，manifest 版本 0.4.26、platform 对应。
+- `packs/{behavior_packs,resource_packs}`：从项目 tracked packs 原样复制的 25 个文件，BP/RP header/modules 与 BP→RP 依赖均为 0.4.26，UUID 保持不变。
+- `STATUS.json`：双端构建/缺失符号/测试/staging 状态与产物哈希，明确未部署/未实机验收。
+- `evidence/26.60.3-target-id/`：本轮两端构建、测试、symbol_missing、真实进程退出码与 SDK 包加载/ID helper 源码快照。
+- `evidence/26.60.3/`：临时方案之前的 client 成功/server 失败记录，保留不覆盖。旧状态、报告、文档副本与哈希清单已另存 `evidence/history-26.60.3-pre-target-id/`。
 - `evidence/history-26.60.1/`：旧 server/client 占位目录、packs、旧报告与旧 SHA256SUMS 已整体归档。`evidence/` 根下原日志/布局文件仍属 26.60.1，未覆盖或删除。
-- 当前 client 产物保留在 `C:/Users/MRUIAW/AppData/Local/Temp/opencode/port-2660/bin/tacz/`，仅供审阅；manifest 为 0.4.26 / client。没有复制到游戏实例。
-- `SHA256SUMS.txt` 记录本轮外部证据文件哈希；旧数据清单单独归档。
+- 最终 `bin/tacz/` 对应 client；server 产物在切换 client 前已 stage，没有被后续构建覆盖。没有复制到游戏实例。
+- `SHA256SUMS.txt` 记录全部产物、packs、证据与文档文件哈希（清单自身除外）；旧数据清单单独归档。
 
-| 当前 client 文件 | SHA256 |
+| 当前产物文件 | SHA256 |
 | --- | --- |
-| `tacz.dll` | `66EAABEE6FB221012DE15314113A1DE78F7EFF4C09CBC3E7FB98E567FE91341C` |
-| `tacz.pdb` | `58BEEA4514CC31B03BB0D0AD427A68A4D2CE8794AA0B8BCDCC45F5DD6F98D80D` |
-| `manifest.json` | `AA31FC36439E4CAF38F77D782D48D09EA1B60FB24F3959D1072EA709C872286D` |
-| server DLL/PDB | **N/A：链接失败** |
+| server `tacz.dll` | `59884975F054F283F379AF1798D1DCE5FA3D0070C8AA6DFA7EFF404CBCAF8BAC` |
+| server `tacz.pdb` | `55317E31ADEC5FA00D4F3CE52CDDA6C955A4F15B1B35A4724991903B1F9FAE10` |
+| server `manifest.json` | `126B6A8CC45D10FA2422345D1511BE122EB5480018ED0989D3E1D31A55EAD0A9` |
+| client `tacz.dll` | `F9F49CF9061FA94064A0EAD9E2DB4B2E6761E72288F853FF0E5FDBA7FADE0D1A` |
+| client `tacz.pdb` | `3325010FFF9A257880B80AA92E36034390C5EDC15F6324F0754667E45A19BDB3` |
+| client `manifest.json` | `AA31FC36439E4CAF38F77D782D48D09EA1B60FB24F3959D1072EA709C872286D` |
+
+### Packs 的安装位置（仅说明，未执行部署）
+
+客户端和 BDS 都需要 BP 与 RP：BP 定义物品/实体且声明 RP 依赖；RP 包含物品图标、子弹模型、粒子和语言资源。将同一份 `packs/` 下的两个目录内容分别放入目标实例 `mods/tacz/`，与对应平台 DLL/PDB/manifest 同级：
+
+| stage 来源 | 客户端实例内相对路径 | BDS 实例内相对路径 |
+| --- | --- | --- |
+| `packs/behavior_packs/tacz_bp/` | `mods/tacz/behavior_packs/tacz_bp/` | `mods/tacz/behavior_packs/tacz_bp/` |
+| `packs/resource_packs/tacz_rp/` | `mods/tacz/resource_packs/tacz_rp/` | `mods/tacz/resource_packs/tacz_rp/` |
+
+即客户端根 `F:/Games/Minecraft/LeviLauncher/versions/1.26.60.05-LeviLamina-hi2/`、BDS 根 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60/` 各自的上述相对路径。不要多套一层 `packs/`。依据项目 `tooth.json` 的 `mods/tacz/` placement、LL 26.60.3 `src/ll/api/mod/Mod.cpp:48–49` 的包目录，以及 `src-client/ll/core/main_win.cpp:147–155` / `src-server/ll/core/main_win.cpp:330–338` 对模组 BP/RP 的注册；源码快照已保存。安装 tooth 的 DLL 包本身没有 packs placement，手工组装时需同时复制这两类包。无需拷贝用户存档或世界包列表。
 
 配置命令两端分别执行，server 先，最后恢复 client：
 
@@ -144,14 +164,14 @@ xmake build tacz-tests
 xmake run tacz-tests
 ```
 
-前轮已处理 8 类编译迁移问题：descriptor 返回/赋值、packet handler、drawText、cursor、skin size、font、resource load、modifier。本轮去除 overlay 的探针失败后恢复，并执行 server → client 全量 Release：两端编译 0 error，server 缺失符号 3→1，client 2→0。更新 tooth 依赖与测试后再次执行测试，484 用例 / 1,330,026 断言全通过，0 失败/跳过，build/run 退出 0。最终 xmake 保持 `target_type=client`、Release。
+前轮处理 8 类编译迁移问题并确认 overlay 仍需保留；当时 server 缺失符号 3→1，client 2→0。本轮只加入用户批准的 server 靶方块 ID 临时判断，按 server 全量 Release → stage server → client 全量 Release → stage client → tacz-tests 执行，双端编译/链接退出 0、缺失符号均为 0；测试 484 用例 / 1,330,026 断言全通过，0 失败/跳过，build/run 退出 0。最终 xmake 保持 `target_type=client`、Release。
 
 PowerShell 的 `*>` 会用 UTF-16 写日志，并把测试预期 sol2 异常 stderr 当作 shell error；最终用 Python subprocess 原始字节捕获并确认测试真实退出码 **0**。sol2 的无效脚本/overflow/参数错误是已有负向测试，不是失败。
 
 ## 风险、下一步与用户实机清单
 
-1. **先由主代理处理剩余符号及审阅 overlay/cursor 替代**：伤害来源已解析；server TargetBlock 已 MCAPI 但库不含。需要核对对应游戏端函数存在性，再决定反馈上游/更新 SDK；本任务不发 issue，不按名字绕过。不可将部分成功当成双端可发布升级。
-2. 符号补齐后重新 server → client 全量 Release、测试与 staging，记录真正 DLL/PDB SHA256；保留当前原始失败证据。layout/header overlay 与 `PacketSide` 生命周期是重点审阅项。
+1. **用户向 LL 报告 server TargetBlock 导出缺陷**；本任务不发 issue。导出修复后恢复 `holeTarget()` server vftable 判断，并重新 server → client Release、测试、staging；client vftable 路线一直保留。临时 ID 判断需用户实机确认靶方块命中与红石信号。
+2. overlay 的 ODR/按值 hook ABI、LL helper 对原生赋值路径的覆盖、cursor 替代等价性仍需主代理审阅/用户实机，双端链接成功不解决这些风险，也不等于已发布验收。
 3. 用户自行将 `F:/Games/Minecraft/LeviLauncher/versions/1.26.60.05-LeviLamina-hi2` 与 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60` 的 LL 从用户告知的 `26.60.2+ec76722309` 升至 26.60.3。本任务未访问或更改两个实例，未自行下载 BDS，部署不在本次授权范围。
 4. 升级后由用户实机验证 hi2 1.26.60.05 / LL 26.60.3：启动/模组加载、主菜单 idle、进世界/退世界/重进、单人内置服务器命令与发包。未重新读取 exe hash，不将旧 hash 用作实例已升级的证明。
 5. 枪/手臂：切枪、ADS、冲刺/蹲下/换弹、HUD 字体与文字、默认 Steve/Alex 及宽细手臂回退；不放宽经典皮肤 owner 门禁。菜单换肤、资源重载、正常/deferred/RTX 后端分别回归；袖层已有实验效果另行记录，不把旧结果算新 SDK 通过。

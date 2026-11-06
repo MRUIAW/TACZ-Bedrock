@@ -10,7 +10,7 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ## [0.4.26] - 2026-11-06
 
-### Changed - 26.60.3 compatibility work (server link-blocked, not released)
+### Changed - 26.60.3 compatibility work (both variants linked, not released)
 
 - Target LeviLamina 26.60.3 / Minecraft 1.26.60; server packages install under
   `mods/tacz/`, matching the client. No deployment or game/BDS operation performed.
@@ -24,11 +24,13 @@ round, the minor number goes up by 1 for each finished feature or phase.
   move constructor; it does not patch the shared SDK cache or call guessed symbols.
 - Preserve the user's symbol_missing rule; scope it to the mod target because its
   LL link-rule ordering is not valid for standalone unit-test/tool targets.
-- Both Release variants compile. Client links with zero missing symbols; the two
-  damage-source symbols now resolve on both platforms. Server still lacks
-  TargetBlock's MCAPI vftable accessor. Keep the existing target-block behavior;
-  no server DLL is staged and the upgrade remains unreleased. Client DLL/PDB are
-  retained for review only. See `docs/PORT-26.60.md` for exact evidence,
+- Both Release variants compile and link with zero missing symbols. By user
+  decision, server `holeTarget()` temporarily compares `block.getTypeName()` with
+  `minecraft:target`, avoiding LL 26.60.3's missing TargetBlock MCAPI vftable export;
+  client keeps the existing vftable check. Restore the server vftable check once
+  LL exports it and server linking is verified; the user will report the export.
+  Stage both DLL/PDB/manifests and BP/RP with SHA256 hashes; no deployment or runtime
+  validation performed. See `docs/PORT-26.60.md` for exact evidence,
   API changes and remaining risks. 484 tests / 1,330,026 assertions pass, exit 0.
 - Tracers move to 0.4.27+. This patch is an upgrade checkpoint, not a new feature.
 - Merge dev `5123dba` documentation, preserving the native-arm D1 observations and

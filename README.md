@@ -20,8 +20,8 @@ After a successful build, you will find mod in `bin/`
 
 The current 0.4.26 compatibility branch targets LeviLamina **26.60.3** /
 Minecraft **1.26.60**. Both client and server install under `mods/tacz/`.
-Client Release links; server remains **link-blocked** by TargetBlock's vftable
-accessor. The upgrade is not released or runtime-validated;
+Both Release variants link; server temporarily identifies target blocks by ID
+until LL fixes its vftable export. The upgrade is not released or runtime-validated;
 see [the port report](docs/PORT-26.60.md) before packaging or deployment.
 
 ## Contributing
