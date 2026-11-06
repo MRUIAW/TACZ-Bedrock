@@ -1,0 +1,80 @@
+0x148a99db7 mov rbx, qword ptr [rip + 0x4abe77a]
+0x148a99dbe cmp qword ptr [rip + 0x4abe77a], 0x10
+0x148a99dc6 jb 0x148a99dd1
+0x148a99dc8 mov r14, qword ptr [rip + 0x4abe759]
+0x148a99dcf jmp 0x148a99dd8
+0x148a99dd1 lea r14, [rip + 0x4abe750]
+0x148a99dd8 test rbx, rbx
+0x148a99ddb js 0x148bafba4
+0x148a99de1 cmp rbx, 0xf
+0x148a99de5 ja 0x148a99e09
+0x148a99de7 mov qword ptr [rbp + 0x18b0], rbx
+0x148a99dee mov qword ptr [rbp + 0x18b8], 0xf
+0x148a99df9 movups xmm0, xmmword ptr [r14]
+0x148a99dfd movaps xmmword ptr [rbp + 0x18a0], xmm0
+0x148a99e04 jmp 0x148a99ea0
+0x148a99e09 mov rdx, rbx
+0x148a99e0c or rdx, 0xf
+0x148a99e10 cmp rdx, 0x17
+0x148a99e14 mov r13d, 0x16
+0x148a99e1a cmovae r13, rdx
+0x148a99e1e mov rcx, qword ptr [rip + 0x489d3ab]
+0x148a99e25 mov rax, qword ptr [rcx]
+0x148a99e28 mov rax, qword ptr [rax + 8]
+0x148a99e2c cmp rdx, 0xfff
+0x148a99e33 jb 0x148a99e60
+0x148a99e35 lea r12, [r13 + 0x28]
+0x148a99e39 mov rdx, r12
+0x148a99e3c call qword ptr [rip + 0x29b466e]
+0x148a99e42 nop
+0x148a99e43 mov r15, rax
+0x148a99e46 test rax, rax
+0x148a99e49 je 0x148bacedf
+0x148a99e4f mov rax, r15
+0x148a99e52 add r15, 0x27
+0x148a99e56 and r15, 0xffffffffffffffe0
+0x148a99e5a mov qword ptr [r15 - 8], rax
+0x148a99e5e jmp 0x148a99e7a
+0x148a99e60 lea r12, [r13 + 1]
+0x148a99e64 mov rdx, r12
+0x148a99e67 call qword ptr [rip + 0x29b4643]
+0x148a99e6d nop
+0x148a99e6e mov r15, rax
+0x148a99e71 test rax, rax
+0x148a99e74 je 0x148baceed
+0x148a99e7a mov qword ptr [rbp + 0x18a0], r15
+0x148a99e81 mov qword ptr [rbp + 0x18b0], rbx
+0x148a99e88 mov qword ptr [rbp + 0x18b8], r13
+0x148a99e8f inc rbx
+0x148a99e92 mov rcx, r15
+0x148a99e95 mov rdx, r14
+0x148a99e98 mov r8, rbx
+0x148a99e9b call 0x14acbf240
+0x148a99ea0 mov rcx, qword ptr [rip + 0x489d329]
+0x148a99ea7 mov rax, qword ptr [rcx]
+0x148a99eaa mov rax, qword ptr [rax + 8]
+0x148a99eae mov edx, 0x378
+0x148a99eb3 call qword ptr [rip + 0x29b45f7]
+0x148a99eb9 nop
+0x148a99eba mov rsi, rax
+0x148a99ebd test rax, rax
+0x148a99ec0 je 0x148ba5c8f
+0x148a99ec6 lea r9, [rip + 0x2432dad]
+0x148a99ecd lea rdx, [rbp + 0x18a0]
+0x148a99ed4 mov rcx, rsi
+0x148a99ed7 mov r8d, 0x1ee
+0x148a99edd mov qword ptr [rbp + 0x19d8], rsi
+0x148a99ee4 call 0x1417552d0
+0x148a99ee9 nop
+0x148a99eea lea rax, [rip + 0x256289f]
+0x148a99ef1 mov rcx, qword ptr [rbp + 0x19d8]
+0x148a99ef8 mov qword ptr [rcx], rax
+0x148a99efb lea rdx, [rip - 0x7339b82]
+0x148a99f02 xor r8d, r8d
+0x148a99f05 call 0x14753ba40
+0x148a99f0a nop
+0x148a99f0b lea rdx, [rip - 0x155ddf2]
+0x148a99f12 mov rcx, qword ptr [rbp + 0x19d8]
+0x148a99f19 xor r8d, r8d
+0x148a99f1c call 0x14753bdb0
+0x148a99f21 nop

@@ -14,6 +14,10 @@
 | - | 服务端命令注册（单人） | 通过 | 监听 `ServerCommandRegisterEvent`，每次进世界重新注册 |
 | - | 游戏内加载默认枪包（54 把枪） | 通过 | `/tacz packs`、`/tacz setgun` 校验枪 ID；回复改用 `Player::sendMessage` 后聊天栏可见 |
 
+## 方块原版弹射物回调（2026-11-06，阻塞）
+
+独立调查确认 TargetBlock 读取 ProjectileComponent 的 mHitResult.mPos，缺少组件时仅接受 FireworksRocket 类型；当前 tacz:bullet 实体定义和生成代码不满足。真实 26.60.3 server SDK 的组件哈希/布局静态断言编译通过，未部署或做运行时实体检查。遵照用户“有检查导致不触发就停止”的要求，未接入虚调用、未改子弹组件/类型、未升版本；详见 [PROJECTILE-BLOCK-26.60](PROJECTILE-BLOCK-26.60.md)。原 holeTarget ID 临时判断只影响弹孔，不是红石回调。
+
 ## 注意事项
 
 - 客户端和服务端在同一进程时共享一张包处理器表，所以 C2S 和 S2C 必须用不同的包类型。

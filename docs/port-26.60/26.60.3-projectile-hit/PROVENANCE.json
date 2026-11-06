@@ -1,0 +1,29 @@
+{
+  "date": "2026-11-06",
+  "version": "0.4.27",
+  "sdk": "26.60.3 server",
+  "binary_version": "1.26.60.6",
+  "binary_sha256": "D7B26D6C5E8F3E910F66E8CBF7E1DFDE06E570032349BF7ABDD070DEB6E9D884",
+  "production_base": "8cc1a5db3b86058240d52a0baa525d72d2801289",
+  "result": "blocked: missing ProjectileComponent and no FireworksRocket runtime identity",
+  "evidence": "static binary disassembly plus typed SDK assertions and current entity/spawn source",
+  "runtime_entity_checked": false,
+  "gameplay_changed": false,
+  "version_bumped": false,
+  "new_dlls": false,
+  "deployed": false,
+  "api_request": false,
+  "ida": {
+    "session": "tacz-projectile-hit-2660",
+    "owned": true,
+    "saved": true,
+    "closed": true
+  },
+  "final_config": "client Release",
+  "dll_hashes_unchanged": {
+    "server/tacz/tacz.dll": "0CE8DFA3A61245BD3E4AFECA598CAD1DB339CBA0BD5EA516305290EAE0643B45",
+    "client/tacz/tacz.dll": "8ECB9A675FFDC7B816F62784EA16EEEC53FCE36539B4B09539FBD17BFDF06C34",
+    "diagnostics/cursor-v1/server/tacz/tacz.dll": "F051A7AC406F9BA6950792C902009711067B23D916CE6FCFB75450666DF45D9E",
+    "diagnostics/cursor-v1/client/tacz/tacz.dll": "A60BF212C4BC78760770E314608E29E242952D2224DE20BB7B5B76E6331A9958"
+  }
+}

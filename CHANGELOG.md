@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## Unreleased investigation - 2026-11-06
+
+- Stop native block projectile-hit integration at the requested compatibility
+  gate: TargetBlock requires ProjectileComponent hit data or the fireworks actor
+  type; the current tacz:bullet definition/spawn path supplies neither. Record
+  SDK-compiled component hashes/layout assertions and native signal/owner evidence
+  in docs/PROJECTILE-BLOCK-26.60.md. No gameplay change, version bump or new DLL;
+  this documents a blocker, not a completed 0.4.28 feature.
+
 ## Unreleased diagnostics - 2026-11-06
 
 - Add bounded cursor icon tracing to existing update/render/flying hooks on LL

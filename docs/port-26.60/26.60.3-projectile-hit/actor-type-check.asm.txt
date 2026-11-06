@@ -1,0 +1,107 @@
+0x140378860 sub rsp, 0x28
+0x140378864 mov r8, qword ptr [rcx + 0x10]
+0x140378868 mov r9, qword ptr [r8 + 0x48]
+0x14037886c mov r10, qword ptr [r8 + 0x50]
+0x140378870 sub r10, r9
+0x140378873 shr r10, 3
+0x140378877 dec r10d
+0x14037887a and r10d, 0x4f6ba419
+0x140378881 mov eax, dword ptr [rcx + 0x18]
+0x140378884 lea r9, [r9 + r10*8]
+0x140378888 mov rcx, qword ptr [r8 + 0x68]
+0x14037888c test dl, dl
+0x14037888e je 0x140378960
+0x140378894 nop word ptr cs:[rax + rax]
+0x1403788a0 mov r10, qword ptr [r9]
+0x1403788a3 cmp r10, -1
+0x1403788a7 je 0x140378a12
+0x1403788ad shl r10, 5
+0x1403788b1 lea r9, [rcx + r10]
+0x1403788b5 cmp dword ptr [rcx + r10 + 8], 0x4f6ba419
+0x1403788be jne 0x1403788a0
+0x1403788c0 add rcx, r10
+0x1403788c3 cmp qword ptr [r8 + 0x70], rcx
+0x1403788c7 je 0x140378a12
+0x1403788cd mov rcx, qword ptr [rcx + 0x10]
+0x1403788d1 test rcx, rcx
+0x1403788d4 je 0x140378a12
+0x1403788da mov r8d, eax
+0x1403788dd and r8d, 0x3ffff
+0x1403788e4 mov r9d, r8d
+0x1403788e7 shr r9d, 0xb
+0x1403788eb mov r10, qword ptr [rcx + 8]
+0x1403788ef mov r11, qword ptr [rcx + 0x10]
+0x1403788f3 sub r11, r10
+0x1403788f6 sar r11, 3
+0x1403788fa cmp r9, r11
+0x1403788fd jae 0x140378a12
+0x140378903 mov r9, qword ptr [r10 + r9*8]
+0x140378907 test r9, r9
+0x14037890a je 0x140378a12
+0x140378910 and r8d, 0x7ff
+0x140378917 and eax, 0xfffc0000
+0x14037891c mov r8d, dword ptr [r9 + r8*4]
+0x140378920 xor eax, r8d
+0x140378923 cmp eax, 0x3fffe
+0x140378928 ja 0x140378a12
+0x14037892e mov rax, qword ptr [rcx + 0x50]
+0x140378932 mov ecx, r8d
+0x140378935 shr ecx, 4
+0x140378938 and ecx, 0x3ff8
+0x14037893e mov rax, qword ptr [rax + rcx]
+0x140378942 test rax, rax
+0x140378945 je 0x140378a12
+0x14037894b and r8d, 0x3ffff
+0x140378952 and r8d, 0x7f
+0x140378956 cmp edx, dword ptr [rax + r8*4]
+0x14037895a jmp 0x140378a0a
+0x14037895f nop
+0x140378960 mov r10, qword ptr [r9]
+0x140378963 cmp r10, -1
+0x140378967 je 0x140378a12
+0x14037896d shl r10, 5
+0x140378971 lea r9, [rcx + r10]
+0x140378975 cmp dword ptr [rcx + r10 + 8], 0x4f6ba419
+0x14037897e jne 0x140378960
+0x140378980 add rcx, r10
+0x140378983 cmp qword ptr [r8 + 0x70], rcx
+0x140378987 je 0x140378a12
+0x14037898d mov rcx, qword ptr [rcx + 0x10]
+0x140378991 test rcx, rcx
+0x140378994 je 0x140378a12
+0x140378996 mov r8d, eax
+0x140378999 and r8d, 0x3ffff
+0x1403789a0 mov r9d, r8d
+0x1403789a3 shr r9d, 0xb
+0x1403789a7 mov r10, qword ptr [rcx + 8]
+0x1403789ab mov r11, qword ptr [rcx + 0x10]
+0x1403789af sub r11, r10
+0x1403789b2 sar r11, 3
+0x1403789b6 cmp r9, r11
+0x1403789b9 jae 0x140378a12
+0x1403789bb mov r9, qword ptr [r10 + r9*8]
+0x1403789bf test r9, r9
+0x1403789c2 je 0x140378a12
+0x1403789c4 and r8d, 0x7ff
+0x1403789cb and eax, 0xfffc0000
+0x1403789d0 mov r8d, dword ptr [r9 + r8*4]
+0x1403789d4 xor eax, r8d
+0x1403789d7 cmp eax, 0x3fffe
+0x1403789dc ja 0x140378a12
+0x1403789de mov rax, qword ptr [rcx + 0x50]
+0x1403789e2 mov ecx, r8d
+0x1403789e5 shr ecx, 4
+0x1403789e8 and ecx, 0x3ff8
+0x1403789ee mov rax, qword ptr [rax + rcx]
+0x1403789f2 test rax, rax
+0x1403789f5 je 0x140378a12
+0x1403789f7 and r8d, 0x3ffff
+0x1403789fe and r8d, 0x7f
+0x140378a02 mov eax, dword ptr [rax + r8*4]
+0x140378a06 not eax
+0x140378a08 test edx, eax
+0x140378a0a sete al
+0x140378a0d add rsp, 0x28
+0x140378a11 ret
+0x140378a12 call 0x1400bdcb0
+0x140378a17 int3

@@ -1,12 +1,14 @@
 # 0.4.27 — LeviLamina 26.60.3 / Minecraft 1.26.60 移植
 
-日期：2026-11-06。**修复子弹候选漏玩家，版本升至 0.4.27；双端 Release 编译/链接成功，symbol_missing 均为 0，产物已刷新；本轮未部署，玩家命中修复仍待用户复测。**
+日期：2026-11-06。**玩家候选修复 0.4.27 已由用户部署验收；独立 cursor 诊断尚待实机日志；后续方块原版回调调查发现 ProjectileComponent/烟花类型门禁，依用户要求停止接入，未发布 0.4.28。** 双端 Release 与测试结果分别见下面的原发布记录及独立诊断说明。
 
 前轮 `5990eec` 按用户决定，仅 server 的 `holeTarget()` 临时改为 `block.getTypeName()=="minecraft:target"`，client 保留原 vftable 判断。LL 26.60.3 的 server `TargetBlock::$vftable` 导出缺陷仍存在；导出修复并通过 server 链接复核后恢复 vftable。`117bde8` 已修复 19 个网络包的握手元数据；本轮基于该提交补齐玩家候选，不改靶方块方案、网络包 ID/PacketVersion/序列化、伤害或方块碰撞。
 
 26.60.1 的原报告与失败证据保留在 [PORT-26.60.1](PORT-26.60.1.md)，不能将其中的 2/3 项缺失数当成本轮结果。
 
 ## 结果与环境
+
+后续独立方块回调调查见 [PROJECTILE-BLOCK-26.60](PROJECTILE-BLOCK-26.60.md)。SDK 的 `getBlockType().onProjectileHit(...)` 虚调用入口可用，但当前子弹缺少 TargetBlock 要求的 ProjectileComponent，也不是烟花类型；只移动 actor 到命中点不足以触发。已用真实 server SDK 编译验证组件哈希/布局，保存原生信号强度和 owner 顺序证据，关闭自己的 IDA 会话。未修改生产代码或版本、未生成新 DLL；其它方块 override 不作为已生效结果。证据在 `docs/port-26.60/26.60.3-projectile-hit/` 和外部同名 evidence，SHA256SUMS 已刷新。
 
 | 项目 | 结果 |
 | --- | --- |
@@ -234,7 +236,7 @@ PowerShell 的 `*>` 会用 UTF-16 写日志，并把测试预期 sol2 异常 std
 
 ## 风险、下一步与用户实机清单
 
-1. **用户向 LL 报告 server TargetBlock 导出缺陷**；本任务不发 issue。导出修复后恢复 `holeTarget()` server vftable 判断，并重新 server → client Release、测试、staging；client vftable 路线一直保留。临时 ID 判断需用户实机确认靶方块命中与红石信号。
+1. **用户向 LL 报告 server TargetBlock 导出缺陷**；本任务不发 issue。导出修复后恢复 `holeTarget()` server vftable 判断，并重新 server → client Release、测试、staging；client vftable 路线一直保留。该 ID 判断仅管弹孔规则，不会触发红石；原生回调尚未接入，资格阻塞见 [独立调查](PROJECTILE-BLOCK-26.60.md)。
 2. overlay 的 ODR/按值 hook ABI、LL helper 对原生赋值路径的覆盖、cursor 替代等价性仍需主代理审阅/用户实机，双端链接成功不解决这些风险，也不等于已发布验收。
 3. 用户自行将 `F:/Games/Minecraft/LeviLauncher/versions/1.26.60.05-LeviLamina-hi2` 与 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60` 的 LL 从用户告知的 `26.60.2+ec76722309` 升至 26.60.3。本任务未访问或更改两个实例，未自行下载 BDS，部署不在本次授权范围。
 4. `5990eec` 的握手失败已在 `117bde8` 修正；用户本轮在已部署的 `117bde8` 报告玩家候选遗漏。请用户用 0.4.27 复测模拟/真实玩家命中、同/跨维度、射手自身/同载具/旁观者/死亡排除、移动/蹲下玩家、PvP/gamerule 原生拒绝以及 husk 回归，同时保留进服/重连/单人分发与 Optional 回归。未重新读取 exe hash 或访问实例。

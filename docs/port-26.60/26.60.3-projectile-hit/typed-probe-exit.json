@@ -1,0 +1,5 @@
+{
+  "exit_code": 0,
+  "kind": "SDK compile-only static assertions",
+  "runtime_validation": false
+}
