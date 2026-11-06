@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## Unreleased diagnostics - 2026-11-06
+
+- Add bounded cursor icon tracing to existing update/render/flying hooks on LL
+  26.60.3. Log full control ancestors, actual branch/gates, selected/cursor slots,
+  cursor group/NBT, visual matching and a read-only controller probe. Resolution
+  and drawing guards stay unchanged. This is a 0.4.27 diagnostic build, not a
+  verified fix or a 0.4.28 release; runtime evidence is still required. See
+  docs/CURSOR-26.60-DIAG.md for user steps. Two synthetic tests cover independent
+  sampling quotas and world/release reset. User accepted 0.4.27 player hits.
+
 ## [0.4.27] - 2026-11-06
 
 ### Fixed - include players in bullet entity candidates

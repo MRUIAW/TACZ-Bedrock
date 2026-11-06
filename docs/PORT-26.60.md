@@ -34,7 +34,7 @@ SDK 安装目录（相对 `C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levil
 | `ResourcePackManager::loadText(location, out)` | 继承的 `ResourcePackLoader::load(location, out)` 普通虚调用，保留成员函数指针断言、`UserPackage`、空输出缓冲与 JSON 解析；SDK `mc/resources/ResourcePackLoader.h`；CampfireTrail 与 ParticleProbe 同步，breadcrumb 改为 `resource.load.*` |
 | `AttributeInstance::addModifier(AttributeModifier const&, context)` | `shared_ptr<AttributeModifier>`；`make_shared` 后 move 给原生 API，UUID 去重/移除、transient 标志、速度语义保持，SDK `mc/world/attribute/AttributeInstance.h` |
 | `&MinecraftUIRenderContext::drawText` 歧义 | 显式 `static_cast<DrawText>` 选择原 `string&&` 重载，原 hook/绘制调用不变 |
-| `_isCursorSelectedActive()` 声明消失 | 只在 cursor 图标分支，要求本地玩家 cursor group 非空，controller 的 `mSelectedSlotData` 与 `mCursorSlotData()` 同 collection/index，再读原 `_getVisualItemStack`；使用 SDK 已命名字段，保留世界/owner/视觉 id+aux/歧义拒绝。语义替代尚需实机拖放验证，不宣称原函数等价已证实 |
+| `_isCursorSelectedActive()` 声明消失 | 当前仍要求 cursor group 非空且 selected/cursor slot 相等；用户报告 26.60 拿起物品图标回归，具体失败条件未证实。仅在现有 update/render/flying 路径增加独立限量诊断，完整祖先链与 cursor probe 不参与身份绑定；详见 [诊断说明](CURSOR-26.60-DIAG.md)。暂不作为 0.4.28 修复 |
 | `FontHandle::getFont()` 消失 | 调试 HUD 借用 `mDefaultFont` 的 shared_ptr 并检查非空，沿用生产 HUD 已有的默认 bitmap font 策略；不构造 dummy FontHandle |
 | 空 `mce::TexturePtr{}` | AmmoEffects 资源改为 `optional<TexturePtr>`，只用已开放的真实纹理构造函数，清理时 reset；BulletHoles 的可选诊断结果同样改为 optional。不伪造默认构造 |
 | `ItemDescriptor::operator=` 返回 void | SDK 现为手写 `LLAPI ItemDescriptor& operator=(... const&)`；原赋值 hook 与显式签名断言改为引用返回，调用 origin 后返回原引用，保留桥传播代码。**现目标变成 LL helper，不能据此证明仍覆盖引擎所有赋值调用**，见下方风险 |
@@ -55,7 +55,9 @@ SDK 安装目录（相对 `C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levil
 
 ### Cursor 替代依据与限制
 
-`GunHud.cpp:340–346` 的既有实现要求 `Player::mCursorSelectedItemGroup` 中物品非空，且 `ContainerScreenController::mSelectedSlotData` 的 collection/index 等于静态 `mCursorSlotData()`，随后调用 `_getVisualItemStack`。26.60.3 SDK 分别提供 `Player.h:398`、`ContainerScreenController.h:66/298/227`；`_isCursorSelectedActive` 仍无声明。字段和可调用接口可由 SDK 及 client 链接成功确认，但 SDK 没有旧函数的行为定义；拖放、容器、快捷栏、相同 id/aux 不同 NBT 的等价性仍需用户实机验证。本轮未修改这段替代代码，也未开展实机。
+既有实现要求 `Player::mCursorSelectedItemGroup` 中物品非空，且 `ContainerScreenController::mSelectedSlotData` 的 collection/index 等于静态 `mCursorSlotData()`，随后调用 `_getVisualItemStack`。26.60.3 SDK 分别提供 `Player.h:398`、`ContainerScreenController.h:66/298/227`；`_isCursorSelectedActive` 仍无声明。用户已验收 0.4.27 玩家命中，但报告鼠标拿起枪/弹药时占位图标；dev 原实现使用 `_isCursorSelectedActive()`，不能从 SDK 声明证明替代等价。
+
+本轮不改变解析条件，只加入 `[cursor-diag-v1]` 限量日志，区分 group 空、selected 不等、未识别 cursor 控件/祖先提前停止、source NBT/视觉不匹配与 flying 路径。只读的 hi2 日志实际在 `2026-11-06 18:19:49.158` 有 `cursor=controller-slot`，它是 enable 安装状态而非分支执行；旧日志无法确定失败谓词。诊断 probe 和完整祖先链不参与图标绑定。诊断产物单独存放在 `port-2660-artifacts/diagnostics/cursor-v1/`，保留 0.4.27；尚未作为修复发布或实机运行。操作步骤和证据判读见 [CURSOR-26.60-DIAG](CURSOR-26.60-DIAG.md)。
 
 ### 用户 symbol_missing 工具
 

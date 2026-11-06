@@ -1,0 +1,66 @@
+{
+  "configure-server": {
+    "argv": [
+      "xmake",
+      "f",
+      "-y",
+      "-p",
+      "windows",
+      "-a",
+      "x64",
+      "-m",
+      "release",
+      "--target_type=server"
+    ],
+    "exit_code": 0
+  },
+  "build-server": {
+    "argv": [
+      "xmake",
+      "build",
+      "-rvD",
+      "tacz"
+    ],
+    "exit_code": 0
+  },
+  "configure-client": {
+    "argv": [
+      "xmake",
+      "f",
+      "-y",
+      "-p",
+      "windows",
+      "-a",
+      "x64",
+      "-m",
+      "release",
+      "--target_type=client"
+    ],
+    "exit_code": 0
+  },
+  "build-client": {
+    "argv": [
+      "xmake",
+      "build",
+      "-rvD",
+      "tacz"
+    ],
+    "exit_code": 0
+  },
+  "build-tests": {
+    "argv": [
+      "xmake",
+      "build",
+      "tacz-tests"
+    ],
+    "exit_code": 0
+  },
+  "tests": {
+    "argv": [
+      "xmake",
+      "run",
+      "tacz-tests"
+    ],
+    "exit_code": 0
+  }
+}

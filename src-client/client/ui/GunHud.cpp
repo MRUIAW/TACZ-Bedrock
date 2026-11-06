@@ -76,6 +76,7 @@
 #include "mc/client/gui/controls/UIControl.h"
 #include "model/GunHudLayout.h"
 #include "model/ItemIcon.h"
+#include "model/CursorIconDiagnostics.h"
 #include "debug/RenderDebug.h"
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/deps/nbt/CompoundTagVariant.h"
@@ -129,6 +130,7 @@ std::vector<Hit> pending;
 ll::event::ListenerPtr listener;
 std::set<std::string> iconScreens;
 std::set<std::string> iconDiagnostics;
+model::CursorIconDiagnostics cursorDiagnostics; // cacheMutex protects diagnostic quotas
 // No controller/ItemStack/native ownership retained. The renderer address is
 // only a lookup key; every update replaces it, render validates owner + world.
 std::map<InventoryItemRenderer const*,pack::SlotIconBinding> slotIdentities;
@@ -260,9 +262,77 @@ std::optional<pack::ItemIdentity> slotIdentity(InventoryItemRenderer const* rend
     if (it==slotIdentities.end() || !it->second.matches(shooter::worldToken(),reinterpret_cast<uintptr_t>(owner),renderer->mItemInstance->getId(),renderer->mItemInstance->getAuxValue())) return std::nullopt;
     return it->second.identity;
 }
-bool refreshSlotIdentity(InventoryItemRenderer& renderer,IClientInstance& client,UIControl& owner,UIScene const& scene) {
+void diagnoseCursor(InventoryItemRenderer const& renderer,IClientInstance& client,UIControl& owner,
+    ContainerScreenController const* containers,bool branchCursor,bool resolved,bool ambiguous,char const* phase) try {
+    auto player=client.getLocalPlayer();
+    auto const* group=player ? &player->mCursorSelectedItemGroup->mItemTemplate.get() : nullptr;
+    bool held=group && !group->isNull();
+    auto const& visual=renderer.mItemInstance.get();
+    auto const* selected=containers ? &containers->mSelectedSlotData.get() : nullptr;
+    auto const* cursor=containers ? &ContainerScreenController::mCursorSlotData() : nullptr;
+    bool equal=selected && cursor && selected->mCollectionName.get()==cursor->mCollectionName.get()
+        && selected->mCollectionIndex==cursor->mCollectionIndex;
+    bool renderPhase=std::string_view(phase).starts_with("render");
+    if (renderPhase && !held && !branchCursor) return;
+    auto identity=held ? nbt::readItemIdentity(*group) : std::nullopt;
+    auto key=std::string(phase)+":"+client.getScreenName()+":"+owner.mName.get()+":"+std::to_string(visual.getId())
+        +":"+std::to_string(visual.getAuxValue())+":"+std::to_string(held)+":"+std::to_string(branchCursor)
+        +":"+std::to_string(resolved)+":"+std::to_string(ambiguous)+":"+std::to_string(renderer.mHidingIcon)
+        +":"+(identity ? identity->id.toString() : "none")
+        +":"+(selected ? selected->mCollectionName.get()+":"+std::to_string(selected->mCollectionIndex) : "no-controller");
+    {
+        std::lock_guard lock(cacheMutex);
+        auto channel=renderPhase ? (branchCursor ? model::CursorIconDiagnostics::RenderCursor : model::CursorIconDiagnostics::RenderHeld)
+            : branchCursor ? model::CursorIconDiagnostics::Cursor : held ? model::CursorIconDiagnostics::Held : model::CursorIconDiagnostics::Ordinary;
+        if (!cursorDiagnostics.take(shooter::worldToken(),channel,key)) return;
+    }
+    // Diagnostic walk is independent of resolution's nearest-collection stop.
+    // Never feed these additional ancestors or the probe back into the binding.
+    std::vector<UIControl const*> seen;
+    auto current=&owner;
+    std::shared_ptr<UIControl> ancestor;
+    std::string chain,indices;
+    bool fullCursor=false;
+    for (int depth=0;current && depth<32;++depth) {
+        if (std::find(seen.begin(),seen.end(),current)!=seen.end()) { chain+=" > <cycle>"; break; }
+        seen.push_back(current);
+        if (!chain.empty()) chain+=" > ";
+        chain+=current->mName.get();
+        fullCursor=fullCursor || model::cursorIconControl(current->mName.get());
+        auto collect=[&](std::string const& collection,int) {
+            if (!pack::validSlotCollectionIndex(collection,0)) return;
+            indices+=std::to_string(depth)+":"+collection+"["+std::to_string(current->findCollectionIndex(collection))+"];";
+        };
+        current->findAllCollectionIndices(collect);
+        ancestor=current->mParent.lock(); current=ancestor.get();
+    }
+    logger().info("[cursor-diag-v1] slot phase={} screen={} owner={} renderer={} world={} container={} player={} branchCursor={} ancestorCursor={} held={} selected={}[{}] cursor={}[{}] equal={} gate={} hidden={} visual={}:{} aux={} nbt={} groupId={} groupAux={} groupNBT={} groupIdentity={} resolved={} ambiguous={} chain={} indices={}",
+        phase,client.getScreenName(),reinterpret_cast<uintptr_t>(&owner),reinterpret_cast<uintptr_t>(&renderer),shooter::worldToken(),bool(containers),bool(player),branchCursor,fullCursor,held,
+        selected ? selected->mCollectionName.get() : "none",selected ? int(selected->mCollectionIndex) : -1,
+        cursor ? cursor->mCollectionName.get() : "none",cursor ? int(cursor->mCollectionIndex) : -1,equal,branchCursor && containers && held && equal,
+        renderer.mHidingIcon,visual.getTypeName(),visual.getId(),visual.getAuxValue(),bool(visual.mUserData),
+        group ? group->getId() : 0,group ? group->getAuxValue() : 0,group && bool(group->mUserData),identity ? identity->id.toString() : "none",resolved,ambiguous,chain,indices);
+    if (held && cursor && pack::validSlotCollectionIndex(cursor->mCollectionName.get(),cursor->mCollectionIndex)) {
+        auto const& source=containers->_getVisualItemStack(cursor->mCollectionName.get(),cursor->mCollectionIndex);
+        auto full=nbt::readItemIdentity(source);
+        pack::SlotIdentitySelection probe;
+        bool match=probe.offer(visual.getId(),visual.getAuxValue(),source.getId(),source.getAuxValue(),full);
+        logger().info("[cursor-diag-v1] probe phase={} screen={} renderer={} empty={} sourceId={} sourceAux={} sourceNBT={} identity={} visualMatch={} diagnosticOnly=true",
+            phase,client.getScreenName(),reinterpret_cast<uintptr_t>(&renderer),source.isNull(),source.getId(),source.getAuxValue(),bool(source.mUserData),full ? full->id.toString() : "none",match);
+    }
+} catch (std::exception const& e) {
+    std::lock_guard lock(cacheMutex);
+    if (cursorDiagnostics.take(shooter::worldToken(),model::CursorIconDiagnostics::Guard,"exception"))
+        logger().warn("[cursor-diag-v1] diagnostic exception: {}",e.what());
+}
+bool refreshSlotIdentity(InventoryItemRenderer& renderer,IClientInstance& client,UIControl& owner,UIScene const& scene,char const* phase="update") {
     auto generation=shooter::worldToken();
-    if (!enabled || !generation || !shooter::ownsClient(&client)) return false;
+    if (!enabled || !generation || !shooter::ownsClient(&client)) {
+        std::lock_guard lock(cacheMutex);
+        if (cursorDiagnostics.take(generation,model::CursorIconDiagnostics::Guard,phase))
+            logger().info("[cursor-diag-v1] guard phase={} enabled={} world={} ownsClient={}",phase,enabled.load(),generation,shooter::ownsClient(&client));
+        return false;
+    }
     pack::SlotIdentitySelection selection;
     std::string sourceCollection,sourceType;
     int sourceIndex=-1,sourceId=0;
@@ -349,6 +419,7 @@ bool refreshSlotIdentity(InventoryItemRenderer& renderer,IClientInstance& client
     } else if (sourceDepth) for (auto const& slot:levels[*sourceDepth]) visit(slot.collection,slot.index);
     if (diagnose) logger().info("[item-icons] ancestor-result screen={} sourceDepth={} identity={} ambiguous={}",client.getScreenName(),sourceDepth ? int(*sourceDepth) : -1,selection.identity ? selection.identity->id.toString() : "none",selection.ambiguous);
     auto identity=selection.identity; // ambiguity fails closed; never use a neighbour's gun
+    diagnoseCursor(renderer,client,owner,containers,cursorIcon,identity.has_value(),selection.ambiguous,phase);
     auto previous=slotIdentity(&renderer,&owner);
     {
         std::lock_guard lock(cacheMutex);
@@ -419,6 +490,13 @@ LL_TYPE_INSTANCE_HOOK(PackSlotIcon,ll::memory::HookPriority::Normal,InventoryIte
     MinecraftUIRenderContext& context,IClientInstance& client,UIControl& owner,int pass) {
     // This common slot renderer serves hotbar/inventory/container slots. No
     // by-value UIItemRenderInfo, RenderMetadata or function_ref placeholder hooks.
+    if (enabled && shooter::worldToken() && shooter::ownsClient(&client)) {
+        UIScene const& scene=context.mCurrentScene;
+        auto view=scene.mScreenView.get();
+        auto controller=view ? view->mController.get() : nullptr;
+        auto containers=controller && controller->_isContainerScreen() ? static_cast<ContainerScreenController*>(controller) : nullptr;
+        diagnoseCursor(*this,client,owner,containers,model::cursorIconControl(owner.mName.get()),slotIdentity(this,&owner).has_value(),false,"render-entry");
+    }
     if (pass>0 && enabled && shooter::worldToken() && shooter::ownsClient(&client) && !mHidingIcon) {
         auto identity=slotIdentity(this,&owner);
         if (identity && pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity)) return; // flat PNG has no native mesh/glint passes
@@ -433,7 +511,7 @@ LL_TYPE_INSTANCE_HOOK(PackSlotIcon,ll::memory::HookPriority::Normal,InventoryIte
         try {
             auto identity=slotIdentity(this,&owner);
             if (!identity) {
-                refreshSlotIdentity(*this,client,owner,context.mCurrentScene);
+                refreshSlotIdentity(*this,client,owner,context.mCurrentScene,"render");
                 identity=slotIdentity(this,&owner);
             }
             auto path=identity ? pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity) : std::nullopt;
@@ -477,10 +555,17 @@ LL_TYPE_STATIC_HOOK(PackFlyingIcon,ll::memory::HookPriority::Normal,FlyingItemRe
     reinterpret_cast<NativeFlyingDraw>(&FlyingItemRenderer::_renderGuiIcon),void,
     MinecraftUIRenderContext& context,IClientInstance& client,ui::FlyingItem& item,float x,float y,float scale,int zOrder) {
     auto size=model::flyingIconSize(x,y,scale);
-    if (enabled && shooter::worldToken() && shooter::ownsClient(&client) && size) try {
+    if (enabled && shooter::worldToken() && shooter::ownsClient(&client)) try {
         auto identity=nbt::readItemIdentity(item.item.get());
         auto path=identity ? pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity) : std::nullopt;
-        if (path) {
+        {
+            std::lock_guard lock(cacheMutex);
+            auto key=client.getScreenName()+":"+std::to_string(item.item->getId())+":"+(identity ? identity->id.toString() : "none")+":"+std::to_string(bool(size));
+            if (cursorDiagnostics.take(shooter::worldToken(),model::CursorIconDiagnostics::Flying,key))
+                logger().info("[cursor-diag-v1] flying screen={} itemId={} aux={} nbt={} identity={} path={} validSize={} x={} y={} scale={} zOrder={}",
+                    client.getScreenName(),item.item->getId(),item.item->getAuxValue(),bool(item.item->mUserData),identity ? identity->id.toString() : "none",path.value_or("none"),bool(size),x,y,scale,zOrder);
+        }
+        if (path && size) {
             std::lock_guard lock(cacheMutex);
             if (bindImages(context) && image(context,*path,{x,y},{*size,*size},White,1.0f)) {
                 if (iconDiagnostics.insert("flying:"+client.getScreenName()+":"+*path).second)
@@ -625,6 +710,7 @@ void enable() {
     tooltipPaintHook=PackTooltipPaint::hook()==0;
     logger().info("[item-icons] update={} render={} batchRoute={} tooltipFont={} tooltipPaint={} (actual screen draws logged separately)",slotUpdateHook,slotHook,batchHook,tooltipFontHook,tooltipPaintHook);
     logger().info("[item-icons] flatPasses={} flying={} clone={} cursor=controller-slot",passesHook,flyingHook,cloneHook);
+    logger().info("[cursor-diag-v1] enabled version={} diagnosticOnly=true quotas=24/64/96/32/96/96/8 reset=world-release",TACZ_VERSION);
     listener=ll::event::EventBus::getInstance().emplaceListener<ll::event::AfterUIRenderEvent>([](ll::event::AfterUIRenderEvent& event) {
         if (!shooter::worldToken()) return;
         auto const& tree=event.screenView().mVisualTree;
@@ -639,6 +725,7 @@ void releaseWorld(IClientInstance const* client) {
     releaseTextures(); world=0; clientOwner=0; countAt=-1; ammoGun.clear(); marker={};
     tooltipIcons.clear(); tooltipWorld=0; tooltipImage.reset();
     slotIdentities.clear();
+    cursorDiagnostics.clear();
     iconDrawCounts.clear();
     std::lock_guard queueLock(queueMutex); pending.clear();
 }
@@ -666,6 +753,7 @@ void disable() {
     releaseTextures(); world=0; clientOwner=0; countAt=-1; marker={};
     tooltipIcons.clear(); tooltipWorld=0; tooltipImage.reset();
     slotIdentities.clear();
+    cursorDiagnostics.clear();
     iconDrawCounts.clear();
     std::lock_guard queueLock(queueMutex); pending.clear();
 }
