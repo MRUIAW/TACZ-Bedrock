@@ -54,6 +54,7 @@
 #include "gun/BulletExperiment.h"
 #include "native/BulletWater.h"
 #include "net/BulletPacket.h"
+#include "gun/HitCandidates.h"
 #include "net/AmmoVisualPacket.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "server/AmmoHitBlockEvent.h"
@@ -274,7 +275,18 @@ std::vector<EntityHit> findEntityHits(
     // TACZ: bullet box expanded along the motion, inflated by 1.
     glm::dvec3 lo = glm::min(from, to) - 1.0;
     glm::dvec3 hi = glm::max(from, to) + 1.0;
-    for (Actor* candidate : region.getEntities(AABB{toVec3(lo), toVec3(hi)}, 1.0f)) {
+    AABB scan{toVec3(lo), toVec3(hi)};
+    std::vector<Actor*> candidates;
+    for (Actor* candidate : region.getEntities(scan, 1.0f)) gun::appendHitCandidate(candidates, candidate);
+    // LL getEntities scans chunk entities, not players. Stay in the bullet's
+    // dimension/scan box and merge before the unchanged target/hitbox checks.
+    // tickAll already owns mutex; this synchronous callback acquires no locks.
+    bulletActor.getLevel().forEachPlayer([&](Player& player) {
+        if (player.getDimensionId() == bulletActor.getDimensionId() && scan.intersects(player.getAABB()))
+            gun::appendHitCandidate<Actor>(candidates, &player);
+        return true;
+    });
+    for (Actor* candidate : candidates) {
         if (!candidate || !isTarget(*candidate, bulletActor, shooter)) continue;
         AABB const&       aabb = candidate->getAABB();
         gun::HitboxTarget target{

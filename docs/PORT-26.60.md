@@ -1,8 +1,8 @@
-# 0.4.26 — LeviLamina 26.60.3 / Minecraft 1.26.60 移植
+# 0.4.27 — LeviLamina 26.60.3 / Minecraft 1.26.60 移植
 
-日期：2026-11-06。**LL 包握手方向声明已修正，双端 Release 编译/链接成功，symbol_missing 均为 0，产物已刷新；本轮未部署，修复后进服仍待用户复测。**
+日期：2026-11-06。**修复子弹候选漏玩家，版本升至 0.4.27；双端 Release 编译/链接成功，symbol_missing 均为 0，产物已刷新；本轮未部署，玩家命中修复仍待用户复测。**
 
-前轮 `5990eec` 按用户决定，仅 server 的 `holeTarget()` 临时改为 `block.getTypeName()=="minecraft:target"`，client 保留原 vftable 判断。LL 26.60.3 的 server `TargetBlock::$vftable` 导出缺陷仍存在；用户将向 LL 报告，导出修复并通过 server 链接复核后恢复 vftable。本轮基于 `5990eec` 修复 19 个网络包的握手元数据，不改该临时方案或包 ID/版本/序列化。
+前轮 `5990eec` 按用户决定，仅 server 的 `holeTarget()` 临时改为 `block.getTypeName()=="minecraft:target"`，client 保留原 vftable 判断。LL 26.60.3 的 server `TargetBlock::$vftable` 导出缺陷仍存在；导出修复并通过 server 链接复核后恢复 vftable。`117bde8` 已修复 19 个网络包的握手元数据；本轮基于该提交补齐玩家候选，不改靶方块方案、网络包 ID/PacketVersion/序列化、伤害或方块碰撞。
 
 26.60.1 的原报告与失败证据保留在 [PORT-26.60.1](PORT-26.60.1.md)，不能将其中的 2/3 项缺失数当成本轮结果。
 
@@ -16,9 +16,9 @@
 | 工具链 | Windows x64 Release，clang-cl 22、MSVC 14.51 link、MD、C++20 |
 | Server（先构建并 stage） | 全量编译 40 个对象（含 PacketContract）并链接成功，构建退出码 0；symbol_missing 为 0 |
 | Client（后构建） | 全量编译 63 个对象（含 PacketContract）并链接成功，构建退出码 0；symbol_missing 为 0 |
-| 纯逻辑测试 | `tacz-tests` 构建成功，484 用例 / 1,330,026 断言，0 失败、0 跳过，真实进程退出码 0 |
+| 纯逻辑测试 | `tacz-tests` 构建成功，487 用例 / 1,330,052 断言，0 失败、0 跳过，真实进程退出码 0 |
 | 其它工具 | `tacz-pack-audit`、`tacz-pack-resolve` 的成功记录属于前轮 26.60.1，本轮未重跑；未运行部署或联机脚本 |
-| DLL/PDB | server 成功后立即 stage，再构建并 stage client；两端 DLL/PDB/manifest 和 BP/RP 已在外部产物目录，manifest 均为 0.4.26、platform 分别 server/client |
+| DLL/PDB | server 成功后立即 stage，再构建并 stage client；两端 DLL/PDB/manifest 和 BP/RP 已在外部产物目录，manifest 均为 0.4.27、platform 分别 server/client |
 
 SDK 安装目录（相对 `C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levilamina/26.60.3/`）：
 
@@ -66,6 +66,27 @@ SDK 安装目录（相对 `C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levil
 
 lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或 PATH 提供工具。保留 `includes`；`add_rules("symbol_missing")` 从顶层移到 `target("tacz")`：原全局设置会令 `tacz-tests`/工具目标因不存在 `@levibuildscript/linkrule` 而失败。工具源码、`--no-fail --demangle` 和 report 参数未改。实测工具把根路径展开为 `symbol_missing.txt` / `.json` 两份文件，并非无扩展名文件。报告与真实 link 错误一致。
 
+## 0.4.27：子弹候选漏玩家（并非 26.60 新回归）
+
+用户在已部署的 `117bde8` 上报告：LL API 召唤的生存模式模拟玩家可被近战命中，但子弹不掉血、无命中提示，同场 husk 可正常命中/击杀。用户提供的 `/tacz hitdiag server 5` 摘要中，5 发从 `(28.70,101.62,44.57)` 到约 `(26.41,101.35,47.0)`，命中方块 `(26,101,47)`，却没有 `phase=candidate`。按给定玩家脚位约 y=100、AABB x=26.4–27.0/z=46.4–47.0/y=100–101.8，弹道应先穿玩家。此段仅记录用户证据，本任务没有访问 BDS 日志或运行实例。
+
+### LL 26.51.9 / 26.60.3 与 dev 核对
+
+- 精确读取 tag `v26.51.9`（commit `310bf95e173df01bc08a490dbdcb2e8dd0ae1de2`）和 `v26.60.3`（`61aecec283d0b3cc18e6ddf89ccd8f87ab4b56d3`）的 `src/mc/world/level/BlockSource.cpp:23–44`，`getEntities` 函数内容相同（LF 归一化后函数 SHA256 均为 `FE96448FFDEA5DCDB50B91E647BC591D83E66C6AB0844EEAA64280F523DDA1B0`）。它只遍历扫描盒附近 `chunk->mEntities`，按 `range.intersects(actor->getAABB())` 筛选；没有 `forEachPlayer` 或玩家列表补充，不能把它当全体玩家+生物查询。
+- 玩家（含模拟玩家）候选遗漏符合该行为与用户诊断。项目原 `findEntityHits` 仅调用此接口，玩家尚未进入 `isTarget`/clip 阶段，故不能通过调整伤害或 PvP 开关修复候选遗漏。Java TACZ 的 PROJECTILE_TARGETS 包含玩家。
+- 只读 git 中 dev `5123dba353775b69ec8ee30b00e553e115992e4c` 的 `BulletSystem.cpp`：同样只从 `region.getEntities` 获取候选，已有玩家采样但未补玩家查询。因此 **dev/26.51 路线也有相同静态缺陷，不是 26.60 引入**。本轮不回补 dev、不修改主树，后续合并带上此提交。
+- 两版 SDK 原文件、dev 源码快照和比较结果保存于外部 `evidence/26.60.3-player-hit/` 的 `sdk/`、`dev-BulletSystem.cpp`、`sdk-comparison.json`。
+
+### 修复边界、去重与位移历史
+
+`findEntityHits` 保留原 `lo=min(from,to)-1`、`hi=max(from,to)+1` 扫描盒和 `getEntities(scan,1.0f)` 查询；再用 typed `bulletActor.getLevel().forEachPlayer` 枚举玩家，只纳入与 bulletActor 同维度且原始 AABB 和 scan 相交者。两个来源统一由纯逻辑 `gun::appendHitCandidate` 按 actor 指针去重，保留先 chunk 后 player 的顺序，并忽略空指针。指针只用于同步 tick 内判断，不跨 tick 保存，不需要获取新的 UniqueID 或引入新锁。
+
+合并后走原有 `isTarget`（射手、子弹自身、Mob 类别、死亡、旁观者、同载具排除）、`fixedHitbox`、`clip`、`hitdiag::candidate`、headshot 和距离排序，均未改。`tickAll` 已持有 bullet mutex；新增 forEachPlayer 回调仅做维度/AABB 过滤和 vector 去重，不调用其他有锁逻辑。没有改伤害、`hurt`、PvP/gamerule、方块截断、穿透、PacketSide 或包序列化。是否允许对某玩家造成伤害仍由原生 `hurt` 决定。
+
+`tickAll` 原先就先 `forEachPlayer(sample)` 再采样一般实体，在测试全部子弹期间保留 PRIOR PRE checkpoint，最后才 `targetHistory.sample(positions)`。新增玩家候选继续用 `candidate->getOrCreateUniqueID().rawID`、当前位置和维度查询同一份 `targetHistory.velocity`，因此玩家位移补偿可用。Limit=4096、新加入/缺失/换维度返回零、世界切换清理规则保持原样。没有为了补玩家而把速度写死成零或改变采样相位。
+
+新增 3 个 `HitCandidatesTests` synthetic 用例，验证重复来源/空指针/顺序/每 tick 重置、空 chunk 来源也能加入普通及模拟玩家指针，以及报告弹道经现有玩家 fixedHitbox/clip 在方块端点前相交和 prior sample 位移生效。它们不模拟 LL 玩家列表或原生伤害，不能替代同维度/跨维度、旁观者、真实玩家/模拟玩家与 PvP 实机复测。全测试 487 用例 / 1,330,052 断言通过。
+
 ## LL 26.60 包握手
 
 用户实测：`5990eec` 的 0.4.26 client 连接同版 BDS 时被断开，提示 server 缺少处理 DebugAck/Bullet/SyncedShooterData/BulletHole/HitDiagnostic/BulletPlacement/AmmoVisual/AnimationDebug/HitFeedback 的模组。这 9 个包实际都由客户端处理，原声明却继承 `Both`，因而错误地要求 BDS 也提供这些 handler。反向的 C2S 包同样会令 BDS 要求客户端的 Client handler 表包含服务端 handler。本轮修复静态声明；尚未再次进服，不能将编译成功写成实机修复已验收。
@@ -107,7 +128,7 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 
 ## 缺失符号：严格区分端与声明标记
 
-**本轮包握手修复后的双端缺失均为 0**，[server 报告](port-26.60/26.60.3-handshake/symbol_missing-server.json) / [client 报告](port-26.60/26.60.3-handshake/symbol_missing-client.json)；[构建/测试退出码](port-26.60/26.60.3-handshake/exit-codes.json) 全为 0。完整原始输出见外部 `evidence/26.60.3-handshake/`。以下保留原 vftable 路线的失败证据及恢复依据，不能将历史缺失数当作本轮结果。
+**本轮 0.4.27 玩家候选修复后的双端缺失均为 0**，[server 报告](port-26.60/26.60.3-player-hit/symbol_missing-server.json) / [client 报告](port-26.60/26.60.3-player-hit/symbol_missing-client.json)；[构建/测试退出码](port-26.60/26.60.3-player-hit/exit-codes.json) 全为 0。完整原始输出见外部 `evidence/26.60.3-player-hit/`。以下保留原 vftable 路线的失败证据及恢复依据，不能将历史缺失数当作本轮结果。
 
 ### 客户端符号（只属于 client）
 
@@ -157,16 +178,17 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 
 - `tooth.json` server placement 改 `mods/tacz/`；client 本来就是相同路径。
 - 全仓库 tracked 脚本、`tools/e2e`、README、文档已搜索 `plugins`，旧实际安装引用只有 tooth 与 ROADMAP 旧升级条目，均已更新。没有修改用户机器的目录。
-- xmake、tooth、BP/RP header/modules/dependency、manifest 测试同步 **0.4.26**；pack UUID 不变，manifest 模板仍由 modpacker代入版本。没有功能 bump，曳光弹顺延 **0.4.27+**。
+- xmake、tooth、BP/RP header/modules/dependency、manifest 测试同步 **0.4.27**；pack UUID 不变，manifest 模板仍由 modpacker代入版本。独立玩家候选 bug 修复 patch bump，曳光弹顺延 **0.4.28+**。
 
 ## 产物与复现
 
 外部产物与证据目录：`C:/Users/MRUIAW/AppData/Local/Temp/opencode/port-2660-artifacts`。
 
-- `server/tacz/{tacz.dll,tacz.pdb,manifest.json}`、`client/tacz/{tacz.dll,tacz.pdb,manifest.json}`：本轮 Release 产物，manifest 版本 0.4.26、platform 对应。
-- `packs/{behavior_packs,resource_packs}`：从项目 tracked packs 原样复制的 25 个文件，BP/RP header/modules 与 BP→RP 依赖均为 0.4.26，UUID 保持不变。
+- `server/tacz/{tacz.dll,tacz.pdb,manifest.json}`、`client/tacz/{tacz.dll,tacz.pdb,manifest.json}`：本轮 Release 产物，manifest 版本 0.4.27、platform 对应。
+- `packs/{behavior_packs,resource_packs}`：从项目 tracked packs 原样复制的 25 个文件，BP/RP header/modules 与 BP→RP 依赖均为 0.4.27，UUID 保持不变。
 - `STATUS.json`：双端构建/缺失符号/测试/staging 状态与产物哈希，明确未部署/未实机验收。
-- `evidence/26.60.3-handshake/`：本轮两端构建、测试、symbol_missing、真实进程退出码、全部包声明/断言与 LL 握手源码快照。
+- `evidence/26.60.3-player-hit/`：本轮两端构建、测试、symbol_missing、真实进程退出码、候选源码/测试和两版 SDK 对照快照。
+- `evidence/26.60.3-handshake/`：前轮握手修复的构建和 SDK 证据；其产物、报告和哈希清单归档到 `evidence/history-26.60.3-handshake/`。
 - `evidence/26.60.3-target-id/`：前轮靶方块临时方案的构建与 SDK 证据；该轮产物、报告和哈希清单已归档到 `evidence/history-26.60.3-target-id/`，本轮未覆盖旧 evidence。
 - `evidence/26.60.3/`：临时方案之前的 client 成功/server 失败记录，保留不覆盖。旧状态、报告、文档副本与哈希清单已另存 `evidence/history-26.60.3-pre-target-id/`。
 - `evidence/history-26.60.1/`：旧 server/client 占位目录、packs、旧报告与旧 SHA256SUMS 已整体归档。`evidence/` 根下原日志/布局文件仍属 26.60.1，未覆盖或删除。
@@ -175,12 +197,12 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 
 | 当前产物文件 | SHA256 |
 | --- | --- |
-| server `tacz.dll` | `03425182233A1ADFCD09C7EDBC9D5A1D3B7E25B6209138562953D8219165940A` |
-| server `tacz.pdb` | `24374D8747ED2E3E266E223A4AE1F87663DBAEB7394CEE0A815F6E0C53201FA1` |
-| server `manifest.json` | `126B6A8CC45D10FA2422345D1511BE122EB5480018ED0989D3E1D31A55EAD0A9` |
-| client `tacz.dll` | `BC2012E9DFC350D4295A8A6313843275CB0A5D18439EF927B966B4A38CF2D078` |
-| client `tacz.pdb` | `4B41FF46F8AD4C824E4F88ED386069745F6DC83921AC03411C7778C8680D0A89` |
-| client `manifest.json` | `AA31FC36439E4CAF38F77D782D48D09EA1B60FB24F3959D1072EA709C872286D` |
+| server `tacz.dll` | `0CE8DFA3A61245BD3E4AFECA598CAD1DB339CBA0BD5EA516305290EAE0643B45` |
+| server `tacz.pdb` | `140F7633FDD9E53EFD3B822765A88F9E1F5949D9DFF3E2ABD0A6F92A7E6BA97A` |
+| server `manifest.json` | `3FF0D0DC01B086CE98A60C0D092F903EC7E5768B98EE6E3DB61E49F8C6F63914` |
+| client `tacz.dll` | `8ECB9A675FFDC7B816F62784EA16EEEC53FCE36539B4B09539FBD17BFDF06C34` |
+| client `tacz.pdb` | `DB13D4FF69931E0D6D463DCA7C4D2CE57BF49EF89E4B9939E05806F4353AF674` |
+| client `manifest.json` | `A5B3759B94FE80BF3414BC3AB3B5B55DDDF1D4A218F2E6DC569DB666026E68C8` |
 
 ### Packs 的安装位置（仅说明，未执行部署）
 
@@ -204,7 +226,7 @@ xmake build tacz-tests
 xmake run tacz-tests
 ```
 
-前轮处理 8 类编译迁移问题、保留必要 overlay，随后用户批准 server 靶方块 ID 临时判断以解除最后一项链接阻塞。本轮再修正 19 包的握手方向/Optional 声明，按 server 全量 Release → stage server → client 全量 Release → stage client → tacz-tests 执行，双端编译/链接退出 0、缺失符号均为 0，19 个包的编译期断言双端通过；测试 484 用例 / 1,330,026 断言全通过，0 失败/跳过，build/run 退出 0。最终 xmake 保持 `target_type=client`、Release。进服修复需用户替换两端产物后复测。
+前轮处理 SDK 编译迁移、server 靶方块临时方案与包握手声明。本轮修复子弹玩家候选，按 server 全量 Release → stage server → client 全量 Release → stage client → tacz-tests 执行，双端编译/链接退出 0、缺失符号均为 0，19 个包的编译期断言继续双端通过；测试 487 用例 / 1,330,052 断言全通过，0 失败/跳过，build/run 退出 0。最外层 shell 曾在全部子进程退出/日志写入后报告 120 秒超时，但 `tests-exit.json` 和原始输出均确认真实测试退出 0，不把 shell 超时冒充测试失败或忽略测试返回值。最终 xmake 保持 `target_type=client`、Release。玩家命中修复需用户复测。
 
 PowerShell 的 `*>` 会用 UTF-16 写日志，并把测试预期 sol2 异常 stderr 当作 shell error；最终用 Python subprocess 原始字节捕获并确认测试真实退出码 **0**。sol2 的无效脚本/overflow/参数错误是已有负向测试，不是失败。
 
@@ -213,7 +235,7 @@ PowerShell 的 `*>` 会用 UTF-16 写日志，并把测试预期 sol2 异常 std
 1. **用户向 LL 报告 server TargetBlock 导出缺陷**；本任务不发 issue。导出修复后恢复 `holeTarget()` server vftable 判断，并重新 server → client Release、测试、staging；client vftable 路线一直保留。临时 ID 判断需用户实机确认靶方块命中与红石信号。
 2. overlay 的 ODR/按值 hook ABI、LL helper 对原生赋值路径的覆盖、cursor 替代等价性仍需主代理审阅/用户实机，双端链接成功不解决这些风险，也不等于已发布验收。
 3. 用户自行将 `F:/Games/Minecraft/LeviLauncher/versions/1.26.60.05-LeviLamina-hi2` 与 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60` 的 LL 从用户告知的 `26.60.2+ec76722309` 升至 26.60.3。本任务未访问或更改两个实例，未自行下载 BDS，部署不在本次授权范围。
-4. 用户已在 `5990eec` 两端 0.4.26 上报告进服因包握手失败；本轮修正声明但未重新实机。由用户同时替换本轮 client/server，再复测 hi2 连接 BDS、重连、单人内置服务器逻辑端分发，以及调试能力缺失时的 Optional 行为。未重新读取 exe hash，不将旧 hash 用作实例已升级的证明。
+4. `5990eec` 的握手失败已在 `117bde8` 修正；用户本轮在已部署的 `117bde8` 报告玩家候选遗漏。请用户用 0.4.27 复测模拟/真实玩家命中、同/跨维度、射手自身/同载具/旁观者/死亡排除、移动/蹲下玩家、PvP/gamerule 原生拒绝以及 husk 回归，同时保留进服/重连/单人分发与 Optional 回归。未重新读取 exe hash 或访问实例。
 5. 枪/手臂：切枪、ADS、冲刺/蹲下/换弹、HUD 字体与文字、默认 Steve/Alex 及宽细手臂回退；不放宽经典皮肤 owner 门禁。菜单换肤、资源重载、正常/deferred/RTX 后端分别回归；袖层已有实验效果另行记录，不把旧结果算新 SDK 通过。
 6. 物品/伤害：背包/快捷栏/容器拖放 cursor 图标与 tooltip、相同 id/aux 不同 NBT 枪/弹药身份、堆叠上限与桥 errors、射手归属/爆头/穿甲/死亡文本、靶方块红石信号。
 7. 粒子/弹孔：campfire active-RP JSON/纹理读取、命名粒子原生初始化确认、首段/连续/淡出/预算、AWP/RPG、子弹贴图与弹孔、资源/世界 generation 退出清理。读取字节可 parse 不等于 native registry 加载成功，必须检查当前已有 acknowledgment。

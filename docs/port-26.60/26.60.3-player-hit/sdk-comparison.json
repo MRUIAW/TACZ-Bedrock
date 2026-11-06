@@ -1,0 +1,13 @@
+{
+  "v26.51.9": {
+    "commit": "310bf95e173df01bc08a490dbdcb2e8dd0ae1de2",
+    "getEntities_sha256_lf": "FE96448FFDEA5DCDB50B91E647BC591D83E66C6AB0844EEAA64280F523DDA1B0"
+  },
+  "v26.60.3": {
+    "commit": "61aecec283d0b3cc18e6ddf89ccd8f87ab4b56d3",
+    "getEntities_sha256_lf": "FE96448FFDEA5DCDB50B91E647BC591D83E66C6AB0844EEAA64280F523DDA1B0"
+  },
+  "getEntities_equal": true,
+  "dev_commit": "5123dba353775b69ec8ee30b00e553e115992e4c",
+  "dev_has_same_omission": true
+}

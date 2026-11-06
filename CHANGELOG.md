@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.27] - 2026-11-06
+
+### Fixed - include players in bullet entity candidates
+
+- Merge same-dimension players whose AABB intersects the existing bullet scan box
+  with BlockSource's chunk-entity candidates, deduplicated by pointer before the
+  existing target exclusions, displacement hitbox, clip and headshot calculation.
+  The synchronous forEachPlayer callback takes no extra locks under bullet mutex.
+- LL v26.51.9 and v26.60.3 have identical getEntities implementations: only
+  chunk->mEntities are scanned, not the level player list. This is a pre-existing
+  omission in dev 5123dba too, not a 26.60 regression. No dev backport performed.
+- Preserve damage/native hurt, PvP/gamerules, block collision and packet protocol.
+  Player DisplacementHistory PRE samples already existed and now reach the same
+  candidate hit calculation. Keep the server target-block ID workaround unchanged.
+- Add 3 synthetic tests for merging, duplicate/empty sources, the reported player
+  segment and prior player displacement. 487 cases / 1,330,052 assertions pass;
+  server then client Release link with zero missing symbols. Stage version 0.4.27
+  DLL/PDB/manifests and BP/RP; no deployment or game/BDS operation. Runtime player
+  hit, native PvP damage and simulated-player acceptance still need user retest.
+
 ## [0.4.26] - 2026-11-06
 
 ### Changed - 26.60.3 compatibility work (both variants linked, not released)
