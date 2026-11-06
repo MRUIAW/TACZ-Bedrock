@@ -8,12 +8,14 @@
 #include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 
 // Technical-validation packets. C2S and S2C use distinct types because in a
-// client-hosted world both sides live in one process and share one handler table.
+// client-hosted world both logical sides live in one process. Side names the receiver.
 namespace tacz::net {
 
 // Admin command -> issuing client only; observations never travel back as aim.
 class HitDiagnosticPacket final : public ll::network::PacketBase<HitDiagnosticPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
+    static constexpr bool Optional{true};
     unsigned shots = 0;
     HitDiagnosticPacket() = default;
     explicit HitDiagnosticPacket(unsigned count) : shots(count) {}
@@ -29,6 +31,8 @@ public:
 // Server -> issuing player: /tacz anim. Separate from the technical probe acknowledgement.
 class AnimationDebugPacket final : public ll::network::PacketBase<AnimationDebugPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
+    static constexpr bool Optional{true};
     std::string gunId;
     std::string name;
 
@@ -53,6 +57,8 @@ public:
 // Client -> server: a player action ("ping", "fire", "aim", "reload").
 class DebugActionPacket final : public ll::network::PacketBase<DebugActionPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
+    static constexpr bool Optional{true};
     unsigned int seq{};
     std::string  action;
 
@@ -78,6 +84,8 @@ public:
 // Server -> client: acknowledgement with whatever the server saw.
 class DebugAckPacket final : public ll::network::PacketBase<DebugAckPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
+    static constexpr bool Optional{true};
     unsigned int seq{};
     std::string  info;
 

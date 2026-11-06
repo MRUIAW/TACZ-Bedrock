@@ -14,6 +14,13 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 - Target LeviLamina 26.60.3 / Minecraft 1.26.60; server packages install under
   `mods/tacz/`, matching the client. No deployment or game/BDS operation performed.
+- Fix LL 26.60 packet handshake declarations after 5990eec was rejected on BDS:
+  all 19 packets now declare their receiving Side (10 Server, 9 Client, none Both).
+  Only DebugAction/DebugAck/HitDiagnostic/HoleDiagnostic/AnimationDebug are Optional;
+  all 14 gameplay packets remain required. Packet IDs, versions and serialization
+  are unchanged. Compile all 19 real-type Side/Optional assertions in both Release
+  variants; rebuild/stage both platforms with zero missing symbols and passing
+  logic tests. Runtime reconnection with both updated DLLs still needs user retest.
 - Adapt packet handlers to the new PacketSide parameter, shared attribute modifiers,
   inherited resource loading, HUD text overloads, cursor item state and font handles.
   Preserve existing hooks, secondary-base handling and menu/world lifetime guards.

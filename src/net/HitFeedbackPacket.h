@@ -9,6 +9,7 @@ namespace tacz::net {
 // from whichever gun the client happens to hold when an in-flight bullet hits.
 class HitFeedbackPacket final : public ll::network::PacketBase<HitFeedbackPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
     std::string gunId;
     bool headshot=false,kill=false;
     HitFeedbackPacket()=default;

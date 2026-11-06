@@ -15,6 +15,7 @@ namespace tacz::net {
 // ClientMessagePlayerAim: state only, never client-supplied progress/duration/inaccuracy.
 class AimPacket final : public ll::network::PacketBase<AimPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
     bool aiming = false;
     AimPacket() = default;
     explicit AimPacket(bool value) : aiming(value) {}
@@ -31,6 +32,7 @@ public:
 // Only held ShootKey.stopSprint intent, never sprint time, shot permission or gun data.
 class ShootSprintPacket final : public ll::network::PacketBase<ShootSprintPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
     bool held = false;
     ShootSprintPacket() = default;
     explicit ShootSprintPacket(bool value) : held(value) {}
@@ -47,6 +49,7 @@ public:
 // a client-supplied gun id, duration or clock. Tick/action observations are the fallback.
 class DrawPacket final : public ll::network::PacketBase<DrawPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
     void write(BinaryStream&) const override {}
     Bedrock::Result<void> read(ReadOnlyBinaryStream&) override { return {}; }
 };
@@ -55,6 +58,7 @@ public:
 // server compares it with the previous shot for the rate limit, as TACZ does.
 class ShootPacket final : public ll::network::PacketBase<ShootPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
     int64_t timestamp = 0;
     uint64_t inputTick = 0; // last SENT auth input; diagnostic only
 
@@ -80,6 +84,7 @@ public:
 // Client -> server: switch to the gun's next fire mode.
 class FireSelectPacket final : public ll::network::PacketBase<FireSelectPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
     void                  write(BinaryStream&) const override {}
     Bedrock::Result<void> read(ReadOnlyBinaryStream&) override { return {}; }
 };
@@ -87,6 +92,7 @@ public:
 // Client -> server: bolt intent only (ClientMessagePlayerBoltGun).
 class BoltPacket final : public ll::network::PacketBase<BoltPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
     void write(BinaryStream&) const override {}
     Bedrock::Result<void> read(ReadOnlyBinaryStream&) override { return {}; }
 };
@@ -94,6 +100,7 @@ public:
 // Client -> server: start reloading (ClientMessagePlayerReloadGun).
 class ReloadPacket final : public ll::network::PacketBase<ReloadPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
     void                  write(BinaryStream&) const override {}
     Bedrock::Result<void> read(ReadOnlyBinaryStream&) override { return {}; }
 };
@@ -101,6 +108,7 @@ public:
 // Client -> server: interrupt the reload (ClientMessagePlayerCancelReload).
 class CancelReloadPacket final : public ll::network::PacketBase<CancelReloadPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
     void                  write(BinaryStream&) const override {}
     Bedrock::Result<void> read(ReadOnlyBinaryStream&) override { return {}; }
 };
@@ -110,6 +118,7 @@ public:
 // payloads are dropped there, never exposed as partial entity state.
 class SyncedShooterDataPacket final : public ll::network::PacketBase<SyncedShooterDataPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
     std::string payload;
     gun::sync::DecodeError transportError = gun::sync::DecodeError::None;
     SyncedShooterDataPacket() = default;

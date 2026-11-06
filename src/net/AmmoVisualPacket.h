@@ -7,6 +7,7 @@
 namespace tacz::net {
 class AmmoVisualPacket final:public ll::network::PacketBase<AmmoVisualPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
     std::optional<model::ammo::Message> message;
     AmmoVisualPacket()=default;
     explicit AmmoVisualPacket(model::ammo::Message const& m):message(m) {}

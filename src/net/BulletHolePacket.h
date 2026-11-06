@@ -7,6 +7,8 @@
 namespace tacz::net {
 class HoleDiagnosticPacket final:public ll::network::PacketBase<HoleDiagnosticPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
+    static constexpr bool Optional{true};
     unsigned count=0;
     HoleDiagnosticPacket()=default;
     explicit HoleDiagnosticPacket(unsigned n):count(n) {}
@@ -18,6 +20,7 @@ public:
 };
 class BulletHolePacket final:public ll::network::PacketBase<BulletHolePacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
     std::optional<model::hole::Message> message;
     BulletHolePacket()=default;
     explicit BulletHolePacket(model::hole::Message const& m):message(m) {}

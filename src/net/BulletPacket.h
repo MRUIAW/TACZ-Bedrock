@@ -7,6 +7,7 @@
 namespace tacz::net {
 class BulletPacket final : public ll::network::PacketBase<BulletPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
     std::optional<gun::bullet::Message> message;
     BulletPacket() = default;
     explicit BulletPacket(gun::bullet::Message const& value) : message(value) {}
@@ -22,6 +23,7 @@ public:
 };
 class BulletPlacementPacket final : public ll::network::PacketBase<BulletPlacementPacket> {
 public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
     std::optional<gun::bullet::Placement> placement;
     BulletPlacementPacket() = default;
     explicit BulletPlacementPacket(gun::bullet::Placement const& value) : placement(value) {}

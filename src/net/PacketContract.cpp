@@ -1,0 +1,32 @@
+// Compile-time regression checks against the actual packet types in both mod targets.
+// Keep SDK-dependent headers out of the game-independent tacz-tests executable.
+#include "net/AmmoVisualPacket.h"
+#include "net/BulletHolePacket.h"
+#include "net/BulletPacket.h"
+#include "net/DebugPackets.h"
+#include "net/GunPackets.h"
+#include "net/HitFeedbackPacket.h"
+
+namespace tacz::net {
+using ll::network::PacketSide;
+
+static_assert(AimPacket::Side == PacketSide::Server && !AimPacket::Optional);
+static_assert(ShootSprintPacket::Side == PacketSide::Server && !ShootSprintPacket::Optional);
+static_assert(DrawPacket::Side == PacketSide::Server && !DrawPacket::Optional);
+static_assert(ShootPacket::Side == PacketSide::Server && !ShootPacket::Optional);
+static_assert(FireSelectPacket::Side == PacketSide::Server && !FireSelectPacket::Optional);
+static_assert(BoltPacket::Side == PacketSide::Server && !BoltPacket::Optional);
+static_assert(ReloadPacket::Side == PacketSide::Server && !ReloadPacket::Optional);
+static_assert(CancelReloadPacket::Side == PacketSide::Server && !CancelReloadPacket::Optional);
+static_assert(SyncedShooterDataPacket::Side == PacketSide::Client && !SyncedShooterDataPacket::Optional);
+static_assert(BulletPacket::Side == PacketSide::Client && !BulletPacket::Optional);
+static_assert(BulletPlacementPacket::Side == PacketSide::Client && !BulletPlacementPacket::Optional);
+static_assert(BulletHolePacket::Side == PacketSide::Client && !BulletHolePacket::Optional);
+static_assert(AmmoVisualPacket::Side == PacketSide::Client && !AmmoVisualPacket::Optional);
+static_assert(HitFeedbackPacket::Side == PacketSide::Client && !HitFeedbackPacket::Optional);
+static_assert(DebugActionPacket::Side == PacketSide::Server && DebugActionPacket::Optional);
+static_assert(HoleDiagnosticPacket::Side == PacketSide::Server && HoleDiagnosticPacket::Optional);
+static_assert(DebugAckPacket::Side == PacketSide::Client && DebugAckPacket::Optional);
+static_assert(HitDiagnosticPacket::Side == PacketSide::Client && HitDiagnosticPacket::Optional);
+static_assert(AnimationDebugPacket::Side == PacketSide::Client && AnimationDebugPacket::Optional);
+} // namespace tacz::net

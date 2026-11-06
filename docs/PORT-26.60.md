@@ -1,8 +1,8 @@
 # 0.4.26 — LeviLamina 26.60.3 / Minecraft 1.26.60 移植
 
-日期：2026-11-06。**双端 Release 编译/链接成功，symbol_missing 均为 0，产物已 stage；未发布、未部署、未实机验收。**
+日期：2026-11-06。**LL 包握手方向声明已修正，双端 Release 编译/链接成功，symbol_missing 均为 0，产物已刷新；本轮未部署，修复后进服仍待用户复测。**
 
-用户决定：仅 server 的 `holeTarget()` 临时改为 `block.getTypeName()=="minecraft:target"`，client 保留原 vftable 判断。LL 26.60.3 的 server `TargetBlock::$vftable` 导出缺陷仍存在；用户将向 LL 报告，导出修复并通过 server 链接复核后恢复 vftable。本轮基于 `1ce33b1`，唯一生产代码改动在 `src/native/BulletHole.h`，未改变其他行为。
+前轮 `5990eec` 按用户决定，仅 server 的 `holeTarget()` 临时改为 `block.getTypeName()=="minecraft:target"`，client 保留原 vftable 判断。LL 26.60.3 的 server `TargetBlock::$vftable` 导出缺陷仍存在；用户将向 LL 报告，导出修复并通过 server 链接复核后恢复 vftable。本轮基于 `5990eec` 修复 19 个网络包的握手元数据，不改该临时方案或包 ID/版本/序列化。
 
 26.60.1 的原报告与失败证据保留在 [PORT-26.60.1](PORT-26.60.1.md)，不能将其中的 2/3 项缺失数当成本轮结果。
 
@@ -14,8 +14,8 @@
 | SDK | 标准 `add_requires("levilamina 26.60.3", {configs = {target_type = get_config("target_type")}})` 成功，无需 hash 回退；先 `xmake repo --update` 刷新包定义 |
 | SDK 源码 commit | `61aecec283d0b3cc18e6ddf89ccd8f87ab4b56d3`，tag `v26.60.3`（已核对 xmake 下载源码） |
 | 工具链 | Windows x64 Release，clang-cl 22、MSVC 14.51 link、MD、C++20 |
-| Server（先构建并 stage） | 全量编译 39 个对象并链接成功，构建退出码 0；symbol_missing 为 0 |
-| Client（后构建） | 全量编译 62 个对象并链接成功，构建退出码 0；symbol_missing 为 0 |
+| Server（先构建并 stage） | 全量编译 40 个对象（含 PacketContract）并链接成功，构建退出码 0；symbol_missing 为 0 |
+| Client（后构建） | 全量编译 63 个对象（含 PacketContract）并链接成功，构建退出码 0；symbol_missing 为 0 |
 | 纯逻辑测试 | `tacz-tests` 构建成功，484 用例 / 1,330,026 断言，0 失败、0 跳过，真实进程退出码 0 |
 | 其它工具 | `tacz-pack-audit`、`tacz-pack-resolve` 的成功记录属于前轮 26.60.1，本轮未重跑；未运行部署或联机脚本 |
 | DLL/PDB | server 成功后立即 stage，再构建并 stage client；两端 DLL/PDB/manifest 和 BP/RP 已在外部产物目录，manifest 均为 0.4.26、platform 分别 server/client |
@@ -66,9 +66,48 @@ SDK 安装目录（相对 `C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levil
 
 lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或 PATH 提供工具。保留 `includes`；`add_rules("symbol_missing")` 从顶层移到 `target("tacz")`：原全局设置会令 `tacz-tests`/工具目标因不存在 `@levibuildscript/linkrule` 而失败。工具源码、`--no-fail --demangle` 和 report 参数未改。实测工具把根路径展开为 `symbol_missing.txt` / `.json` 两份文件，并非无扩展名文件。报告与真实 link 错误一致。
 
+## LL 26.60 包握手
+
+用户实测：`5990eec` 的 0.4.26 client 连接同版 BDS 时被断开，提示 server 缺少处理 DebugAck/Bullet/SyncedShooterData/BulletHole/HitDiagnostic/BulletPlacement/AmmoVisual/AnimationDebug/HitFeedback 的模组。这 9 个包实际都由客户端处理，原声明却继承 `Both`，因而错误地要求 BDS 也提供这些 handler。反向的 C2S 包同样会令 BDS 要求客户端的 Client handler 表包含服务端 handler。本轮修复静态声明；尚未再次进服，不能将编译成功写成实机修复已验收。
+
+已核对 LL tag v26.60.3 的源码（快照在外部 `evidence/26.60.3-handshake/sdk/`）：
+
+- `src/ll/api/network/packet/Packet.h:45–47` 默认 `Side=Both`、`Optional=false`；第 125–132 行用派生包的元数据注册；第 169–175 行 `PacketHandlerBase<D,P,Side=P::Side>` 默认按包方向注册 handler。**Side 表示处理/接收端，不是发送端或编译平台。**
+- `PacketRegistrar.cpp:201–208` 的 `getRequiredPackets(side)` 选取包含该端且非 Optional 的已注册包。
+- `src/ll/core/network/PacketPeers.cpp:229–234/298–316` 交换两端实际已处理的包 ID；`checkServer():325–340` 检查所需 Server 包，`checkClient():245–267` 检查所需 Client 包，缺失则拒绝连接。
+- client target 编入 `src-server` 是为了内置服务器；其 Server handler 仍应注册在 Server 逻辑端，不能据此把 C2S 包设成 Both。没有真正需要 Both 的 TACZ 包。
+
+逐包按实际 handler 所在文件核对如下；下表路径均相对仓库。`false` 使用基类默认值，普通玩法包仍 required，未用全体 Optional 来取消兼容性检查。
+
+| 包 | 方向 / Side（接收端） | Optional | 实际 handler / 理由 |
+| --- | --- | --- | --- |
+| `AimPacket` | C2S / Server | false | `src-server/server/Shooter.cpp` AimHandler；瞄准意图，服务端权威状态必需 |
+| `ShootSprintPacket` | C2S / Server | false | 同文件 ShootSprintHandler；射击时停止冲刺意图，正常玩法必需 |
+| `DrawPacket` | C2S / Server | false | 同文件 DrawHandler；切枪通知，服务端读取自己的物品 |
+| `ShootPacket` | C2S / Server | false | 同文件 ShootHandler；射击触发与频率校验 |
+| `FireSelectPacket` | C2S / Server | false | 同文件 FireSelectHandler；切换开火模式 |
+| `BoltPacket` | C2S / Server | false | 同文件 BoltHandler；拉栓意图 |
+| `ReloadPacket` | C2S / Server | false | 同文件 ReloadHandler；开始换弹 |
+| `CancelReloadPacket` | C2S / Server | false | 同文件 CancelReloadHandler；取消换弹 |
+| `SyncedShooterDataPacket` | S2C / Client | false | `src-client/client/gameplay/ClientShooter.cpp` SyncedShooterDataHandler；射手状态同步 |
+| `BulletPacket` | S2C / Client | false | `src-client/client/BulletExperiment.cpp` Handler；正常子弹出生/移除/运动元数据，虽在 Experiment 文件也不是纯调试包 |
+| `BulletPlacementPacket` | S2C / Client | false | 同文件 PlacementHandler；正常原生位移前的有序 age/位置元数据 |
+| `BulletHolePacket` | S2C / Client | false | `src-client/client/render/BulletHoles.cpp` Handler；弹孔同步 |
+| `AmmoVisualPacket` | S2C / Client | false | `src-client/client/render/AmmoEffects.cpp` Handler；弹药视觉与尾迹元数据 |
+| `HitFeedbackPacket` | S2C / Client | false | `src-client/client/ui/GunHud.cpp` HitHandler；命中/击杀 HUD 反馈 |
+| `DebugActionPacket` | C2S / Server | true | `src-server/server/ServerProbe.cpp` ActionHandler；probe ping/观察请求，不驱动正式射击，缺少诊断 handler 不应拒绝登录 |
+| `HoleDiagnosticPacket` | C2S / Server | true | `src-server/server/BulletSystem.cpp` HoleDiagnosticHandler；开启有限弹孔诊断窗口，不参与弹孔正常同步 |
+| `DebugAckPacket` | S2C / Client | true | `src-client/client/ClientProbe.cpp` AckHandler；probe/HUD 日志回执，对端可无此诊断能力 |
+| `HitDiagnosticPacket` | S2C / Client | true | `src-client/client/HitDiagnostic.cpp` HitDiagnosticHandler；管理命令启用观察，非命中反馈玩法包 |
+| `AnimationDebugPacket` | S2C / Client | true | `src-client/client/animation/GunAnimation.cpp` AnimationDebugHandler；`/tacz anim` 调试播放，正式动画状态走正常同步 |
+
+合计 19 包：Server 10（required 8 / Optional 2），Client 9（required 6 / Optional 3），Both 0。Optional 只解除“缺该诊断 handler 则登录失败”的约束，不保证缺失 handler 时调试功能仍可用，不改变鉴权或收发实现。正常玩法仍要求对端支持对应的 14 个 required 包，不能宣称无客户端模组或旧版误声明 Both 的模组也能连接。用户复测应同时替换本轮两端产物。
+
+回归检查：新增 `src/net/PacketContract.cpp`，对全部 19 个真实包类型逐个 `static_assert(Side==预期 && Optional==预期)`，由现有 `src/**.cpp` glob 在 server/client target 各编译一次；没有将 LL 注册器和游戏依赖引入纯逻辑 `tacz-tests`。删除 Side 声明以恢复 Both、把玩法包设为 Optional 或反向声明均会触发断言并编译失败。两端全量构建日志均包含该 TU，纯逻辑测试保持 484 用例 / 1,330,026 断言全通过。包类名、CustomPacketId/PacketVersion 默认值、字段、read/write 字节协议原样保留。
+
 ## 缺失符号：严格区分端与声明标记
 
-**本轮临时方案后的双端缺失均为 0**，[server 报告](port-26.60/26.60.3-target-id/symbol_missing-server.json) / [client 报告](port-26.60/26.60.3-target-id/symbol_missing-client.json)；[构建/测试退出码](port-26.60/26.60.3-target-id/exit-codes.json) 全为 0。完整原始输出见外部 `evidence/26.60.3-target-id/`。以下保留原 vftable 路线的失败证据及恢复依据，不能将历史缺失数当作本轮结果。
+**本轮包握手修复后的双端缺失均为 0**，[server 报告](port-26.60/26.60.3-handshake/symbol_missing-server.json) / [client 报告](port-26.60/26.60.3-handshake/symbol_missing-client.json)；[构建/测试退出码](port-26.60/26.60.3-handshake/exit-codes.json) 全为 0。完整原始输出见外部 `evidence/26.60.3-handshake/`。以下保留原 vftable 路线的失败证据及恢复依据，不能将历史缺失数当作本轮结果。
 
 ### 客户端符号（只属于 client）
 
@@ -127,7 +166,8 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 - `server/tacz/{tacz.dll,tacz.pdb,manifest.json}`、`client/tacz/{tacz.dll,tacz.pdb,manifest.json}`：本轮 Release 产物，manifest 版本 0.4.26、platform 对应。
 - `packs/{behavior_packs,resource_packs}`：从项目 tracked packs 原样复制的 25 个文件，BP/RP header/modules 与 BP→RP 依赖均为 0.4.26，UUID 保持不变。
 - `STATUS.json`：双端构建/缺失符号/测试/staging 状态与产物哈希，明确未部署/未实机验收。
-- `evidence/26.60.3-target-id/`：本轮两端构建、测试、symbol_missing、真实进程退出码与 SDK 包加载/ID helper 源码快照。
+- `evidence/26.60.3-handshake/`：本轮两端构建、测试、symbol_missing、真实进程退出码、全部包声明/断言与 LL 握手源码快照。
+- `evidence/26.60.3-target-id/`：前轮靶方块临时方案的构建与 SDK 证据；该轮产物、报告和哈希清单已归档到 `evidence/history-26.60.3-target-id/`，本轮未覆盖旧 evidence。
 - `evidence/26.60.3/`：临时方案之前的 client 成功/server 失败记录，保留不覆盖。旧状态、报告、文档副本与哈希清单已另存 `evidence/history-26.60.3-pre-target-id/`。
 - `evidence/history-26.60.1/`：旧 server/client 占位目录、packs、旧报告与旧 SHA256SUMS 已整体归档。`evidence/` 根下原日志/布局文件仍属 26.60.1，未覆盖或删除。
 - 最终 `bin/tacz/` 对应 client；server 产物在切换 client 前已 stage，没有被后续构建覆盖。没有复制到游戏实例。
@@ -135,11 +175,11 @@ lua 入库；exe 继续被 `*.exe` 忽略、不提交，构建机需项目根或
 
 | 当前产物文件 | SHA256 |
 | --- | --- |
-| server `tacz.dll` | `59884975F054F283F379AF1798D1DCE5FA3D0070C8AA6DFA7EFF404CBCAF8BAC` |
-| server `tacz.pdb` | `55317E31ADEC5FA00D4F3CE52CDDA6C955A4F15B1B35A4724991903B1F9FAE10` |
+| server `tacz.dll` | `03425182233A1ADFCD09C7EDBC9D5A1D3B7E25B6209138562953D8219165940A` |
+| server `tacz.pdb` | `24374D8747ED2E3E266E223A4AE1F87663DBAEB7394CEE0A815F6E0C53201FA1` |
 | server `manifest.json` | `126B6A8CC45D10FA2422345D1511BE122EB5480018ED0989D3E1D31A55EAD0A9` |
-| client `tacz.dll` | `F9F49CF9061FA94064A0EAD9E2DB4B2E6761E72288F853FF0E5FDBA7FADE0D1A` |
-| client `tacz.pdb` | `3325010FFF9A257880B80AA92E36034390C5EDC15F6324F0754667E45A19BDB3` |
+| client `tacz.dll` | `BC2012E9DFC350D4295A8A6313843275CB0A5D18439EF927B966B4A38CF2D078` |
+| client `tacz.pdb` | `4B41FF46F8AD4C824E4F88ED386069745F6DC83921AC03411C7778C8680D0A89` |
 | client `manifest.json` | `AA31FC36439E4CAF38F77D782D48D09EA1B60FB24F3959D1072EA709C872286D` |
 
 ### Packs 的安装位置（仅说明，未执行部署）
@@ -164,7 +204,7 @@ xmake build tacz-tests
 xmake run tacz-tests
 ```
 
-前轮处理 8 类编译迁移问题并确认 overlay 仍需保留；当时 server 缺失符号 3→1，client 2→0。本轮只加入用户批准的 server 靶方块 ID 临时判断，按 server 全量 Release → stage server → client 全量 Release → stage client → tacz-tests 执行，双端编译/链接退出 0、缺失符号均为 0；测试 484 用例 / 1,330,026 断言全通过，0 失败/跳过，build/run 退出 0。最终 xmake 保持 `target_type=client`、Release。
+前轮处理 8 类编译迁移问题、保留必要 overlay，随后用户批准 server 靶方块 ID 临时判断以解除最后一项链接阻塞。本轮再修正 19 包的握手方向/Optional 声明，按 server 全量 Release → stage server → client 全量 Release → stage client → tacz-tests 执行，双端编译/链接退出 0、缺失符号均为 0，19 个包的编译期断言双端通过；测试 484 用例 / 1,330,026 断言全通过，0 失败/跳过，build/run 退出 0。最终 xmake 保持 `target_type=client`、Release。进服修复需用户替换两端产物后复测。
 
 PowerShell 的 `*>` 会用 UTF-16 写日志，并把测试预期 sol2 异常 stderr 当作 shell error；最终用 Python subprocess 原始字节捕获并确认测试真实退出码 **0**。sol2 的无效脚本/overflow/参数错误是已有负向测试，不是失败。
 
@@ -173,7 +213,7 @@ PowerShell 的 `*>` 会用 UTF-16 写日志，并把测试预期 sol2 异常 std
 1. **用户向 LL 报告 server TargetBlock 导出缺陷**；本任务不发 issue。导出修复后恢复 `holeTarget()` server vftable 判断，并重新 server → client Release、测试、staging；client vftable 路线一直保留。临时 ID 判断需用户实机确认靶方块命中与红石信号。
 2. overlay 的 ODR/按值 hook ABI、LL helper 对原生赋值路径的覆盖、cursor 替代等价性仍需主代理审阅/用户实机，双端链接成功不解决这些风险，也不等于已发布验收。
 3. 用户自行将 `F:/Games/Minecraft/LeviLauncher/versions/1.26.60.05-LeviLamina-hi2` 与 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60` 的 LL 从用户告知的 `26.60.2+ec76722309` 升至 26.60.3。本任务未访问或更改两个实例，未自行下载 BDS，部署不在本次授权范围。
-4. 升级后由用户实机验证 hi2 1.26.60.05 / LL 26.60.3：启动/模组加载、主菜单 idle、进世界/退世界/重进、单人内置服务器命令与发包。未重新读取 exe hash，不将旧 hash 用作实例已升级的证明。
+4. 用户已在 `5990eec` 两端 0.4.26 上报告进服因包握手失败；本轮修正声明但未重新实机。由用户同时替换本轮 client/server，再复测 hi2 连接 BDS、重连、单人内置服务器逻辑端分发，以及调试能力缺失时的 Optional 行为。未重新读取 exe hash，不将旧 hash 用作实例已升级的证明。
 5. 枪/手臂：切枪、ADS、冲刺/蹲下/换弹、HUD 字体与文字、默认 Steve/Alex 及宽细手臂回退；不放宽经典皮肤 owner 门禁。菜单换肤、资源重载、正常/deferred/RTX 后端分别回归；袖层已有实验效果另行记录，不把旧结果算新 SDK 通过。
 6. 物品/伤害：背包/快捷栏/容器拖放 cursor 图标与 tooltip、相同 id/aux 不同 NBT 枪/弹药身份、堆叠上限与桥 errors、射手归属/爆头/穿甲/死亡文本、靶方块红石信号。
 7. 粒子/弹孔：campfire active-RP JSON/纹理读取、命名粒子原生初始化确认、首段/连续/淡出/预算、AWP/RPG、子弹贴图与弹孔、资源/世界 generation 退出清理。读取字节可 parse 不等于 native registry 加载成功，必须检查当前已有 acknowledgment。
