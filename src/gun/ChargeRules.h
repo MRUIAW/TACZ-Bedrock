@@ -5,8 +5,32 @@
 #include <cstdint>
 
 #include "pack/ChargeData.h"
+#include "gun/ClientTickGate.h"
 
 namespace tacz::gun {
+
+struct ClientChargeActions {
+    bool cancelReload = false;
+    bool attemptShoot = false;
+};
+
+// Input-side decisions only: never creates or consumes a server charge grant.
+inline ClientChargeActions clientChargeActions(
+    pack::ChargeData const* charge, bool triggerDown, bool continuous, bool lastShotSucceeded,
+    bool ready, int64_t scope, int64_t expectedScope, int64_t sequence, int64_t consumedSequence,
+    bool reloading, ClientTickGate& cancelGate, uint64_t tick
+) {
+    bool attempt = triggerDown && (continuous || !lastShotSucceeded);
+    if (charge) {
+        attempt = !((charge->type == pack::ChargeType::Auto && !triggerDown)
+            || (charge->type == pack::ChargeType::Hold && triggerDown))
+            && ready && scope == expectedScope && sequence != consumedSequence;
+    }
+    // LocalPlayerMixin.chargeShoot: a rejected charge still interrupts reload
+    // when ShootKey's isCharge is true. HOLD press must reach this too.
+    bool shouldCharge = charge && triggerDown && (continuous || !lastShotSucceeded);
+    return {reloading && (attempt || shouldCharge) && cancelGate.tryAcquire(tick), attempt};
+}
 
 // LocalPlayerShoot.chargeShoot, advanced ONLY by the server's existing tick.
 // readySequence grants one trigger request; a stale/duplicate ShootPacket cannot
