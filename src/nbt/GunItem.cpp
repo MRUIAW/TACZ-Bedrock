@@ -21,6 +21,30 @@
 
 namespace tacz::nbt {
 
+namespace {
+void writeHeatTags(CompoundTag& tag, gun::HeatState const& heat) {
+    tag["HeatAmount"] = FloatTag{gun::storedHeat(heat.amount)};
+    tag["OverHeated"] = ByteTag{heat.locked ? 1 : 0};
+}
+}
+
+void writeGunHeat(ItemStack& item, gun::HeatState const& heat) {
+    auto tag = item.mUserData ? item.mUserData->clone() : std::make_unique<CompoundTag>();
+    writeHeatTags(*tag, heat);
+    item.setUserData(std::move(tag));
+}
+
+void writeInventoryGunHeat(Player& player, int slot, gun::HeatState const& heat) {
+    auto& inventory = player.getInventory();
+    ItemStack item(inventory.getItem(slot));
+    int before = item.mCount;
+    writeGunHeat(item, heat);
+    model::writeServerInventorySlot(inventory, slot, item);
+    InventorySlotPacket packet{InventorySlotPacketPayload{ContainerID::Inventory, slot, inventory.getItem(slot)}};
+    player.sendNetworkPacket(packet);
+    recordSentInventorySlot(player, slot, before, "gun-nbt");
+}
+
 std::string fireModeName(std::optional<pack::FireMode> mode) {
     if (!mode) return "UNKNOWN";
     switch (*mode) {
@@ -95,8 +119,7 @@ bool writeSelectedGun(Player& player, GunItemState const& state) {
     (*tag)[GunCurrentAmmoCount] = IntTag{state.ammo};
     (*tag)[HasBulletInBarrel]   = ByteTag{state.barrel ? 1 : 0};
     if (state.heat) {
-        (*tag)["HeatAmount"] = FloatTag{gun::storedHeat(state.heat->amount)};
-        (*tag)["OverHeated"] = ByteTag{state.heat->locked ? 1 : 0};
+        writeHeatTags(*tag, *state.heat);
     }
     if (state.dummyAmmo) (*tag)["DummyAmmo"] = IntTag{std::max(0, *state.dummyAmmo)};
     item.setUserData(std::move(tag));

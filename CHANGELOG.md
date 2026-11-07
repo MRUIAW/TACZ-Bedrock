@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.40] - 2026-11-08
+
+### Added
+
+- TACZ 1.2.0 `heat.inventory_cooling_per_tick` (default 0): server-authoritative
+  linear cooling for guns in the player's backpack, unselected hotbar and offhand.
+  Main-hand cooling keeps its existing delay/script path; inventory cooling unlocks
+  at zero and ignores non-positive/non-finite rates, matching Java.
+- Reuse the existing server level tick, item heat NBT, balanced inventory writes
+  and native offhand synchronization. No new hooks, symbols or network packets.
+  Synthetic Java timeline and selection-boundary regressions; runtime acceptance
+  steps and limits: `docs/INVENTORY-COOLING-0.4.40.md`.
+
 ## [0.4.39] - 2026-11-07
 
 ### Fixed

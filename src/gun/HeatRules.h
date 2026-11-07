@@ -55,4 +55,23 @@ inline void coolHeat(pack::GunHeatData const& data, HeatState& state, int64_t no
     if (state.locked && amount <= 0) state.locked = false;
 }
 
+// ModernKineticGunItem.inventoryTick (1.2.0): one subtraction per server tick,
+// independent of the held gun's delay, timestamp and script. Identity is the
+// actual main-hand slot/stack, not GunId (identical guns cool independently).
+inline bool coolInventoryHeat(pack::GunHeatData const& data, HeatState& state, bool mainHand) {
+    float cooling = data.inventoryCoolingPerTick;
+    if (mainHand || !std::isfinite(cooling) || cooling <= 0) return false;
+    auto before = state;
+    if (state.amount > 0) state.amount = std::max(0.f, state.amount - cooling);
+    if (state.amount <= 0 && state.locked) state.locked = false;
+    return state != before;
+}
+
+// Read the current selection on every tick; never keep inventory item pointers or
+// per-slot cooling clocks across selection, life, dimension or menu changes.
+template<class TickSlot>
+void forEachInventoryCoolingSlot(int size, int mainHandSlot, TickSlot&& tickSlot) {
+    for (int slot = 0; slot < size; ++slot) if (slot != mainHandSlot) tickSlot(slot);
+}
+
 } // namespace tacz::gun

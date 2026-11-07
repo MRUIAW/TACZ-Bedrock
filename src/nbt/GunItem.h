@@ -41,6 +41,11 @@ nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& p
 // Returns false if the slot is empty.
 bool writeSelectedGun(Player& player, GunItemState const& state);
 
+// Mutates only the two heat tags of a detached stack; native slot setters own
+// transaction balancing and synchronization, exactly as writeSelectedGun does.
+void writeGunHeat(ItemStack& item, gun::HeatState const& heat);
+void writeInventoryGunHeat(Player& player, int slot, gun::HeatState const& heat);
+
 // TACZ AbstractGunItem.fillItemCategory: first fire mode, full magazine, round chambered.
 GunItemState freshGun(pack::ResourceId const& gunId, pack::GunData const& data);
 

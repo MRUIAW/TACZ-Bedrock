@@ -32,6 +32,9 @@
 #include "mc/world/actor/Actor.h"
 #include "mc/world/actor/Mob.h"
 #include "mc/world/actor/player/Player.h"
+#include "mc/world/actor/player/Inventory.h"
+#include "mc/entity/components/ActorEquipmentComponent.h"
+#include "mc/world/SimpleContainer.h"
 #include "mc/world/level/Level.h"
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/world/attribute/AttributeInstance.h"
@@ -699,6 +702,34 @@ void tickHeat(Player& player, ShooterState& s) {
     api.commitView();
 }
 
+void tickInventoryHeat(Player& player) {
+    // Only the live server player's own inventory; no active container/cursor,
+    // dropped item, offline catch-up, or state retained outside item NBT.
+    if (player.isClientSide() || !player.isAlive() || player.isDead()) return;
+    auto cool = [&](ItemStack const& stack) -> std::optional<gun::HeatState> {
+        auto item = nbt::readGun(stack);
+        auto entry = item ? gunEntry(item->gunId) : nullptr;
+        if (!entry || !entry->data.heat) return {};
+        auto heat = item->heat.value_or(gun::HeatState{});
+        if (!gun::coolInventoryHeat(*entry->data.heat, heat, false)) return {};
+        return heat;
+    };
+    auto& inventory = player.getInventory();
+    gun::forEachInventoryCoolingSlot(inventory.getContainerSize(), player.getSelectedItemSlot(), [&](int slot) {
+        if (auto heat = cool(inventory.getItem(slot))) nbt::writeInventoryGunHeat(player, slot, *heat);
+    });
+    // SDK component + virtual calls: no new LL imports, RVA or native symbol.
+    auto equipment = player.getEntityContext().tryGetComponent<ActorEquipmentComponent>();
+    if (equipment && equipment->mHand && equipment->mHand->getContainerSize() > 1) {
+        auto const& offhand = equipment->mHand->getItem(1); // HandSlot::Offhand
+        if (auto heat = cool(offhand)) {
+            ItemStack item(offhand);
+            nbt::writeGunHeat(item, *heat);
+            player.setOffhandSlot(item); // native ServerPlayer virtual setter owns offhand sync
+        }
+    }
+}
+
 void tickCharge(Player& player, ShooterState& s) {
     auto item = nbt::readGun(player.getSelectedItem());
     auto entry = item ? gunEntry(item->gunId) : nullptr;
@@ -852,6 +883,7 @@ void tick(Level& level) {
         tickReload(player, s);
         tickBolt(player, s); // LivingEntityMixin:223-236, after reload/aim/sprint, before publication
         tickHeat(player, s); // dispatch even without heat data; nil hook defaults to Java cooling
+        tickInventoryHeat(player); // 1.2.0: every non-main-hand slot once, without held-gun cooling
         tickCharge(player, s);
     }
     // After every player's aim/sprint/burst/reload simulation, not from producers.

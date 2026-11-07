@@ -290,6 +290,7 @@ GunHeatData parseHeat(json const& j) {
     read(j, "max", heat.max);
     read(j, "per_shot", heat.perShot);
     read(j, "cooling_multiplier", heat.coolingMultiplier);
+    read(j, "inventory_cooling_per_tick", heat.inventoryCoolingPerTick);
     read(j, "cooling_delay", heat.coolingDelay);
     read(j, "over_heat_time", heat.overHeatTime);
     read(j, "min_inaccuracy", heat.minInaccuracy);
