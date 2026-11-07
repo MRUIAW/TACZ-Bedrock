@@ -1,0 +1,3011 @@
+{
+  "sbm_head": "a02b9d5c4a3724b2b055d368b23f954dddb1e8de",
+  "tacz_head": "618c927fe4b1a41ddbbfd11dfcb8af638ac570f0",
+  "old_sources_sha256": "4b886dc17e72b780517b74bca2741008ddaca634d242b756f3e698cae57606c9",
+  "old_java_count": 79,
+  "old_particle_files": [],
+  "particle_files": [
+    "data/EmitterPreset.java",
+    "data/ParticleComponentRegistry.java",
+    "data/ParticleDescription.java",
+    "data/ParticleEffectDefinition.java",
+    "data/ParticleEffectDeserializer.java",
+    "data/ParticleJsonUtils.java",
+    "data/ParticlePreset.java",
+    "data/component/EmitterInitialization.java",
+    "data/component/EmitterLifetimeEvents.java",
+    "data/component/EmitterLocalSpace.java",
+    "data/component/FPEmitterLocalSpace.java",
+    "data/component/IComponent.java",
+    "data/component/IEmitterComponent.java",
+    "data/component/IEmitterComponentDefinition.java",
+    "data/component/IParticleComponent.java",
+    "data/component/IParticleComponentDefinition.java",
+    "data/component/ParticleAppearanceBillboard.java",
+    "data/component/ParticleAppearanceLighting.java",
+    "data/component/ParticleExpireIfInBlocks.java",
+    "data/component/ParticleExpireIfNotInBlocks.java",
+    "data/component/ParticleInitialSpeed.java",
+    "data/component/ParticleInitialSpin.java",
+    "data/component/ParticleInitialization.java",
+    "data/component/ParticleLifetimeEvents.java",
+    "data/component/ParticleLifetimeExpression.java",
+    "data/component/ParticleLifetimeKillPlane.java",
+    "data/component/lifetime/EmitterLifetimeExpression.java",
+    "data/component/lifetime/EmitterLifetimeLooping.java",
+    "data/component/lifetime/EmitterLifetimeOnce.java",
+    "data/component/lifetime/LifetimeComponent.java",
+    "data/component/motion/ParticleMotionCollision.java",
+    "data/component/motion/ParticleMotionDynamic.java",
+    "data/component/motion/ParticleMotionParametric.java",
+    "data/component/rate/EmitterRateInstant.java",
+    "data/component/rate/EmitterRateManual.java",
+    "data/component/rate/EmitterRateSteady.java",
+    "data/component/rate/RateComponent.java",
+    "data/component/shape/EmitterShape.java",
+    "data/component/shape/EmitterShapeBox.java",
+    "data/component/shape/EmitterShapeDisc.java",
+    "data/component/shape/EmitterShapeEntityAABB.java",
+    "data/component/shape/EmitterShapePoint.java",
+    "data/component/shape/EmitterShapeSphere.java",
+    "data/component/tinting/ParticleTintingFactory.java",
+    "data/component/tinting/ParticleTintingGradient.java",
+    "data/component/tinting/ParticleTintingStatic.java",
+    "data/curve/CurveNode.java",
+    "data/curve/CurveType.java",
+    "data/curve/ParticleCurve.java",
+    "data/event/EventLog.java",
+    "data/event/EventRandomize.java",
+    "data/event/EventSequence.java",
+    "data/event/IEventNode.java",
+    "data/event/MolangExpressionEvent.java",
+    "data/event/ParticleEffectEvent.java",
+    "data/event/SoundEffectEvent.java",
+    "debug/ParticleDebugCommand.java",
+    "debug/ParticleDebugRenderer.java",
+    "firstperson/FirstPersonParticleSystem.java",
+    "render/BillboardHelper.java",
+    "render/CameraStateCache.java",
+    "render/ParticleRenderType.java",
+    "render/ParticleRenderer.java",
+    "resource/ParticleDefinitionLoader.java",
+    "runtime/CurveEvaluator.java",
+    "runtime/EventExecutor.java",
+    "runtime/ParticleEmitterInstance.java",
+    "runtime/ParticleInstance.java",
+    "runtime/ParticleMolangEnvironment.java",
+    "world/MolangWorldParticleRenderType.java",
+    "world/SnowStormParticle.java",
+    "world/WorldEmitterManager.java"
+  ],
+  "components": [
+    {
+      "id": "minecraft:emitter_rate_instant",
+      "line": 30
+    },
+    {
+      "id": "minecraft:emitter_rate_steady",
+      "line": 31
+    },
+    {
+      "id": "minecraft:emitter_rate_manual",
+      "line": 32
+    },
+    {
+      "id": "minecraft:emitter_lifetime_looping",
+      "line": 35
+    },
+    {
+      "id": "minecraft:emitter_lifetime_once",
+      "line": 36
+    },
+    {
+      "id": "minecraft:emitter_lifetime_expression",
+      "line": 37
+    },
+    {
+      "id": "minecraft:emitter_initialization",
+      "line": 40
+    },
+    {
+      "id": "minecraft:emitter_local_space",
+      "line": 44
+    },
+    {
+      "id": "sbm:fp_emitter_local_space",
+      "line": 46
+    },
+    {
+      "id": "minecraft:emitter_shape_point",
+      "line": 50
+    },
+    {
+      "id": "minecraft:emitter_shape_sphere",
+      "line": 51
+    },
+    {
+      "id": "minecraft:emitter_shape_box",
+      "line": 52
+    },
+    {
+      "id": "minecraft:emitter_shape_disc",
+      "line": 53
+    },
+    {
+      "id": "minecraft:emitter_shape_entity_aabb",
+      "line": 54
+    },
+    {
+      "id": "minecraft:emitter_lifetime_events",
+      "line": 57
+    },
+    {
+      "id": "minecraft:particle_appearance_billboard",
+      "line": 61
+    },
+    {
+      "id": "minecraft:particle_appearance_tinting",
+      "line": 63
+    },
+    {
+      "id": "minecraft:particle_appearance_lighting",
+      "line": 64
+    },
+    {
+      "id": "minecraft:particle_motion_dynamic",
+      "line": 68
+    },
+    {
+      "id": "minecraft:particle_motion_parametric",
+      "line": 69
+    },
+    {
+      "id": "minecraft:particle_motion_collision",
+      "line": 70
+    },
+    {
+      "id": "minecraft:particle_lifetime_expression",
+      "line": 73
+    },
+    {
+      "id": "minecraft:particle_lifetime_kill_plane",
+      "line": 75
+    },
+    {
+      "id": "minecraft:particle_lifetime_events",
+      "line": 77
+    },
+    {
+      "id": "minecraft:particle_expire_if_in_blocks",
+      "line": 81
+    },
+    {
+      "id": "minecraft:particle_expire_if_not_in_blocks",
+      "line": 83
+    },
+    {
+      "id": "minecraft:particle_initial_speed",
+      "line": 87
+    },
+    {
+      "id": "minecraft:particle_initial_spin",
+      "line": 89
+    },
+    {
+      "id": "minecraft:particle_initialization",
+      "line": 91
+    }
+  ],
+  "changes": [
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/SimpleBedrockModel.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/animation/IFPAnimationInstance.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/animation/PausedClientAnimationClock.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/compat/acceleratedrendering/AcceleratedBedrockBoneCache.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/compat/acceleratedrendering/AcceleratedParticleRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/compat/acceleratedrendering/AcceleratedRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/compat/acceleratedrendering/AcceleratedRenderingCompat.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/compat/sodium/SodiumParticleVertexWriter.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/event/ClientAnimationClockTicker.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/handler/FirstPersonArmorHandler.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/handler/FirstPersonRenderHandler.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/model/BedrockArmorModel.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/model/HandedBedrockModel.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/model/SlotModel.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/model/TransformScale.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/renderer/AbstractGeoItemRenderer.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/renderer/BedrockModelRenderTypes.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/renderer/GeoArmorRenderer.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/renderer/ICustomArmorRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/renderer/IFPArmorHandRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/client/renderer/IFPGeoItemRenderer.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/ParticleEffectDataKeyframe.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/animation/AnimationRateLimiter.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/animation/BedrockAnimation.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/animation/MolangRotationKeyframe.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/animation/MolangVector3fKeyframe.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/model/BedrockBone.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/model/BedrockMesh.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/model/BedrockModel.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/model/BedrockPolyMesh.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/model/LocatorData.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/model/SodiumBedrockPolyMesh.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/molang/MolangEngineHelper.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/molang/MolangEntityContext.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/molang/MolangLivingContext.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/resource/pojo/AnimationKeyframes.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/resource/pojo/BedrockAnimationPOJO.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/resource/pojo/BedrockModelPOJO.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/resource/pojo/ParticleEffectData.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/resource/pojo/ParticleEffectKeyframes.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/resource/serialize/AnimationKeyframesSerializer.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/resource/serialize/ParticleEffectKeyframesSerializer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/time/AnimationClock.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/common/time/AnimationClocks.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/mixin/client/ItemInHandRendererMixin.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/mixin/client/PlayerModelMixin.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/MochaEngine.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/MochaEngineImpl.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/lexer/Characters.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/lexer/Cursor.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/lexer/MolangLexer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/lexer/MolangLexerImpl.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/lexer/Token.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/lexer/TokenKind.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/lexer/package-info.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/MolangParser.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/MolangParserImpl.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ParseException.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/AccessExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/ArrayAccessExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/BinaryExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/CallExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/DoubleExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/ExecutionScopeExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/Expression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/ExpressionVisitor.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/IdentifierExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/StatementExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/StringExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/TernaryConditionalExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/UnaryExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/ast/package-info.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/parser/package-info.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/CompileVisitResult.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/ExecutionContext.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/ExpressionInliner.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/ExpressionInterpreter.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/FunctionCompileState.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/IsConstantExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/JavaTypes.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/MochaFunction.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/MolangCompiler.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/MolangCompilingVisitor.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/MolangContext.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/MolangExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/Scope.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/ScopeImpl.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/TypeCastException.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/binding/BindExternalFunction.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/binding/Binding.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/binding/Entity.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/binding/JavaFieldBinding.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/binding/JavaFunction.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/binding/JavaObjectBinding.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/binding/Lazy.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/binding/QueryBinding.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/binding/ReflectiveFunction.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/binding/RegisteredBinding.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/compiled/MochaCompiledFunction.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/compiled/Named.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/standard/MochaMath.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/value/ArrayValue.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/value/Function.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/value/JavaValue.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/value/MutableObjectBinding.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/value/NumberValue.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/value/ObjectProperty.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/value/ObjectPropertyImpl.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/value/ObjectValue.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/value/StringValue.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/runtime/value/Value.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/util/AsmUtil.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/molang/util/CaseInsensitiveStringHashMap.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/EmitterPreset.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/ParticleComponentRegistry.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/ParticleDescription.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/ParticleEffectDefinition.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/ParticleEffectDeserializer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/ParticleJsonUtils.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/ParticlePreset.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/EmitterInitialization.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/EmitterLifetimeEvents.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/EmitterLocalSpace.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/FPEmitterLocalSpace.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/IComponent.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/IEmitterComponent.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/IEmitterComponentDefinition.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/IParticleComponent.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/IParticleComponentDefinition.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/ParticleAppearanceBillboard.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/ParticleAppearanceLighting.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/ParticleExpireIfInBlocks.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/ParticleExpireIfNotInBlocks.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/ParticleInitialSpeed.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/ParticleInitialSpin.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/ParticleInitialization.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/ParticleLifetimeEvents.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/ParticleLifetimeExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/ParticleLifetimeKillPlane.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/lifetime/EmitterLifetimeExpression.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/lifetime/EmitterLifetimeLooping.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/lifetime/EmitterLifetimeOnce.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/lifetime/LifetimeComponent.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/motion/ParticleMotionCollision.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/motion/ParticleMotionDynamic.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/motion/ParticleMotionParametric.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/rate/EmitterRateInstant.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/rate/EmitterRateManual.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/rate/EmitterRateSteady.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/rate/RateComponent.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/shape/EmitterShape.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/shape/EmitterShapeBox.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/shape/EmitterShapeDisc.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/shape/EmitterShapeEntityAABB.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/shape/EmitterShapePoint.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/shape/EmitterShapeSphere.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/tinting/ParticleTintingFactory.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/tinting/ParticleTintingGradient.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/component/tinting/ParticleTintingStatic.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/curve/CurveNode.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/curve/CurveType.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/curve/ParticleCurve.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/event/EventLog.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/event/EventRandomize.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/event/EventSequence.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/event/IEventNode.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/event/MolangExpressionEvent.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/event/ParticleEffectEvent.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/data/event/SoundEffectEvent.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/debug/ParticleDebugCommand.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/debug/ParticleDebugRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/firstperson/FirstPersonParticleSystem.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/render/BillboardHelper.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/render/CameraStateCache.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/render/ParticleRenderType.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/render/ParticleRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/resource/ParticleDefinitionLoader.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/runtime/CurveEvaluator.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/runtime/EventExecutor.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/runtime/ParticleEmitterInstance.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/runtime/ParticleInstance.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/runtime/ParticleMolangEnvironment.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/world/MolangWorldParticleRenderType.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/world/SnowStormParticle.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/particle/world/WorldEmitterManager.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v1/util/RenderHelper.java",
+      "status": "modified"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/compat/acceleratedrendering/AcceleratedBedrockGeometryCache.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/compat/acceleratedrendering/AcceleratedRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/compat/acceleratedrendering/AcceleratedRenderingCompat.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/mesh/StaticMeshRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/mesh/debug/MeshRenderDebug.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/mesh/render/EmissiveMeshRenderTypes.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/mesh/render/MeshBatchRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/mesh/render/MeshDrawTransform.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/mesh/world/MeshRenderable.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/mesh/world/MeshRenderableAdapter.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/mesh/world/WorldMeshRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/renderer/AbstractGeoItemRendererV2.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/client/renderer/GeoArmorRendererV2.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BakedBedrockModel.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BakedBoneDefinition.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BakedCube.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BakedCubeGeometry.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BakedGeometryChunk.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BakedGeometryChunkBuilder.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BakedGeometryChunkRenderer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BakedQuadData.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BakedVertexData.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BakerOptions.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BedrockGeometryBaker.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BedrockModelBaker.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/BoneLocator.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/LocalCubeBounds.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/baked/QueryTransform.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/BakedModelInstance.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/BedrockArmorInstance.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/BoneDefinition.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/BoneState.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/BoneTreeInstance.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/ModelRayTraceResult.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/ModelRayTracer.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/TreeArmorModelInstance.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/runtime/TreeModelInstance.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/tree/CubeBox.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/tree/CubePerFace.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/tree/ICube.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/tree/PolyMesh.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/tree/TreeBedrockModel.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/tree/TreeBedrockModelBaker.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/tree/TreeBoneDefinition.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/common/model/tree/TreeGeometryWriter.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/resource/BedrockAnimationEntry.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/resource/BedrockAnimationFactory.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/resource/BedrockAnimationResources.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/resource/BedrockModelBakeContext.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/resource/BedrockModelEntry.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/resource/BedrockModelResource.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/resource/BedrockModelResources.java",
+      "status": "added"
+    },
+    {
+      "path": "com/github/mcmodderanchor/simplebedrockmodel/v2/resource/ModelType.java",
+      "status": "added"
+    }
+  ],
+  "tags": [
+    {
+      "tag": "2.6.0-forge-mc1.20.1",
+      "commit": "c92ad1d7efbaf67a543f4dd8f01f447b6d5661b3",
+      "changes_since": "2.5.7-forge-mc1.20.1",
+      "log": "c92ad1d 版本号->2.6.0\n383d838 禁用v2 polymesh的Sodium的快速写入\nf769c2a 副手不渲染时不参与相机动画选择\n5d5a4dd 清理文档\ndb38cc6 代码清理，优化缓存策略\nf076618 代码清理\n41c3c3a 优化vbo管理\ne2919ad 又是粒子修正\ne48e169 代码清理\n097a02d 清理弃用实现\nef7ec82 整理实现\n50c61ab 保存\n9f3ec4f 保存",
+      "full_diff_stat": ".gitignore                                         |     7 +-\n README.md                                          |     1 +\n build.gradle                                       |     1 +\n docs/mesh/README.md                                |    58 +\n docs/mesh/static-mesh-api.md                       |    77 +\n docs/mesh/world-mesh-rendering.md                  |   111 +\n gradle.properties                                  |     4 +-\n .../v1/molang/MolangBenchmark.java                 |     1 -\n .../simplebedrockmodel/SimpleBedrockModel.java     |     4 +\n .../client/handler/FirstPersonRenderHandler.java   |    56 +-\n .../v1/client/renderer/IFPGeoItemRenderer.java     |     2 -\n .../v1/common/model/BedrockModel.java              |     5 +-\n .../v1/common/model/SodiumBedrockPolyMesh.java     |    50 +-\n .../v1/molang/runtime/FunctionCompileState.java    |     1 -\n .../data/component/EmitterLifetimeEvents.java      |     1 -\n .../lifetime/EmitterLifetimeExpression.java        |     1 -\n .../component/lifetime/EmitterLifetimeLooping.java |     1 -\n .../component/lifetime/EmitterLifetimeOnce.java    |     1 -\n .../data/component/rate/EmitterRateInstant.java    |     1 -\n .../data/component/rate/EmitterRateManual.java     |     1 -\n .../data/component/rate/EmitterRateSteady.java     |     1 -\n .../firstperson/FirstPersonParticleSystem.java     |    29 +-\n .../v1/particle/render/CameraStateCache.java       |    37 +\n .../v1/particle/render/ParticleRenderType.java     |     3 -\n .../particle/runtime/ParticleEmitterInstance.java  |    81 +-\n .../v1/particle/world/SnowStormParticle.java       |    53 +-\n .../simplebedrockmodel/v1/util/RenderHelper.java   |     5 -\n .../v2/client/command/WorldMeshCommands.java       |    45 +\n .../compat/sodium/SodiumBakedChunkWriter.java      |    42 +-\n .../v2/client/compat/sodium/SodiumCompat.java      |     8 +-\n .../compat/sodium/SodiumTreeGeometryWriter.java    |    58 +-\n .../v2/client/config/WorldMeshConfig.java          |    19 +\n .../v2/client/mesh/MeshDrawResult.java             |    10 +\n .../v2/client/mesh/MeshFlushStats.java             |     5 +\n .../v2/client/mesh/MeshLifecycle.java              |    29 +\n .../v2/client/mesh/MeshSubmitResult.java           |    10 +\n .../v2/client/mesh/StaticMeshBufferSource.java     |   219 +\n .../v2/client/mesh/StaticMeshRenderer.java         |   161 +\n .../v2/client/mesh/cache/IdleMeshCache.java        |    82 +\n .../v2/client/mesh/cache/MeshCachePolicy.java      |    17 +\n .../v2/client/mesh/cache/MeshCacheResidency.java   |   104 +\n .../v2/client/mesh/cache/MeshPathFailures.java     |    13 +\n .../client/mesh/cache/MeshPreparationPolicy.java   |    17 +\n .../v2/client/mesh/cache/MeshUploadQueue.java      |   131 +\n .../v2/client/mesh/cache/StaticMeshCache.java      |   518 +\n .../v2/client/mesh/capture/GeometryCollector.java  |    79 +\n .../client/mesh/capture/LightPassVertexRouter.java |   103 +\n .../client/mesh/capture/MeshGeometryProvider.java  |     7 +\n .../v2/client/mesh/capture/MeshSink.java           |   329 +\n .../v2/client/mesh/debug/MeshRenderDebug.java      |    36 +\n .../v2/client/mesh/gpu/LightRangeUpdates.java      |    60 +\n .../v2/client/mesh/gpu/MeshIntegerAttributes.java  |   263 +\n .../v2/client/mesh/gpu/MeshLighting.java           |    27 +\n .../v2/client/mesh/gpu/MeshVertexFormat.java       |    28 +\n .../v2/client/mesh/gpu/VertexBufferPool.java       |    63 +\n .../v2/client/mesh/gpu/WorldMeshBuffers.java       |   284 +\n .../v2/client/mesh/gpu/WorldMeshPart.java          |   206 +\n .../v2/client/mesh/package-info.java               |     4 +\n .../mesh/render/EmissiveMeshRenderTypes.java       |    46 +\n .../v2/client/mesh/render/MeshBatchRenderer.java   |   210 +\n .../v2/client/mesh/render/MeshDrawTransform.java   |    19 +\n .../v2/client/mesh/world/GeometryCache.java        |   170 +\n .../v2/client/mesh/world/InstanceMeshBatches.java  |   122 +\n .../v2/client/mesh/world/MeshRenderable.java       |    35 +\n .../client/mesh/world/MeshRenderableAdapter.java   |    32 +\n .../v2/client/mesh/world/SectionMeshBatches.java   |   331 +\n .../v2/client/mesh/world/StrategyOverride.java     |    10 +\n .../v2/client/mesh/world/WorldMeshGroup.java       |   399 +\n .../v2/client/mesh/world/WorldMeshGroupStats.java  |     9 +\n .../v2/client/mesh/world/WorldMeshMetrics.java     |   109 +\n .../v2/client/mesh/world/WorldMeshRenderer.java    |   379 +\n .../v2/client/mesh/world/WorldMeshStats.java       |    23 +\n .../v2/client/mesh/world/WorldMeshStrategy.java    |     4 +\n .../v2/client/mesh/world/WorldMeshTransforms.java  |    26 +\n .../java/example/client/event/RegistryHandler.java |     4 +\n .../blockentity/TreeTestBlockEntityRenderer.java   |    30 +-\n .../example/client/render/entity/ZtiRenderer.java  |    55 +-\n .../client/worldmesh/ExampleBlockMeshGroup.java    |    72 +\n .../worldmesh/ExampleGunEmissiveRenderTypes.java   |    37 +\n .../ExampleImmediateAttributeBenchmark.java        |   600 +\n .../worldmesh/ExampleMeshBatchBenchmark.java       |   533 +\n .../client/worldmesh/ExampleMeshCommands.java      |   247 +\n .../client/worldmesh/ExampleStressMeshGroup.java   |   296 +\n .../client/worldmesh/ExampleStressResources.java   |    40 +\n src/main/resources/META-INF/accesstransformer.cfg  |     3 +-\n .../example/models/bedrock/stress/gun_00.json      |  6506 ++++++++++\n .../example/models/bedrock/stress/gun_01.json      |  6493 ++++++++++\n .../example/models/bedrock/stress/gun_02.json      |  7496 +++++++++++\n .../example/models/bedrock/stress/gun_03.json      |  6479 ++++++++++\n .../example/models/bedrock/stress/gun_04.json      |  4773 +++++++\n .../example/models/bedrock/stress/gun_05.json      |  6166 +++++++++\n .../example/models/bedrock/stress/gun_06.json      |  2831 ++++\n .../example/models/bedrock/stress/gun_07.json      |  3152 +++++\n .../example/models/bedrock/stress/gun_08.json      |  6116 +++++++++\n .../example/models/bedrock/stress/gun_09.json      |  6127 +++++++++\n .../example/models/bedrock/stress/gun_10.json      | 12413 ++++++++++++++++++\n .../example/models/bedrock/stress/gun_11.json      |  3777 ++++++\n .../example/models/bedrock/stress/gun_12.json      |  9494 ++++++++++++++\n .../example/models/bedrock/stress/gun_13.json      | 10420 +++++++++++++++\n .../example/models/bedrock/stress/gun_14.json      | 10232 +++++++++++++++\n .../example/models/bedrock/stress/gun_15.json      |  9690 ++++++++++++++\n .../example/models/bedrock/stress/gun_16.json      |  7369 +++++++++++\n .../example/models/bedrock/stress/gun_17.json      | 12756 +++++++++++++++++++\n .../example/models/bedrock/stress/gun_18.json      |  3312 +++++\n .../example/models/bedrock/stress/gun_19.json      |  8460 ++++++++++++\n .../example/models/bedrock/stress/gun_20.json      |  3163 +++++\n .../example/models/bedrock/stress/gun_21.json      | 12564 ++++++++++++++++++\n .../example/models/bedrock/stress/gun_22.json      |  4478 +++++++\n .../example/models/bedrock/stress/gun_23.json      |  3568 ++++++\n .../assets/example/textures/stress/gun_00.png      |   Bin 0 -> 35760 bytes\n .../assets/example/textures/stress/gun_01.png      |   Bin 0 -> 15343 bytes\n .../assets/example/textures/stress/gun_02.png      |   Bin 0 -> 18046 bytes\n .../assets/example/textures/stress/gun_03.png      |   Bin 0 -> 19162 bytes\n .../assets/example/textures/stress/gun_04.png      |   Bin 0 -> 18705 bytes\n .../assets/example/textures/stress/gun_05.png      |   Bin 0 -> 21737 bytes\n .../assets/example/textures/stress/gun_06.png      |   Bin 0 -> 9621 bytes\n .../assets/example/textures/stress/gun_07.png      |   Bin 0 -> 10228 bytes\n .../assets/example/textures/stress/gun_08.png      |   Bin 0 -> 26429 bytes\n .../assets/example/textures/stress/gun_09.png      |   Bin 0 -> 33832 bytes\n .../assets/example/textures/stress/gun_10.png      |   Bin 0 -> 41010 bytes\n .../assets/example/textures/stress/gun_11.png      |   Bin 0 -> 32652 bytes\n .../assets/example/textures/stress/gun_12.png      |   Bin 0 -> 24779 bytes\n .../assets/example/textures/stress/gun_13.png      |   Bin 0 -> 29494 bytes\n .../assets/example/textures/stress/gun_14.png      |   Bin 0 -> 39123 bytes\n .../assets/example/textures/stress/gun_15.png      |   Bin 0 -> 25726 bytes\n .../assets/example/textures/stress/gun_16.png      |   Bin 0 -> 17630 bytes\n .../assets/example/textures/stress/gun_17.png      |   Bin 0 -> 31625 bytes\n .../assets/example/textures/stress/gun_18.png      |   Bin 0 -> 14479 bytes\n .../assets/example/textures/stress/gun_19.png      |   Bin 0 -> 18626 bytes\n .../assets/example/textures/stress/gun_20.png      |   Bin 0 -> 11211 bytes\n .../assets/example/textures/stress/gun_21.png      |   Bin 0 -> 26710 bytes\n .../assets/example/textures/stress/gun_22.png      |   Bin 0 -> 12462 bytes\n .../assets/example/textures/stress/gun_23.png      |   Bin 0 -> 12939 bytes\n .../v2/client/mesh/cache/MeshPreparationTest.java  |   168 +\n .../client/mesh/gpu/MeshIntegerAttributesTest.java |    57 +\n .../client/mesh/render/MeshDrawTransformTest.java  |    47 +\n 136 files changed, 175245 insertions(+), 273 deletions(-)",
+      "particle_diff_stat": ".../data/component/EmitterLifetimeEvents.java      |  1 -\n .../lifetime/EmitterLifetimeExpression.java        |  1 -\n .../component/lifetime/EmitterLifetimeLooping.java |  1 -\n .../component/lifetime/EmitterLifetimeOnce.java    |  1 -\n .../data/component/rate/EmitterRateInstant.java    |  1 -\n .../data/component/rate/EmitterRateManual.java     |  1 -\n .../data/component/rate/EmitterRateSteady.java     |  1 -\n .../firstperson/FirstPersonParticleSystem.java     | 29 +++++++-\n .../v1/particle/render/CameraStateCache.java       | 37 ++++++++++\n .../v1/particle/render/ParticleRenderType.java     |  3 -\n .../particle/runtime/ParticleEmitterInstance.java  | 81 ++++++++++++++++++----\n .../v1/particle/world/SnowStormParticle.java       | 53 +++++++++++++-\n 12 files changed, 181 insertions(+), 29 deletions(-)"
+    },
+    {
+      "tag": "2.6.1-forge-mc1.20.1",
+      "commit": "3c4eb6e28754eea73076efa6a5759d05b73358e7",
+      "changes_since": "2.6.0-forge-mc1.20.1",
+      "log": "3c4eb6e 版本号->2.6.1",
+      "full_diff_stat": "gradle.properties                                                | 2 +-\n .../v2/client/mesh/gpu/MeshIntegerAttributes.java                | 9 +++++++--\n 2 files changed, 8 insertions(+), 3 deletions(-)",
+      "particle_diff_stat": ""
+    },
+    {
+      "tag": "2.6.2-forge-mc1.20.1",
+      "commit": "a02b9d5c4a3724b2b055d368b23f954dddb1e8de",
+      "changes_since": "2.6.1-forge-mc1.20.1",
+      "log": "a02b9d5 版本号->2.6.2",
+      "full_diff_stat": "gradle.properties                                                | 2 +-\n .../simplebedrockmodel/v2/client/mesh/cache/StaticMeshCache.java | 5 +----\n .../v2/client/mesh/gpu/MeshIntegerAttributes.java                | 9 +--------\n src/main/resources/META-INF/accesstransformer.cfg                | 1 +\n 4 files changed, 4 insertions(+), 13 deletions(-)",
+      "particle_diff_stat": ""
+    }
+  ],
+  "particle_candidate_count": 2,
+  "parse_failures": [],
+  "resources": [
+    {
+      "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/particle_definitions/muzzle_flash.particle.json",
+      "sha256": "dc64e45a7b13d4f9efb371ffad33627270d2c328feb235aa1adf53dc45ce43cc",
+      "identifier": "tacz:muzzle_flash",
+      "render": {
+        "material": "energy_swirl",
+        "texture": "tacz:particle/flash_strip"
+      },
+      "components": [
+        "minecraft:emitter_lifetime_once",
+        "minecraft:emitter_rate_instant",
+        "minecraft:emitter_shape_point",
+        "minecraft:particle_appearance_billboard",
+        "minecraft:particle_appearance_tinting",
+        "minecraft:particle_initial_spin",
+        "minecraft:particle_lifetime_expression",
+        "sbm:fp_emitter_local_space"
+      ],
+      "variables": [
+        "muzzle_scale",
+        "particle_age",
+        "particle_lifetime",
+        "particle_random_1"
+      ],
+      "functions_queries": [
+        "math.floor",
+        "math.random"
+      ],
+      "curves": [],
+      "events": []
+    },
+    {
+      "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/particle_definitions/muzzle_flash_smoke.particle.json",
+      "sha256": "ff7d224123722775e69dcc832e54f77eb58f08e4ce7a4ebc42f094a518cb7568",
+      "identifier": "tacz:muzzle_flash_smoke",
+      "render": {
+        "material": "particles_add",
+        "texture": "tacz:particle/smoke_strip"
+      },
+      "components": [
+        "minecraft:emitter_lifetime_once",
+        "minecraft:emitter_rate_instant",
+        "minecraft:emitter_shape_sphere",
+        "minecraft:particle_appearance_billboard",
+        "minecraft:particle_appearance_lighting",
+        "minecraft:particle_appearance_tinting",
+        "minecraft:particle_initial_speed",
+        "minecraft:particle_initial_spin",
+        "minecraft:particle_lifetime_expression",
+        "minecraft:particle_motion_dynamic",
+        "sbm:fp_emitter_local_space"
+      ],
+      "variables": [
+        "particle_age",
+        "particle_lifetime",
+        "particle_random_1",
+        "particle_random_2",
+        "particle_random_3",
+        "particle_random_4",
+        "smoke_angle_mode",
+        "smoke_count",
+        "smoke_dir0_x",
+        "smoke_dir0_y",
+        "smoke_dir0_z",
+        "smoke_dir1_x",
+        "smoke_dir1_y",
+        "smoke_dir1_z",
+        "smoke_dir2_x",
+        "smoke_dir2_y",
+        "smoke_dir2_z",
+        "smoke_dir3_x",
+        "smoke_dir3_y",
+        "smoke_dir3_z",
+        "smoke_dir_n",
+        "smoke_size",
+        "smoke_spread",
+        "smoke_u0_x",
+        "smoke_u0_y",
+        "smoke_u0_z",
+        "smoke_u1_x",
+        "smoke_u1_y",
+        "smoke_u1_z",
+        "smoke_u2_x",
+        "smoke_u2_y",
+        "smoke_u2_z",
+        "smoke_u3_x",
+        "smoke_u3_y",
+        "smoke_u3_z",
+        "smoke_v0_x",
+        "smoke_v0_y",
+        "smoke_v0_z",
+        "smoke_v1_x",
+        "smoke_v1_y",
+        "smoke_v1_z",
+        "smoke_v2_x",
+        "smoke_v2_y",
+        "smoke_v2_z",
+        "smoke_v3_x",
+        "smoke_v3_y",
+        "smoke_v3_z",
+        "smoke_vel"
+      ],
+      "functions_queries": [
+        "math.acos",
+        "math.cos",
+        "math.floor",
+        "math.lerp",
+        "math.random",
+        "math.sin"
+      ],
+      "curves": [],
+      "events": []
+    }
+  ],
+  "component_counts": {
+    "minecraft:emitter_lifetime_once": 2,
+    "minecraft:emitter_rate_instant": 2,
+    "minecraft:emitter_shape_point": 1,
+    "minecraft:emitter_shape_sphere": 1,
+    "minecraft:particle_appearance_billboard": 2,
+    "minecraft:particle_appearance_lighting": 1,
+    "minecraft:particle_appearance_tinting": 2,
+    "minecraft:particle_initial_speed": 1,
+    "minecraft:particle_initial_spin": 2,
+    "minecraft:particle_lifetime_expression": 2,
+    "minecraft:particle_motion_dynamic": 1,
+    "sbm:fp_emitter_local_space": 2
+  },
+  "variable_counts": {
+    "muzzle_scale": 1,
+    "particle_age": 2,
+    "particle_lifetime": 2,
+    "particle_random_1": 2,
+    "particle_random_2": 1,
+    "particle_random_3": 1,
+    "particle_random_4": 1,
+    "smoke_angle_mode": 1,
+    "smoke_count": 1,
+    "smoke_dir0_x": 1,
+    "smoke_dir0_y": 1,
+    "smoke_dir0_z": 1,
+    "smoke_dir1_x": 1,
+    "smoke_dir1_y": 1,
+    "smoke_dir1_z": 1,
+    "smoke_dir2_x": 1,
+    "smoke_dir2_y": 1,
+    "smoke_dir2_z": 1,
+    "smoke_dir3_x": 1,
+    "smoke_dir3_y": 1,
+    "smoke_dir3_z": 1,
+    "smoke_dir_n": 1,
+    "smoke_size": 1,
+    "smoke_spread": 1,
+    "smoke_u0_x": 1,
+    "smoke_u0_y": 1,
+    "smoke_u0_z": 1,
+    "smoke_u1_x": 1,
+    "smoke_u1_y": 1,
+    "smoke_u1_z": 1,
+    "smoke_u2_x": 1,
+    "smoke_u2_y": 1,
+    "smoke_u2_z": 1,
+    "smoke_u3_x": 1,
+    "smoke_u3_y": 1,
+    "smoke_u3_z": 1,
+    "smoke_v0_x": 1,
+    "smoke_v0_y": 1,
+    "smoke_v0_z": 1,
+    "smoke_v1_x": 1,
+    "smoke_v1_y": 1,
+    "smoke_v1_z": 1,
+    "smoke_v2_x": 1,
+    "smoke_v2_y": 1,
+    "smoke_v2_z": 1,
+    "smoke_v3_x": 1,
+    "smoke_v3_y": 1,
+    "smoke_v3_z": 1,
+    "smoke_vel": 1
+  },
+  "function_query_counts": {
+    "math.acos": 1,
+    "math.cos": 1,
+    "math.floor": 2,
+    "math.lerp": 1,
+    "math.random": 2,
+    "math.sin": 1
+  },
+  "default_pack_muzzle": {
+    "display_count_parsed": 70,
+    "display_count_with_muzzle_object": 68,
+    "displays_without_muzzle_object": [
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m320_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/rpg7_display.json"
+    ],
+    "parse_failures": [],
+    "comment_or_trailing_comma_paths": [
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/grip_magpul_afg_2_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/grip_vertical_military_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/grip_vertical_ranger_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/grip_vertical_talon_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/laser_compact_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/laser_lopro_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/laser_ngal_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/laser_nightstick_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/laser_peq15_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/laser_peq6_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/scope_amg_10_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/scope_lpvo_1_6_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/scope_mk5hd_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/scope_reap_ir_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/scope_scout_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/scope_standard_8x_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/scope_xl50_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/sight_552_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/sight_coyote_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/sight_exp3_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/sight_infitac_fmp13_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/sight_p90_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/sight_rmr_dot_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/sight_sro_dot_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/sight_t1_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/sight_t2_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/sight_uh1_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/ai_awp_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/ak47_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/aug_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/fn_evolys_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/fn_fal_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/g36k_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hcar_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hk416d_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hk_g3_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hm50b_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/kar98_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/lonetrail_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m1014_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m107_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m16a1_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m16a4_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m4a1_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m700_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m870_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m95_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/mcx_spear_lt_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/minigun_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/mk14_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/mrad_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/pkm_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/qbz_191_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/qbz_95_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/qr_24_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/rpk_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/scar_h_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/scar_l_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/scar_mk20_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/sks_tactical_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/spas_12_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/spr15hb_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/springfield1873_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/type_81_display.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/ammo_mod_fmj_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/ammo_mod_he_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/ammo_mod_hp_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/ammo_mod_i_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/bayonet_6h3_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/bayonet_m9_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/deagle_golden_long_barrel_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/extended_mag_1_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/extended_mag_2_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/extended_mag_3_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/grip_vertical_military_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/grip_vertical_ranger_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/grip_vertical_talon_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/light_extended_mag_1_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/light_extended_mag_2_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/light_extended_mag_3_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_knight_qd_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_mirage_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_phantom_s1_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_ptilopsis_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_sg_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_socom_rc1_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_ursus_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_vulture_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_wraith_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/oem_sight_aug_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/oem_stock_heavy_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/oem_stock_light_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/oem_stock_tactical_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/shotgun_extended_mag_1_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/shotgun_extended_mag_2_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/shotgun_extended_mag_3_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/sniper_extended_mag_1_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/sniper_extended_mag_2_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/sniper_extended_mag_3_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/stock_carbon_bone_c5_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/stock_militech_b5_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/stock_tactical_ar_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/aa12_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/ai_awp_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/ak47_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/aug_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/db_long_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/db_short_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/deagle_golden_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/fn_evolys_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/fn_fal_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/g36k_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/hcar_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/hk416d_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/hk_g3_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/hk_mk23_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/hk_mp5a5_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/kar98_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/lonetrail_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m1014_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m107_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m16a1_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m16a4_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m1897_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m249_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m320_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m4a1_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m700_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m870_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m95_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/m9a4_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/mcx_spear_lt_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/minigun_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/mk14_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/mk18_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/mrad_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/p90_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/pkm_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/qbz_191_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/qbz_95_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/qr_24_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/rhino357_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/rpg7_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/rpk_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/scar_h_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/scar_l_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/scar_mk20_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/sks_tactical_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/spr15hb_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/springfield1873_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/svd_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/taurus500_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/taurus943_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/type_81_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/ump45_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/urgi_data.json",
+      "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/guns/uzi_data.json"
+    ],
+    "types": {
+      "renew": 68
+    },
+    "field_counts": {
+      "initial_speed_scale": 68,
+      "scale": 68,
+      "smoke_directions": 21,
+      "smoke_particle_count": 39,
+      "smoke_scale": 68,
+      "smoke_spread_angle": 19,
+      "texture": 67,
+      "type": 68
+    },
+    "displays": [
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/aa12_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "initial_speed_scale": 1.7,
+          "smoke_scale": 2,
+          "smoke_particle_count": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/ai_awp_display.json",
+        "line": 25,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1,
+          "smoke_scale": 2,
+          "initial_speed_scale": 2.45,
+          "smoke_particle_count": 30,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 45
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/ak12_display.json",
+        "line": 26,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.5,
+          "smoke_scale": 1.25,
+          "initial_speed_scale": 1.5,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 40
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/ak47_display.json",
+        "line": 50,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "smoke_scale": 1.65,
+          "initial_speed_scale": 1.7,
+          "smoke_particle_count": 16
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/ak74m_display.json",
+        "line": 26,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "smoke_scale": 1.45,
+          "initial_speed_scale": 1.5,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 50
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/aug_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.4,
+          "smoke_scale": 1.25,
+          "initial_speed_scale": 1.5,
+          "smoke_particle_count": 10,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 60
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/b93r_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.4,
+          "smoke_scale": 1,
+          "initial_speed_scale": 1
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/cz75_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.55,
+          "smoke_scale": 1,
+          "initial_speed_scale": 1
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/db_long_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "initial_speed_scale": 1.7,
+          "smoke_scale": 2
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/db_short_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "initial_speed_scale": 1.7,
+          "smoke_scale": 2,
+          "smoke_particle_count": 32
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/deagle_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.7,
+          "smoke_scale": 1.35,
+          "initial_speed_scale": 1.35,
+          "smoke_particle_count": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/deagle_golden_display.json",
+        "line": 44,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.65,
+          "smoke_scale": 1.25,
+          "initial_speed_scale": 1.25,
+          "smoke_particle_count": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/fn_evolys_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.125,
+          "initial_speed_scale": 1.7,
+          "smoke_scale": 1.65,
+          "smoke_particle_count": 18
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/fn_fal_display.json",
+        "line": 26,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "smoke_scale": 1.65,
+          "initial_speed_scale": 1.7,
+          "smoke_directions": [
+            {
+              "plane_angle": 45,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -45,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 135,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -135,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/g36k_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "smoke_scale": 1.45,
+          "initial_speed_scale": 1.5,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/glock_17_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "scale": 0.4,
+          "smoke_scale": 1,
+          "initial_speed_scale": 1,
+          "smoke_particle_count": 18
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hcar_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.125,
+          "smoke_scale": 1.65,
+          "initial_speed_scale": 1.7,
+          "smoke_particle_count": 25,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 40
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hk416d_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "smoke_scale": 1.45,
+          "initial_speed_scale": 1.5
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hk_g3_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.0,
+          "smoke_scale": 1.65,
+          "initial_speed_scale": 1.7
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hk_mk23_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.65,
+          "smoke_scale": 1.15,
+          "initial_speed_scale": 1.15,
+          "smoke_particle_count": 18
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hk_mp5a5_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.6,
+          "smoke_scale": 1,
+          "initial_speed_scale": 1
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hk_mp7a1_display.json",
+        "line": 23,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.7,
+          "smoke_scale": 1,
+          "initial_speed_scale": 1
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/hm50b_display.json",
+        "line": 24,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 2,
+          "smoke_scale": 2.5,
+          "initial_speed_scale": 3,
+          "smoke_particle_count": 40,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 45
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/kar98_display.json",
+        "line": 27,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1,
+          "smoke_scale": 2,
+          "initial_speed_scale": 2.45,
+          "smoke_particle_count": 30
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/lonetrail_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1,
+          "smoke_scale": 1.65,
+          "initial_speed_scale": 1.7,
+          "smoke_particle_count": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m1014_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.2,
+          "initial_speed_scale": 1.7,
+          "smoke_scale": 2,
+          "smoke_particle_count": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m107_display.json",
+        "line": 21,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 2,
+          "smoke_scale": 2.5,
+          "initial_speed_scale": 3,
+          "smoke_particle_count": 40,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 45
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m16a1_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.5,
+          "smoke_scale": 1.45,
+          "initial_speed_scale": 1.5,
+          "smoke_directions": [
+            {
+              "plane_angle": 150,
+              "out_angle": 20
+            },
+            {
+              "plane_angle": 30,
+              "out_angle": 20
+            },
+            {
+              "plane_angle": -90,
+              "out_angle": 15
+            }
+          ],
+          "smoke_spread_angle": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m16a4_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "smoke_scale": 1.45,
+          "initial_speed_scale": 1.5
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m1866_display.json",
+        "line": 28,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.35,
+          "smoke_scale": 1.25,
+          "initial_speed_scale": 1.15,
+          "smoke_particle_count": 18
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m1897_display.json",
+        "line": 30,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 2,
+          "initial_speed_scale": 2,
+          "smoke_scale": 2,
+          "smoke_particle_count": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m1911_display.json",
+        "line": 29,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.65,
+          "smoke_scale": 1.15,
+          "initial_speed_scale": 1.15,
+          "smoke_particle_count": 18
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m249_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "initial_speed_scale": 1.7,
+          "smoke_scale": 1.65,
+          "smoke_particle_count": 18
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m4a1_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.65,
+          "smoke_scale": 1.25,
+          "initial_speed_scale": 1.5,
+          "smoke_directions": [
+            {
+              "plane_angle": 40,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -40,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 140,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -140,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 12
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m700_display.json",
+        "line": 24,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1,
+          "smoke_scale": 2,
+          "initial_speed_scale": 2.45,
+          "smoke_particle_count": 30
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m870_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.2,
+          "initial_speed_scale": 1.7,
+          "smoke_scale": 2,
+          "smoke_particle_count": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m95_display.json",
+        "line": 25,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 2,
+          "smoke_scale": 2.5,
+          "initial_speed_scale": 3.5,
+          "smoke_particle_count": 50,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": -10
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": -10
+            }
+          ],
+          "smoke_spread_angle": 45
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/m9a4_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.4,
+          "smoke_scale": 1,
+          "initial_speed_scale": 1,
+          "smoke_particle_count": 18
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/mcx_spear_lt_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "smoke_scale": 1.45,
+          "initial_speed_scale": 1.5,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/minigun_display.json",
+        "line": 50,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.5,
+          "initial_speed_scale": 1.7,
+          "smoke_scale": 1.65,
+          "smoke_particle_count": 18
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/mk14_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.8,
+          "smoke_scale": 1.65,
+          "initial_speed_scale": 1.7
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/mk18_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.5,
+          "smoke_scale": 1.6,
+          "initial_speed_scale": 1.6,
+          "smoke_directions": [
+            {
+              "plane_angle": 30,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -30,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 150,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -150,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/mrad_display.json",
+        "line": 25,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1,
+          "smoke_scale": 2,
+          "initial_speed_scale": 2.45,
+          "smoke_particle_count": 30,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 45
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/p320_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.5,
+          "smoke_scale": 1.15,
+          "initial_speed_scale": 1.15,
+          "smoke_particle_count": 18
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/p90_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "smoke_scale": 1,
+          "initial_speed_scale": 1
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/pkm_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.25,
+          "initial_speed_scale": 2,
+          "smoke_scale": 1.65,
+          "smoke_particle_count": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/qbz_191_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.4,
+          "smoke_scale": 1.25,
+          "initial_speed_scale": 1.5,
+          "smoke_particle_count": 10,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ]
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/qbz_95_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.3,
+          "smoke_scale": 1.25,
+          "initial_speed_scale": 1.5,
+          "smoke_particle_count": 10,
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ]
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/qr_24_display.json",
+        "line": 18,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "smoke_scale": 1.45,
+          "initial_speed_scale": 1.5,
+          "smoke_directions": [
+            {
+              "plane_angle": 45,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -45,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 135,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -135,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/rhino357_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.7,
+          "smoke_scale": 1.25,
+          "initial_speed_scale": 1.25,
+          "smoke_particle_count": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/rpk_display.json",
+        "line": 43,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.75,
+          "initial_speed_scale": 1.7,
+          "smoke_scale": 1.65,
+          "smoke_particle_count": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/scar_h_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.85,
+          "smoke_scale": 1.65,
+          "initial_speed_scale": 1.7,
+          "smoke_directions": [
+            {
+              "plane_angle": 150,
+              "out_angle": 20
+            },
+            {
+              "plane_angle": 30,
+              "out_angle": 20
+            },
+            {
+              "plane_angle": -90,
+              "out_angle": 15
+            }
+          ],
+          "smoke_spread_angle": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/scar_l_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.6,
+          "smoke_scale": 1.35,
+          "initial_speed_scale": 1.5
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/scar_mk20_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.25,
+          "smoke_scale": 2,
+          "initial_speed_scale": 2.45,
+          "smoke_particle_count": 30,
+          "smoke_directions": [
+            {
+              "plane_angle": -150,
+              "out_angle": 20
+            },
+            {
+              "plane_angle": -30,
+              "out_angle": 20
+            },
+            {
+              "plane_angle": 90,
+              "out_angle": 15
+            }
+          ],
+          "smoke_spread_angle": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/sks_tactical_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.0,
+          "smoke_scale": 1.65,
+          "initial_speed_scale": 1.7
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/spas_12_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.2,
+          "initial_speed_scale": 1.7,
+          "smoke_scale": 2,
+          "smoke_particle_count": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/spr15hb_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.35,
+          "smoke_scale": 1.25,
+          "initial_speed_scale": 1.5
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/springfield1873_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1,
+          "smoke_scale": 2,
+          "initial_speed_scale": 2.45,
+          "smoke_particle_count": 30
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/svd_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.0,
+          "smoke_scale": 2,
+          "initial_speed_scale": 2.45,
+          "smoke_particle_count": 30
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/taurus500_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 1.5,
+          "smoke_scale": 1.7,
+          "initial_speed_scale": 1.7,
+          "smoke_particle_count": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/taurus943_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.25,
+          "smoke_scale": 0.6,
+          "initial_speed_scale": 0.65,
+          "smoke_particle_count": 18
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/tec_9_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.6,
+          "smoke_scale": 1,
+          "initial_speed_scale": 1
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/timeless50_display.json",
+        "line": 32,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.65,
+          "smoke_scale": 1.35,
+          "initial_speed_scale": 1.35,
+          "smoke_particle_count": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/type_81_display.json",
+        "line": 44,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.5,
+          "smoke_scale": 1.25,
+          "initial_speed_scale": 1.7
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/ump45_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.6,
+          "smoke_scale": 1.15,
+          "initial_speed_scale": 1.15
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/urgi_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.5,
+          "smoke_scale": 1.45,
+          "initial_speed_scale": 1.5,
+          "smoke_directions": [
+            {
+              "plane_angle": 30,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -30,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 150,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -150,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 30
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/uzi_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.6,
+          "smoke_scale": 1,
+          "initial_speed_scale": 1
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/vector45_display.json",
+        "line": 22,
+        "muzzle_flash": {
+          "type": "renew",
+          "texture": "tacz:flash/common_muzzle_flash",
+          "scale": 0.6,
+          "smoke_scale": 1.15,
+          "initial_speed_scale": 1.15
+        }
+      }
+    ],
+    "attachment_field_counts": {
+      "muzzle_flash_offset": 20,
+      "show_muzzle": 2
+    },
+    "attachments": [
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/bayonet_6h3_display.json",
+        "fields": {
+          "show_muzzle": true
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/bayonet_m9_display.json",
+        "fields": {
+          "show_muzzle": true
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/deagle_golden_long_barrel_display.json",
+        "fields": {
+          "muzzle_flash_offset": 6.5
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_brake_cthulhu_display.json",
+        "fields": {
+          "muzzle_flash_offset": 4.7
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_brake_cyclone_d2_display.json",
+        "fields": {
+          "muzzle_flash_offset": 3
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_brake_mastiff_sg_display.json",
+        "fields": {
+          "muzzle_flash_offset": 5.5
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_brake_pioneer_display.json",
+        "fields": {
+          "muzzle_flash_offset": 3.1
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_brake_timeless50_display.json",
+        "fields": {
+          "muzzle_flash_offset": 2
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_brake_trex_display.json",
+        "fields": {
+          "muzzle_flash_offset": 3.4
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_choke_sg_display.json",
+        "fields": {
+          "muzzle_flash_offset": 5.4
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_compensator_trident_display.json",
+        "fields": {
+          "muzzle_flash_offset": 2.7
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_duckbill_sg_display.json",
+        "fields": {
+          "muzzle_flash_offset": 5
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_silencer_knight_qd_display.json",
+        "fields": {
+          "muzzle_flash_offset": 8
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_silencer_mirage_display.json",
+        "fields": {
+          "muzzle_flash_offset": 7.5
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_silencer_phantom_s1_display.json",
+        "fields": {
+          "muzzle_flash_offset": 10.5
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_silencer_ptilopsis_display.json",
+        "fields": {
+          "muzzle_flash_offset": 7.5
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_silencer_sg_display.json",
+        "fields": {
+          "muzzle_flash_offset": 13
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_silencer_socom_rc1_display.json",
+        "fields": {
+          "muzzle_flash_offset": 7.4
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_silencer_ursus_display.json",
+        "fields": {
+          "muzzle_flash_offset": 9
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_silencer_vulture_display.json",
+        "fields": {
+          "muzzle_flash_offset": 20
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/muzzle_silencer_wraith_display.json",
+        "fields": {
+          "muzzle_flash_offset": 9.75
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/attachments/oem_barrel_cannon_display.json",
+        "fields": {
+          "muzzle_flash_offset": 6
+        }
+      }
+    ],
+    "attachment_data_field_counts": {
+      "flash_hider": 10,
+      "smoke_directions": 16,
+      "smoke_spread_angle": 16
+    },
+    "attachment_data": [
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_brake_cthulhu_data.json",
+        "json_path": "",
+        "fields": {
+          "flash_hider": 0.13,
+          "smoke_directions": {
+            "plane_angle": 0,
+            "out_angle": 90
+          },
+          "smoke_spread_angle": 90
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_brake_cyclone_d2_data.json",
+        "json_path": "",
+        "fields": {
+          "smoke_directions": [
+            {
+              "plane_angle": 30,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -30,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 150,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -150,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 15
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_brake_mastiff_sg_data.json",
+        "json_path": "",
+        "fields": {
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 45
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_brake_pioneer_data.json",
+        "json_path": "",
+        "fields": {
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 55
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_brake_trex_data.json",
+        "json_path": "",
+        "fields": {
+          "smoke_directions": [
+            {
+              "plane_angle": 0,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 180,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 55
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_choke_sg_data.json",
+        "json_path": "",
+        "fields": {
+          "smoke_directions": [
+            {
+              "plane_angle": 30,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -30,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": 150,
+              "out_angle": 0
+            },
+            {
+              "plane_angle": -150,
+              "out_angle": 0
+            }
+          ],
+          "smoke_spread_angle": 15
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_compensator_trident_data.json",
+        "json_path": "",
+        "fields": {
+          "smoke_directions": [
+            {
+              "plane_angle": 150,
+              "out_angle": 20
+            },
+            {
+              "plane_angle": 30,
+              "out_angle": 20
+            },
+            {
+              "plane_angle": -90,
+              "out_angle": 15
+            }
+          ],
+          "smoke_spread_angle": 25
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_knight_qd_data.json",
+        "json_path": "",
+        "fields": {
+          "flash_hider": 0.2,
+          "smoke_directions": {
+            "plane_angle": 0,
+            "out_angle": 90
+          },
+          "smoke_spread_angle": 90
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_mirage_data.json",
+        "json_path": "",
+        "fields": {
+          "flash_hider": 0.13,
+          "smoke_directions": {
+            "plane_angle": 0,
+            "out_angle": 90
+          },
+          "smoke_spread_angle": 90
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_phantom_s1_data.json",
+        "json_path": "",
+        "fields": {
+          "flash_hider": 0.13,
+          "smoke_directions": {
+            "plane_angle": 0,
+            "out_angle": 90
+          },
+          "smoke_spread_angle": 90
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_ptilopsis_data.json",
+        "json_path": "",
+        "fields": {
+          "flash_hider": 0.13,
+          "smoke_directions": {
+            "plane_angle": 0,
+            "out_angle": 90
+          },
+          "smoke_spread_angle": 90
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_sg_data.json",
+        "json_path": "",
+        "fields": {
+          "flash_hider": 0.2,
+          "smoke_directions": {
+            "plane_angle": 0,
+            "out_angle": 90
+          },
+          "smoke_spread_angle": 90
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_socom_rc1_data.json",
+        "json_path": "",
+        "fields": {
+          "flash_hider": 0.2,
+          "smoke_directions": {
+            "plane_angle": 0,
+            "out_angle": 90
+          },
+          "smoke_spread_angle": 90
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_ursus_data.json",
+        "json_path": "",
+        "fields": {
+          "flash_hider": 0.2,
+          "smoke_directions": {
+            "plane_angle": 0,
+            "out_angle": 90
+          },
+          "smoke_spread_angle": 90
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_vulture_data.json",
+        "json_path": "",
+        "fields": {
+          "flash_hider": 0.2,
+          "smoke_directions": {
+            "plane_angle": 0,
+            "out_angle": 90
+          },
+          "smoke_spread_angle": 90
+        }
+      },
+      {
+        "path": "src/main/resources/assets/tacz/custom/tacz_default_gun/data/tacz/data/attachments/muzzle_silencer_wraith_data.json",
+        "json_path": "",
+        "fields": {
+          "flash_hider": 0.13,
+          "smoke_directions": {
+            "plane_angle": 0,
+            "out_angle": 90
+          },
+          "smoke_spread_angle": 90
+        }
+      }
+    ],
+    "animation_particle_channels": []
+  }
+}
