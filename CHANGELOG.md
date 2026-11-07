@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.43] - 2026-11-08
+
+### Added
+
+- Read native crawl (crawling and not swimming) for Lua `isCrawl`, slow movement
+  classification, preparation-time LIE spread and per-shot camera recoil multiplier
+  (default .5, Taurus 943 .75). Fully ADS retains priority; heat and received-input
+  displacement sampling remain unchanged. Existing recoil tails are not rescaled.
+- No new hooks, symbols, packets, C-key control, pitch clamp or recoil push.
+  Synthetic tests and runtime acceptance: `docs/CRAWL-NATIVE-0.4.43.md`.
+- 0.4.41 / 0.4.42 are assigned to the parallel active-unload branch; integrate in
+  version order. This isolated branch starts at 0.4.40 and does not include unload.
+
 ## [0.4.40] - 2026-11-08
 
 ### Added

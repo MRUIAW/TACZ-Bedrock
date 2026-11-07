@@ -17,6 +17,7 @@
 #include "mc/deps/core/math/Vec2.h"
 #include "client/gameplay/ClientAim.h"
 #include "client/gameplay/ClientShooter.h"
+#include "client/animation/GunAnimation.h"
 #include "model/CameraRecoil.h"
 #include "mod/TaczMod.h"
 
@@ -84,8 +85,12 @@ void shot(pack::GunRecoil const& data, pack::ResourceId const& gun, int64_t trig
     auto aiming = aim::snapshot();
     if (aiming.world != world || aiming.gun != gun) return; // UI/put-away/nonlocal/stale selection
     if (statsWorld != world) { statsWorld = world; shots = steps = 0; }
-    // RecoilModifier is neutral without attachments; no crawl pose has been implemented.
-    auto modifier = model::cameraRecoilModifier(aiming.progress, aiming.ironZoom, 1, 1);
+    auto const* entry = TaczMod::getInstance().gunPacks().gun(gun);
+    if (!entry) return;
+    // Same-shot owned value: only newly generated curves consume this pose.
+    // Attachments remain neutral. Never rescale an existing recoil tail on exit.
+    auto crawl = gun::crawlRecoilMultiplier(anim::crawling(world, aiming.client, aiming.player, gun), entry->data.crawlRecoilMultiplier);
+    auto modifier = model::cameraRecoilModifier(aiming.progress, aiming.ironZoom, crawl, 1);
     static std::mt19937 random{std::random_device{}()};
     auto pitch = model::buildRecoilCurve(data.pitch, modifier, random);
     auto yaw = model::buildRecoilCurve(data.yaw, modifier, random);

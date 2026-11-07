@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.40**（2026-11-08，目标 Minecraft Bedrock 1.26.60 + LeviLamina 26.60.3；实现按 TACZ 1.1.8，并已加入 1.2.0 的第一批兼容修复）。0.4.40 库存冷却已实现待验收，见 [INVENTORY-COOLING-0.4.40](INVENTORY-COOLING-0.4.40.md)。0.4.39 修复开镜世界放大过大（冻结腰射基准，灵敏度对齐 Expo），已实机验收，见 [ADS-WORLD-BASE-0.4.39](ADS-WORLD-BASE-0.4.39.md)；世界 FOV 只读诊断默认关闭，见 [ADS-FOV-DIAG-0.4.38](ADS-FOV-DIAG-0.4.38.md)；腰射 model_fov 与 ADS 预设见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md)。爆炸、过热、蓄力、背包直接供弹已实机验收（爆炸粒子有两个已知问题）。server 临时按 ID 判断靶方块，待 LL 修复导出后恢复 vftable。
+> 当前开发版本 **0.4.43**（2026-11-08，目标 Minecraft Bedrock 1.26.60 + LeviLamina 26.60.3；实现按 TACZ 1.1.8，并已加入 1.2.0 的第一批兼容修复）。原生 crawl 消费已实现待验收，见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md)；0.4.41/0.4.42 由并行主动卸弹分支占用，合并时按序，本隔离分支不包含卸弹。0.4.40 库存冷却已实现待验收，见 [INVENTORY-COOLING-0.4.40](INVENTORY-COOLING-0.4.40.md)。0.4.39 世界放大/灵敏度已实机验收，见 [ADS-WORLD-BASE-0.4.39](ADS-WORLD-BASE-0.4.39.md)；世界 FOV 只读诊断默认关闭，见 [ADS-FOV-DIAG-0.4.38](ADS-FOV-DIAG-0.4.38.md)；腰射 model_fov 与 ADS 预设见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md)。爆炸、过热、蓄力、背包直接供弹已实机验收（爆炸粒子有两个已知问题）。server 临时按 ID 判断靶方块，待 LL 修复导出后恢复 vftable。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -119,6 +119,7 @@
 | 蓄力（Rhino 357、Taurus 等） | ✅ | 0.4.31 | AUTO/HOLD/DELAY、服务端权威 tick、输入/同步、Lua/动画；用户实测蓄力正常（2026-11-07）；HOLD/DELAY 模式没有用独立配置测试；见 [CHARGE-0.4.31](CHARGE-0.4.31.md) |
 | 爆炸（M320、RPG-7 等） | 🟡 | 0.4.29 | 服务端命中/空中引信、Java 自定义范围伤害/击退、单实体判定、按枪包破坏方块；用户实测伤害和方块破坏正常（2026-11-07）。**已知问题：爆炸粒子在约 32 格外不显示；RPG 与 M320 的爆炸粒子半透明**（原生爆炸表现，未查原因，随粒子后续处理）；见 [EXPLOSION-0.4.29](EXPLOSION-0.4.29.md) |
 | 近战（螳螂刀、武士刀等） | ⬜ | — | tick_heat 分发验收不代表近战机制完成 |
+| 原生 crawl 接入 | 🟨 已实现待验收 | 0.4.43 | 只读 `isCrawling && !isSwimming`；Lua/慢速动画、准备期 LIE 散布、每发镜头倍率；不含 C 键、pitch 限制或 recoil push。见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |
 | 自带配件 `builtin_attachments`（如 AUG 默认瞄具） | → | — | 用户决定（2026-11-07）移交阶段 7，与配件系统一起做：Java 渲染、瞄准倍率、相机、鼠标灵敏度都要先查配件索引，依赖配件数据加载 |
 | 命令 `/tacz give ammo` 的弹药 ID 参数 | ⬜ | — | 0.4.32 实测：`/tacz give ammo tacz:308 64` 报语法错误（意外的 `:`），加引号 `"tacz:308"` 可用。参数类型按冒号处理，待改成直接接受命名空间 ID（`/tacz ammo <数量>` 不受影响） |
 | 第三方枪包扩展字段与 Lua 接口 | 🟡 | 0.4.10–0.4.11 | 已完成上述配件查询及 Lua 射击接口，其余按审计清单逐项实现；Arcana 专属部分见阶段 9 |
@@ -287,6 +288,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
 | 0.4.40 | 11-08 | TACZ 1.2.0 库存冷却：非主手枪按 `inventory_cooling_per_tick` 每 tick 减热并在零热解锁；背包/快捷栏/副手、旧包兼容及 Java 时间线 synthetic 回归；无新增 hook/符号/网络包。**已实现待验收**，见 [INVENTORY-COOLING-0.4.40](INVENTORY-COOLING-0.4.40.md) |
+| 0.4.43 | 11-08 | 原生 crawl 的动画、LIE 散布与镜头倍率；无新增 hook/符号/网络包，**已实现待验收**，见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md)。0.4.41/0.4.42 由并行主动卸弹分支占用，合并时按序，本分支不含卸弹 |
 | 0.4.39 | 11-07 | 冻结腰射世界基准，去除 ADS 减速叠加放大；松镜平滑交还原生 FOV，灵敏度对齐 Java 1.2.0 Expo，保留真实 base/returned 诊断。**实机通过**：PKM 稳态倍率 1.329971（修前 1.82），与 Java 目测一致；RPG-7 起变时机、疾跑、开镜中改 FOV 均正常。见 [ADS-WORLD-BASE-0.4.39](ADS-WORLD-BASE-0.4.39.md) |
 | 0.4.38 | 11-07 | **仅诊断**：默认关闭的世界 FOV 双 variable/base/返回值、稳态腰射/ADS、现有世界 effects pass 投影读取；不改行为、不新增 hook/网络包，见 [ADS-FOV-DIAG-0.4.38](ADS-FOV-DIAG-0.4.38.md) |
 | 0.4.37 | 11-07 | 腰射 model_fov；ADS 预设/分轴位置/模型与世界 FOV 曲线、26 easing、legacy 回归。**实机通过**（2026-11-08，世界放大另由 0.4.39 修正），见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md) |

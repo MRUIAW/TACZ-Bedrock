@@ -9,6 +9,7 @@
 #include "model/ShellEjection.h"
 #include "model/MuzzleFlash.h"
 #include "pack/ResourceId.h"
+#include "gun/NativeCrawl.h"
 
 // Client adapter for TACZ's Lua animation state machine. All VM/controller logic is shared.
 namespace tacz::client::anim {
@@ -26,6 +27,9 @@ void movementTick();
 void captureMovementTick(); // capture each real tick, even with multiple ticks per frame
 bool actionsBlocked();
 bool aimAllowed(); // Java blocks put-away, not the draw/reload animation itself
+// Frame-thread snapshot refreshed inside the existing local-player/world scope.
+// Recoil copies it once per shot; no native pointer or curve-tail rescaling.
+bool crawling(uint64_t world, uintptr_t client, uintptr_t player, pack::ResourceId const& gun);
 void clear();
 
 struct Snapshot {

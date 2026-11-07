@@ -23,6 +23,7 @@ struct AnimationContext {
     bool inputAvailable = false;
     float moveMagnitude = 0;
     bool onGround = false, crouching = false, sprinting = false, movingSlowly = false;
+    bool crawling = false;
     bool canSlide = true; // GunData.can_slide defaults to true, as in Java.
     bool aiming = false;
     float aimingProgress = 0;

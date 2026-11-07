@@ -130,9 +130,10 @@ inline bool reduceAmmoOnce(Bolt bolt, GunAmmo& ammo) {
     return false;
 }
 
-// InaccuracyType.getInaccuracyType. Bedrock has no prone pose, so LIE never applies.
-inline InaccuracyType inaccuracyType(bool aiming, bool sneaking, double speedPerTick) {
+// InaccuracyType.getInaccuracyType, default airborne hip-fire policy disabled.
+inline InaccuracyType inaccuracyType(bool aiming, bool sneaking, double speedPerTick, bool crawling = false) {
     if (aiming) return InaccuracyType::Aim;
+    if (crawling) return InaccuracyType::Lie;
     if (sneaking) return InaccuracyType::Sneak;
     if (speedPerTick > 0.05) return InaccuracyType::Move;
     return InaccuracyType::Stand;
@@ -141,7 +142,9 @@ inline InaccuracyType inaccuracyType(bool aiming, bool sneaking, double speedPer
 // InaccuracyModifier.initCache: the gun's value for the state plus the fire mode's aim or
 // other addend, never below 0.
 inline float inaccuracy(GunData const& data, std::optional<FireMode> mode, InaccuracyType type) {
-    float base = 0;
+    // Registry validation fills missing states, including LIE=2.5. Keep the same
+    // crawl fallback for standalone/legacy data supplied without a registry.
+    float base = type == InaccuracyType::Lie ? 2.5f : 0.f;
     if (data.inaccuracy) {
         if (auto it = data.inaccuracy->find(type); it != data.inaccuracy->end()) base = it->second;
     }

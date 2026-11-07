@@ -314,7 +314,7 @@ struct AnimationStateMachine::Impl {
         a["getChargeProgress"] = [](AnimationContext& c) { return c.chargeProgress; };
         a["getMaxCharge"] = [](AnimationContext& c) { return c.maxCharge; };
         a["getChargeThreshold"] = [](AnimationContext& c) { return c.chargeThreshold; };
-        a["isCrawl"] = [](AnimationContext&) { return false; };
+        a["isCrawl"] = [](AnimationContext& c) { return c.crawling; };
 
         auto n = lua.new_usertype<NbtView>("LuaNbtAccessor", sol::no_constructor);
         n["contains"] = [](NbtView& v, std::string const& key, sol::optional<double> type) {
@@ -337,7 +337,7 @@ struct AnimationStateMachine::Impl {
 };
 
 std::string_view movementInput(AnimationContext const& c) {
-    if (!c.inputAvailable || c.movingSlowly) return "idle";
+    if (!c.inputAvailable || c.movingSlowly || c.crawling) return "idle";
     if (c.sprinting) return "run";
     return c.moveMagnitude > .01f ? "walk" : "idle";
 }

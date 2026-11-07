@@ -2,6 +2,7 @@
 
 #include <string_view>
 #include "gun/HitInput.h"
+#include "gun/NativeCrawl.h"
 #include "gun/ShootRules.h"
 
 namespace tacz::gun {
@@ -15,13 +16,13 @@ struct RoundInaccuracy {
 };
 
 inline RoundInaccuracy authInputInaccuracy(AuthInputRing const& input, pack::GunData const& data,
-    std::optional<pack::FireMode> mode, bool aiming, bool sneaking, float heat = 0) {
+    std::optional<pack::FireMode> mode, bool aiming, bool sneaking, float heat = 0, bool crawling = false) {
     RoundInaccuracy result;
     result.samples = unsigned(input.latest.has_value()) + unsigned(input.previous.has_value());
     // User-chosen receipt-phase analogue of HitboxHelper.getPlayerVelocity.
     // No native-motion fallback, tick normalization or packet-tick filtering.
     if (input.latest && input.previous) result.movement = input.latest->pos - input.previous->pos;
-    result.type = inaccuracyType(aiming, sneaking, glm::length(result.movement));
+    result.type = inaccuracyType(aiming, sneaking, glm::length(result.movement), crawling);
     result.value = inaccuracy(data, mode, result.type);
     if (data.heat) result.value = std::max(0.f, result.value * heatInaccuracyMod(*data.heat, heat));
     return result;

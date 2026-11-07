@@ -61,6 +61,8 @@ struct Session {
     bool loggedHidden = false;
     int dimension=0;
     uintptr_t renderClient = 0;
+    uintptr_t posePlayer = 0;
+    uint64_t poseWorld = 0;
     bool cameraAllowed = false;
     float cameraZoom = 1;
     std::string measuredTrack;
@@ -173,7 +175,10 @@ void refresh() {
     c.partialTicks = client->getFrameAlpha();
     c.crouching = player->isSneaking();
     c.canSlide = data.canSlide;
-    c.movingSlowly = c.crouching; // Java isMovingSlowly: crouching or crawling (crawl not implemented)
+    c.crawling = gun::nativeCrawl(player->isCrawling(), player->isSwimming());
+    session->posePlayer = reinterpret_cast<uintptr_t>(player);
+    session->poseWorld = shooter::worldToken();
+    c.movingSlowly = c.crouching || c.crawling;
     c.sprinting = player->isSprinting();
     c.onGround = player->isOnGround();
     auto& entity = player->getEntityContext();
@@ -449,7 +454,8 @@ void captureMovementTick() {
     // input N times. No Lua is called from the tick callback.
     lua::AnimationContext movement;
     movement.sprinting = player->isSprinting();
-    movement.movingSlowly = player->isSneaking();
+    movement.crawling = gun::nativeCrawl(player->isCrawling(), player->isSwimming());
+    movement.movingSlowly = player->isSneaking() || movement.crawling;
     if (auto move = player->getEntityContext().tryGetComponent<MoveInputComponent>()) {
         movement.inputAvailable = true;
         auto const& m = move->mMove.get();
@@ -470,6 +476,11 @@ void captureMovementTick() {
 
 bool actionsBlocked() { return hand.blocked(static_cast<int64_t>(nowSeconds() * 1000)); }
 bool aimAllowed() { return currentGun && !hand.puttingAway && hand.visible == hand.selected; }
+bool crawling(uint64_t world, uintptr_t client, uintptr_t player, pack::ResourceId const& gun) {
+    return world && world == shooter::worldToken() && session && !hand.puttingAway
+        && currentGun == gun && session->poseWorld == world && session->renderClient == client
+        && session->posePlayer == player && session->context.crawling;
+}
 
 Snapshot snapshot() {
     std::lock_guard lock(mutex);
