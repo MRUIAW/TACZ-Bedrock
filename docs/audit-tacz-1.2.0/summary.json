@@ -1,0 +1,629 @@
+{
+  "baseline": "955b5a48bf9a69f2c691957b874211a496ed610b",
+  "old": "b482eff8c94a733ac8d0910193fca3893954027c",
+  "new": "618c927fe4b1a41ddbbfd11dfcb8af638ac570f0",
+  "default_pack_paths": [
+    "src/main/resources/assets/tacz/custom/tacz_default_gun",
+    "src/main/resources/assets/tacz/custom/tacz_default_gun"
+  ],
+  "changed_files": 2135,
+  "java_changed": 364,
+  "counts": {
+    "ammo": {
+      "old": 24,
+      "new": 25,
+      "added": [
+        "300blk"
+      ],
+      "removed": []
+    },
+    "attachments": {
+      "old": 99,
+      "new": 128,
+      "added": [
+        "ammo_mod_overpressure_recoil",
+        "grip_magpul_afg",
+        "grip_troy",
+        "laser_ngal",
+        "muzzle_silencer_socom_rc1",
+        "oem_barrel_cannon",
+        "oem_grip_cover",
+        "oem_m16a1_handguard_a2",
+        "oem_m1897_bayonet",
+        "oem_side_cover",
+        "oem_sight_1",
+        "oem_sight_2",
+        "oem_sight_aug",
+        "oem_sight_hk",
+        "oem_stock_removed",
+        "oem_stock_unfolded",
+        "scope_1866_4x",
+        "scope_amg_10",
+        "scope_c79",
+        "scope_mk4ert",
+        "scope_pso_1",
+        "scope_reap_ir",
+        "scope_xl50",
+        "scope_xm157",
+        "sight_1p87",
+        "sight_apm4s",
+        "sight_infitac_fmp13",
+        "stock_heavy_ctr",
+        "stock_psg"
+      ],
+      "removed": []
+    },
+    "guns": {
+      "old": 54,
+      "new": 70,
+      "added": [
+        "ak12",
+        "ak74m",
+        "hcar",
+        "hk_mp7a1",
+        "hm50b",
+        "m1866",
+        "m1897",
+        "mcx_spear_lt",
+        "mk18",
+        "mrad",
+        "pkm",
+        "qr_24",
+        "scar_mk20",
+        "svd",
+        "tec_9",
+        "urgi"
+      ],
+      "removed": []
+    },
+    "recipes": {
+      "old": 172,
+      "new": 199,
+      "added": [
+        "data/tacz/recipes/ammo/300blk.json",
+        "data/tacz/recipes/attachments/ammo_mod_overpressure_recoil.json",
+        "data/tacz/recipes/attachments/grip_magpul_afg.json",
+        "data/tacz/recipes/attachments/grip_troy.json",
+        "data/tacz/recipes/attachments/laser_ngal.json",
+        "data/tacz/recipes/attachments/muzzle_silencer_socom_rc1.json",
+        "data/tacz/recipes/attachments/scope_1866_4x.json",
+        "data/tacz/recipes/attachments/scope_amg_10.json",
+        "data/tacz/recipes/attachments/scope_c79.json",
+        "data/tacz/recipes/attachments/scope_mk4ert.json",
+        "data/tacz/recipes/attachments/scope_reap_ir.json",
+        "data/tacz/recipes/attachments/scope_xl50.json",
+        "data/tacz/recipes/attachments/scope_xm157.json",
+        "data/tacz/recipes/attachments/sight_1p87.json",
+        "data/tacz/recipes/attachments/sight_apm4s.json",
+        "data/tacz/recipes/attachments/sight_infitac_fmp13.json",
+        "data/tacz/recipes/attachments/stock_heavy_ctr.json",
+        "data/tacz/recipes/gun/ak12.json",
+        "data/tacz/recipes/gun/ak74m.json",
+        "data/tacz/recipes/gun/hcar.json",
+        "data/tacz/recipes/gun/hk_mp7a1.json",
+        "data/tacz/recipes/gun/hm50b.json",
+        "data/tacz/recipes/gun/m1866.json",
+        "data/tacz/recipes/gun/m1897.json",
+        "data/tacz/recipes/gun/mcx_spear_lt.json",
+        "data/tacz/recipes/gun/mk18.json",
+        "data/tacz/recipes/gun/mrad.json",
+        "data/tacz/recipes/gun/pkm.json",
+        "data/tacz/recipes/gun/qr_24.json",
+        "data/tacz/recipes/gun/scar_mk20.json",
+        "data/tacz/recipes/gun/svd.json",
+        "data/tacz/recipes/gun/taurus943.json",
+        "data/tacz/recipes/gun/tec_9.json",
+        "data/tacz/recipes/gun/urgi.json"
+      ],
+      "removed": [
+        "data/tacz/recipes/attachments/oem_stock_heavy.json",
+        "data/tacz/recipes/attachments/oem_stock_light.json",
+        "data/tacz/recipes/attachments/oem_stock_tactical.json",
+        "data/tacz/recipes/attachments/sight_acro_rifle.json",
+        "data/tacz/recipes/attachments/sight_deltapoint_rifle.json",
+        "data/tacz/recipes/attachments/sight_fastfire_rifle.json",
+        "data/tacz/recipes/attachments/sight_pk06_rifle.json"
+      ]
+    },
+    "slot_adapters": {
+      "old": 0,
+      "new": 6,
+      "added": [
+        "riser_pistol_high",
+        "riser_pistol_low",
+        "riser_pistol_mid",
+        "riser_rail_high",
+        "riser_rail_mid",
+        "riser_rail_unity"
+      ],
+      "removed": []
+    }
+  },
+  "json_mode": "production parseJsonText",
+  "json_scan_errors": {
+    "old": [],
+    "new": []
+  },
+  "features": {
+    "old": {
+      "state_machine=tacz:ak47_state_machine": [
+        "assets/tacz/display/guns/ak47_display.json"
+      ],
+      "state_machine=tacz:b93r_state_machine": [
+        "assets/tacz/display/guns/b93r_display.json"
+      ],
+      "state_machine=tacz:db_short_state_machine": [
+        "assets/tacz/display/guns/db_short_display.json"
+      ],
+      "state_machine=tacz:deagle_state_machine": [
+        "assets/tacz/display/guns/deagle_display.json",
+        "assets/tacz/display/guns/deagle_golden_display.json"
+      ],
+      "state_machine=tacz:default_state_machine": [
+        "assets/tacz/display/guns/m9a4_display.json",
+        "assets/tacz/display/guns/rpk_display.json"
+      ],
+      "state_machine=tacz:fn_evolys_state_machine": [
+        "assets/tacz/display/guns/fn_evolys_display.json"
+      ],
+      "state_machine=tacz:fn_fal_state_machine": [
+        "assets/tacz/display/guns/fn_fal_display.json"
+      ],
+      "state_machine=tacz:g36k_state_machine": [
+        "assets/tacz/display/guns/g36k_display.json"
+      ],
+      "state_machine=tacz:glock_17_state_machine": [
+        "assets/tacz/display/guns/glock_17_display.json"
+      ],
+      "state_machine=tacz:hk416d_state_machine": [
+        "assets/tacz/display/guns/hk416d_display.json"
+      ],
+      "state_machine=tacz:hk_g3_state_machine": [
+        "assets/tacz/display/guns/hk_g3_display.json"
+      ],
+      "state_machine=tacz:hk_mk23_state_machine": [
+        "assets/tacz/display/guns/hk_mk23_display.json"
+      ],
+      "state_machine=tacz:hk_mp5a5_state_machine": [
+        "assets/tacz/display/guns/hk_mp5a5_display.json"
+      ],
+      "state_machine=tacz:kar98_state_machine": [
+        "assets/tacz/display/guns/kar98_display.json"
+      ],
+      "state_machine=tacz:m1014_state_machine": [
+        "assets/tacz/display/guns/m1014_display.json"
+      ],
+      "state_machine=tacz:m107_state_machine": [
+        "assets/tacz/display/guns/m107_display.json"
+      ],
+      "state_machine=tacz:m16a4_state_machine": [
+        "assets/tacz/display/guns/m16a4_display.json"
+      ],
+      "state_machine=tacz:m249_state_machine": [
+        "assets/tacz/display/guns/m249_display.json"
+      ],
+      "state_machine=tacz:m4a1_state_machine": [
+        "assets/tacz/display/guns/m4a1_display.json"
+      ],
+      "state_machine=tacz:m870_state_machine": [
+        "assets/tacz/display/guns/m870_display.json"
+      ],
+      "state_machine=tacz:manual_action_state_machine": [
+        "assets/tacz/display/guns/ai_awp_display.json",
+        "assets/tacz/display/guns/m700_display.json",
+        "assets/tacz/display/guns/m95_display.json"
+      ],
+      "state_machine=tacz:minigun_state_machine": [
+        "assets/tacz/display/guns/minigun_display.json"
+      ],
+      "state_machine=tacz:qbz_191_state_machine": [
+        "assets/tacz/display/guns/qbz_191_display.json"
+      ],
+      "state_machine=tacz:scar_h_state_machine": [
+        "assets/tacz/display/guns/scar_h_display.json"
+      ],
+      "state_machine=tacz:scar_l_state_machine": [
+        "assets/tacz/display/guns/scar_l_display.json"
+      ],
+      "state_machine=tacz:sks_tactical_state_machine": [
+        "assets/tacz/display/guns/sks_tactical_display.json"
+      ],
+      "state_machine=tacz:spas_12_state_machine": [
+        "assets/tacz/display/guns/spas_12_display.json"
+      ],
+      "state_machine=tacz:spr15hb_state_machine": [
+        "assets/tacz/display/guns/spr15hb_display.json"
+      ],
+      "state_machine=tacz:taurus500_state_machine": [
+        "assets/tacz/display/guns/rhino357_display.json",
+        "assets/tacz/display/guns/taurus500_display.json",
+        "assets/tacz/display/guns/taurus943_display.json"
+      ],
+      "state_machine=tacz:timeless50_state_machine": [
+        "assets/tacz/display/guns/timeless50_display.json"
+      ],
+      "state_machine=tacz:vector45_state_machine": [
+        "assets/tacz/display/guns/vector45_display.json"
+      ]
+    },
+    "new": {
+      "ads_preset=tacz:renew": [
+        "assets/tacz/display/guns/aa12_display.json",
+        "assets/tacz/display/guns/ai_awp_display.json",
+        "assets/tacz/display/guns/ak12_display.json",
+        "assets/tacz/display/guns/ak47_display.json",
+        "assets/tacz/display/guns/ak74m_display.json",
+        "assets/tacz/display/guns/aug_display.json",
+        "assets/tacz/display/guns/b93r_display.json",
+        "assets/tacz/display/guns/cz75_display.json",
+        "assets/tacz/display/guns/db_long_display.json",
+        "assets/tacz/display/guns/db_short_display.json",
+        "assets/tacz/display/guns/deagle_display.json",
+        "assets/tacz/display/guns/deagle_golden_display.json",
+        "assets/tacz/display/guns/fn_evolys_display.json",
+        "assets/tacz/display/guns/fn_fal_display.json",
+        "assets/tacz/display/guns/g36k_display.json",
+        "assets/tacz/display/guns/glock_17_display.json",
+        "assets/tacz/display/guns/hcar_display.json",
+        "assets/tacz/display/guns/hk416d_display.json",
+        "assets/tacz/display/guns/hk_g3_display.json",
+        "assets/tacz/display/guns/hk_mk23_display.json",
+        "assets/tacz/display/guns/hk_mp5a5_display.json",
+        "assets/tacz/display/guns/hk_mp7a1_display.json",
+        "assets/tacz/display/guns/hm50b_display.json",
+        "assets/tacz/display/guns/kar98_display.json",
+        "assets/tacz/display/guns/lonetrail_display.json",
+        "assets/tacz/display/guns/m1014_display.json",
+        "assets/tacz/display/guns/m107_display.json",
+        "assets/tacz/display/guns/m16a1_display.json",
+        "assets/tacz/display/guns/m16a4_display.json",
+        "assets/tacz/display/guns/m1866_display.json",
+        "assets/tacz/display/guns/m1897_display.json",
+        "assets/tacz/display/guns/m1911_display.json",
+        "assets/tacz/display/guns/m249_display.json",
+        "assets/tacz/display/guns/m4a1_display.json",
+        "assets/tacz/display/guns/m700_display.json",
+        "assets/tacz/display/guns/m870_display.json",
+        "assets/tacz/display/guns/m95_display.json",
+        "assets/tacz/display/guns/m9a4_display.json",
+        "assets/tacz/display/guns/mcx_spear_lt_display.json",
+        "assets/tacz/display/guns/mk14_display.json",
+        "assets/tacz/display/guns/mk18_display.json",
+        "assets/tacz/display/guns/mrad_display.json",
+        "assets/tacz/display/guns/p320_display.json",
+        "assets/tacz/display/guns/p90_display.json",
+        "assets/tacz/display/guns/pkm_display.json",
+        "assets/tacz/display/guns/qbz_191_display.json",
+        "assets/tacz/display/guns/qbz_95_display.json",
+        "assets/tacz/display/guns/qr_24_display.json",
+        "assets/tacz/display/guns/rhino357_display.json",
+        "assets/tacz/display/guns/rpk_display.json",
+        "assets/tacz/display/guns/scar_h_display.json",
+        "assets/tacz/display/guns/scar_l_display.json",
+        "assets/tacz/display/guns/scar_mk20_display.json",
+        "assets/tacz/display/guns/sks_tactical_display.json",
+        "assets/tacz/display/guns/spas_12_display.json",
+        "assets/tacz/display/guns/spr15hb_display.json",
+        "assets/tacz/display/guns/springfield1873_display.json",
+        "assets/tacz/display/guns/svd_display.json",
+        "assets/tacz/display/guns/taurus500_display.json",
+        "assets/tacz/display/guns/taurus943_display.json",
+        "assets/tacz/display/guns/tec_9_display.json",
+        "assets/tacz/display/guns/timeless50_display.json",
+        "assets/tacz/display/guns/type_81_display.json",
+        "assets/tacz/display/guns/ump45_display.json",
+        "assets/tacz/display/guns/urgi_display.json",
+        "assets/tacz/display/guns/uzi_display.json",
+        "assets/tacz/display/guns/vector45_display.json"
+      ],
+      "allow_ammo_unload=True": [
+        "data/tacz/data/guns/aa12_data.json",
+        "data/tacz/data/guns/ai_awp_data.json",
+        "data/tacz/data/guns/ak12_data.json",
+        "data/tacz/data/guns/ak47_data.json",
+        "data/tacz/data/guns/ak74m_data.json",
+        "data/tacz/data/guns/aug_data.json",
+        "data/tacz/data/guns/b93r_data.json",
+        "data/tacz/data/guns/cz75_data.json",
+        "data/tacz/data/guns/db_long_data.json",
+        "data/tacz/data/guns/db_short_data.json",
+        "data/tacz/data/guns/deagle_data.json",
+        "data/tacz/data/guns/deagle_golden_data.json",
+        "data/tacz/data/guns/fn_evolys_data.json",
+        "data/tacz/data/guns/fn_fal_data.json",
+        "data/tacz/data/guns/g36k_data.json",
+        "data/tacz/data/guns/glock_17_data.json",
+        "data/tacz/data/guns/hcar_data.json",
+        "data/tacz/data/guns/hk416d_data.json",
+        "data/tacz/data/guns/hk_g3_data.json",
+        "data/tacz/data/guns/hk_mk23_data.json",
+        "data/tacz/data/guns/hk_mp5a5_data.json",
+        "data/tacz/data/guns/hk_mp7a1_data.json",
+        "data/tacz/data/guns/hm50b_data.json",
+        "data/tacz/data/guns/kar98_data.json",
+        "data/tacz/data/guns/lonetrail_data.json",
+        "data/tacz/data/guns/m1014_data.json",
+        "data/tacz/data/guns/m107_data.json",
+        "data/tacz/data/guns/m16a1_data.json",
+        "data/tacz/data/guns/m16a4_data.json",
+        "data/tacz/data/guns/m1866_data.json",
+        "data/tacz/data/guns/m1897_data.json",
+        "data/tacz/data/guns/m1911_data.json",
+        "data/tacz/data/guns/m249_data.json",
+        "data/tacz/data/guns/m320_data.json",
+        "data/tacz/data/guns/m4a1_data.json",
+        "data/tacz/data/guns/m700_data.json",
+        "data/tacz/data/guns/m870_data.json",
+        "data/tacz/data/guns/m95_data.json",
+        "data/tacz/data/guns/m9a4_data.json",
+        "data/tacz/data/guns/mcx_spear_lt_data.json",
+        "data/tacz/data/guns/minigun_data.json",
+        "data/tacz/data/guns/mk14_data.json",
+        "data/tacz/data/guns/mk18_data.json",
+        "data/tacz/data/guns/mrad_data.json",
+        "data/tacz/data/guns/p320_data.json",
+        "data/tacz/data/guns/p90_data.json",
+        "data/tacz/data/guns/pkm_data.json",
+        "data/tacz/data/guns/qbz_191_data.json",
+        "data/tacz/data/guns/qbz_95_data.json",
+        "data/tacz/data/guns/qr_24_data.json",
+        "data/tacz/data/guns/rhino357_data.json",
+        "data/tacz/data/guns/rpg7_data.json",
+        "data/tacz/data/guns/rpk_data.json",
+        "data/tacz/data/guns/scar_h_data.json",
+        "data/tacz/data/guns/scar_l_data.json",
+        "data/tacz/data/guns/scar_mk20_data.json",
+        "data/tacz/data/guns/sks_tactical_data.json",
+        "data/tacz/data/guns/spas_12_data.json",
+        "data/tacz/data/guns/spr15hb_data.json",
+        "data/tacz/data/guns/springfield1873_data.json",
+        "data/tacz/data/guns/svd_data.json",
+        "data/tacz/data/guns/taurus500_data.json",
+        "data/tacz/data/guns/tec_9_data.json",
+        "data/tacz/data/guns/timeless50_data.json",
+        "data/tacz/data/guns/type_81_data.json",
+        "data/tacz/data/guns/ump45_data.json",
+        "data/tacz/data/guns/urgi_data.json",
+        "data/tacz/data/guns/uzi_data.json",
+        "data/tacz/data/guns/vector45_data.json"
+      ],
+      "force_aim_exit_on_reload=True": [
+        "data/tacz/data/guns/db_long_data.json",
+        "data/tacz/data/guns/db_short_data.json",
+        "data/tacz/data/guns/m1897_data.json",
+        "data/tacz/data/guns/m249_data.json",
+        "data/tacz/data/guns/pkm_data.json",
+        "data/tacz/data/guns/rhino357_data.json",
+        "data/tacz/data/guns/taurus500_data.json",
+        "data/tacz/data/guns/taurus943_data.json"
+      ],
+      "inventory_cooling_per_tick=3.25": [
+        "data/tacz/data/guns/minigun_data.json"
+      ],
+      "lua_references_v2": [
+        "assets/tacz/scripts/ak12_state_machine.lua",
+        "assets/tacz/scripts/ak47_state_machine.lua",
+        "assets/tacz/scripts/b93r_state_machine.lua",
+        "assets/tacz/scripts/db_short_state_machine.lua",
+        "assets/tacz/scripts/deagle_state_machine.lua",
+        "assets/tacz/scripts/default_state_machine_v2.lua",
+        "assets/tacz/scripts/devotion_lmg_state_machine.lua",
+        "assets/tacz/scripts/fn_evolys_state_machine.lua",
+        "assets/tacz/scripts/fn_fal_state_machine.lua",
+        "assets/tacz/scripts/g36k_state_machine.lua",
+        "assets/tacz/scripts/glock_17_state_machine.lua",
+        "assets/tacz/scripts/hcar_state_machine.lua",
+        "assets/tacz/scripts/hk416d_state_machine.lua",
+        "assets/tacz/scripts/hk_g3_state_machine.lua",
+        "assets/tacz/scripts/hk_mk23_state_machine.lua",
+        "assets/tacz/scripts/hk_mp5a5_state_machine.lua",
+        "assets/tacz/scripts/hk_mp7a1_state_machine.lua",
+        "assets/tacz/scripts/m1014_state_machine.lua",
+        "assets/tacz/scripts/m107_state_machine.lua",
+        "assets/tacz/scripts/m16a4_state_machine.lua",
+        "assets/tacz/scripts/m1866_state_machine.lua",
+        "assets/tacz/scripts/m1897_state_machine.lua",
+        "assets/tacz/scripts/m249_state_machine.lua",
+        "assets/tacz/scripts/m4a1_state_machine.lua",
+        "assets/tacz/scripts/manual_action_state_machine.lua",
+        "assets/tacz/scripts/mcx_spear_lt_state_machine.lua",
+        "assets/tacz/scripts/minigun_state_machine.lua",
+        "assets/tacz/scripts/mk14_state_machine.lua",
+        "assets/tacz/scripts/mk18_state_machine.lua",
+        "assets/tacz/scripts/pkm_state_machine.lua",
+        "assets/tacz/scripts/qbz_191_state_machine.lua",
+        "assets/tacz/scripts/qr_24_state_machine.lua",
+        "assets/tacz/scripts/rpk_state_machine.lua",
+        "assets/tacz/scripts/scar_h_state_machine.lua",
+        "assets/tacz/scripts/scar_l_state_machine.lua",
+        "assets/tacz/scripts/scar_mk20_state_machine.lua",
+        "assets/tacz/scripts/sks_tactical_state_machine.lua",
+        "assets/tacz/scripts/spr15hb_state_machine.lua",
+        "assets/tacz/scripts/svd_state_machine.lua",
+        "assets/tacz/scripts/taurus500_state_machine.lua",
+        "assets/tacz/scripts/tec_9_state_machine.lua",
+        "assets/tacz/scripts/timeless50_state_machine.lua",
+        "assets/tacz/scripts/vector45_state_machine.lua"
+      ],
+      "recoil_push={'air_strength': 0.25, 'crawl_strength': 0.0, 'ground_strength': 0.05, 'sneak_strength': 0.025}": [
+        "data/tacz/data/guns/m107_data.json",
+        "data/tacz/data/guns/m95_data.json"
+      ],
+      "state_machine=tacz:ai_awp_state_machine": [
+        "assets/tacz/display/guns/ai_awp_display.json"
+      ],
+      "state_machine=tacz:ak12_state_machine": [
+        "assets/tacz/display/guns/ak12_display.json"
+      ],
+      "state_machine=tacz:ak47_state_machine": [
+        "assets/tacz/display/guns/ak47_display.json",
+        "assets/tacz/display/guns/ak74m_display.json"
+      ],
+      "state_machine=tacz:b93r_state_machine": [
+        "assets/tacz/display/guns/b93r_display.json"
+      ],
+      "state_machine=tacz:db_short_state_machine": [
+        "assets/tacz/display/guns/db_short_display.json"
+      ],
+      "state_machine=tacz:deagle_state_machine": [
+        "assets/tacz/display/guns/deagle_display.json",
+        "assets/tacz/display/guns/deagle_golden_display.json"
+      ],
+      "state_machine=tacz:default_state_machine_v2": [
+        "assets/tacz/display/guns/aa12_display.json",
+        "assets/tacz/display/guns/aug_display.json",
+        "assets/tacz/display/guns/cz75_display.json",
+        "assets/tacz/display/guns/db_long_display.json",
+        "assets/tacz/display/guns/lonetrail_display.json",
+        "assets/tacz/display/guns/m16a1_display.json",
+        "assets/tacz/display/guns/m1911_display.json",
+        "assets/tacz/display/guns/m320_display.json",
+        "assets/tacz/display/guns/m9a4_display.json",
+        "assets/tacz/display/guns/p320_display.json",
+        "assets/tacz/display/guns/p90_display.json",
+        "assets/tacz/display/guns/qbz_95_display.json",
+        "assets/tacz/display/guns/rpg7_display.json",
+        "assets/tacz/display/guns/springfield1873_display.json",
+        "assets/tacz/display/guns/svd_display.json",
+        "assets/tacz/display/guns/type_81_display.json",
+        "assets/tacz/display/guns/ump45_display.json",
+        "assets/tacz/display/guns/uzi_display.json"
+      ],
+      "state_machine=tacz:fn_evolys_state_machine": [
+        "assets/tacz/display/guns/fn_evolys_display.json"
+      ],
+      "state_machine=tacz:fn_fal_state_machine": [
+        "assets/tacz/display/guns/fn_fal_display.json"
+      ],
+      "state_machine=tacz:g36k_state_machine": [
+        "assets/tacz/display/guns/g36k_display.json"
+      ],
+      "state_machine=tacz:glock_17_state_machine": [
+        "assets/tacz/display/guns/glock_17_display.json"
+      ],
+      "state_machine=tacz:hcar_state_machine": [
+        "assets/tacz/display/guns/hcar_display.json"
+      ],
+      "state_machine=tacz:hk416d_state_machine": [
+        "assets/tacz/display/guns/hk416d_display.json"
+      ],
+      "state_machine=tacz:hk_g3_state_machine": [
+        "assets/tacz/display/guns/hk_g3_display.json"
+      ],
+      "state_machine=tacz:hk_mk23_state_machine": [
+        "assets/tacz/display/guns/hk_mk23_display.json"
+      ],
+      "state_machine=tacz:hk_mp5a5_state_machine": [
+        "assets/tacz/display/guns/hk_mp5a5_display.json"
+      ],
+      "state_machine=tacz:hk_mp7a1_state_machine": [
+        "assets/tacz/display/guns/hk_mp7a1_display.json"
+      ],
+      "state_machine=tacz:hm50b_state_machine": [
+        "assets/tacz/display/guns/hm50b_display.json"
+      ],
+      "state_machine=tacz:kar98_state_machine": [
+        "assets/tacz/display/guns/kar98_display.json"
+      ],
+      "state_machine=tacz:m1014_state_machine": [
+        "assets/tacz/display/guns/m1014_display.json"
+      ],
+      "state_machine=tacz:m107_state_machine": [
+        "assets/tacz/display/guns/m107_display.json"
+      ],
+      "state_machine=tacz:m16a4_state_machine": [
+        "assets/tacz/display/guns/m16a4_display.json"
+      ],
+      "state_machine=tacz:m1866_state_machine": [
+        "assets/tacz/display/guns/m1866_display.json"
+      ],
+      "state_machine=tacz:m1897_state_machine": [
+        "assets/tacz/display/guns/m1897_display.json"
+      ],
+      "state_machine=tacz:m249_state_machine": [
+        "assets/tacz/display/guns/m249_display.json"
+      ],
+      "state_machine=tacz:m4a1_state_machine": [
+        "assets/tacz/display/guns/m4a1_display.json"
+      ],
+      "state_machine=tacz:m870_unload_state_machine": [
+        "assets/tacz/display/guns/m870_display.json"
+      ],
+      "state_machine=tacz:m95_state_machine": [
+        "assets/tacz/display/guns/m95_display.json"
+      ],
+      "state_machine=tacz:manual_action_state_machine": [
+        "assets/tacz/display/guns/m700_display.json"
+      ],
+      "state_machine=tacz:mcx_spear_lt_state_machine": [
+        "assets/tacz/display/guns/mcx_spear_lt_display.json"
+      ],
+      "state_machine=tacz:minigun_state_machine": [
+        "assets/tacz/display/guns/minigun_display.json"
+      ],
+      "state_machine=tacz:mk14_state_machine": [
+        "assets/tacz/display/guns/mk14_display.json"
+      ],
+      "state_machine=tacz:mk18_state_machine": [
+        "assets/tacz/display/guns/mk18_display.json",
+        "assets/tacz/display/guns/urgi_display.json"
+      ],
+      "state_machine=tacz:mrad_state_machine": [
+        "assets/tacz/display/guns/mrad_display.json"
+      ],
+      "state_machine=tacz:pkm_state_machine": [
+        "assets/tacz/display/guns/pkm_display.json"
+      ],
+      "state_machine=tacz:qbz_191_state_machine": [
+        "assets/tacz/display/guns/qbz_191_display.json"
+      ],
+      "state_machine=tacz:qr_24_state_machine": [
+        "assets/tacz/display/guns/qr_24_display.json"
+      ],
+      "state_machine=tacz:rpk_state_machine": [
+        "assets/tacz/display/guns/rpk_display.json"
+      ],
+      "state_machine=tacz:scar_h_state_machine": [
+        "assets/tacz/display/guns/scar_h_display.json"
+      ],
+      "state_machine=tacz:scar_l_state_machine": [
+        "assets/tacz/display/guns/scar_l_display.json"
+      ],
+      "state_machine=tacz:scar_mk20_state_machine": [
+        "assets/tacz/display/guns/scar_mk20_display.json"
+      ],
+      "state_machine=tacz:sks_tactical_state_machine": [
+        "assets/tacz/display/guns/sks_tactical_display.json"
+      ],
+      "state_machine=tacz:spas_12_state_machine": [
+        "assets/tacz/display/guns/spas_12_display.json"
+      ],
+      "state_machine=tacz:spr15hb_state_machine": [
+        "assets/tacz/display/guns/spr15hb_display.json"
+      ],
+      "state_machine=tacz:taurus500_state_machine": [
+        "assets/tacz/display/guns/rhino357_display.json",
+        "assets/tacz/display/guns/taurus500_display.json"
+      ],
+      "state_machine=tacz:taurus943_state_machine": [
+        "assets/tacz/display/guns/taurus943_display.json"
+      ],
+      "state_machine=tacz:tec_9_state_machine": [
+        "assets/tacz/display/guns/tec_9_display.json"
+      ],
+      "state_machine=tacz:timeless50_state_machine": [
+        "assets/tacz/display/guns/timeless50_display.json"
+      ],
+      "state_machine=tacz:vector45_state_machine": [
+        "assets/tacz/display/guns/vector45_display.json"
+      ]
+    }
+  },
+  "pack_files": {
+    "old": 3322,
+    "new": 4194,
+    "added": 884,
+    "removed": 12,
+    "changed": 726
+  }
+}

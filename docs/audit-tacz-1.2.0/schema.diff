@@ -1,0 +1,2681 @@
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/PackInfo.java b/src/main/java/com/tacz/guns/client/resource/pojo/PackInfo.java
+index 8927a703..388daa91 100644
+--- a/src/main/java/com/tacz/guns/client/resource/pojo/PackInfo.java
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/PackInfo.java
+@@ -1,9 +1,11 @@
+ package com.tacz.guns.client.resource.pojo;
+ 
+ import com.google.common.collect.Lists;
+ import com.google.gson.annotations.SerializedName;
++import net.minecraft.resources.ResourceLocation;
+ 
++import javax.annotation.Nullable;
+ import java.util.List;
+ 
+ public class PackInfo {
+     @SerializedName("version")
+@@ -26,8 +28,11 @@ public class PackInfo {
+ 
+     @SerializedName("url")
+     private String url;
+ 
++    @SerializedName("logo")
++    private String logo;
++
+     public String getVersion() {
+         return version;
+     }
+ 
+@@ -53,5 +58,14 @@ public class PackInfo {
+ 
+     public String getUrl() {
+         return url;
+     }
++
++    /** Resolves an optional texture path relative to this content pack's namespace. */
++    @Nullable
++    public ResourceLocation getLogo(String namespace) {
++        if (logo == null || logo.isBlank()) {
++            return null;
++        }
++        return ResourceLocation.tryParse(logo.contains(":") ? logo : namespace + ":" + logo);
++    }
+ }
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/animation/bedrock/BedrockAnimation.java b/src/main/java/com/tacz/guns/client/resource/pojo/animation/bedrock/BedrockAnimation.java
+index 54dab49c..36f20296 100644
+--- a/src/main/java/com/tacz/guns/client/resource/pojo/animation/bedrock/BedrockAnimation.java
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/animation/bedrock/BedrockAnimation.java
+@@ -18,8 +18,11 @@ public class BedrockAnimation {
+ 
+     @SerializedName("sound_effects")
+     private SoundEffectKeyframes soundEffects;
+ 
++    @SerializedName("particle_effects")
++    private ParticleEffectKeyframes particleEffects;
++
+     public boolean isLoop() {
+         return loop;
+     }
+ 
+@@ -34,5 +37,9 @@ public class BedrockAnimation {
+ 
+     public SoundEffectKeyframes getSoundEffects() {
+         return soundEffects;
+     }
++
++    public ParticleEffectKeyframes getParticleEffects() {
++        return particleEffects;
++    }
+ }
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/animation/bedrock/ParticleEffectKeyframes.java b/src/main/java/com/tacz/guns/client/resource/pojo/animation/bedrock/ParticleEffectKeyframes.java
+new file mode 100644
+index 00000000..9d202861
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/animation/bedrock/ParticleEffectKeyframes.java
+@@ -0,0 +1,21 @@
++package com.tacz.guns.client.resource.pojo.animation.bedrock;
++
++import com.github.mcmodderanchor.simplebedrockmodel.v1.common.resource.pojo.ParticleEffectData;
++import it.unimi.dsi.fastutil.doubles.Double2ObjectRBTreeMap;
++
++/**
++ * 基岩版动画 {@code particle_effects} 通道关键帧。
++ * <p>
++ * 键为时间（秒），值为 {@link ParticleEffectData}（效果 id + 定位骨骼名）。
++ */
++public class ParticleEffectKeyframes {
++    private final Double2ObjectRBTreeMap<ParticleEffectData> keyframes;
++
++    public ParticleEffectKeyframes(Double2ObjectRBTreeMap<ParticleEffectData> keyframes) {
++        this.keyframes = keyframes;
++    }
++
++    public Double2ObjectRBTreeMap<ParticleEffectData> getKeyframes() {
++        return keyframes;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/SoundData.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/SoundData.java
+new file mode 100644
+index 00000000..8d32266e
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/SoundData.java
+@@ -0,0 +1,164 @@
++package com.tacz.guns.client.resource.pojo.display;
++
++import com.google.gson.*;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.util.RandomSource;
++import org.jetbrains.annotations.Nullable;
++
++import java.lang.reflect.Type;
++
++public class SoundData {
++    private final ResourceLocation sound;
++    @Nullable
++    private final Float volume;
++    @Nullable
++    private final Float pitch;
++    private final float volumeRandomRange;
++    private final float pitchRandomRange;
++
++    private SoundData(ResourceLocation sound, @Nullable Float volume, @Nullable Float pitch, float volumeRandomRange, float pitchRandomRange) {
++        this.sound = sound;
++        this.volume = volume;
++        this.pitch = pitch;
++        this.volumeRandomRange = volumeRandomRange;
++        this.pitchRandomRange = pitchRandomRange;
++    }
++
++    public static SoundData of(ResourceLocation sound) {
++        return new SoundData(sound, null, null, 0, 0);
++    }
++
++    /**
++     * 音效 id，同时也是 tacz_sounds 无对应音源时回退的原版 sound event id。
++     */
++    public ResourceLocation getSound() {
++        return sound;
++    }
++
++    public boolean hasVolume() {
++        return volume != null;
++    }
++
++    @Nullable
++    public Float getVolume() {
++        return volume;
++    }
++
++    public boolean hasPitch() {
++        return pitch != null;
++    }
++
++    @Nullable
++    public Float getPitch() {
++        return pitch;
++    }
++
++    public float getVolumeRandomRange() {
++        return volumeRandomRange;
++    }
++
++    public boolean hasVolumeRandomRange() {
++        return volumeRandomRange > 0;
++    }
++
++    public float getPitchRandomRange() {
++        return pitchRandomRange;
++    }
++
++    public boolean hasPitchRandomRange() {
++        return pitchRandomRange > 0;
++    }
++
++    /**
++     * 解析最终响度：未配置时使用传入的 fallback（保持原有行为），配置了则覆盖；有 volume_random_range 时在 ±range 内随机。
++     */
++    public float resolveVolume(RandomSource random, float fallback) {
++        float base = hasVolume() ? volume : fallback;
++        if (hasVolumeRandomRange()) {
++            base += (random.nextFloat() * 2 - 1) * volumeRandomRange;
++        }
++        return Math.max(0, base);
++    }
++
++    /**
++     * 解析最终音调：未配置时使用传入的 fallback（保持原有行为），配置了则覆盖；有 pitch_random_range 时在 ±range 内随机。
++     */
++    public float resolvePitch(RandomSource random, float fallback) {
++        float base = hasPitch() ? pitch : fallback;
++        if (hasPitchRandomRange()) {
++            base += (random.nextFloat() * 2 - 1) * pitchRandomRange;
++        }
++        return Math.max(0.0001f, base);
++    }
++
++    @Override
++    public String toString() {
++        return "SoundData{sound=" + sound + ", volume=" + volume + ", pitch=" + pitch
++                + ", volumeRandomRange=" + volumeRandomRange + ", pitchRandomRange=" + pitchRandomRange + '}';
++    }
++
++    /**
++     * 兼容字符串（旧形式）与对象（新形式）两种 JSON 写法。
++     */
++    public static class Deserializer implements JsonDeserializer<SoundData> {
++        @Override
++        public SoundData deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
++            // 旧形式：字符串，直接作为音效 id / sound event id
++            if (json.isJsonPrimitive()) {
++                JsonPrimitive primitive = json.getAsJsonPrimitive();
++                if (!primitive.isString()) {
++                    throw new JsonParseException("Sound must be a string id or an object, got: " + json);
++                }
++                ResourceLocation sound = context.deserialize(primitive, ResourceLocation.class);
++                if (sound == null) {
++                    throw new JsonParseException("Sound id must not be null, got: " + json);
++                }
++                return SoundData.of(sound);
++            }
++            if (!json.isJsonObject()) {
++                throw new JsonParseException("Sound must be a string id or an object, got: " + json);
++            }
++            JsonObject object = json.getAsJsonObject();
++            JsonElement idElement = object.get("id");
++            if (idElement == null || !idElement.isJsonPrimitive() || !idElement.getAsJsonPrimitive().isString()) {
++                throw new JsonParseException("Sound object requires a string \"id\" field, got: " + json);
++            }
++            ResourceLocation sound = context.deserialize(idElement, ResourceLocation.class);
++            if (sound == null) {
++                throw new JsonParseException("Sound id must not be null, got: " + json);
++            }
++
++            Float volume = null;
++            if (object.has("volume")) {
++                float v = object.get("volume").getAsFloat();
++                if (v < 0) {
++                    throw new JsonParseException("Sound volume must be >= 0, got: " + json);
++                }
++                volume = v;
++            }
++            Float pitch = null;
++            if (object.has("pitch")) {
++                float p = object.get("pitch").getAsFloat();
++                if (p <= 0) {
++                    throw new JsonParseException("Sound pitch must be > 0, got: " + json);
++                }
++                pitch = p;
++            }
++            float volumeRandomRange = 0;
++            if (object.has("volume_random_range")) {
++                volumeRandomRange = object.get("volume_random_range").getAsFloat();
++                if (volumeRandomRange < 0) {
++                    throw new JsonParseException("Sound volume_random_range must be >= 0, got: " + json);
++                }
++            }
++            float pitchRandomRange = 0;
++            if (object.has("pitch_random_range")) {
++                pitchRandomRange = object.get("pitch_random_range").getAsFloat();
++                if (pitchRandomRange < 0) {
++                    throw new JsonParseException("Sound pitch_random_range must be >= 0, got: " + json);
++                }
++            }
++            return new SoundData(sound, volume, pitch, volumeRandomRange, pitchRandomRange);
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/ammo/AmmoDisplay.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/ammo/AmmoDisplay.java
+index af7c98bf..a8ac2988 100644
+--- a/src/main/java/com/tacz/guns/client/resource/pojo/display/ammo/AmmoDisplay.java
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/ammo/AmmoDisplay.java
+@@ -4,8 +4,9 @@ import com.google.gson.annotations.SerializedName;
+ import com.tacz.guns.client.resource.pojo.display.IDisplay;
+ import net.minecraft.resources.ResourceLocation;
+ 
+ import javax.annotation.Nullable;
++import java.util.List;
+ 
+ public class AmmoDisplay implements IDisplay {
+     @SerializedName("model")
+     private ResourceLocation modelLocation;
+@@ -28,8 +29,19 @@ public class AmmoDisplay implements IDisplay {
+     @Nullable
+     @SerializedName("particle")
+     private AmmoParticle particle;
+ 
++    @Nullable
++    @SerializedName("hit_surface_particles")
++    private List<HitSurfaceParticle> hitSurfaceParticles;
++
++    @Nullable
++    @SerializedName("hit_block_particle_count")
++    private Integer hitBlockParticleCount;
++
++    @SerializedName("enable_bullet_hole")
++    private boolean bulletHoleEnabled = true;
++
+     @SerializedName("tracer_color")
+     private String tracerColor = "0xFFFFFF";
+ 
+     @Nullable
+@@ -63,8 +75,22 @@ public class AmmoDisplay implements IDisplay {
+     public AmmoParticle getParticle() {
+         return particle;
+     }
+ 
++    @Nullable
++    public List<HitSurfaceParticle> getHitSurfaceParticles() {
++        return hitSurfaceParticles;
++    }
++
++    @Nullable
++    public Integer getHitBlockParticleCount() {
++        return hitBlockParticleCount;
++    }
++
++    public boolean isBulletHoleEnabled() {
++        return bulletHoleEnabled;
++    }
++
+     public String getTracerColor() {
+         return tracerColor;
+     }
+ 
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/ammo/HitSurfaceParticle.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/ammo/HitSurfaceParticle.java
+new file mode 100644
+index 00000000..b844073d
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/ammo/HitSurfaceParticle.java
+@@ -0,0 +1,131 @@
++package com.tacz.guns.client.resource.pojo.display.ammo;
++
++import com.google.gson.annotations.SerializedName;
++
++import javax.annotation.Nullable;
++import java.util.List;
++
++public class HitSurfaceParticle {
++    private static final int MAX_COUNT = 32;
++    private static final int MAX_LIFE_TIME = 200;
++    private static final float MAX_OFFSET = 1.0f;
++    private static final float MAX_SPEED = 2.0f;
++    private static final float MAX_SPREAD_ANGLE = 89.0f;
++
++    @SerializedName("name")
++    private String name;
++
++    @SerializedName("count")
++    private int count = 1;
++
++    @Nullable
++    @SerializedName("count_min")
++    private Integer countMin;
++
++    @Nullable
++    @SerializedName("count_max")
++    private Integer countMax;
++
++    @Nullable
++    @SerializedName("count_range")
++    private List<Integer> countRange;
++
++    @SerializedName("life_time")
++    private int lifeTime = 20;
++
++    @Nullable
++    @SerializedName("color")
++    private String color;
++
++    @Nullable
++    @SerializedName("alpha")
++    private Float alpha;
++
++    @Nullable
++    @SerializedName("scale")
++    private Float scale;
++
++    @SerializedName("surface_offset")
++    private float surfaceOffset = 0.03f;
++
++    @SerializedName("random_offset")
++    private float randomOffset = 0.0f;
++
++    @SerializedName("normal_speed")
++    private float normalSpeed = 0.08f;
++
++    @SerializedName("random_speed")
++    private float randomSpeed = 0.02f;
++
++    @SerializedName("spread_angle")
++    private float spreadAngle = 30.0f;
++
++    public String getName() {
++        return name;
++    }
++
++    public int getCount() {
++        return clamp(count, 0, MAX_COUNT);
++    }
++
++    public int getCountMin() {
++        if (countRange != null && !countRange.isEmpty() && countRange.get(0) != null) {
++            return clamp(countRange.get(0), 0, MAX_COUNT);
++        }
++        return countMin == null ? getCount() : clamp(countMin, 0, MAX_COUNT);
++    }
++
++    public int getCountMax() {
++        if (countRange != null && countRange.size() > 1 && countRange.get(1) != null) {
++            return clamp(countRange.get(1), 0, MAX_COUNT);
++        }
++        return countMax == null ? getCount() : clamp(countMax, 0, MAX_COUNT);
++    }
++
++    public int getLifeTime() {
++        return clamp(lifeTime, 1, MAX_LIFE_TIME);
++    }
++
++    @Nullable
++    public String getColor() {
++        return color;
++    }
++
++    @Nullable
++    public Float getAlpha() {
++        return alpha;
++    }
++
++    @Nullable
++    public Float getScale() {
++        return scale;
++    }
++
++    public float getSurfaceOffset() {
++        return clamp(surfaceOffset, 0.0f, MAX_OFFSET);
++    }
++
++    public float getRandomOffset() {
++        return clamp(randomOffset, 0.0f, MAX_OFFSET);
++    }
++
++    public float getNormalSpeed() {
++        return clamp(normalSpeed, 0.0f, MAX_SPEED);
++    }
++
++    public float getRandomSpeed() {
++        return clamp(randomSpeed, 0.0f, MAX_SPEED);
++    }
++
++    public float getSpreadAngle() {
++        return clamp(spreadAngle, 0.0f, MAX_SPREAD_ANGLE);
++    }
++
++    private static int clamp(int value, int min, int max) {
++        return Math.max(min, Math.min(value, max));
++    }
++
++    private static float clamp(float value, float min, float max) {
++        return Math.max(min, Math.min(value, max));
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/attachment/AttachmentDisplay.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/attachment/AttachmentDisplay.java
+index 6dcf569f..925a3a1f 100644
+--- a/src/main/java/com/tacz/guns/client/resource/pojo/display/attachment/AttachmentDisplay.java
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/attachment/AttachmentDisplay.java
+@@ -3,10 +3,12 @@ package com.tacz.guns.client.resource.pojo.display.attachment;
+ import com.google.common.collect.Maps;
+ import com.google.gson.annotations.SerializedName;
+ import com.tacz.guns.client.resource.pojo.display.IDisplay;
+ import com.tacz.guns.client.resource.pojo.display.LaserConfig;
++import com.tacz.guns.client.resource.pojo.display.SoundData;
+ import com.tacz.guns.client.resource.pojo.display.gun.TextShow;
+ import net.minecraft.resources.ResourceLocation;
++import org.joml.Vector3f;
+ 
+ import javax.annotation.Nullable;
+ import java.util.Map;
+ 
+@@ -36,8 +38,15 @@ public class AttachmentDisplay implements IDisplay {
+ 
+     @SerializedName("show_mount")
+     private boolean showMount = true;
+ 
++    /**
++     * Blockbench 模型单位，指向枪口前方；16 单位等于一格。
++     * 用于将第一人称枪口粒子发射原点沿枪口方向前移（如加装长消音器/制退器时）。
++     */
++    @SerializedName("muzzle_flash_offset")
++    private float muzzleFlashOffset = 0.0f;
++
+     @SerializedName("text_show")
+     private Map<String, TextShow> textShows = Maps.newHashMap();
+ 
+     @SerializedName("zoom")
+@@ -50,8 +59,11 @@ public class AttachmentDisplay implements IDisplay {
+ 
+     @SerializedName("scope")
+     private boolean isScope = false;
+ 
++    @SerializedName("scope_lens")
++    private ScopeLensConfig scopeLens = new ScopeLensConfig();
++
+     @SerializedName("sight")
+     private boolean isSight = false;
+ 
+     @SerializedName("fov")
+@@ -60,10 +72,20 @@ public class AttachmentDisplay implements IDisplay {
+     @SerializedName("views_fov")
+     @Nullable
+     private float[] viewsFov;
+ 
++    @SerializedName("idle_scope_height_adjust")
++    private float idleScopeHeightAdjust = 0;
++
+     @SerializedName("sounds")
+-    private Map<String, ResourceLocation> sounds = Maps.newHashMap();
++    private Map<String, SoundData> sounds = Maps.newHashMap();
++
++    @SerializedName("mode")
++    private String variantMode = "replace";
++
++    @SerializedName("mount_offset")
++    @Nullable
++    private Vector3f mountOffset;
+ 
+     public ResourceLocation getSlotTextureLocation() {
+         return slotTextureLocation;
+     }
+@@ -93,8 +115,12 @@ public class AttachmentDisplay implements IDisplay {
+     public boolean isShowMount() {
+         return showMount;
+     }
+ 
++    public float getMuzzleFlashOffset() {
++        return muzzleFlashOffset;
++    }
++
+     public Map<String, TextShow> getTextShows() {
+         return textShows;
+     }
+ 
+@@ -111,8 +137,12 @@ public class AttachmentDisplay implements IDisplay {
+     public boolean isScope() {
+         return isScope;
+     }
+ 
++    public ScopeLensConfig getScopeLens() {
++        return scopeLens;
++    }
++
+     public boolean isSight() {
+         return isSight;
+     }
+ 
+@@ -124,19 +154,37 @@ public class AttachmentDisplay implements IDisplay {
+     public float[] getViewsFov() {
+         return viewsFov;
+     }
+ 
+-    public Map<String, ResourceLocation> getSounds() {
++    public float getIdleScopeHeightAdjust() {
++        return idleScopeHeightAdjust;
++    }
++
++    public Map<String, SoundData> getSounds() {
+         return sounds;
+     }
+ 
++    public String getVariantMode() {
++        return variantMode == null ? "replace" : variantMode;
++    }
++
++    @Nullable
++    public Vector3f getMountOffset() {
++        return mountOffset;
++    }
++
+     @Nullable
+     public LaserConfig getLaserConfig() {
+         return laserConfig;
+     }
+ 
+     @Override
+     public void init() {
++        if (scopeLens == null) scopeLens = new ScopeLensConfig();
++        scopeLens.init();
++        if (!Float.isFinite(muzzleFlashOffset) || muzzleFlashOffset < 0.0f) {
++            muzzleFlashOffset = 0.0f;
++        }
+         if (slotTextureLocation != null) {
+             slotTextureLocation = converter.idToFile(slotTextureLocation);
+         }
+         if (texture != null) {
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/attachment/ScopeLensConfig.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/attachment/ScopeLensConfig.java
+new file mode 100644
+index 00000000..f93643d0
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/attachment/ScopeLensConfig.java
+@@ -0,0 +1,102 @@
++package com.tacz.guns.client.resource.pojo.display.attachment;
++
++import com.google.gson.annotations.SerializedName;
++import com.tacz.guns.client.renderer.scope.ScopeVisionMode;
++import com.tacz.guns.util.ColorHex;
++
++/** Per-attachment lens effects. Missing fields preserve the default optical lens. */
++public class ScopeLensConfig {
++    @SerializedName("distortion")
++    private float distortion = 0.05f;
++
++    @SerializedName("aberration")
++    private float aberration = 0.007f;
++
++    @SerializedName("edge_width")
++    private float edgeWidth = 0.35f;
++
++    @SerializedName("vignette_strength")
++    private float vignetteStrength = 1.0f;
++
++    @SerializedName("vignette_width")
++    private float vignetteWidth = 0.35f;
++
++    @SerializedName("tint")
++    private String tint = "#70AEE8";
++
++    @SerializedName("tint_strength")
++    private float tintStrength = 0.2f;
++
++    @SerializedName("vision_mode")
++    private ScopeVisionMode visionMode = ScopeVisionMode.NORMAL;
++
++    @SerializedName("vision_gain")
++    private float visionGain = 3.0f;
++
++    @SerializedName("vision_noise")
++    private float visionNoise = 0.025f;
++
++    private transient int tintColor = 0x70AEE8;
++
++    public void init() {
++        distortion = clamp(distortion, 0.05f, 0, 0.2f);
++        aberration = clamp(aberration, 0.007f, 0, 0.03f);
++        edgeWidth = clamp(edgeWidth, 0.35f, 0, 2);
++        vignetteStrength = clamp(vignetteStrength, 1.0f, 0, 1);
++        vignetteWidth = clamp(vignetteWidth, 0.35f, 0, 2);
++        tintColor = ColorHex.colorTextToRbgInt(tint == null ? "#70AEE8" : tint);
++        tintStrength = clamp(tintStrength, 0.2f, 0, 1);
++        visionGain = clamp(visionGain, 3.0f, 1, 12);
++        visionNoise = clamp(visionNoise, 0.025f, 0, 0.2f);
++        if (visionMode == null) visionMode = ScopeVisionMode.NORMAL;
++    }
++
++    private static float clamp(float value, float fallback, float min, float max) {
++        return Float.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
++    }
++
++    public float getDistortion() {
++        return distortion;
++    }
++
++    public float getAberration() {
++        return aberration;
++    }
++
++    public float getEdgeWidth() {
++        return edgeWidth;
++    }
++
++    public float getVignetteStrength() {
++        return vignetteStrength;
++    }
++
++    public float getVignetteWidth() {
++        return vignetteWidth;
++    }
++
++    public boolean hasEdgeEffects() {
++        return edgeWidth > 0 && (distortion > 0 || aberration > 0)
++                || vignetteStrength > 0 && vignetteWidth > 0;
++    }
++
++    public int getTint() {
++        return tintColor;
++    }
++
++    public float getTintStrength() {
++        return tintStrength;
++    }
++
++    public ScopeVisionMode getVisionMode() {
++        return visionMode;
++    }
++
++    public float getVisionGain() {
++        return visionGain;
++    }
++
++    public float getVisionNoise() {
++        return visionNoise;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsCurve.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsCurve.java
+new file mode 100644
+index 00000000..5aa1ea30
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsCurve.java
+@@ -0,0 +1,91 @@
++package com.tacz.guns.client.resource.pojo.display.gun;
++
++import com.google.gson.annotations.SerializedName;
++import com.tacz.guns.util.math.Easing;
++import net.minecraft.util.Mth;
++
++/** 开镜进度中的一个运动窗口和缓动曲线。 */
++public class AdsCurve {
++    private float start = 0;
++    private float end = 1;
++    private Ease ease = Ease.LINEAR;
++    private boolean clamp = true;
++
++    public boolean isValid() {
++        return Float.isFinite(start) && Float.isFinite(end)
++                && start >= 0 && end <= 1 && start < end && ease != null;
++    }
++
++    public float evaluate(float progress) {
++        float t = (progress - start) / (end - start);
++        if (clamp) {
++            t = Mth.clamp(t, 0, 1);
++        }
++        return switch (ease) {
++            case LINEAR -> t;
++            case EASE_IN_QUAD -> t * t;
++            case EASE_OUT_QUAD -> 1 - (1 - t) * (1 - t);
++            case EASE_IN_OUT_QUAD -> t < 0.5f ? 2 * t * t : 1 - (float) Math.pow(-2 * t + 2, 2) / 2;
++            case EASE_IN_CUBIC -> t * t * t;
++            case EASE_OUT_CUBIC -> 1 - (1 - t) * (1 - t) * (1 - t);
++            case EASE_IN_OUT_CUBIC -> t < 0.5f ? 4 * t * t * t : 1 - (float) Math.pow(-2 * t + 2, 3) / 2;
++            case EASE_IN_QUART -> (float) Math.pow(t, 4);
++            case EASE_OUT_QUART -> 1 - (float) Math.pow(1 - t, 4);
++            case EASE_IN_OUT_QUART -> t < 0.5f ? 8 * (float) Math.pow(t, 4) : 1 - (float) Math.pow(-2 * t + 2, 4) / 2;
++            case EASE_IN_QUINT -> (float) Math.pow(t, 5);
++            case EASE_OUT_QUINT -> 1 - (float) Math.pow(1 - t, 5);
++            case EASE_IN_OUT_QUINT -> t < 0.5f ? 16 * (float) Math.pow(t, 5) : 1 - (float) Math.pow(-2 * t + 2, 5) / 2;
++            case EASE_IN_SINE -> (float) (1 - Math.cos(t * Math.PI / 2));
++            case EASE_IN_EXPO -> (float) Easing.easeInExpo(t);
++            case EASE_OUT_EXPO -> t <= 0 ? 0 : t >= 1 ? 1 : (float) (1 - Math.pow(2, -10.0 * t));
++            case EASE_IN_OUT_EXPO -> t <= 0 ? 0 : t >= 1 ? 1 : t < 0.5f
++                    ? (float) Math.pow(2, 20.0 * t - 10) / 2
++                    : (float) (2 - Math.pow(2, -20.0 * t + 10)) / 2;
++            case EASE_OUT_SINE -> (float) Math.sin(t * Math.PI / 2);
++            case EASE_IN_OUT_SINE -> (float) ((1 - Math.cos(t * Math.PI)) / 2);
++            // 圆弧曲线在单位区间外没有实数定义，始终限制其输入。
++            case EASE_IN_CIRC -> 1 - (float) Math.sqrt(1 - Math.pow(Mth.clamp(t, 0, 1), 2));
++            case EASE_OUT_CIRC -> (float) Math.sqrt(1 - Math.pow(Mth.clamp(t, 0, 1) - 1, 2));
++            case EASE_IN_OUT_CIRC -> {
++                float u = Mth.clamp(t, 0, 1);
++                yield u < 0.5f ? (1 - (float) Math.sqrt(1 - Math.pow(2 * u, 2))) / 2
++                        : ((float) Math.sqrt(1 - Math.pow(-2 * u + 2, 2)) + 1) / 2;
++            }
++            case EASE_IN_BACK -> (float) (2.70158 * t * t * t - 1.70158 * t * t);
++            case EASE_OUT_BACK -> (float) (1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2));
++            case EASE_IN_OUT_BACK -> t < 0.5f
++                    ? (float) (Math.pow(2 * t, 2) * ((1.70158 * 1.525 + 1) * 2 * t - 1.70158 * 1.525) / 2)
++                    : (float) (Math.pow(2 * t - 2, 2) * ((1.70158 * 1.525 + 1) * (2 * t - 2) + 1.70158 * 1.525) / 2 + 1);
++            case SMOOTHSTEP -> t * t * (3 - 2 * t);
++        };
++    }
++
++    private enum Ease {
++        @SerializedName("linear") LINEAR,
++        @SerializedName(value = "ease_in_sine", alternate = "easeInSine") EASE_IN_SINE,
++        @SerializedName(value = "ease_out_sine", alternate = "easeOutSine") EASE_OUT_SINE,
++        @SerializedName(value = "ease_in_out_sine", alternate = "easeInOutSine") EASE_IN_OUT_SINE,
++        @SerializedName(value = "ease_in_quad", alternate = "easeInQuad") EASE_IN_QUAD,
++        @SerializedName(value = "ease_out_quad", alternate = "easeOutQuad") EASE_OUT_QUAD,
++        @SerializedName(value = "ease_in_out_quad", alternate = "easeInOutQuad") EASE_IN_OUT_QUAD,
++        @SerializedName(value = "ease_in_cubic", alternate = "easeInCubic") EASE_IN_CUBIC,
++        @SerializedName(value = "ease_out_cubic", alternate = "easeOutCubic") EASE_OUT_CUBIC,
++        @SerializedName(value = "ease_in_out_cubic", alternate = "easeInOutCubic") EASE_IN_OUT_CUBIC,
++        @SerializedName(value = "ease_in_quart", alternate = "easeInQuart") EASE_IN_QUART,
++        @SerializedName(value = "ease_out_quart", alternate = "easeOutQuart") EASE_OUT_QUART,
++        @SerializedName(value = "ease_in_out_quart", alternate = "easeInOutQuart") EASE_IN_OUT_QUART,
++        @SerializedName(value = "ease_in_quint", alternate = "easeInQuint") EASE_IN_QUINT,
++        @SerializedName(value = "ease_out_quint", alternate = "easeOutQuint") EASE_OUT_QUINT,
++        @SerializedName(value = "ease_in_out_quint", alternate = "easeInOutQuint") EASE_IN_OUT_QUINT,
++        @SerializedName(value = "ease_in_expo", alternate = "easeInExpo") EASE_IN_EXPO,
++        @SerializedName(value = "ease_out_expo", alternate = "easeOutExpo") EASE_OUT_EXPO,
++        @SerializedName(value = "ease_in_out_expo", alternate = "easeInOutExpo") EASE_IN_OUT_EXPO,
++        @SerializedName(value = "ease_in_circ", alternate = "easeInCirc") EASE_IN_CIRC,
++        @SerializedName(value = "ease_out_circ", alternate = "easeOutCirc") EASE_OUT_CIRC,
++        @SerializedName(value = "ease_in_out_circ", alternate = "easeInOutCirc") EASE_IN_OUT_CIRC,
++        @SerializedName(value = "ease_in_back", alternate = "easeInBack") EASE_IN_BACK,
++        @SerializedName(value = "ease_out_back", alternate = "easeOutBack") EASE_OUT_BACK,
++        @SerializedName(value = "ease_in_out_back", alternate = "easeInOutBack") EASE_IN_OUT_BACK,
++        @SerializedName("smoothstep") SMOOTHSTEP
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsFov.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsFov.java
+new file mode 100644
+index 00000000..2fe1eedd
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsFov.java
+@@ -0,0 +1,26 @@
++package com.tacz.guns.client.resource.pojo.display.gun;
++
++import javax.annotation.Nullable;
++
++/** 模型和世界 FOV 的开镜过渡可分别配置，缺省或无效通道保留原行为。 */
++public class AdsFov {
++    private @Nullable Channel model;
++    private @Nullable Channel world;
++
++    public @Nullable Channel getModel() {
++        return model != null && model.isValid() ? model : null;
++    }
++
++    public @Nullable Channel getWorld() {
++        return world != null && world.isValid() ? world : null;
++    }
++
++    public static class Channel extends AdsCurve {
++        // 缺省保留原有 FOV 平滑器，可按通道关闭。
++        private boolean smooth = true;
++
++        public boolean isSmooth() {
++            return smooth;
++        }
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsPath.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsPath.java
+new file mode 100644
+index 00000000..c7eb0d3d
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsPath.java
+@@ -0,0 +1,32 @@
++package com.tacz.guns.client.resource.pojo.display.gun;
++
++/**
++ * 第一人称开镜定位的分轴曲线，起终点仍由模型的观察节点决定。
++ */
++public class AdsPath {
++    private AdsCurve x = new AdsCurve();
++    private AdsCurve y = new AdsCurve();
++    private AdsCurve z = new AdsCurve();
++    private AdsCurve rotation = new AdsCurve();
++
++    public float x(float progress) {
++        return x.evaluate(progress);
++    }
++
++    public float y(float progress) {
++        return y.evaluate(progress);
++    }
++
++    public float z(float progress) {
++        return z.evaluate(progress);
++    }
++
++    public float rotation(float progress) {
++        return rotation.evaluate(progress);
++    }
++
++    public boolean isValid() {
++        return x != null && x.isValid() && y != null && y.isValid()
++                && z != null && z.isValid() && rotation != null && rotation.isValid();
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsPreset.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsPreset.java
+new file mode 100644
+index 00000000..0abc5059
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsPreset.java
+@@ -0,0 +1,20 @@
++package com.tacz.guns.client.resource.pojo.display.gun;
++
++import com.google.gson.annotations.SerializedName;
++import javax.annotation.Nullable;
++
++/** 枪包中可供多把枪引用的开镜运动和 FOV 预设。 */
++public class AdsPreset {
++    @SerializedName("ads_path")
++    private @Nullable AdsPath path;
++    @SerializedName("ads_fov")
++    private @Nullable AdsFov fov;
++
++    public @Nullable AdsPath getPath() {
++        return path;
++    }
++
++    public @Nullable AdsFov getFov() {
++        return fov;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/GunAmmo.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/GunAmmo.java
+index 6791da09..c9fda080 100644
+--- a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/GunAmmo.java
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/GunAmmo.java
+@@ -1,10 +1,12 @@
+ package com.tacz.guns.client.resource.pojo.display.gun;
+ 
+ import com.google.gson.annotations.SerializedName;
+ import com.tacz.guns.client.resource.pojo.display.ammo.AmmoParticle;
++import com.tacz.guns.client.resource.pojo.display.ammo.HitSurfaceParticle;
+ 
+ import javax.annotation.Nullable;
++import java.util.List;
+ 
+ public class GunAmmo {
+     @Nullable
+     @SerializedName("tracer_color")
+@@ -13,8 +15,16 @@ public class GunAmmo {
+     @Nullable
+     @SerializedName("particle")
+     private AmmoParticle particle = null;
+ 
++    @Nullable
++    @SerializedName("hit_surface_particles")
++    private List<HitSurfaceParticle> hitSurfaceParticles = null;
++
++    @Nullable
++    @SerializedName("enable_bullet_hole")
++    private Boolean bulletHoleEnabled = null;
++
+     @Nullable
+     public String getTracerColor() {
+         return tracerColor;
+     }
+@@ -22,5 +32,15 @@ public class GunAmmo {
+     @Nullable
+     public AmmoParticle getParticle() {
+         return particle;
+     }
++
++    @Nullable
++    public List<HitSurfaceParticle> getHitSurfaceParticles() {
++        return hitSurfaceParticles;
++    }
++
++    @Nullable
++    public Boolean getBulletHoleEnabled() {
++        return bulletHoleEnabled;
++    }
+ }
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/GunDisplay.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/GunDisplay.java
+index 8722422b..b86109a7 100644
+--- a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/GunDisplay.java
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/GunDisplay.java
+@@ -4,8 +4,9 @@ import com.google.common.collect.Maps;
+ import com.google.gson.annotations.SerializedName;
+ import com.tacz.guns.api.item.gun.FireMode;
+ import com.tacz.guns.client.resource.pojo.display.IDisplay;
+ import com.tacz.guns.client.resource.pojo.display.LaserConfig;
++import com.tacz.guns.client.resource.pojo.display.SoundData;
+ import net.minecraft.resources.ResourceLocation;
+ import org.jetbrains.annotations.NotNull;
+ 
+ import javax.annotation.Nullable;
+@@ -21,11 +22,22 @@ public class GunDisplay implements IDisplay {
+     @SerializedName("texture")
+     private ResourceLocation modelTexture;
+     @SerializedName("iron_zoom")
+     private float ironZoom = 1.2f;
++    @SerializedName("model_fov")
++    private float modelFov = 70f;
+     @SerializedName("zoom_model_fov")
+     private float zoomModelFov = 70f;
+     @Nullable
++    @SerializedName("ads_path")
++    private AdsPath adsPath;
++    @Nullable
++    @SerializedName("ads_fov")
++    private AdsFov adsFov;
++    @Nullable
++    @SerializedName("ads_preset")
++    private ResourceLocation adsPreset;
++    @Nullable
+     @SerializedName("lod")
+     private GunLod gunLod;
+     @Nullable
+     @SerializedName("hud")
+@@ -68,9 +80,9 @@ public class GunDisplay implements IDisplay {
+     @SerializedName("3rd_fixed_hand")
+     private boolean playerAnimator3rdFixedHand = false;
+     @Nullable
+     @SerializedName("sounds")
+-    private Map<String, ResourceLocation> sounds;
++    private Map<String, SoundData> sounds;
+     @Nullable
+     @SerializedName("preload_sounds")
+     private List<String> preloadSounds;
+     @Nullable
+@@ -172,9 +184,9 @@ public class GunDisplay implements IDisplay {
+         return thirdPersonAnimation;
+     }
+ 
+     @Nullable
+-    public Map<String, ResourceLocation> getSounds() {
++    public Map<String, SoundData> getSounds() {
+         return sounds;
+     }
+ 
+     @Nullable
+@@ -214,12 +226,29 @@ public class GunDisplay implements IDisplay {
+     public float getIronZoom() {
+         return ironZoom;
+     }
+ 
++    public float getModelFov() {
++        return modelFov;
++    }
++
+     public float getZoomModelFov() {
+         return zoomModelFov;
+     }
+ 
++    @Nullable
++    public AdsPath getAdsPath() {
++        return adsPath;
++    }
++
++    public @Nullable AdsFov getAdsFov() {
++        return adsFov;
++    }
++
++    public @Nullable ResourceLocation getAdsPreset() {
++        return adsPreset;
++    }
++
+     public Map<String, TextShow> getTextShows() {
+         return textShows;
+     }
+ 
+@@ -271,6 +300,9 @@ public class GunDisplay implements IDisplay {
+         }
+         if (muzzleFlash != null && muzzleFlash.texture != null) {
+             muzzleFlash.texture = converter.idToFile(muzzleFlash.texture);
+         }
++        if (shellEjection != null) {
++            shellEjection.init();
++        }
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/MuzzleFlash.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/MuzzleFlash.java
+index 0824be4c..2acfe798 100644
+--- a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/MuzzleFlash.java
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/MuzzleFlash.java
+@@ -1,20 +1,213 @@
+ package com.tacz.guns.client.resource.pojo.display.gun;
+ 
++import com.google.gson.JsonElement;
+ import com.google.gson.annotations.SerializedName;
++import com.tacz.guns.resource.pojo.data.SmokeDirectionData;
+ import net.minecraft.resources.ResourceLocation;
+ 
++import javax.annotation.Nullable;
++
+ public class MuzzleFlash {
++    public enum Type {
++        @SerializedName("default")
++        DEFAULT,
++        @SerializedName("renew")
++        RENEW
++    }
++
++    /** 默认 1p 闪光粒子定义 id。 */
++    public static final ResourceLocation DEFAULT_FIRST_PERSON_FLASH = new ResourceLocation("tacz", "muzzle_flash");
++    /** 默认 1p 烟雾粒子定义 id。 */
++    public static final ResourceLocation DEFAULT_FIRST_PERSON_SMOKE = new ResourceLocation("tacz", "muzzle_flash_smoke");
++    /** 默认 3p 闪光粒子定义 id。 */
++    public static final ResourceLocation DEFAULT_THIRD_PERSON_FLASH = new ResourceLocation("tacz", "muzzle_flash");
++    /** 默认 3p 烟雾粒子定义 id。 */
++    public static final ResourceLocation DEFAULT_THIRD_PERSON_SMOKE = new ResourceLocation("tacz", "muzzle_flash_smoke");
++
++    /**
++     * 枪口效果类型：default 走旧的四边形火光渲染；renew 使用第一人称 snowstorm 粒子系统。
++     */
++    @SerializedName("type")
++    private Type type = Type.DEFAULT;
++
+     @SerializedName("texture")
+     protected ResourceLocation texture = null;
+ 
+     @SerializedName("scale")
+     private float scale = 1;
+ 
++    /** Renew 开火时第一人称枪械的最低方块光，0 表示不额外照明。 */
++    @SerializedName("flash_light_level")
++    private int flashLightLevel = 15;
++
++    /**
++     * 第一人称火光粒子定义 id（对应 assets/&lt;namespace&gt;/particle_definitions/ 下的定义）。
++     * 缺省为 {@link #DEFAULT_FIRST_PERSON_FLASH}；显式写 {@code null} 表示第一人称不生成火光。
++     */
++    @SerializedName("first_person_flash")
++    private ResourceLocation firstPersonFlash = DEFAULT_FIRST_PERSON_FLASH;
++
++    /**
++     * 第一人称烟雾粒子定义 id。缺省为 {@link #DEFAULT_FIRST_PERSON_SMOKE}；
++     * 显式写 {@code null} 表示第一人称不生成烟雾。
++     */
++    @SerializedName("first_person_smoke")
++    private ResourceLocation firstPersonSmoke = DEFAULT_FIRST_PERSON_SMOKE;
++
++    /**
++     * 第三人称火光粒子定义 id。缺省为 {@link #DEFAULT_THIRD_PERSON_FLASH}；
++     * 显式写 {@code null} 表示第三人称不生成火光。
++     */
++    @SerializedName("third_person_flash")
++    private ResourceLocation thirdPersonFlash = DEFAULT_THIRD_PERSON_FLASH;
++
++    /**
++     * 第三人称烟雾粒子定义 id。缺省为 {@link #DEFAULT_THIRD_PERSON_SMOKE}；
++     * 显式写 {@code null} 表示第三人称不生成烟雾。
++     */
++    @SerializedName("third_person_smoke")
++    private ResourceLocation thirdPersonSmoke = DEFAULT_THIRD_PERSON_SMOKE;
++
++    /**
++     * 粒子初速度倍率，以 molang 变量 {@code v.muzzle_speed}（枪焰）/ {@code v.smoke_vel}（枪烟）
++     * 传入粒子定义，缺省 1.0。
++     */
++    @SerializedName("initial_speed_scale")
++    private float initialSpeedScale = 1.0f;
++
++    /**
++     * 烟雾粒子数量，以 molang 变量 {@code v.muzzle_particle_count}（枪焰）/
++     * {@code v.smoke_count}（枪烟）传入粒子定义。缺省 0 表示使用粒子定义内置默认值（15）。
++     */
++    @SerializedName("smoke_particle_count")
++    private float smokeParticleCount = 0f;
++
++    /**
++     * 枪烟尺寸倍率，以 molang 变量 {@code v.smoke_size} 传入枪烟粒子定义，与 {@link #scale} 完全解耦。
++     * 缺省 0 表示使用粒子定义内置默认大小（等价于 1.0），不跟随枪焰的 {@code scale}。
++     */
++    @SerializedName("smoke_scale")
++    private float smokeScale = 0f;
++
++    /**
++     * 枪烟的默认发射方向（裸枪状态）。装上枪口配件后由配件的同名字段接管——
++     * 枪口配件本身就替换了枪口模型，排烟方式随之覆盖。
++     * <p>
++     * 写法与配件一致：单方向 {@code [x, y, z]} 或多方向 {@code [[x, y, z], ...]}，
++     * {@code [0, 0, -1]} 为枪口正前方、{@code [0, 1, 0]} 为正上方。
++     * 不填、格式非法或零向量时视为不干预，保持默认的均匀四散。
++     */
++    @SerializedName("smoke_direction")
++    @Nullable
++    private JsonElement smokeDirection = null;
++
++    /** 角度方向：平面角 0=右、90=上；外倾角为正时朝枪口前方。最多四路。 */
++    @SerializedName("smoke_directions")
++    @Nullable
++    private JsonElement smokeDirections = null;
++
++    /** 每路烟雾的圆锥半角，单位为度。仅与角度方向配合使用。 */
++    @SerializedName("smoke_spread_angle")
++    @Nullable
++    private Float smokeSpreadAngle = null;
++
++    /**
++     * 枪烟方向的随机散布量，仅在配置了 {@link #smokeDirection} 时生效；
++     * 不填则用 {@link SmokeDirectionData#DEFAULT_SPREAD}。装上枪口配件后由配件接管。
++     */
++    @SerializedName("smoke_spread")
++    @Nullable
++    private Float smokeSpread = null;
++
++    public Type getType() {
++        return type == null ? Type.DEFAULT : type;
++    }
++
++    public boolean isRenew() {
++        return getType() == Type.RENEW;
++    }
++
+     public ResourceLocation getTexture() {
+         return texture;
+     }
+ 
+     public float getScale() {
+         return scale;
+     }
++
++    public int getFlashLightLevel() {
++        return Math.max(0, Math.min(15, flashLightLevel));
++    }
++
++    /**
++     * @return 第一人称火光粒子 id；{@code null} 表示显式配置为不生成
++     */
++    @Nullable
++    public ResourceLocation getFirstPersonFlashId() {
++        return firstPersonFlash;
++    }
++
++    /**
++     * @return 第一人称烟雾粒子 id；{@code null} 表示显式配置为不生成
++     */
++    @Nullable
++    public ResourceLocation getFirstPersonSmokeId() {
++        return firstPersonSmoke;
++    }
++
++    /**
++     * @return 第三人称火光粒子 id；{@code null} 表示显式配置为不生成
++     */
++    @Nullable
++    public ResourceLocation getThirdPersonFlashId() {
++        return thirdPersonFlash;
++    }
++
++    /**
++     * @return 第三人称烟雾粒子 id；{@code null} 表示显式配置为不生成
++     */
++    @Nullable
++    public ResourceLocation getThirdPersonSmokeId() {
++        return thirdPersonSmoke;
++    }
++
++    public float getInitialSpeedScale() {
++        return Float.isFinite(initialSpeedScale) ? initialSpeedScale : 1.0f;
++    }
++
++    /**
++     * @return 烟雾粒子数量；0 表示使用粒子定义内置默认值
++     */
++    public float getSmokeParticleCount() {
++        return Float.isFinite(smokeParticleCount) ? smokeParticleCount : 0f;
++    }
++
++    /**
++     * @return 枪烟尺寸倍率；0 表示使用粒子定义内置默认大小
++     */
++    public float getSmokeScale() {
++        return Float.isFinite(smokeScale) && smokeScale > 0f ? smokeScale : 0f;
++    }
++
++    /**
++     * @return 归一化后的枪烟发射方向列表；未配置或配置非法时为 {@code null}（不干预）。
++     *         写法与容错规则见 {@link SmokeDirectionData#parseDirections}。
++     */
++    @Nullable
++    public float[][] getSmokeDirections() {
++        return SmokeDirectionData.parseDirections(smokeDirection);
++    }
++
++    /**
++     * @return 枪烟发射方向的随机散布量；未配置或非法时用
++     *         {@link SmokeDirectionData#DEFAULT_SPREAD}。
++     */
++    public float getSmokeSpread() {
++        return SmokeDirectionData.parseSpread(smokeSpread);
++    }
++
++    @Nullable
++    public SmokeDirectionData.Config getSmokeDirectionConfig() {
++        return SmokeDirectionData.parse(smokeDirections, smokeSpreadAngle, smokeDirection, smokeSpread);
++    }
+ }
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/Rangefinder.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/Rangefinder.java
+new file mode 100644
+index 00000000..11c84805
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/Rangefinder.java
+@@ -0,0 +1,46 @@
++package com.tacz.guns.client.resource.pojo.display.gun;
++
++import com.google.gson.annotations.SerializedName;
++import com.tacz.guns.util.ColorHex;
++import org.apache.commons.lang3.StringUtils;
++
++public class Rangefinder {
++    @SerializedName("max_distance")
++    private float maxDistance = 512.0f;
++
++    @SerializedName("refresh_tick")
++    private int refreshTick = 2;
++
++    @SerializedName("show_impact_prediction")
++    private boolean showImpactPrediction = false;
++
++    @SerializedName("impact_prediction_color")
++    private String impactPredictionColor = "#FFFFFF";
++
++    @SerializedName("impact_prediction_scale")
++    private float impactPredictionScale = 1.0f;
++
++    public float getMaxDistance() {
++        return maxDistance < 0 ? 512.0f : maxDistance;
++    }
++
++    public int getRefreshTick() {
++        return refreshTick <= 0 ? 2 : refreshTick;
++    }
++
++    public boolean isShowImpactPrediction() {
++        return showImpactPrediction;
++    }
++
++    public int getImpactPredictionColor() {
++        String colorText = StringUtils.trimToEmpty(impactPredictionColor);
++        if (colorText.length() == 6) {
++            colorText = "#" + colorText;
++        }
++        return 0xFF000000 | ColorHex.colorTextToRbgInt(colorText);
++    }
++
++    public float getImpactPredictionScale() {
++        return impactPredictionScale <= 0.0f ? 1.0f : impactPredictionScale;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/RangefinderManager.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/RangefinderManager.java
+new file mode 100644
+index 00000000..119051de
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/RangefinderManager.java
+@@ -0,0 +1,270 @@
++package com.tacz.guns.client.resource.pojo.display.gun;
++
++import com.tacz.guns.api.GunProperties;
++import com.tacz.guns.api.TimelessAPI;
++import com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator;
++import com.tacz.guns.api.entity.IGunOperator;
++import com.tacz.guns.api.item.IGun;
++import com.tacz.guns.client.resource.index.ClientGunIndex;
++import com.tacz.guns.client.resource.GunDisplayInstance;
++import com.tacz.guns.client.event.CameraSetupEvent;
++import com.tacz.guns.config.common.AmmoConfig;
++import com.tacz.guns.resource.modifier.AttachmentCacheProperty;
++import com.tacz.guns.resource.pojo.data.gun.BulletData;
++import com.tacz.guns.resource.pojo.data.gun.GunData;
++import com.tacz.guns.util.HitboxHelper;
++import com.tacz.guns.util.block.BlockRayTrace;
++import com.tacz.guns.util.math.Easing;
++import com.tacz.guns.util.math.MathUtil;
++import com.tacz.guns.util.time.GunTime;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.util.Mth;
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.ClipContext;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.BlockHitResult;
++import net.minecraft.world.phys.HitResult;
++import net.minecraft.world.phys.Vec3;
++import net.minecraftforge.api.distmarker.Dist;
++import net.minecraftforge.api.distmarker.OnlyIn;
++
++import javax.annotation.Nullable;
++import java.util.Comparator;
++import java.util.Optional;
++import java.util.function.Predicate;
++
++@OnlyIn(Dist.CLIENT)
++public final class RangefinderManager {
++    private static final String MISS_TEXT = "---";
++    private static final double ENTITY_XZ_EXPAND = 0.25;
++    private static final double ENTITY_Y_EXPAND = 8.0;
++    private static final long MILLIS_PER_TICK = 50L;
++    private static final Predicate<Entity> RANGEFINDER_TARGETS = entity -> entity != null && entity.isPickable() && !entity.isSpectator() && entity.isAlive();
++
++    private static Rangefinder currentConfig = null;
++    private static long lastUpdateTimestamp = 0L;
++    private static int lastRefreshTick = 2;
++    private static String text = MISS_TEXT;
++    private static boolean hitEntity = false;
++    private static double hitDistance = 0.0;
++    private static float impactProjectionY = 0.0f;
++    private static int impactPredictionColor = 0xFFFFFFFF;
++    private static float impactPredictionScale = 1.0f;
++    private static boolean showImpactPrediction = false;
++
++    private RangefinderManager() {
++    }
++
++    public static void resetTimestamps() {
++        currentConfig = null;
++        lastUpdateTimestamp = 0L;
++        lastRefreshTick = 2;
++        clearResult();
++    }
++
++    public static void setCurrentConfig(@Nullable Rangefinder config) {
++        currentConfig = config;
++    }
++
++    public static void clearCurrentConfig() {
++        currentConfig = null;
++    }
++
++    public static String getText(ItemStack stack) {
++        if (currentConfig == null) {
++            return "";
++        }
++        Minecraft mc = Minecraft.getInstance();
++        LocalPlayer player = mc.player;
++        if (player == null || stack == null || stack.isEmpty()) {
++            lastUpdateTimestamp = 0L;
++            clearResult();
++            return MISS_TEXT;
++        }
++        int refreshTick = currentConfig.getRefreshTick();
++        long now = GunTime.nowMillis();
++        if (lastUpdateTimestamp != 0L && GunTime.isWithin(lastUpdateTimestamp, refreshTick * MILLIS_PER_TICK) && refreshTick == lastRefreshTick) {
++            return text;
++        }
++        lastUpdateTimestamp = now;
++        lastRefreshTick = refreshTick;
++        updateResult(player, stack, currentConfig);
++        return text;
++    }
++
++    public static boolean shouldRenderImpactPrediction() {
++        if (!showImpactPrediction) {
++            return false;
++        }
++        Minecraft mc = Minecraft.getInstance();
++        LocalPlayer player = mc.player;
++        if (player == null || !GunTime.isWithin(lastUpdateTimestamp, (lastRefreshTick + 1L) * MILLIS_PER_TICK)) {
++            showImpactPrediction = false;
++            return false;
++        }
++        if (!(player instanceof IClientPlayerGunOperator operator) || operator.getClientAimingProgress(mc.getFrameTime()) < 0.9f) {
++            showImpactPrediction = false;
++            return false;
++        }
++        return true;
++    }
++
++    public static float getImpactProjectionY() {
++        return impactProjectionY;
++    }
++
++    public static int getImpactPredictionColor() {
++        return impactPredictionColor;
++    }
++
++    public static float getImpactPredictionScale() {
++        return impactPredictionScale;
++    }
++
++    private static void updateResult(LocalPlayer player, ItemStack stack, Rangefinder config) {
++        impactPredictionColor = config.getImpactPredictionColor();
++        impactPredictionScale = config.getImpactPredictionScale();
++        if (!(stack.getItem() instanceof IGun iGun) || !(player instanceof IClientPlayerGunOperator operator)) {
++            clearResult();
++            return;
++        }
++        if (operator.getClientAimingProgress(Minecraft.getInstance().getFrameTime()) < 0.9f) {
++            clearResult();
++            return;
++        }
++
++        float maxDistance = config.getMaxDistance();
++        Vec3 start = player.getEyePosition(Minecraft.getInstance().getFrameTime());
++        Vec3 look = player.getViewVector(Minecraft.getInstance().getFrameTime());
++        Vec3 end = start.add(look.scale(maxDistance));
++
++        BlockHitResult blockResult = BlockRayTrace.rayTraceBlocks(player.level(), new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
++        double blockDistance = blockResult.getType() == HitResult.Type.MISS ? Double.MAX_VALUE : start.distanceTo(blockResult.getLocation());
++        EntityHit entityHit = findEntityHit(player, start, end, blockDistance).orElse(null);
++
++        if (entityHit != null) {
++            double distance = start.distanceTo(entityHit.hitPos());
++            setDistanceText(distance, true, maxDistance);
++            updateImpactPrediction(player, stack, iGun, config, distance);
++        } else if (blockDistance != Double.MAX_VALUE) {
++            setDistanceText(blockDistance, false, maxDistance);
++            showImpactPrediction = false;
++        } else {
++            clearResult();
++        }
++    }
++
++    private static Optional<EntityHit> findEntityHit(LocalPlayer player, Vec3 start, Vec3 end, double maxDistance) {
++        AABB scanBox = new AABB(start, end).inflate(ENTITY_XZ_EXPAND, ENTITY_Y_EXPAND, ENTITY_XZ_EXPAND);
++        return player.level().getEntities(player, scanBox, RANGEFINDER_TARGETS)
++                .stream()
++                .filter(entity -> !entity.equals(player))
++                .filter(entity -> !entity.isPassengerOfSameVehicle(player))
++                .map(entity -> HitboxHelper.getFixedBoundingBox(entity, player).inflate(ENTITY_XZ_EXPAND, ENTITY_Y_EXPAND, ENTITY_XZ_EXPAND).clip(start, end).map(EntityHit::new).orElse(null))
++                .filter(hit -> hit != null && start.distanceTo(hit.hitPos()) <= maxDistance)
++                .min(Comparator.comparingDouble(hit -> start.distanceTo(hit.hitPos())));
++    }
++
++    private static void setDistanceText(double distance, boolean entityHit, float maxDistance) {
++        hitDistance = distance;
++        hitEntity = entityHit;
++        int roundedDistance = Mth.floor(distance + 0.5);
++        // 与距离使用相同的取整规则，按测距上限的位数补零。
++        int digits = Integer.toString(Mth.floor(maxDistance + 0.5)).length();
++        String distanceText = Integer.toString(roundedDistance);
++        text = "0".repeat(Math.max(0, digits - distanceText.length())) + distanceText;
++    }
++
++    private static void clearResult() {
++        text = MISS_TEXT;
++        hitEntity = false;
++        hitDistance = 0.0;
++        impactProjectionY = 0.0f;
++        showImpactPrediction = false;
++    }
++
++    private static void updateImpactPrediction(LocalPlayer player, ItemStack stack, IGun iGun, Rangefinder config, double distance) {
++        showImpactPrediction = false;
++        if (!hitEntity || !config.isShowImpactPrediction() || MISS_TEXT.equals(text) || distance <= 0.0) {
++            return;
++        }
++        ResourceLocation gunId = iGun.getGunId(stack);
++        ClientGunIndex gunIndex = TimelessAPI.getClientGunIndex(gunId).orElse(null);
++        if (gunIndex == null) {
++            return;
++        }
++        GunData gunData = gunIndex.getGunData();
++        if (gunData == null || gunData.getBulletData() == null) {
++            return;
++        }
++        BulletData bulletData = gunData.getBulletData();
++        float speed = getAmmoSpeed(player, stack, bulletData);
++        if (speed <= 0.0f) {
++            return;
++        }
++        Vec3 look = player.getViewVector(Minecraft.getInstance().getFrameTime());
++        double drop = calculateDrop(distance, look.y, speed / 20.0f, bulletData.getGravity(), bulletData.getFriction());
++        if (!Double.isFinite(drop)) {
++            return;
++        }
++
++        float fov = getCurrentFov(player, stack, iGun);
++        double angle = Math.atan2(-drop, Math.max(distance, 0.001));
++        impactProjectionY = (float) (Math.tan(angle) / Math.tan(Math.toRadians(fov) / 2.0));
++        showImpactPrediction = Float.isFinite(impactProjectionY);
++    }
++
++    private static float getAmmoSpeed(LocalPlayer player, ItemStack stack, BulletData bulletData) {
++        float speed = bulletData.getSpeed();
++        AttachmentCacheProperty cacheProperty = IGunOperator.fromLivingEntity(player).getCacheProperty();
++        if (cacheProperty != null) {
++            try {
++                speed = cacheProperty.getCache(GunProperties.AMMO_SPEED);
++            } catch (RuntimeException ignored) {
++                speed = bulletData.getSpeed();
++            }
++        }
++        return Math.max(0.0f, speed * AmmoConfig.GLOBAL_BULLET_SPEED_MODIFIER.get().floatValue());
++    }
++
++    private static float getCurrentFov(LocalPlayer player, ItemStack stack, IGun iGun) {
++        float configuredFov = Minecraft.getInstance().options.fov().get().floatValue();
++        float aimingProgress = IClientPlayerGunOperator.fromLocalPlayer(player).getClientAimingProgress(Minecraft.getInstance().getFrameTime());
++        AdsFov.Channel curve = TimelessAPI.getGunDisplay(stack)
++                .map(GunDisplayInstance::getAdsFov).map(AdsFov::getWorld).orElse(null);
++        float fovProgress = curve == null ? (float) Easing.easeInExpo(aimingProgress)
++                : curve.evaluate(aimingProgress);
++        float zoom = iGun.getAimingZoom(stack);
++        float targetFov = (float) MathUtil.magnificationToFov(1 + (zoom - 1) * fovProgress, configuredFov);
++        if (curve != null && curve.isSmooth()) {
++            float actualFov = CameraSetupEvent.WORLD_FOV_DYNAMICS.get();
++            if (Float.isFinite(actualFov) && actualFov > 0) {
++                return actualFov;
++            }
++        }
++        return targetFov;
++    }
++
++    private static double calculateDrop(double distance, double lookY, float speedPerTick, float gravity, float friction) {
++        double traveled = 0.0;
++        double vertical = 0.0;
++        double speed = speedPerTick;
++        double verticalVelocity = lookY * speedPerTick;
++        int maxTicks = 20 * 30;
++        for (int i = 0; i < maxTicks && traveled < distance && speed > 1.0E-4; i++) {
++            double step = Math.min(speed, distance - traveled);
++            double ratio = step / speed;
++            vertical += verticalVelocity * ratio;
++            traveled += step;
++            speed *= 1.0f - friction;
++            verticalVelocity = verticalVelocity * (1.0f - friction) - gravity;
++        }
++        return vertical - lookY * distance;
++    }
++
++    private record EntityHit(Vec3 hitPos) {
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/ShellEjection.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/ShellEjection.java
+index c9d5c3bb..bda9d372 100644
+--- a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/ShellEjection.java
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/ShellEjection.java
+@@ -1,10 +1,18 @@
+ package com.tacz.guns.client.resource.pojo.display.gun;
+ 
+ import com.google.gson.annotations.SerializedName;
++import com.tacz.guns.client.resource.pojo.display.IDisplay;
++import net.minecraft.resources.ResourceLocation;
+ import org.joml.Vector3f;
+ 
+ public class ShellEjection {
++    @SerializedName("model")
++    private ResourceLocation modelLocation;
++
++    @SerializedName("texture")
++    private ResourceLocation modelTexture;
++
+     @SerializedName("initial_velocity")
+     private Vector3f initialVelocity = new Vector3f(8.0f, 5.0f, -0.5f);
+ 
+     @SerializedName("random_velocity")
+@@ -18,8 +26,22 @@ public class ShellEjection {
+ 
+     @SerializedName("living_time")
+     private float livingTime = 1.0f;
+ 
++    public void init() {
++        if (modelTexture != null) {
++            modelTexture = IDisplay.converter.idToFile(modelTexture);
++        }
++    }
++
++    public ResourceLocation getModelLocation() {
++        return modelLocation;
++    }
++
++    public ResourceLocation getModelTexture() {
++        return modelTexture;
++    }
++
+     public Vector3f getInitialVelocity() {
+         return initialVelocity;
+     }
+ 
+diff --git a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/TextShow.java b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/TextShow.java
+index 2870e553..a9f90439 100644
+--- a/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/TextShow.java
++++ b/src/main/java/com/tacz/guns/client/resource/pojo/display/gun/TextShow.java
+@@ -21,8 +21,11 @@ public class TextShow {
+ 
+     @SerializedName("text")
+     private String textKey = StringUtils.EMPTY;
+ 
++    @SerializedName("rangefinder")
++    private Rangefinder rangefinder;
++
+     private volatile int colorInt = 0xFFFFFF;
+ 
+     public float getScale() {
+         return scale;
+@@ -47,8 +50,12 @@ public class TextShow {
+     public int getTextLight() {
+         return textLight;
+     }
+ 
++    public Rangefinder getRangefinder() {
++        return rangefinder;
++    }
++
+     public int getColorInt() {
+         return colorInt;
+     }
+ 
+diff --git a/src/main/java/com/tacz/guns/client/resource/serialize/ParticleEffectKeyframesSerializer.java b/src/main/java/com/tacz/guns/client/resource/serialize/ParticleEffectKeyframesSerializer.java
+new file mode 100644
+index 00000000..a3eead52
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/resource/serialize/ParticleEffectKeyframesSerializer.java
+@@ -0,0 +1,59 @@
++package com.tacz.guns.client.resource.serialize;
++
++import com.github.mcmodderanchor.simplebedrockmodel.v1.common.resource.pojo.ParticleEffectData;
++import com.google.gson.*;
++import com.tacz.guns.client.resource.pojo.animation.bedrock.ParticleEffectKeyframes;
++import it.unimi.dsi.fastutil.doubles.Double2ObjectRBTreeMap;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.util.GsonHelper;
++
++import java.lang.reflect.Type;
++import java.util.Map;
++
++/**
++ * 解析动画 JSON 中的 {@code "particle_effects"}：
++ * <pre>
++ * "particle_effects": {
++ *     "0.0": { "effect": "tacz:muzzle_flash_rifle", "locator": "muzzle_flash" },
++ *     "0.25": "tacz:reload_smoke"
++ * }
++ * </pre>
++ * 值为字符串时仅指定效果 id，locator 留空（渲染时回退到枪口骨骼）。
++ */
++public class ParticleEffectKeyframesSerializer implements JsonDeserializer<ParticleEffectKeyframes> {
++    @Override
++    public ParticleEffectKeyframes deserialize(JsonElement json, Type type, JsonDeserializationContext context) throws JsonParseException {
++        Double2ObjectRBTreeMap<ParticleEffectData> keyframes = new Double2ObjectRBTreeMap<>();
++        if (json.isJsonObject()) {
++            JsonObject jsonObject = json.getAsJsonObject();
++            for (Map.Entry<String, JsonElement> entry : jsonObject.entrySet()) {
++                double time;
++                try {
++                    time = Double.parseDouble(entry.getKey());
++                } catch (NumberFormatException e) {
++                    continue;
++                }
++                JsonElement value = entry.getValue();
++                ResourceLocation effect = null;
++                String locator = null;
++                String preEffectScript = null;
++                if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
++                    effect = ResourceLocation.tryParse(value.getAsString());
++                } else if (value.isJsonObject()) {
++                    JsonObject obj = value.getAsJsonObject();
++                    effect = ResourceLocation.tryParse(GsonHelper.getAsString(obj, "effect"));
++                    if (obj.has("locator")) {
++                        locator = GsonHelper.getAsString(obj, "locator");
++                    }
++                    if (obj.has("pre_effect_script")) {
++                        preEffectScript = GsonHelper.getAsString(obj, "pre_effect_script");
++                    }
++                }
++                if (effect != null) {
++                    keyframes.put(time, new ParticleEffectData(effect, locator, preEffectScript));
++                }
++            }
++        }
++        return new ParticleEffectKeyframes(keyframes);
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/AttachmentIndexPOJO.java b/src/main/java/com/tacz/guns/resource/pojo/AttachmentIndexPOJO.java
+index 4de237bc..0f8c003e 100644
+--- a/src/main/java/com/tacz/guns/resource/pojo/AttachmentIndexPOJO.java
++++ b/src/main/java/com/tacz/guns/resource/pojo/AttachmentIndexPOJO.java
+@@ -13,8 +13,11 @@ public class AttachmentIndexPOJO {
+     @SerializedName("tooltip")
+     @Nullable
+     private String tooltip;
+ 
++    @SerializedName("builtin_attachment")
++    private boolean builtinAttachment = false;
++
+     @SerializedName("display")
+     private ResourceLocation display;
+ 
+     @SerializedName("data")
+@@ -37,8 +40,12 @@ public class AttachmentIndexPOJO {
+     public String getTooltip() {
+         return tooltip;
+     }
+ 
++    public boolean isBuiltinAttachment() {
++        return builtinAttachment;
++    }
++
+     public ResourceLocation getDisplay() {
+         return display;
+     }
+ 
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/AttachmentVariantIndexPOJO.java b/src/main/java/com/tacz/guns/resource/pojo/AttachmentVariantIndexPOJO.java
+new file mode 100644
+index 00000000..24e56468
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/resource/pojo/AttachmentVariantIndexPOJO.java
+@@ -0,0 +1,61 @@
++package com.tacz.guns.resource.pojo;
++
++import com.google.gson.annotations.SerializedName;
++import net.minecraft.resources.ResourceLocation;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.List;
++
++public class AttachmentVariantIndexPOJO {
++    @SerializedName("name")
++    private String name;
++
++    @SerializedName("tooltip")
++    @Nullable
++    private String tooltip;
++
++    @SerializedName("display")
++    private ResourceLocation display;
++
++    @SerializedName("data")
++    private ResourceLocation data;
++
++    @SerializedName("targets")
++    private List<ResourceLocation> targets = new ArrayList<>();
++
++    @SerializedName("target_tags")
++    private List<ResourceLocation> targetTags = new ArrayList<>();
++
++    @SerializedName("sort")
++    private int sort;
++
++    public String getName() {
++        return name;
++    }
++
++    @Nullable
++    public String getTooltip() {
++        return tooltip;
++    }
++
++    public ResourceLocation getDisplay() {
++        return display;
++    }
++
++    public ResourceLocation getData() {
++        return data;
++    }
++
++    public List<ResourceLocation> getTargets() {
++        return targets == null ? List.of() : targets;
++    }
++
++    public List<ResourceLocation> getTargetTags() {
++        return targetTags == null ? List.of() : targetTags;
++    }
++
++    public int getSort() {
++        return sort;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/GunIndexPOJO.java b/src/main/java/com/tacz/guns/resource/pojo/GunIndexPOJO.java
+index 305c59a3..39377b95 100644
+--- a/src/main/java/com/tacz/guns/resource/pojo/GunIndexPOJO.java
++++ b/src/main/java/com/tacz/guns/resource/pojo/GunIndexPOJO.java
+@@ -27,8 +27,12 @@ public class GunIndexPOJO {
+ 
+     @SerializedName("sort")
+     private int sort;
+ 
++    // 仅供同步，由服务端计算
++    @SerializedName("has_unload_ammo_script")
++    private boolean hasUnloadAmmoScript;
++
+     public String getName() {
+         return name;
+     }
+ 
+@@ -55,5 +59,9 @@ public class GunIndexPOJO {
+ 
+     public int getSort() {
+         return sort;
+     }
++
++    public boolean hasUnloadAmmoScript() {
++        return hasUnloadAmmoScript;
++    }
+ }
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/SlotAdapterIndexPOJO.java b/src/main/java/com/tacz/guns/resource/pojo/SlotAdapterIndexPOJO.java
+new file mode 100644
+index 00000000..0ad56faf
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/resource/pojo/SlotAdapterIndexPOJO.java
+@@ -0,0 +1,62 @@
++package com.tacz.guns.resource.pojo;
++
++import com.google.gson.annotations.SerializedName;
++import com.tacz.guns.api.item.attachment.AttachmentType;
++import net.minecraft.resources.ResourceLocation;
++
++import javax.annotation.Nullable;
++import java.util.ArrayList;
++import java.util.List;
++
++public class SlotAdapterIndexPOJO {
++    @SerializedName("name")
++    private String name;
++
++    @SerializedName("tooltip")
++    @Nullable
++    private String tooltip;
++
++    @SerializedName("display")
++    private ResourceLocation display;
++
++    @SerializedName("data")
++    private ResourceLocation data;
++
++    @SerializedName("slot")
++    private AttachmentType slot;
++
++    @SerializedName("allowed_attachments")
++    private List<String> allowedAttachments = new ArrayList<>();
++
++    @SerializedName("sort")
++    private int sort;
++
++    public String getName() {
++        return name;
++    }
++
++    @Nullable
++    public String getTooltip() {
++        return tooltip;
++    }
++
++    public ResourceLocation getDisplay() {
++        return display;
++    }
++
++    public ResourceLocation getData() {
++        return data;
++    }
++
++    public AttachmentType getSlot() {
++        return slot;
++    }
++
++    public List<String> getAllowedAttachments() {
++        return allowedAttachments == null ? List.of() : allowedAttachments;
++    }
++
++    public int getSort() {
++        return sort;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/SmokeDirectionData.java b/src/main/java/com/tacz/guns/resource/pojo/data/SmokeDirectionData.java
+new file mode 100644
+index 00000000..ed847cbd
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/SmokeDirectionData.java
+@@ -0,0 +1,170 @@
++package com.tacz.guns.resource.pojo.data;
++
++import com.google.gson.JsonArray;
++import com.google.gson.JsonElement;
++
++import javax.annotation.Nullable;
++
++/**
++ * 枪口烟雾方向的共用解析。配件 data 与枪械 display 都用它读取
++ * {@code smoke_direction} / {@code smoke_spread}，保证两边的写法与容错行为一致。
++ */
++public final class SmokeDirectionData {
++    /**
++     * {@code smoke_direction} 支持的最大方向数，超出部分会被截断。
++     * <p>
++     * molang 的变量通道是标量（{@code ParticleEmitterInstance#setVariable(String, float)}），
++     * 整组向量没法直接交给粒子定义，多方向只能平铺成固定组数的标量变量、再由表达式挑选，
++     * 所以需要一个硬上限。
++     */
++    public static final int MAX_DIRECTIONS = 4;
++
++    /**
++     * {@code smoke_direction} 缺省散布量。主方向为单位向量，故该值近似等于
++     * 相对主方向的横向偏移量，约对应 ±19° 的锥角。
++     */
++    public static final float DEFAULT_SPREAD = 0.35f;
++    public static final float DEFAULT_SPREAD_ANGLE = 20.0f;
++
++    public record Config(float[][] directions, float spread, boolean angleMode) {
++    }
++
++    private SmokeDirectionData() {
++    }
++
++    @Nullable
++    public static Config parse(@Nullable JsonElement angles, @Nullable Float spreadAngle,
++                               @Nullable JsonElement vectors, @Nullable Float spread) {
++        float[][] angleDirections = parseAngles(angles);
++        if (angleDirections != null) {
++            return new Config(angleDirections, parseSpreadAngle(spreadAngle), true);
++        }
++        float[][] legacyDirections = parseDirections(vectors);
++        return legacyDirections == null ? null : new Config(legacyDirections, parseSpread(spread), false);
++    }
++
++    @Nullable
++    private static float[][] parseAngles(@Nullable JsonElement element) {
++        if (element == null || (!element.isJsonArray() && !element.isJsonObject())) {
++            return null;
++        }
++        JsonArray array;
++        if (element.isJsonArray()) {
++            array = element.getAsJsonArray();
++        } else {
++            array = new JsonArray();
++            array.add(element);
++        }
++        if (array.size() == 0) {
++            return null;
++        }
++        int count = Math.min(array.size(), MAX_DIRECTIONS);
++        float[][] result = new float[count][];
++        for (int i = 0; i < count; i++) {
++            JsonElement direction = array.get(i);
++            if (!direction.isJsonObject()) {
++                return null;
++            }
++            JsonElement plane = direction.getAsJsonObject().get("plane_angle");
++            JsonElement out = direction.getAsJsonObject().get("out_angle");
++            if (!isFiniteNumber(plane) || !isFiniteNumber(out)) {
++                return null;
++            }
++            float planeDegrees = plane.getAsFloat();
++            float outDegrees = out.getAsFloat();
++            if (planeDegrees < -180 || planeDegrees > 180 || outDegrees < -90 || outDegrees > 90) {
++                return null;
++            }
++            double planeRadians = Math.toRadians(planeDegrees);
++            double outRadians = Math.toRadians(outDegrees);
++            result[i] = new float[]{(float) (Math.cos(outRadians) * Math.cos(planeRadians)),
++                    (float) (Math.cos(outRadians) * Math.sin(planeRadians)),
++                    (float) -Math.sin(outRadians)};
++        }
++        return result;
++    }
++
++    private static boolean isFiniteNumber(@Nullable JsonElement value) {
++        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()
++                && Float.isFinite(value.getAsFloat());
++    }
++
++    public static float parseSpreadAngle(@Nullable Float angle) {
++        return angle != null && Float.isFinite(angle) && angle >= 0 && angle <= 180
++                ? angle : DEFAULT_SPREAD_ANGLE;
++    }
++
++    /**
++     * 解析归一化后的方向列表；未配置或配置非法时返回 {@code null}（不干预）。
++     * <p>
++     * 单方向写作 {@code [x, y, z]}，多方向写作 {@code [[x, y, z], ...]}，
++     * 两者都归一化成列表返回（单方向即为长度为 1 的列表），长度不超过
++     * {@link #MAX_DIRECTIONS}。
++     * <p>
++     * 归一化在这里完成，是为了让 {@code smoke_spread} 的语义与方向向量的书写长度无关——
++     * 否则写成 {@code [0, 0.1, 0]} 时，缺省散布量会直接淹没主方向。
++     * <p>
++     * 只要有一个方向非法（不是三元数组、含非数值、零向量）就整体返回 {@code null}，
++     * 而不是跳过那一个：半生效的配置比明确的失效更难排查。
++     */
++    @Nullable
++    public static float[][] parseDirections(@Nullable JsonElement element) {
++        if (element == null || !element.isJsonArray()) {
++            return null;
++        }
++        JsonArray array = element.getAsJsonArray();
++        if (array.size() == 0) {
++            return null;
++        }
++        // 首元素是数组 → 多方向写法；否则按单方向处理
++        boolean multiple = array.get(0) != null && array.get(0).isJsonArray();
++        int count = multiple ? Math.min(array.size(), MAX_DIRECTIONS) : 1;
++        float[][] result = new float[count][];
++        for (int i = 0; i < count; i++) {
++            float[] dir = parseVector(multiple ? array.get(i) : array);
++            if (dir == null) {
++                return null;
++            }
++            result[i] = dir;
++        }
++        return result;
++    }
++
++    /**
++     * 解析散布量；未配置或非法时用 {@link #DEFAULT_SPREAD}。
++     */
++    public static float parseSpread(@Nullable Float spread) {
++        return spread != null && Float.isFinite(spread) && spread >= 0.0f ? spread : DEFAULT_SPREAD;
++    }
++
++    /**
++     * 解析并归一化单个方向向量；格式非法或为零向量时返回 {@code null}。
++     */
++    @Nullable
++    private static float[] parseVector(@Nullable JsonElement element) {
++        if (element == null || !element.isJsonArray()) {
++            return null;
++        }
++        JsonArray array = element.getAsJsonArray();
++        if (array.size() != 3) {
++            return null;
++        }
++        float[] dir = new float[3];
++        for (int i = 0; i < 3; i++) {
++            JsonElement component = array.get(i);
++            if (component == null || !component.isJsonPrimitive() || !component.getAsJsonPrimitive().isNumber()) {
++                return null;
++            }
++            dir[i] = component.getAsFloat();
++            if (!Float.isFinite(dir[i])) {
++                return null;
++            }
++        }
++        float length = (float) Math.sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
++        if (length <= 1.0e-6f) {
++            // 零向量：交给粒子定义的均匀四散，等价于不配置
++            return null;
++        }
++        return new float[]{dir[0] / length, dir[1] / length, dir[2] / length};
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/attachment/AttachmentData.java b/src/main/java/com/tacz/guns/resource/pojo/data/attachment/AttachmentData.java
+index 4c19ce36..135790fa 100644
+--- a/src/main/java/com/tacz/guns/resource/pojo/data/attachment/AttachmentData.java
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/attachment/AttachmentData.java
+@@ -1,10 +1,12 @@
+ package com.tacz.guns.resource.pojo.data.attachment;
+ 
+ import com.google.common.collect.Maps;
++import com.google.gson.JsonElement;
+ import com.google.gson.annotations.Expose;
+ import com.google.gson.annotations.SerializedName;
+ import com.tacz.guns.api.modifier.JsonProperty;
++import com.tacz.guns.resource.pojo.data.SmokeDirectionData;
+ 
+ import javax.annotation.Nullable;
+ import java.util.Map;
+ 
+@@ -17,8 +19,78 @@ public class AttachmentData {
+ 
+     @SerializedName("extended_mag_level")
+     private int extendedMagLevel = 0;
+ 
++    /**
++     * 枪口火光倍率（renew 粒子模式）：1.0 不变，0.5 缩小 50%，0 完全隐藏火光层。
++     * 未填写时保留旧消音器行为：隐藏整组枪口效果。
++     */
++    @SerializedName("flash_hider")
++    @Nullable
++    private Float flashHider = null;
++
++    /**
++     * 枪口烟雾倍率（renew 粒子模式）：1.0 不变，0 完全隐藏烟雾层。
++     */
++    @SerializedName("smoke_hider")
++    @Nullable
++    private Float smokeHider = null;
++
++    /**
++     * 枪口烟雾扩散速度倍率（renew 粒子模式）：1.0 不变，1.5 加快 50%。
++     * 与枪械 display 的 {@code initial_speed_scale} 相乘——配件是通用件，
++     * 只做相对调整，避免覆盖后与其他枪械不兼容。
++     */
++    @SerializedName("smoke_speed_scale")
++    @Nullable
++    private Float smokeSpeedScale = null;
++
++    /**
++     * 枪口烟雾粒子数量倍率（renew 粒子模式）：1.0 不变，2.0 翻倍。
++     * 与枪械 display 的 {@code smoke_particle_count} 相乘，理由同上。
++     */
++    @SerializedName("smoke_count_scale")
++    @Nullable
++    private Float smokeCountScale = null;
++
++    /**
++     * 枪烟发射方向。两种写法：
++     * <ul>
++     *   <li>单方向 {@code [x, y, z]}：所有粒子朝同一方向喷</li>
++     *   <li>多方向 {@code [[x, y, z], [x, y, z], ...]}：每个粒子随机挑其中一个，
++     *       用于表达"制退器朝两侧排烟"这类离散分布</li>
++     * </ul>
++     * 坐标是直觉空间——{@code [0, 0, -1]} 为枪口正前方、{@code [0, 1, 0]} 为正上方
++     * （渲染空间里那个 Z 轴 180° 翻转已在应用时抵消）。不填、格式非法或为零向量时
++     * 视为不干预，保持默认的均匀四散。
++     * <p>
++     * 这里刻意用 {@link JsonElement} 而非 {@code float[]} 接收：字段类型不匹配时
++     * Gson 会抛出异常，整个配件 data 解析失败；用 JsonElement 则能在 getter 里
++     * 静默降级为"未配置"，写错方向不至于让配件整个失效。
++     */
++    @SerializedName("smoke_direction")
++    @Nullable
++    private JsonElement smokeDirection = null;
++
++    /** 角度方向：平面角 0=右、90=上；外倾角为正时朝枪口前方。最多四路。 */
++    @SerializedName("smoke_directions")
++    @Nullable
++    private JsonElement smokeDirections = null;
++
++    /** 每路烟雾的圆锥半角，单位为度。仅与角度方向配合使用。 */
++    @SerializedName("smoke_spread_angle")
++    @Nullable
++    private Float smokeSpreadAngle = null;
++
++    /**
++     * 枪烟发射方向的随机散布量：粒子方向在归一化主方向的基础上按 ± 该值随机偏移，
++     * 形成锥形喷射。仅在配置了 {@link #smokeDirection} 时生效，不填则用
++     * {@link SmokeDirectionData#DEFAULT_SPREAD}。
++     */
++    @SerializedName("smoke_spread")
++    @Nullable
++    private Float smokeSpread = null;
++
+     @SerializedName("melee")
+     @Nullable
+     private MeleeData meleeData = null;
+ 
+@@ -29,8 +101,62 @@ public class AttachmentData {
+     public int getExtendedMagLevel() {
+         return extendedMagLevel;
+     }
+ 
++    public boolean hasFlashHider() {
++        return flashHider != null && Float.isFinite(flashHider) && flashHider >= 0.0f;
++    }
++
++    public float getFlashHider() {
++        return hasFlashHider() ? flashHider : 1.0f;
++    }
++
++    public boolean hasSmokeHider() {
++        return smokeHider != null && Float.isFinite(smokeHider) && smokeHider >= 0.0f;
++    }
++
++    public float getSmokeHider() {
++        return hasSmokeHider() ? smokeHider : 1.0f;
++    }
++
++    public boolean hasSmokeSpeedScale() {
++        return smokeSpeedScale != null && Float.isFinite(smokeSpeedScale) && smokeSpeedScale >= 0.0f;
++    }
++
++    public float getSmokeSpeedScale() {
++        return hasSmokeSpeedScale() ? smokeSpeedScale : 1.0f;
++    }
++
++    public boolean hasSmokeCountScale() {
++        return smokeCountScale != null && Float.isFinite(smokeCountScale) && smokeCountScale >= 0.0f;
++    }
++
++    public float getSmokeCountScale() {
++        return hasSmokeCountScale() ? smokeCountScale : 1.0f;
++    }
++
++    /**
++     * @return 归一化后的枪烟发射方向列表；未配置或配置非法时为 {@code null}（不干预）。
++     *         写法与容错规则见 {@link SmokeDirectionData#parseDirections}。
++     */
++    @Nullable
++    public float[][] getSmokeDirections() {
++        return SmokeDirectionData.parseDirections(smokeDirection);
++    }
++
++    /**
++     * @return 枪烟发射方向的随机散布量；未配置或非法时用
++     *         {@link SmokeDirectionData#DEFAULT_SPREAD}。
++     */
++    public float getSmokeSpread() {
++        return SmokeDirectionData.parseSpread(smokeSpread);
++    }
++
++    @Nullable
++    public SmokeDirectionData.Config getSmokeDirectionConfig() {
++        return SmokeDirectionData.parse(smokeDirections, smokeSpreadAngle, smokeDirection, smokeSpread);
++    }
++
+     @Nullable
+     public MeleeData getMeleeData() {
+         return meleeData;
+     }
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/attachment/SlotAdapterData.java b/src/main/java/com/tacz/guns/resource/pojo/data/attachment/SlotAdapterData.java
+new file mode 100644
+index 00000000..27566dab
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/attachment/SlotAdapterData.java
+@@ -0,0 +1,4 @@
++package com.tacz.guns.resource.pojo.data.attachment;
++
++public class SlotAdapterData {
++}
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/attachment/VariantData.java b/src/main/java/com/tacz/guns/resource/pojo/data/attachment/VariantData.java
+new file mode 100644
+index 00000000..ed22a242
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/attachment/VariantData.java
+@@ -0,0 +1,4 @@
++package com.tacz.guns.resource.pojo.data.attachment;
++
++public class VariantData {
++}
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/block/TabConfig.java b/src/main/java/com/tacz/guns/resource/pojo/data/block/TabConfig.java
+index 7afe61a6..f006f9f6 100644
+--- a/src/main/java/com/tacz/guns/resource/pojo/data/block/TabConfig.java
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/block/TabConfig.java
+@@ -21,8 +21,9 @@ public record TabConfig(ResourceLocation id, String name, ItemStack icon) {
+     public static final ResourceLocation TAB_AMMO = new ResourceLocation(GunMod.MOD_ID, "ammo");
+ 
+     public static final ResourceLocation TAB_PISTOL = new ResourceLocation(GunMod.MOD_ID, "pistol");
+     public static final ResourceLocation TAB_SNIPER = new ResourceLocation(GunMod.MOD_ID, "sniper");
++    public static final ResourceLocation TAB_DMR = new ResourceLocation(GunMod.MOD_ID, "dmr");
+     public static final ResourceLocation TAB_RIFLE = new ResourceLocation(GunMod.MOD_ID, "rifle");
+     public static final ResourceLocation TAB_SHOTGUN = new ResourceLocation(GunMod.MOD_ID, "shotgun");
+     public static final ResourceLocation TAB_SMG = new ResourceLocation(GunMod.MOD_ID, "smg");
+     public static final ResourceLocation TAB_RPG = new ResourceLocation(GunMod.MOD_ID, "rpg");
+@@ -41,8 +42,9 @@ public record TabConfig(ResourceLocation id, String name, ItemStack icon) {
+     public static final List<TabConfig> DEFAULT_TABS = List.of(
+             new TabConfig(TabConfig.TAB_AMMO, "tacz.type.ammo.name", AmmoItemBuilder.create().setId(DefaultAssets.DEFAULT_AMMO_ID).build()),
+             new TabConfig(TabConfig.TAB_PISTOL, "tacz.type.pistol.name", GunItemBuilder.create().setId(new ResourceLocation(GunMod.MOD_ID, "glock_17")).forceBuild()),
+             new TabConfig(TabConfig.TAB_SNIPER, "tacz.type.sniper.name", GunItemBuilder.create().setId(new ResourceLocation(GunMod.MOD_ID, "ai_awp")).forceBuild()),
++            new TabConfig(TabConfig.TAB_DMR, "tacz.type.dmr.name", GunItemBuilder.create().setId(new ResourceLocation(GunMod.MOD_ID, "mk14")).forceBuild()),
+             new TabConfig(TabConfig.TAB_RIFLE, "tacz.type.rifle.name", GunItemBuilder.create().setId(new ResourceLocation(GunMod.MOD_ID, "ak47")).forceBuild()),
+             new TabConfig(TabConfig.TAB_SHOTGUN, "tacz.type.shotgun.name", GunItemBuilder.create().setId(new ResourceLocation(GunMod.MOD_ID, "db_short")).forceBuild()),
+             new TabConfig(TabConfig.TAB_SMG, "tacz.type.smg.name", GunItemBuilder.create().setId(new ResourceLocation(GunMod.MOD_ID, "hk_mp5a5")).forceBuild()),
+             new TabConfig(TabConfig.TAB_RPG, "tacz.type.rpg.name", GunItemBuilder.create().setId(new ResourceLocation(GunMod.MOD_ID, "rpg7")).forceBuild()),
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/gun/BuiltInAttachment.java b/src/main/java/com/tacz/guns/resource/pojo/data/gun/BuiltInAttachment.java
+new file mode 100644
+index 00000000..368413da
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/gun/BuiltInAttachment.java
+@@ -0,0 +1,41 @@
++package com.tacz.guns.resource.pojo.data.gun;
++
++import com.google.common.collect.Lists;
++import net.minecraft.resources.ResourceLocation;
++import org.jetbrains.annotations.Nullable;
++
++import java.util.List;
++
++public class BuiltInAttachment {
++    private final List<ResourceLocation> attachments = Lists.newArrayList();
++    @Nullable
++    private ResourceLocation defaultAttachment = null;
++    @Nullable
++    private ResourceLocation displayAttachment = null;
++    private boolean showIcon = true;
++
++    public BuiltInAttachment(List<ResourceLocation> attachments, @Nullable ResourceLocation defaultAttachment, @Nullable ResourceLocation displayAttachment, boolean showIcon) {
++        this.attachments.addAll(attachments);
++        this.defaultAttachment = defaultAttachment;
++        this.displayAttachment = displayAttachment;
++        this.showIcon = showIcon;
++    }
++
++    public List<ResourceLocation> getAttachments() {
++        return attachments;
++    }
++
++    @Nullable
++    public ResourceLocation getDefaultAttachment() {
++        return defaultAttachment;
++    }
++
++    @Nullable
++    public ResourceLocation getDisplayAttachment() {
++        return displayAttachment;
++    }
++
++    public boolean isShowIcon() {
++        return showIcon;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunData.java b/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunData.java
+index 64024a09..19e28085 100644
+--- a/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunData.java
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunData.java
+@@ -43,8 +43,12 @@ public class GunData {
+ 
+     @SerializedName("rpm")
+     private int roundsPerMinute = 300;
+ 
++    @SerializedName("recoil_push")
++    @Nullable
++    private GunRecoilPushData recoilPushData = null;
++
+     @SerializedName("bullet")
+     private BulletData bulletData = new BulletData();
+ 
+     @SerializedName("draw_time")
+@@ -58,8 +62,14 @@ public class GunData {
+ 
+     @SerializedName("aim_time")
+     private float aimTime = 0.2f;
+ 
++    @SerializedName("force_aim_exit_on_reload")
++    private boolean forceAimExitOnReload = false;
++
++    @SerializedName("force_aim_exit_on_bolt")
++    private boolean forceAimExitOnBolt = false;
++
+     @SerializedName("bolt_action_time")
+     private float boltActionTime = 0;
+ 
+     @SerializedName("bolt_feed_time")
+@@ -111,13 +121,16 @@ public class GunData {
+     @SerializedName("weight")
+     private float weight = 0f;
+ 
+     @SerializedName("builtin_attachments")
+-    private Map<AttachmentType, ResourceLocation> builtInAttachments = Maps.newHashMap();
++    private Map<AttachmentType, BuiltInAttachment> builtInAttachments = Maps.newHashMap();
+ 
+     @SerializedName("script")
+     private ResourceLocation script = null;
+ 
++    @SerializedName("allow_ammo_unload")
++    private boolean allowAmmoUnload = false;
++
+     @SerializedName("script_param")
+     private Map<String, Object> scriptParam = null;
+ 
+     @SerializedName("charging")
+@@ -171,8 +184,13 @@ public class GunData {
+         }
+         return rpm;
+     }
+ 
++    @Nullable
++    public GunRecoilPushData getRecoilPushData() {
++        return recoilPushData;
++    }
++
+     public BulletData getBulletData() {
+         return bulletData;
+     }
+ 
+@@ -187,8 +205,16 @@ public class GunData {
+     public float getAimTime() {
+         return aimTime;
+     }
+ 
++    public boolean isForceAimExitOnReload() {
++        return forceAimExitOnReload;
++    }
++
++    public boolean isForceAimExitOnBolt() {
++        return forceAimExitOnBolt;
++    }
++
+     public float getSprintTime() {
+         return sprintTime;
+     }
+ 
+@@ -277,9 +303,9 @@ public class GunData {
+     public List<AttachmentType> getAllowAttachments() {
+         return allowAttachments;
+     }
+ 
+-    public Map<AttachmentType, ResourceLocation> getBuiltInAttachments() {
++    public Map<AttachmentType, BuiltInAttachment> getBuiltInAttachments() {
+         return builtInAttachments;
+     }
+ 
+     public Map<ResourceLocation, AttachmentData> getExclusiveAttachments() {
+@@ -290,8 +316,12 @@ public class GunData {
+     public ResourceLocation getScript() {
+         return script;
+     }
+ 
++    public boolean isAllowAmmoUnload() {
++        return allowAmmoUnload;
++    }
++
+     @Nullable
+     public Map<String, Object> getScriptParam() {
+         return scriptParam;
+     }
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunHeatData.java b/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunHeatData.java
+index 702571ef..473a0fba 100644
+--- a/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunHeatData.java
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunHeatData.java
+@@ -18,8 +18,12 @@ public class GunHeatData {
+ 
+     @SerializedName("over_heat_time")
+     private long overHeatTime = 3000L; //ms
+ 
++    /** Heat removed per inventory tick, without cooling delays. Zero disables it. */
++    @SerializedName("inventory_cooling_per_tick")
++    private float inventoryCoolingPerTick = 0f;
++
+     @SerializedName("min_inaccuracy")
+     private float minInaccuracy = 1f;
+ 
+     @SerializedName("max_inaccuracy")
+@@ -34,8 +38,12 @@ public class GunHeatData {
+     public long getCoolingDelay() {
+         return coolingDelay;
+     }
+ 
++    public float getInventoryCoolingPerTick() {
++        return inventoryCoolingPerTick;
++    }
++
+     public float getHeatMax() {
+         return heatMax;
+     }
+ 
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunRecoilPushData.java b/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunRecoilPushData.java
+new file mode 100644
+index 00000000..b25e47e6
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/gun/GunRecoilPushData.java
+@@ -0,0 +1,91 @@
++package com.tacz.guns.resource.pojo.data.gun;
++
++import com.google.gson.annotations.SerializedName;
++import net.minecraft.util.Mth;
++
++public class GunRecoilPushData {
++    private static final double MAX_RECOIL_PUSH_STRENGTH = 4.0D;
++
++    @SerializedName("ground_strength")
++    private double groundStrength = 0.0D;
++
++    @SerializedName("air_strength")
++    private double airStrength = 0.0D;
++
++    @SerializedName("sneak_strength")
++    private Double sneakStrength = null;
++
++    @SerializedName("crawl_strength")
++    private Double crawlStrength = null;
++
++    @SerializedName("per_projectile")
++    private boolean perProjectile = false;
++
++    @SerializedName("projectile_multiplier")
++    private double projectileMultiplier = 1.0D;
++
++    public GunRecoilPushData() {
++    }
++
++    public GunRecoilPushData(double groundStrength, double airStrength, boolean perProjectile, double projectileMultiplier) {
++        this(groundStrength, airStrength, null, null, perProjectile, projectileMultiplier);
++    }
++
++    public GunRecoilPushData(double groundStrength, double airStrength, Double sneakStrength, Double crawlStrength, boolean perProjectile, double projectileMultiplier) {
++        this.groundStrength = groundStrength;
++        this.airStrength = airStrength;
++        this.sneakStrength = sneakStrength;
++        this.crawlStrength = crawlStrength;
++        this.perProjectile = perProjectile;
++        this.projectileMultiplier = projectileMultiplier;
++    }
++
++    public double getGroundStrength() {
++        return clampStrength(groundStrength);
++    }
++
++    public double getAirStrength() {
++        return clampStrength(airStrength);
++    }
++
++    public double getSneakStrength() {
++        return clampStrength(sneakStrength != null ? sneakStrength : groundStrength);
++    }
++
++    public double getCrawlStrength() {
++        return clampStrength(crawlStrength != null ? crawlStrength : groundStrength);
++    }
++
++    public boolean isPerProjectile() {
++        return perProjectile;
++    }
++
++    public double getProjectileMultiplier() {
++        return Math.max(projectileMultiplier, 0.0D);
++    }
++
++    public double getFinalStrength(boolean onGround, int bulletAmount) {
++        return getFinalStrength(onGround, false, false, bulletAmount);
++    }
++
++    public double getFinalStrength(boolean onGround, boolean sneaking, boolean crawling, int bulletAmount) {
++        double strength;
++        if (!onGround) {
++            strength = getAirStrength();
++        } else if (crawling) {
++            strength = getCrawlStrength();
++        } else if (sneaking) {
++            strength = getSneakStrength();
++        } else {
++            strength = getGroundStrength();
++        }
++        if (perProjectile) {
++            strength *= Math.max(bulletAmount, 1) * getProjectileMultiplier();
++        }
++        return clampStrength(strength);
++    }
++
++    private double clampStrength(double strength) {
++        return Mth.clamp(strength, 0.0D, MAX_RECOIL_PUSH_STRENGTH);
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/gun/InaccuracyType.java b/src/main/java/com/tacz/guns/resource/pojo/data/gun/InaccuracyType.java
+index 8b1fb9ec..811cc9fd 100644
+--- a/src/main/java/com/tacz/guns/resource/pojo/data/gun/InaccuracyType.java
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/gun/InaccuracyType.java
+@@ -2,8 +2,9 @@ package com.tacz.guns.resource.pojo.data.gun;
+ 
+ import com.google.common.collect.Maps;
+ import com.google.gson.annotations.SerializedName;
+ import com.tacz.guns.api.entity.IGunOperator;
++import com.tacz.guns.config.sync.SyncConfig;
+ import com.tacz.guns.util.HitboxHelper;
+ import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.entity.Pose;
+ import net.minecraft.world.entity.player.Player;
+@@ -43,10 +44,13 @@ public enum InaccuracyType {
+      * @param livingEntity 射手
+      * @return 不准度情况
+      */
+     public static InaccuracyType getInaccuracyType(LivingEntity livingEntity) {
++        if (!livingEntity.onGround() && SyncConfig.USE_HIP_FIRE_INACCURACY_WHILE_AIRBORNE.get()) {
++            return isMove(livingEntity) ? InaccuracyType.MOVE : InaccuracyType.STAND;
++        }
+         float aimingProgress = IGunOperator.fromLivingEntity(livingEntity).getSynAimingProgress();
+-        // 瞄准优先级最高
++        // 瞄准优先于地面姿态和移动状态。
+         if (aimingProgress == 1.0f) {
+             return InaccuracyType.AIM;
+         }
+         // MOJANG 的奇妙设计，趴下的姿势名称是 SWIMMING
+diff --git a/src/main/java/com/tacz/guns/resource/serialize/BuiltInAttachmentSerializer.java b/src/main/java/com/tacz/guns/resource/serialize/BuiltInAttachmentSerializer.java
+new file mode 100644
+index 00000000..62127c9e
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/resource/serialize/BuiltInAttachmentSerializer.java
+@@ -0,0 +1,68 @@
++package com.tacz.guns.resource.serialize;
++
++import com.google.common.collect.Lists;
++import com.google.gson.JsonArray;
++import com.google.gson.JsonDeserializationContext;
++import com.google.gson.JsonDeserializer;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonObject;
++import com.google.gson.JsonParseException;
++import com.tacz.guns.resource.pojo.data.gun.BuiltInAttachment;
++import net.minecraft.resources.ResourceLocation;
++
++import java.lang.reflect.Type;
++import java.util.List;
++
++public class BuiltInAttachmentSerializer implements JsonDeserializer<BuiltInAttachment> {
++    @Override
++    public BuiltInAttachment deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
++        List<ResourceLocation> attachments = Lists.newArrayList();
++        ResourceLocation defaultAttachment = null;
++        ResourceLocation displayAttachment = null;
++        boolean showIcon = true;
++        if (json.isJsonPrimitive() && json.getAsJsonPrimitive().isString()) {
++            displayAttachment = context.deserialize(json, ResourceLocation.class);
++            attachments.add(displayAttachment);
++            showIcon = false;
++        } else if (json.isJsonArray()) {
++            attachments.addAll(parseAttachmentList(json.getAsJsonArray(), context));
++        } else if (json.isJsonObject()) {
++            JsonObject object = json.getAsJsonObject();
++            JsonElement attachmentsElement = object.get("attachments");
++            if (attachmentsElement != null) {
++                if (attachmentsElement.isJsonArray()) {
++                    attachments.addAll(parseAttachmentList(attachmentsElement.getAsJsonArray(), context));
++                } else if (attachmentsElement.isJsonPrimitive() && attachmentsElement.getAsJsonPrimitive().isString()) {
++                    attachments.add(context.deserialize(attachmentsElement, ResourceLocation.class));
++                } else {
++                    throw new JsonParseException("builtin attachments must be a string or string array");
++                }
++            }
++            JsonElement defaultElement = object.has("default_attached") ? object.get("default_attached") : object.get("default");
++            if (defaultElement != null) {
++                defaultAttachment = context.deserialize(defaultElement, ResourceLocation.class);
++                if (!attachments.contains(defaultAttachment)) {
++                    attachments.add(defaultAttachment);
++                }
++            }
++            // 保留未安装配件时的原有显示，供可选内置配件共用。
++            JsonElement displayElement = object.get("display_attachment");
++            if (displayElement != null) {
++                displayAttachment = context.deserialize(displayElement, ResourceLocation.class);
++            }
++            JsonElement showIconElement = object.get("show_icon");
++            if (showIconElement != null) {
++                showIcon = showIconElement.getAsBoolean();
++            }
++        } else {
++            throw new JsonParseException("builtin attachment must be a string, array, or object");
++        }
++        return new BuiltInAttachment(attachments, defaultAttachment, displayAttachment, showIcon);
++    }
++
++    private static List<ResourceLocation> parseAttachmentList(JsonArray array, JsonDeserializationContext context) {
++        List<ResourceLocation> result = Lists.newArrayList();
++        array.forEach(element -> result.add(context.deserialize(element, ResourceLocation.class)));
++        return result;
++    }
++}

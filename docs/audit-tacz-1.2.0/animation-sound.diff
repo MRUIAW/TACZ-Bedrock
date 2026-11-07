@@ -1,0 +1,1227 @@
+diff --git a/src/main/java/com/tacz/guns/api/client/animation/AnimationController.java b/src/main/java/com/tacz/guns/api/client/animation/AnimationController.java
+index c32a00fc..a78bec1e 100644
+--- a/src/main/java/com/tacz/guns/api/client/animation/AnimationController.java
++++ b/src/main/java/com/tacz/guns/api/client/animation/AnimationController.java
+@@ -1,6 +1,7 @@
+ package com.tacz.guns.api.client.animation;
+ 
++import com.github.mcmodderanchor.simplebedrockmodel.v1.common.resource.pojo.ParticleEffectData;
+ import com.google.common.collect.Maps;
+ 
+ import javax.annotation.Nullable;
+ import java.util.ArrayList;
+@@ -15,8 +16,12 @@ public class AnimationController {
+     private final AnimationListenerSupplier listenerSupplier;
+     private final ArrayList<Queue<AnimationPlan>> animationQueue = new ArrayList<>();
+     protected Map<String, ObjectAnimation> prototypes = Maps.newHashMap();
+     protected @Nullable Iterable<Integer> updatingTrackArray = null;
++    /**
++     * 本帧所有动画 runner 的 {@code particle_effects} 请求聚合（渲染层每帧消费）。
++     */
++    private final List<ParticleEffectData> pendingParticles = new ArrayList<>();
+ 
+     public AnimationController(List<ObjectAnimation> animationPrototypes, AnimationListenerSupplier model) {
+         for (ObjectAnimation prototype : animationPrototypes) {
+             if (prototype == null) {
+@@ -140,8 +145,21 @@ public class AnimationController {
+             updateByTrack(i, true);
+         }
+     }
+ 
++    /**
++     * 取出本帧动画 {@code particle_effects} 通道累积的粒子请求并清空。
++     * 由第一人称枪械渲染层在 {@code update()} 之后调用。
++     */
++    public List<ParticleEffectData> consumePendingParticles() {
++        if (pendingParticles.isEmpty()) {
++            return List.of();
++        }
++        List<ParticleEffectData> result = new ArrayList<>(pendingParticles);
++        pendingParticles.clear();
++        return result;
++    }
++
+     private void updateByTrack(int track, boolean isSoundOnly) {
+         if (track >= currentRunners.size()) {
+             return;
+         }
+@@ -169,8 +187,15 @@ public class AnimationController {
+                 currentRunners.set(track, runner.getTransitionTo());
+                 runner = runner.getTransitionTo();
+             }
+         }
++        // 聚合本帧粒子效果请求（仅完整更新路径消费；sound-only 路径不消费，避免粒子请求丢失）
++        if (!isSoundOnly) {
++            pendingParticles.addAll(runner.consumeParticleEvents());
++            if (runner.getTransitionTo() != null) {
++                pendingParticles.addAll(runner.getTransitionTo().consumeParticleEvents());
++            }
++        }
+         // 如果动画结束，检查队列是否有下一个动画，有则播放
+         if ((runner.isHolding() || runner.isStopped()) && !runner.isTransitioning()) {
+             if (track < animationQueue.size()) {
+                 Queue<AnimationPlan> queue = animationQueue.get(track);
+diff --git a/src/main/java/com/tacz/guns/api/client/animation/Animations.java b/src/main/java/com/tacz/guns/api/client/animation/Animations.java
+index f6a52d76..8aea2cfa 100644
+--- a/src/main/java/com/tacz/guns/api/client/animation/Animations.java
++++ b/src/main/java/com/tacz/guns/api/client/animation/Animations.java
+@@ -1,6 +1,7 @@
+ package com.tacz.guns.api.client.animation;
+ 
++import com.github.mcmodderanchor.simplebedrockmodel.v1.common.resource.pojo.ParticleEffectData;
+ import com.tacz.guns.api.client.animation.gltf.AccessorModel;
+ import com.tacz.guns.api.client.animation.gltf.AnimationModel;
+ import com.tacz.guns.api.client.animation.gltf.AnimationStructure;
+ import com.tacz.guns.api.client.animation.gltf.NodeModel;
+@@ -155,10 +156,11 @@ public class Animations {
+                     }
+                 }
+             }
+             // 将声音数据转移到 ObjectAnimation 中
++            // 空的 {} 块会被解析为空 keyframes，直接忽略，避免空数组导致 getEndTimeS 越界
+             SoundEffectKeyframes soundEffectKeyframes = bedrockAnimation.getSoundEffects();
+-            if (soundEffectKeyframes != null) {
++            if (soundEffectKeyframes != null && soundEffectKeyframes.getKeyframes() != null && !soundEffectKeyframes.getKeyframes().isEmpty()) {
+                 ObjectAnimationSoundChannel soundChannel = new ObjectAnimationSoundChannel();
+                 soundChannel.content = new AnimationSoundChannelContent();
+                 int keyframeNum = soundEffectKeyframes.getKeyframes().size();
+                 soundChannel.content.keyframeTimeS = new double[keyframeNum];
+@@ -170,8 +172,24 @@ public class Animations {
+                     i++;
+                 }
+                 animation.setSoundChannel(soundChannel);
+             }
++            // 将粒子效果数据转移到 ObjectAnimation 中
++            // 空的 {} 块会被解析为空 keyframes，直接忽略，避免空数组导致 getEndTimeS 越界
++            ParticleEffectKeyframes particleEffectKeyframes = bedrockAnimation.getParticleEffects();
++            if (particleEffectKeyframes != null && particleEffectKeyframes.getKeyframes() != null && !particleEffectKeyframes.getKeyframes().isEmpty()) {
++                ObjectAnimationParticleChannel particleChannel = new ObjectAnimationParticleChannel();
++                int keyframeNum = particleEffectKeyframes.getKeyframes().size();
++                particleChannel.keyframeTimeS = new double[keyframeNum];
++                particleChannel.keyframeData = new ParticleEffectData[keyframeNum];
++                int i = 0;
++                for (Double2ObjectMap.Entry<ParticleEffectData> entry : particleEffectKeyframes.getKeyframes().double2ObjectEntrySet()) {
++                    particleChannel.keyframeTimeS[i] = entry.getDoubleKey();
++                    particleChannel.keyframeData[i] = entry.getValue();
++                    i++;
++                }
++                animation.setParticleChannel(particleChannel);
++            }
+             result.add(animation);
+         }
+         return result;
+     }
+diff --git a/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimation.java b/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimation.java
+index 348c9ee3..7615715a 100644
+--- a/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimation.java
++++ b/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimation.java
+@@ -16,8 +16,9 @@ public class ObjectAnimation {
+      * 此 map 的 key 是节点名称
+      */
+     private final Map<String, List<ObjectAnimationChannel>> channels = new HashMap<>();
+     private @Nullable ObjectAnimationSoundChannel soundChannel;
++    private @Nullable ObjectAnimationParticleChannel particleChannel;
+     /**
+      * 播放类型
+      */
+     public @Nonnull PlayType playType = PlayType.PLAY_ONCE_HOLD;
+@@ -51,8 +52,11 @@ public class ObjectAnimation {
+         }
+         if (source.soundChannel != null) {
+             this.soundChannel = new ObjectAnimationSoundChannel(source.soundChannel.content);
+         }
++        if (source.particleChannel != null) {
++            this.particleChannel = new ObjectAnimationParticleChannel(source.particleChannel);
++        }
+     }
+ 
+     protected void addChannel(ObjectAnimationChannel channel) {
+         channels.compute(channel.node, (node, list) -> {
+@@ -73,8 +77,15 @@ public class ObjectAnimation {
+         }
+         this.soundChannel = soundChannel;
+     }
+ 
++    protected void setParticleChannel(@Nonnull ObjectAnimationParticleChannel particleChannel) {
++        if (particleChannel.getEndTimeS() > maxEndTimeS) {
++            maxEndTimeS = (float) particleChannel.getEndTimeS();
++        }
++        this.particleChannel = particleChannel;
++    }
++
+     public Map<String, List<ObjectAnimationChannel>> getChannels() {
+         return channels;
+     }
+ 
+@@ -82,8 +93,13 @@ public class ObjectAnimation {
+     public ObjectAnimationSoundChannel getSoundChannel() {
+         return this.soundChannel;
+     }
+ 
++    @Nullable
++    public ObjectAnimationParticleChannel getParticleChannel() {
++        return this.particleChannel;
++    }
++
+     public void applyAnimationListeners(AnimationListenerSupplier supplier) {
+         for (List<ObjectAnimationChannel> channelList : channels.values()) {
+             for (ObjectAnimationChannel channel : channelList) {
+                 AnimationListener listener = supplier.supplyListeners(channel.node, channel.type);
+diff --git a/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimationParticleChannel.java b/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimationParticleChannel.java
+new file mode 100644
+index 00000000..a269cfa5
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimationParticleChannel.java
+@@ -0,0 +1,63 @@
++package com.tacz.guns.api.client.animation;
++
++import com.github.mcmodderanchor.simplebedrockmodel.v1.common.resource.pojo.ParticleEffectData;
++
++import java.util.Arrays;
++import java.util.List;
++
++/**
++ * 动画 {@code particle_effects} 通道。在动画播放区间内收集跨过关键帧的粒子请求。
++ * <p>
++ * 与 {@link ObjectAnimationSoundChannel} 同模式：时间区间左开右闭，支持循环回绕。
++ */
++public class ObjectAnimationParticleChannel {
++    public double[] keyframeTimeS;
++    public ParticleEffectData[] keyframeData;
++
++    public ObjectAnimationParticleChannel() {
++    }
++
++    public ObjectAnimationParticleChannel(ObjectAnimationParticleChannel source) {
++        this.keyframeTimeS = source.keyframeTimeS;
++        this.keyframeData = source.keyframeData;
++    }
++
++    /**
++     * 收集 (fromTimeS, toTimeS] 区间内跨过的关键帧粒子请求。
++     */
++    public void collectParticles(double fromTimeS, double toTimeS, List<ParticleEffectData> sink) {
++        if (keyframeTimeS == null || keyframeTimeS.length == 0 || fromTimeS == toTimeS) {
++            return;
++        }
++        if (fromTimeS > toTimeS && fromTimeS <= getEndTimeS()) {
++            // 循环回绕：先播放 [0, to]，再播放 [from, end]
++            collect(0, toTimeS, sink);
++            toTimeS = getEndTimeS();
++        }
++        int from = computeIndex(fromTimeS, true);
++        int to = computeIndex(toTimeS, false);
++        for (int i = from + 1; i <= to; i++) {
++            sink.add(keyframeData[i]);
++        }
++    }
++
++    private void collect(double fromTimeS, double toTimeS, List<ParticleEffectData> sink) {
++        int from = computeIndex(fromTimeS, true);
++        int to = computeIndex(toTimeS, false);
++        for (int i = from + 1; i <= to; i++) {
++            sink.add(keyframeData[i]);
++        }
++    }
++
++    public double getEndTimeS() {
++        return keyframeTimeS[keyframeTimeS.length - 1];
++    }
++
++    private int computeIndex(double timeS, boolean open) {
++        int index = Arrays.binarySearch(keyframeTimeS, timeS);
++        if (index >= 0) {
++            return open ? index - 1 : index;
++        }
++        return -index - 2;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimationRunner.java b/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimationRunner.java
+index c65925da..eb7ba44e 100644
+--- a/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimationRunner.java
++++ b/src/main/java/com/tacz/guns/api/client/animation/ObjectAnimationRunner.java
+@@ -1,7 +1,9 @@
+ package com.tacz.guns.api.client.animation;
+ 
++import com.github.mcmodderanchor.simplebedrockmodel.v1.common.resource.pojo.ParticleEffectData;
+ import com.tacz.guns.util.math.MathUtil;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.client.Minecraft;
+ 
+ import javax.annotation.Nonnull;
+ import javax.annotation.Nullable;
+@@ -33,16 +35,21 @@ public class ObjectAnimationRunner {
+     protected ArrayList<ObjectAnimationChannel> recoverChannels;
+     private boolean running = false;
+     private boolean pausing = false;
+     private long lastUpdateNs;
++    private long lastUpdateEpoch = GunTime.epoch();
+     /**
+      * 当前动画播放进度
+      */
+     private long progressNs;
+     private boolean isTransitioning = false;
+     @Nullable
+     private ObjectAnimationRunner transitionTo;
+     private long transitionProgressNs;
++    /**
++     * 本帧粒子效果通道跨过的关键帧请求（渲染层每帧消费）。
++     */
++    private final List<ParticleEffectData> pendingParticles = new ArrayList<>();
+ 
+     public ObjectAnimationRunner(@Nonnull ObjectAnimation animation) {
+         this.animation = Objects.requireNonNull(animation);
+     }
+@@ -61,9 +68,10 @@ public class ObjectAnimationRunner {
+ 
+     public void run() {
+         if (!running) {
+             running = true;
+-            lastUpdateNs = System.nanoTime();
++            lastUpdateNs = GunTime.nowNanos();
++            lastUpdateEpoch = GunTime.epoch();
+         }
+         pausing = false;
+     }
+ 
+@@ -252,12 +260,10 @@ public class ObjectAnimationRunner {
+     }
+ 
+     public void update(boolean blend) {
+         long fromTimeNs = progressNs;
+-        long currentNs = System.nanoTime();
+-        long alphaProgress = currentNs - lastUpdateNs;
++        long alphaProgress = elapsedSinceLastUpdate();
+         updateProgress(alphaProgress);
+-        lastUpdateNs = currentNs;
+         if (isTransitioning) {
+             transitionProgressNs += alphaProgress;
+             if (transitionProgressNs >= transitionTimeNs) {
+                 stopTransition();
+@@ -270,20 +276,51 @@ public class ObjectAnimationRunner {
+             ObjectAnimationSoundChannel soundChannel = animation.getSoundChannel();
+             if (soundChannel != null && Minecraft.getInstance().player != null) {
+                 soundChannel.playSound(fromTimeNs / 1e9, progressNs / 1e9, Minecraft.getInstance().player, 16, 1 ,1);
+             }
++            ObjectAnimationParticleChannel particleChannel = animation.getParticleChannel();
++            if (particleChannel != null) {
++                particleChannel.collectParticles(fromTimeNs / 1e9, progressNs / 1e9, pendingParticles);
++            }
+         }
+     }
+ 
+     public void updateSoundOnly() {
+         long fromTimeNs = progressNs;
+-        long currentNs = System.nanoTime();
+-        updateProgress(currentNs - lastUpdateNs);
+-        lastUpdateNs = currentNs;
++        updateProgress(elapsedSinceLastUpdate());
+         ObjectAnimationSoundChannel soundChannel = animation.getSoundChannel();
+         if (soundChannel != null && Minecraft.getInstance().player != null) {
+             soundChannel.playSound(fromTimeNs / 1e9, progressNs / 1e9, Minecraft.getInstance().player, 16, 1 ,1);
+         }
++        ObjectAnimationParticleChannel particleChannel = animation.getParticleChannel();
++        if (particleChannel != null) {
++            particleChannel.collectParticles(fromTimeNs / 1e9, progressNs / 1e9, pendingParticles);
++        }
++    }
++
++    /**
++     * 取出本帧动画 {@code particle_effects} 通道累积的粒子请求并清空。
++     */
++    public List<ParticleEffectData> consumeParticleEvents() {
++        if (pendingParticles.isEmpty()) {
++            return List.of();
++        }
++        List<ParticleEffectData> result = new ArrayList<>(pendingParticles);
++        pendingParticles.clear();
++        return result;
++    }
++
++    private long elapsedSinceLastUpdate() {
++        long currentEpoch = GunTime.epoch();
++        long currentNs = GunTime.nowNanos();
++        if (lastUpdateEpoch != currentEpoch) {
++            lastUpdateEpoch = currentEpoch;
++            lastUpdateNs = currentNs;
++            return 0;
++        }
++        long elapsed = Math.max(0L, currentNs - lastUpdateNs);
++        lastUpdateNs = currentNs;
++        return elapsed;
+     }
+ 
+     public boolean isRunning() {
+         return running;
+diff --git a/src/main/java/com/tacz/guns/api/client/animation/statemachine/AnimationStateMachine.java b/src/main/java/com/tacz/guns/api/client/animation/statemachine/AnimationStateMachine.java
+index 275fa346..6dae6e81 100644
+--- a/src/main/java/com/tacz/guns/api/client/animation/statemachine/AnimationStateMachine.java
++++ b/src/main/java/com/tacz/guns/api/client/animation/statemachine/AnimationStateMachine.java
+@@ -1,7 +1,8 @@
+ package com.tacz.guns.api.client.animation.statemachine;
+ 
+ import com.tacz.guns.api.client.animation.AnimationController;
++import com.tacz.guns.util.time.GunTime;
+ 
+ import javax.annotation.Nonnull;
+ import javax.annotation.Nullable;
+ import java.util.*;
+@@ -33,8 +34,9 @@ public class AnimationStateMachine<T extends AnimationStateContext> {
+      */
+     private final @Nonnull AnimationController animationController;
+ 
+     protected long exitingTime = -1;
++    protected long exitingEpoch = -1;
+ 
+     /**
+      * @param animationController 动画状态机控制的动画控制器
+      */
+@@ -131,18 +133,19 @@ public class AnimationStateMachine<T extends AnimationStateContext> {
+      * 设置状态机的建议退出时间，单位为毫秒。<br/>
+      * 用于在切换至同一个物品时，建议延迟重新初始化状态机，以便让动画播放完毕。
+      */
+     public void setExitingTime(long keepTime) {
+-        this.exitingTime = System.currentTimeMillis() + keepTime;
++        this.exitingTime = GunTime.nowMillis() + keepTime;
++        this.exitingEpoch = GunTime.epoch();
+     }
+ 
+     /**
+      * 获取状态机的建议退出时间，单位为毫秒。<br/>
+      * 用于在切换至同一个物品时，建议延迟重新初始化状态机，以便让动画播放完毕。<br/>
+      * @return 建议退出时间
+      */
+     public long getExitingTime() {
+-        return exitingTime;
++        return exitingEpoch == GunTime.epoch() ? exitingTime : -1;
+     }
+ 
+     /**
+      * @return 状态机控制的动画控制器
+diff --git a/src/main/java/com/tacz/guns/client/animation/statemachine/GunAnimationConstant.java b/src/main/java/com/tacz/guns/client/animation/statemachine/GunAnimationConstant.java
+index 59ffdbf4..eda5194b 100644
+--- a/src/main/java/com/tacz/guns/client/animation/statemachine/GunAnimationConstant.java
++++ b/src/main/java/com/tacz/guns/client/animation/statemachine/GunAnimationConstant.java
+@@ -9,8 +9,9 @@ public class GunAnimationConstant {
+     public static final String INPUT_DRAW = "draw";
+     public static final String INPUT_PUT_AWAY = "put_away";
+     public static final String INPUT_FIRE_SELECT = "fire_select";
+     public static final String INPUT_INSPECT = "inspect";
++    public static final String INPUT_INSPECT_BREAK_OUT = "inspect_break_out";
+     public static final String INPUT_BAYONET_MUZZLE = "bayonet_muzzle";
+     public static final String INPUT_BAYONET_STOCK = "bayonet_stock";
+     public static final String INPUT_BAYONET_PUSH = "bayonet_push";
+     public static final String INPUT_RELOAD = "reload";
+diff --git a/src/main/java/com/tacz/guns/client/animation/statemachine/GunAnimationStateContext.java b/src/main/java/com/tacz/guns/client/animation/statemachine/GunAnimationStateContext.java
+index 09fe0e0b..7313b1cb 100644
+--- a/src/main/java/com/tacz/guns/client/animation/statemachine/GunAnimationStateContext.java
++++ b/src/main/java/com/tacz/guns/client/animation/statemachine/GunAnimationStateContext.java
+@@ -10,15 +10,17 @@ import com.tacz.guns.api.item.IAmmoBox;
+ import com.tacz.guns.api.item.IGun;
+ import com.tacz.guns.api.item.attachment.AttachmentType;
+ import com.tacz.guns.api.item.gun.FireMode;
+ import com.tacz.guns.api.util.LuaNbtAccessor;
++import com.tacz.guns.client.gameplay.ClientAmmoCount;
+ import com.tacz.guns.client.model.BedrockGunModel;
+ import com.tacz.guns.client.model.functional.ShellRender;
+ import com.tacz.guns.client.resource.GunDisplayInstance;
+ import com.tacz.guns.client.resource.index.ClientGunIndex;
+ import com.tacz.guns.resource.pojo.data.gun.Bolt;
+ import com.tacz.guns.resource.pojo.data.gun.GunData;
+ import com.tacz.guns.util.AttachmentDataUtils;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.player.LocalPlayer;
+ import net.minecraft.util.Mth;
+ import net.minecraft.world.entity.Entity;
+@@ -113,20 +115,26 @@ public class GunAnimationStateContext extends ItemAnimationStateContext {
+         }).orElse(0L);
+     }
+ 
+     /**
+-     * 返回上次射击的 timestamp(系统时间)，单位为毫秒。此值在切枪时会重置为 -1。
++     * 返回上次射击的枪械时间，单位为毫秒。此值在切枪时会重置为 -1。
+      * @return 上次射击的 timestamp，在切枪时会重置为 -1。
+      */
+     public long getLastShootTimestamp() {
+         return processGunOperator(operator -> operator.getDataHolder().clientLastShootTimestamp).orElse(-1L);
+     }
+ 
+     /**
+-     * 获取当前系统时间，单位毫秒。
+-     * @return 当前系统时间
++     * 获取当前枪械时间，单位毫秒。单人游戏暂停时此时间不前进。
++     * 此时间不是 Unix 时间戳；如需真实系统时间，使用 {@link #getRealSystemTimestamp()}。
++     * @return 当前枪械时间
+      */
+     public long getCurrentTimestamp() {
++        return GunTime.nowMillis();
++    }
++
++    /** 获取真实系统时间（Unix 毫秒时间戳），不受游戏暂停影响。 */
++    public long getRealSystemTimestamp() {
+         return System.currentTimeMillis();
+     }
+ 
+     /**
+@@ -141,13 +149,19 @@ public class GunAnimationStateContext extends ItemAnimationStateContext {
+         });
+     }
+ 
+     /**
+-     * 获取弹匣中的备弹数。
+-     * @return 返回弹匣中的备弹数，不计算已在枪管中的弹药。
++     * 获取弹匣中的备弹数。背包直读枪械返回背包弹药数。
++     * @return 不计算已在枪管中的弹药。
+      */
+     public int getAmmoCount() {
+-        return processGunData((iGun, gunIndex) -> iGun.getCurrentAmmoCount(currentGunItem)).orElse(0);
++        return processGunData((iGun, gunIndex) -> {
++            LocalPlayer player = Minecraft.getInstance().player;
++            if (iGun.useInventoryAmmo(currentGunItem) && player != null && player.getMainHandItem() == currentGunItem) {
++                return ClientAmmoCount.getCached(player, currentGunItem, iGun);
++            }
++            return iGun.getCurrentAmmoCount(currentGunItem);
++        }).orElse(0);
+     }
+ 
+     /**
+      * 获取枪械弹匣的最大备弹数。
+@@ -347,12 +361,13 @@ public class GunAnimationStateContext extends ItemAnimationStateContext {
+      * @param index 抛壳窗序号
+      */
+     public void popShellFrom(int index) {
+         if (display.getShellEjection() != null) {
++            Vector3f velocity = display.getShellEjection().getRandomVelocity();
++            display.getExternalShellRenderer().addShell(index, velocity);
+             BedrockGunModel gunModel = display.getGunModel();
+             if (gunModel != null) {
+                 ShellRender shellRender = gunModel.getShellRender(index);
+-                Vector3f velocity = display.getShellEjection().getRandomVelocity();
+                 if (shellRender != null) {
+                     shellRender.addShell(velocity);
+                 }
+ 
+diff --git a/src/main/java/com/tacz/guns/client/resource/GunDisplayInstance.java b/src/main/java/com/tacz/guns/client/resource/GunDisplayInstance.java
+index c97bee01..72e926cc 100644
+--- a/src/main/java/com/tacz/guns/client/resource/GunDisplayInstance.java
++++ b/src/main/java/com/tacz/guns/client/resource/GunDisplayInstance.java
+@@ -14,16 +14,21 @@ import com.tacz.guns.api.client.animation.statemachine.LuaAnimationStateMachine;
+ import com.tacz.guns.api.client.animation.statemachine.LuaStateMachineFactory;
+ import com.tacz.guns.api.client.other.GunModelTypeManager;
+ import com.tacz.guns.api.item.gun.FireMode;
+ import com.tacz.guns.client.animation.statemachine.GunAnimationStateContext;
++import com.tacz.guns.client.model.BedrockAmmoModel;
+ import com.tacz.guns.client.model.BedrockGunModel;
++import com.tacz.guns.client.model.DisplayGunModelInstance;
++import com.tacz.guns.client.model.ExternalGunModel;
++import com.tacz.guns.client.renderer.external.ExternalShellRenderer;
+ import com.tacz.guns.client.resource.pojo.animation.bedrock.BedrockAnimationFile;
+ import com.tacz.guns.client.resource.pojo.display.LaserConfig;
++import com.tacz.guns.client.resource.pojo.display.SoundData;
+ import com.tacz.guns.client.resource.pojo.display.ammo.AmmoParticle;
++import com.tacz.guns.client.resource.pojo.display.ammo.HitSurfaceParticle;
+ import com.tacz.guns.client.resource.pojo.display.gun.*;
+ import com.tacz.guns.client.resource.pojo.model.BedrockModelPOJO;
+ import com.tacz.guns.client.resource.pojo.model.BedrockVersion;
+-import com.tacz.guns.client.sound.GunSoundPreload;
+ import com.tacz.guns.config.client.ResourceConfig;
+ import com.tacz.guns.sound.SoundManager;
+ import com.tacz.guns.util.ColorHex;
+ import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
+@@ -50,8 +55,9 @@ import java.util.function.BiFunction;
+ @OnlyIn(Dist.CLIENT)
+ public class GunDisplayInstance {
+     private final ResourceLocation displayId;
+     private final GunDisplay display;
++    private @Nullable AdsPreset adsPreset;
+     private final Object loadLock = new Object();
+ 
+     // 加载标志位
+     private volatile boolean modelLoaded = false;
+@@ -71,30 +77,53 @@ public class GunDisplayInstance {
+     private String thirdPersonAnimation = "empty";
+     private BedrockGunModel gunModel;
+     private @Nullable Pair<BedrockGunModel, ResourceLocation> lodModel;
+ 
++    private final ExternalModelAssets externalModels = new ExternalModelAssets();
++    private final ClientAssetLoadTask<ExternalGunModel> externalGunModel = externalModels.add(
++            this::externalModelResource,
++            this::bakeExternalGunModel,
++            failure -> {
++                GunMod.LOGGER.warn("Failed to bake SBM external gun model for {}", getDisplayId(), failure);
++            }
++    );
++
++    private final ClientAssetLoadTask<Pair<ExternalGunModel, ResourceLocation>> externalLodModel =
++            externalModels.add(
++                    this::externalLodResource,
++                    this::bakeExternalLodModel,
++                    failure -> {
++                        GunMod.LOGGER.warn("Failed to bake SBM external gun LOD for {}", getDisplayId(), failure);
++                    }
++            );
++
+     private LuaAnimationStateMachine<GunAnimationStateContext> animationStateMachine;
+     private @Nullable LuaTable stateMachineParam;
+ 
+     private @Nullable ResourceLocation playerAnimator3rd = new ResourceLocation(GunMod.MOD_ID, "rifle_default.player_animation");
+     private boolean is3rdFixedHand = false;
+-    private Map<String, ResourceLocation> sounds = Maps.newHashMap();
+-    private List<ResourceLocation> preloadSounds = Lists.newArrayList();
++    private Map<String, SoundData> sounds = Maps.newHashMap();
+     private GunTransform transform = GunTransform.getDefault();
+ 
+     private ResourceLocation modelTexture;
+     private ResourceLocation slotTexture = MissingTextureAtlasSprite.getLocation();
+     private ResourceLocation hudTexture = MissingTextureAtlasSprite.getLocation();
+     private @Nullable ResourceLocation hudEmptyTexture;
+ 
+     private @Nullable ShellEjection shellEjection;
++    private final ExternalShellRenderer externalShellRenderer = new ExternalShellRenderer();
++    private @Nullable BedrockAmmoModel shellModel;
++    private @Nullable ResourceLocation shellTextureLocation;
+     private @Nullable MuzzleFlash muzzleFlash;
+     private LayerGunShow offhandShow = new LayerGunShow();
+     private @Nullable Int2ObjectArrayMap<LayerGunShow> hotbarShow;
+     private float ironZoom;
++    private float modelFov;
+     private float zoomModelFov;
+     private boolean showCrosshair = false;
+     private @Nullable AmmoParticle particle;
++    private @Nullable List<HitSurfaceParticle> hitSurfaceParticles;
++    private @Nullable Boolean bulletHoleEnabled;
+     private float @Nullable [] tracerColor = null;
+     private EnumMap<FireMode, ControllableData> controllableData = new EnumMap<>(FireMode.class);
+     private AmmoCountStyle ammoCountStyle = AmmoCountStyle.NORMAL;
+     private DamageStyle damageStyle = DamageStyle.PER_PROJECTILE;
+@@ -113,10 +142,19 @@ public class GunDisplayInstance {
+     public static GunDisplayInstance create(ResourceLocation displayId, GunDisplay display)  throws IllegalArgumentException {
+         return new GunDisplayInstance(displayId, display);
+     }
+ 
++    public ResourceLocation getDisplayId() {
++        return displayId;
++    }
++
+     // 后台预热
+     public void warmUpModel() {
++        warmUpLegacyModel();
++        externalGunModel.warmUp();
++    }
++
++    private void warmUpLegacyModel() {
+         if (!ResourceConfig.ENABLE_LAZY_CLIENT_ASSET_LOAD.get()) {
+             ensureModelLoaded();
+             return;
+         }
+@@ -131,8 +169,13 @@ public class GunDisplayInstance {
+         }
+     }
+ 
+     public void warmUpLod() {
++        warmUpLegacyLod();
++        externalLodModel.warmUp();
++    }
++
++    private void warmUpLegacyLod() {
+         if (!ResourceConfig.ENABLE_LAZY_CLIENT_ASSET_LOAD.get()) {
+             ensureLodLoaded();
+             return;
+         }
+@@ -243,8 +286,9 @@ public class GunDisplayInstance {
+             if (modelLoaded) {
+                 return;
+             }
+             checkTextureAndModel(display);
++            checkShellModel(display);
+             checkTextShow(display);
+             modelLoaded = true;
+         }
+     }
+@@ -353,8 +397,15 @@ public class GunDisplayInstance {
+     }
+ 
+     // 基础数据直接读
+     private void initBase(GunDisplay display) {
++        ResourceLocation presetId = display.getAdsPreset();
++        ResourceLocation legacyId = new ResourceLocation(GunMod.MOD_ID, "legacy");
++        adsPreset = ClientAssetsManager.INSTANCE.getAdsPreset(presetId == null ? legacyId : presetId);
++        if (adsPreset == null && presetId != null) {
++            GunMod.LOGGER.warn("Missing ADS preset {} referenced by gun display {}; falling back to {}", presetId, displayId, legacyId);
++            adsPreset = ClientAssetsManager.INSTANCE.getAdsPreset(legacyId);
++        }
+         checkSlotTexture(display);
+         checkHUDTexture(display);
+         checkSounds(display);
+         checkTransform(display);
+@@ -362,8 +413,9 @@ public class GunDisplayInstance {
+         checkGunAmmo(display);
+         checkMuzzleFlash(display);
+         checkLayerGunShow(display);
+         checkIronZoom(display);
++        checkModelFov(display);
+         checkZoomModelFov(display);
+         thirdPersonAnimation = StringUtils.defaultIfBlank(display.getThirdPersonAnimation(), "empty");
+         if (display.getPlayerAnimator3rd() != null) {
+             playerAnimator3rd = display.getPlayerAnimator3rd();
+@@ -383,11 +435,18 @@ public class GunDisplayInstance {
+             ironZoom = 1;
+         }
+     }
+ 
++    private void checkModelFov(GunDisplay display) {
++        modelFov = display.getModelFov();
++        if (modelFov <= 0) {
++            modelFov = 70;
++        }
++    }
++
+     private void checkZoomModelFov(GunDisplay display) {
+         zoomModelFov = display.getZoomModelFov();
+-        if (zoomModelFov > 70) {
++        if (zoomModelFov <= 0) {
+             zoomModelFov = 70;
+         }
+     }
+ 
+@@ -526,45 +585,22 @@ public class GunDisplayInstance {
+     }
+ 
+     private void checkSounds(GunDisplay display) {
+         sounds = Maps.newHashMap();
+-        preloadSounds = Lists.newArrayList();
+-        Map<String, ResourceLocation> soundMaps = display.getSounds();
++        Map<String, SoundData> soundMaps = display.getSounds();
+         if (soundMaps == null || soundMaps.isEmpty()) {
+             return;
+         }
+         // 部分音效为默认音效，不存在则需要添加默认音效
+-        soundMaps.putIfAbsent(SoundManager.DRY_FIRE_SOUND, new ResourceLocation(GunMod.MOD_ID, SoundManager.DRY_FIRE_SOUND));
+-        soundMaps.putIfAbsent(SoundManager.FIRE_SELECT, new ResourceLocation(GunMod.MOD_ID, SoundManager.FIRE_SELECT));
+-        soundMaps.putIfAbsent(SoundManager.HEAD_HIT_SOUND, new ResourceLocation(GunMod.MOD_ID, SoundManager.HEAD_HIT_SOUND));
+-        soundMaps.putIfAbsent(SoundManager.FLESH_HIT_SOUND, new ResourceLocation(GunMod.MOD_ID, SoundManager.FLESH_HIT_SOUND));
+-        soundMaps.putIfAbsent(SoundManager.KILL_SOUND, new ResourceLocation(GunMod.MOD_ID, SoundManager.KILL_SOUND));
+-        soundMaps.putIfAbsent(SoundManager.MELEE_BAYONET, new ResourceLocation(GunMod.MOD_ID, "melee_bayonet/melee_bayonet_01"));
+-        soundMaps.putIfAbsent(SoundManager.MELEE_STOCK, new ResourceLocation(GunMod.MOD_ID, "melee_stock/melee_stock_01"));
+-        soundMaps.putIfAbsent(SoundManager.MELEE_PUSH, new ResourceLocation(GunMod.MOD_ID, "melee_stock/melee_stock_02"));
++        soundMaps.putIfAbsent(SoundManager.DRY_FIRE_SOUND, SoundData.of(new ResourceLocation(GunMod.MOD_ID, SoundManager.DRY_FIRE_SOUND)));
++        soundMaps.putIfAbsent(SoundManager.FIRE_SELECT, SoundData.of(new ResourceLocation(GunMod.MOD_ID, SoundManager.FIRE_SELECT)));
++        soundMaps.putIfAbsent(SoundManager.HEAD_HIT_SOUND, SoundData.of(new ResourceLocation(GunMod.MOD_ID, SoundManager.HEAD_HIT_SOUND)));
++        soundMaps.putIfAbsent(SoundManager.FLESH_HIT_SOUND, SoundData.of(new ResourceLocation(GunMod.MOD_ID, SoundManager.FLESH_HIT_SOUND)));
++        soundMaps.putIfAbsent(SoundManager.KILL_SOUND, SoundData.of(new ResourceLocation(GunMod.MOD_ID, SoundManager.KILL_SOUND)));
++        soundMaps.putIfAbsent(SoundManager.MELEE_BAYONET, SoundData.of(new ResourceLocation(GunMod.MOD_ID, "melee_bayonet/melee_bayonet_01")));
++        soundMaps.putIfAbsent(SoundManager.MELEE_STOCK, SoundData.of(new ResourceLocation(GunMod.MOD_ID, "melee_stock/melee_stock_01")));
++        soundMaps.putIfAbsent(SoundManager.MELEE_PUSH, SoundData.of(new ResourceLocation(GunMod.MOD_ID, "melee_stock/melee_stock_02")));
+         sounds.putAll(soundMaps);
+-
+-        Set<ResourceLocation> preloadSet = new LinkedHashSet<>();
+-        for (String name : GunSoundPreload.DEFAULT_PRELOAD_NAMES) {
+-            addPreloadSound(preloadSet, name);
+-        }
+-        List<String> configuredPreloadSounds = display.getPreloadSounds();
+-        if (configuredPreloadSounds != null) {
+-            for (String name : configuredPreloadSounds) {
+-                addPreloadSound(preloadSet, name);
+-            }
+-        }
+-        preloadSounds.addAll(preloadSet);
+-    }
+-
+-    private void addPreloadSound(Set<ResourceLocation> preloadSet, String name) {
+-        if (StringUtils.isBlank(name)) {
+-            return;
+-        }
+-        ResourceLocation soundId = sounds.get(name);
+-        if (soundId != null) {
+-            preloadSet.add(soundId);
+-        }
+     }
+ 
+     private void checkTransform(GunDisplay display) {
+         GunTransform readTransform = display.getTransform();
+@@ -588,8 +624,26 @@ public class GunDisplayInstance {
+     private void checkShellEjection(GunDisplay display) {
+         shellEjection = display.getShellEjection();
+     }
+ 
++    private void checkShellModel(GunDisplay display) {
++        ShellEjection shell = display.getShellEjection();
++        if (shell == null || shell.getModelLocation() == null || shell.getModelTexture() == null) {
++            return;
++        }
++        shellTextureLocation = shell.getModelTexture();
++        BedrockModelPOJO modelPOJO = ClientAssetsManager.INSTANCE.getBedrockModelPOJO(shell.getModelLocation());
++        if (modelPOJO == null) {
++            return;
++        }
++        if (BedrockVersion.isLegacyVersion(modelPOJO) && modelPOJO.getGeometryModelLegacy() != null) {
++            shellModel = new BedrockAmmoModel(modelPOJO, BedrockVersion.LEGACY);
++        }
++        if (BedrockVersion.isNewVersion(modelPOJO) && modelPOJO.getGeometryModelNew() != null) {
++            shellModel = new BedrockAmmoModel(modelPOJO, BedrockVersion.NEW);
++        }
++    }
++
+     private void checkGunAmmo(GunDisplay display) {
+         GunAmmo displayGunAmmo = display.getGunAmmo();
+         if (displayGunAmmo == null) {
+             return;
+@@ -611,13 +665,16 @@ public class GunDisplayInstance {
+             } catch (CommandSyntaxException e) {
+                 e.fillInStackTrace();
+             }
+         }
++        hitSurfaceParticles = displayGunAmmo.getHitSurfaceParticles();
++        bulletHoleEnabled = displayGunAmmo.getBulletHoleEnabled();
+     }
+ 
+     private void checkMuzzleFlash(GunDisplay display) {
+         muzzleFlash = display.getMuzzleFlash();
+-        if (muzzleFlash != null && muzzleFlash.getTexture() == null) {
++        // renew 模式走第一人称 snowstorm 粒子，无需四边形贴图
++        if (muzzleFlash != null && !muzzleFlash.isRenew() && muzzleFlash.getTexture() == null) {
+             muzzleFlash = null;
+         }
+     }
+ 
+@@ -644,14 +701,96 @@ public class GunDisplayInstance {
+         ensureModelLoaded();
+         return gunModel;
+     }
+ 
++    /** 外部视角模型在后台烘焙；未就绪或不支持时返回 null，渲染线程不等待。 */
++    public @Nullable ExternalGunModel getExternalGunModel() {
++        return externalGunModel.getIfReady();
++    }
++
++    private @Nullable ExternalGunModel bakeExternalGunModel() {
++        if (modelLoadFailed) {
++            return null;
++        }
++
++        try {
++            loadModelIfNecessary();
++        } catch (RuntimeException failure) {
++            handleModelLoadFailure(failure);
++            return null;
++        }
++
++        if (gunModel == null || gunModel.getClass() != BedrockGunModel.class) {
++            return null;
++        }
++
++        BedrockModelPOJO pojo = ClientAssetsManager.INSTANCE.getBedrockModelPOJO(display.getModelLocation());
++        if (pojo == null) {
++            return null;
++        }
++        return ExternalGunModel.bake(pojo, getExternalHiddenTextBones(), DisplayGunModelInstance.Kind.GUN);
++    }
++
++    /** 第一人称文本功能节点在 FIXED 上不输出模型几何。 */
++    public Set<String> getExternalHiddenTextBones() {
++        return display.getTextShows() == null ? Set.of() : Set.copyOf(display.getTextShows().keySet());
++    }
++
+     @Nullable
+     public Pair<BedrockGunModel, ResourceLocation> getLodModel() {
+         ensureLodLoaded();
+         return lodModel;
+     }
+ 
++    /** 与旧 LOD 选择对应的独立 SBM 模型，仍由调用方按距离选择。 */
++    public @Nullable Pair<ExternalGunModel, ResourceLocation> getExternalLodModel() {
++        return externalLodModel.getIfReady();
++    }
++
++    private @Nullable Pair<ExternalGunModel, ResourceLocation> bakeExternalLodModel() {
++        if (lodLoadFailed) {
++            return null;
++        }
++
++        try {
++            loadLodIfNecessary();
++        } catch (RuntimeException failure) {
++            handleLodLoadFailure(failure);
++            return null;
++        }
++
++        if (lodModel == null) {
++            return null;
++        }
++
++        GunLod lod = display.getGunLod();
++        BedrockModelPOJO pojo = ClientAssetsManager.INSTANCE.getBedrockModelPOJO(lod.getModelLocation());
++        if (pojo == null) {
++            return null;
++        }
++        ExternalGunModel model = ExternalGunModel.bake(
++                pojo, getExternalHiddenTextBones(), DisplayGunModelInstance.Kind.GUN
++        );
++        return Pair.of(model, lod.getModelTexture());
++    }
++
++    public ExternalModelAssets getExternalModels() {
++        return externalModels;
++    }
++
++    private ResourceLocation externalModelResource() {
++        return display.getModelLocation();
++    }
++
++    private ResourceLocation externalLodResource() {
++        GunLod lod = display.getGunLod();
++        if (lod != null && lod.getModelLocation() != null) {
++            return lod.getModelLocation();
++        }
++        // 没有 LOD 的默认模型也提前结束空任务，首次展示不必等待一次空的准备。
++        return display.getModelLocation();
++    }
++
+     public @Nullable LuaAnimationStateMachine<GunAnimationStateContext> getAnimationStateMachine() {
+         ensureAnimationLoaded();
+         return animationStateMachine;
+     }
+@@ -661,16 +800,12 @@ public class GunDisplayInstance {
+         return stateMachineParam;
+     }
+ 
+     @Nullable
+-    public ResourceLocation getSounds(String name) {
++    public SoundData getSounds(String name) {
+         return sounds.get(name);
+     }
+ 
+-    public List<ResourceLocation> getPreloadSounds() {
+-        return preloadSounds;
+-    }
+-
+     public GunTransform getTransform() {
+         return transform;
+     }
+ 
+@@ -700,8 +835,24 @@ public class GunDisplayInstance {
+     public ShellEjection getShellEjection() {
+         return shellEjection;
+     }
+ 
++    public ExternalShellRenderer getExternalShellRenderer() {
++        return externalShellRenderer;
++    }
++
++    @Nullable
++    public BedrockAmmoModel getShellModel() {
++        ensureModelLoaded();
++        return shellModel;
++    }
++
++    @Nullable
++    public ResourceLocation getShellTextureLocation() {
++        ensureModelLoaded();
++        return shellTextureLocation;
++    }
++
+     public float @Nullable [] getTracerColor() {
+         return tracerColor;
+     }
+ 
+@@ -709,8 +860,18 @@ public class GunDisplayInstance {
+     public AmmoParticle getParticle() {
+         return particle;
+     }
+ 
++    @Nullable
++    public List<HitSurfaceParticle> getHitSurfaceParticles() {
++        return hitSurfaceParticles;
++    }
++
++    @Nullable
++    public Boolean getBulletHoleEnabled() {
++        return bulletHoleEnabled;
++    }
++
+     @Nullable
+     public MuzzleFlash getMuzzleFlash() {
+         return muzzleFlash;
+     }
+@@ -727,12 +888,29 @@ public class GunDisplayInstance {
+     public float getIronZoom() {
+         return ironZoom;
+     }
+ 
++    public float getModelFov() {
++        return modelFov;
++    }
++
+     public float getZoomModelFov() {
+         return zoomModelFov;
+     }
+ 
++    public @Nullable AdsPath getAdsPath() {
++        AdsPath path = display.getAdsPath();
++        if (path == null && adsPreset != null) {
++            path = adsPreset.getPath();
++        }
++        return path != null && path.isValid() ? path : null;
++    }
++
++    public @Nullable AdsFov getAdsFov() {
++        AdsFov fov = display.getAdsFov();
++        return fov != null ? fov : adsPreset == null ? null : adsPreset.getFov();
++    }
++
+     public boolean isShowCrosshair() {
+         return showCrosshair;
+     }
+ 
+diff --git a/src/main/java/com/tacz/guns/client/sound/EntityTrackingGunSoundInstance.java b/src/main/java/com/tacz/guns/client/sound/EntityTrackingGunSoundInstance.java
+index 5111540c..796a0914 100644
+--- a/src/main/java/com/tacz/guns/client/sound/EntityTrackingGunSoundInstance.java
++++ b/src/main/java/com/tacz/guns/client/sound/EntityTrackingGunSoundInstance.java
+@@ -13,10 +13,11 @@ import java.lang.ref.WeakReference;
+ public class EntityTrackingGunSoundInstance extends GunSoundInstance implements TickableSoundInstance {
+     private final WeakReference<Entity> entityRef;
+     private boolean stopped;
+ 
+-    public EntityTrackingGunSoundInstance(SoundEvent soundEvent, SoundSource source, float volume, float pitch, Entity entity, int soundDistance, @Nullable ResourceLocation registryName, boolean mono) {
+-        super(soundEvent, source, volume, pitch, entity, soundDistance, registryName, mono, false);
++    public EntityTrackingGunSoundInstance(SoundEvent soundEvent, SoundSource source, float volume, float pitch, Entity entity, int soundDistance,
++                                          @Nullable ResourceLocation registryName, boolean mono, boolean useTaczSound) {
++        super(soundEvent, source, volume, pitch, entity, soundDistance, registryName, mono, false, useTaczSound);
+         this.entityRef = new WeakReference<>(entity);
+     }
+ 
+     @Override
+diff --git a/src/main/java/com/tacz/guns/client/sound/GunSoundInstance.java b/src/main/java/com/tacz/guns/client/sound/GunSoundInstance.java
+index 44466ed3..fbccdcac 100644
+--- a/src/main/java/com/tacz/guns/client/sound/GunSoundInstance.java
++++ b/src/main/java/com/tacz/guns/client/sound/GunSoundInstance.java
+@@ -22,18 +22,17 @@ public class GunSoundInstance extends AbstractSoundInstance {
+     private final ResourceLocation registryName;
+     private final boolean canPlay;
+     @Nullable
+     private Sound redirectedSound;
++    private final boolean useTaczSound;
+ 
+-    public GunSoundInstance(SoundEvent soundEvent, SoundSource source, float volume, float pitch, Entity entity, int soundDistance, ResourceLocation registryName, boolean mono) {
+-        this(soundEvent, source, volume, pitch, entity, soundDistance, registryName, mono, false);
+-    }
+-
+-    public GunSoundInstance(SoundEvent soundEvent, SoundSource source, float volume, float pitch, Entity entity, int soundDistance, ResourceLocation registryName, boolean mono, boolean relative) {
++    public GunSoundInstance(SoundEvent soundEvent, SoundSource source, float volume, float pitch, Entity entity, int soundDistance,
++                            ResourceLocation registryName, boolean mono, boolean relative, boolean useTaczSound) {
+         super(soundEvent, source, RandomSource.create(943));
+         this.attenuation = Attenuation.NONE;
+         this.relative = relative;
+         this.registryName = registryName;
++        this.useTaczSound = useTaczSound;
+         this.canPlay = !entity.isSilent();
+         this.volume = volume;
+         this.pitch = pitch;
+         this.x = relative ? 0 : entity.getX();
+@@ -43,8 +42,9 @@ public class GunSoundInstance extends AbstractSoundInstance {
+         if (player != null && !relative) {
+             this.volume = volume * (1.0F - Math.min(1.0F, (float) Math.sqrt(player.distanceToSqr(x, y, z)) / soundDistance));
+             this.volume *= this.volume;
+         }
++
+     }
+ 
+     public void setStop() {
+         Minecraft.getInstance().getSoundManager().stop(this);
+@@ -62,9 +62,9 @@ public class GunSoundInstance extends AbstractSoundInstance {
+ 
+     @Override
+     public WeighedSoundEvents resolve(SoundManager manager) {
+         WeighedSoundEvents events = super.resolve(manager);
+-        if (events != null && this.registryName != null) {
++        if (this.useTaczSound && this.registryName != null) {
+             this.redirectedSound = new TaczSound(this.registryName, TACZ_SOUND_LISTER.idToFile(this.registryName), super.getSound());
+             this.sound = this.redirectedSound;
+         } else {
+             this.redirectedSound = null;
+diff --git a/src/main/java/com/tacz/guns/client/sound/SoundPlayManager.java b/src/main/java/com/tacz/guns/client/sound/SoundPlayManager.java
+index 2c9ef6fd..2f4765c9 100644
+--- a/src/main/java/com/tacz/guns/client/sound/SoundPlayManager.java
++++ b/src/main/java/com/tacz/guns/client/sound/SoundPlayManager.java
+@@ -3,8 +3,9 @@ package com.tacz.guns.client.sound;
+ import com.tacz.guns.GunMod;
+ import com.tacz.guns.api.TimelessAPI;
+ import com.tacz.guns.api.item.IAttachment;
+ import com.tacz.guns.client.resource.GunDisplayInstance;
++import com.tacz.guns.client.resource.pojo.display.SoundData;
+ import com.tacz.guns.config.client.SoundConfig;
+ import com.tacz.guns.config.common.GunConfig;
+ import com.tacz.guns.init.ModSounds;
+ import com.tacz.guns.network.message.ServerMessageSound;
+@@ -14,9 +15,11 @@ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.multiplayer.ClientLevel;
+ import net.minecraft.client.player.LocalPlayer;
+ import net.minecraft.resources.FileToIdConverter;
+ import net.minecraft.resources.ResourceLocation;
++import net.minecraft.sounds.SoundEvent;
+ import net.minecraft.sounds.SoundSource;
++import net.minecraft.util.RandomSource;
+ import net.minecraft.world.entity.Entity;
+ import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraftforge.api.distmarker.Dist;
+@@ -31,8 +34,10 @@ import java.util.*;
+ @OnlyIn(Dist.CLIENT)
+ @Mod.EventBusSubscriber(value = Dist.CLIENT, modid = GunMod.MOD_ID)
+ public class SoundPlayManager {
+     private static final FileToIdConverter TACZ_SOUND_LISTER = new FileToIdConverter("tacz_sounds", ".ogg");
++    private static final SoundData DEFAULT_UNLOAD_SOUND = SoundData.of(new ResourceLocation(GunMod.MOD_ID,
++            "attachments/attachment_general_uninstall"));
+ 
+     private static final Map<SoundKey, ArrayDeque<TrackedGunSound>> TRACKED_GUN_SOUNDS = new HashMap<>();
+     private static final Map<ResourceLocation, Boolean> SOUND_RESOURCE_EXISTS_CACHE = new HashMap<>();
+     private static final Set<ResourceLocation> MISSING_SOUND_WARNED = new HashSet<>();
+@@ -50,23 +55,52 @@ public class SoundPlayManager {
+     private static GunSoundInstance tmpSoundInstance = null;
+ 
+     @Nullable
+     public static GunSoundInstance playClientSound(Entity entity, @Nullable ResourceLocation name, float volume, float pitch, int distance, boolean mono) {
+-        return playClientSound(entity, name, volume, pitch, distance, mono, SoundConfig.DEFAULT_SOUND_CONCURRENCY_LIMIT.get(), true, false);
++        boolean trackFirstPerson = SoundConfig.FIRST_PERSON_ANIMATION_SOUND_TRACKING.get();
++        return playClientSound(entity, name, volume, pitch, distance, mono, SoundConfig.DEFAULT_SOUND_CONCURRENCY_LIMIT.get(), trackFirstPerson, true);
++    }
++
++    @Nullable
++    public static GunSoundInstance playClientSound(Entity entity, @Nullable SoundData sound, float volume, float pitch, int distance) {
++        return playClientSound(entity, sound, volume, pitch, distance, false);
++    }
++
++    @Nullable
++    public static GunSoundInstance playClientSound(Entity entity, @Nullable SoundData sound, float volume, float pitch, int distance, boolean mono) {
++        boolean trackFirstPerson = SoundConfig.FIRST_PERSON_ANIMATION_SOUND_TRACKING.get();
++        return playClientSound(entity, sound, volume, pitch, distance, mono, SoundConfig.DEFAULT_SOUND_CONCURRENCY_LIMIT.get(), trackFirstPerson, true);
++    }
++
++    @Nullable
++    private static GunSoundInstance playClientSound(Entity entity, @Nullable SoundData sound, float volume, float pitch, int distance, boolean mono, int concurrencyLimit, boolean trackEntity, boolean relative) {
++        if (sound == null) {
++            return null;
++        }
++        RandomSource random = entity != null ? entity.level().random : RandomSource.create();
++        float resolvedVolume = sound.resolveVolume(random, volume);
++        float resolvedPitch = sound.resolvePitch(random, pitch);
++        return playClientSound(entity, sound.getSound(), resolvedVolume, resolvedPitch, distance, mono, concurrencyLimit, trackEntity, relative);
+     }
+ 
+     @Nullable
+     private static GunSoundInstance playClientSound(Entity entity, @Nullable ResourceLocation name, float volume, float pitch, int distance, boolean mono, int concurrencyLimit, boolean trackEntity, boolean relative) {
+         Minecraft minecraft = Minecraft.getInstance();
+-        if (name == null || !hasSoundResource(minecraft, name)) {
++        if (name == null) {
++            return null;
++        }
++        boolean useTaczSound = hasTaczSoundResource(minecraft, name);
++        if (!useTaczSound && minecraft.getSoundManager().getSoundEvent(name) == null) {
++            warnMissingSound(name);
+             return null;
+         }
+         if (concurrencyLimit > 0) {
+             limitConcurrentGunSound(minecraft, entity.getId(), name, concurrencyLimit);
+         }
++        SoundEvent soundEvent = useTaczSound ? ModSounds.GUN.get() : SoundEvent.createVariableRangeEvent(name);
+         GunSoundInstance instance = trackEntity
+-                ? new EntityTrackingGunSoundInstance(ModSounds.GUN.get(), SoundSource.PLAYERS, volume, pitch, entity, distance, name, mono)
+-                : new GunSoundInstance(ModSounds.GUN.get(), SoundSource.PLAYERS, volume, pitch, entity, distance, name, mono, relative);
++                ? new EntityTrackingGunSoundInstance(soundEvent, SoundSource.PLAYERS, volume, pitch, entity, distance, name, mono, useTaczSound)
++                : new GunSoundInstance(soundEvent, SoundSource.PLAYERS, volume, pitch, entity, distance, name, mono, relative, useTaczSound);
+         minecraft.getSoundManager().play(instance);
+         if (concurrencyLimit > 0) {
+             trackGunSound(entity.getId(), entity.getUUID(), name, instance);
+         }
+@@ -96,9 +130,10 @@ public class SoundPlayManager {
+     }
+ 
+     public static void stopPlayGunSound(GunDisplayInstance gunIndex, String animationName) {
+         if (tmpSoundInstance != null) {
+-            if (tmpSoundInstance.getRegistryName() != null && tmpSoundInstance.getRegistryName().equals(gunIndex.getSounds(animationName))) {
++            SoundData sound = gunIndex.getSounds(animationName);
++            if (sound != null && tmpSoundInstance.getRegistryName() != null && tmpSoundInstance.getRegistryName().equals(sound.getSound())) {
+                 tmpSoundInstance.setStop();
+             }
+         }
+     }
+@@ -109,12 +144,12 @@ public class SoundPlayManager {
+             return;
+         }
+         ResourceLocation attachmentId = iAttachment.getAttachmentId(attachmentItem);
+         TimelessAPI.getClientAttachmentIndex(attachmentId).ifPresent(index -> {
+-            Map<String, ResourceLocation> sounds = index.getSounds();
++            Map<String, SoundData> sounds = index.getSounds();
+             if (sounds.containsKey(soundName)) {
+-                ResourceLocation resourceLocation = sounds.get(soundName);
+-                SoundPlayManager.playClientSound(player, resourceLocation, 1.0f, 1.0f, GunConfig.DEFAULT_GUN_OTHER_SOUND_DISTANCE.get());
++                SoundData sound = sounds.get(soundName);
++                SoundPlayManager.playClientSound(player, sound, 1.0f, 1.0f, GunConfig.DEFAULT_GUN_OTHER_SOUND_DISTANCE.get());
+             }
+         });
+     }
+ 
+@@ -183,8 +218,15 @@ public class SoundPlayManager {
+     public static void playMeleeStockSound(LivingEntity entity, GunDisplayInstance display) {
+         playClientSound(entity, display.getSounds(SoundManager.MELEE_STOCK), 1.0f, 0.9f + entity.getRandom().nextFloat() * 0.125f, GunConfig.DEFAULT_GUN_OTHER_SOUND_DISTANCE.get());
+     }
+ 
++    public static void playUnloadSound(LivingEntity entity, ResourceLocation gunId, ResourceLocation gunDisplayId) {
++        SoundData sound = TimelessAPI.getGunDisplay(gunDisplayId, gunId)
++                .map(display -> display.getSounds(SoundManager.UNLOAD_SOUND))
++                .orElse(DEFAULT_UNLOAD_SOUND);
++        playClientSound(entity, sound, 1.0F, 1.0F, GunConfig.DEFAULT_GUN_OTHER_SOUND_DISTANCE.get());
++    }
++
+     public static void playHeadHitSound(LivingEntity entity, GunDisplayInstance display) {
+         boolean relative = isLocalPlayer(entity);
+         playClientSound(entity, display.getSounds(SoundManager.HEAD_HIT_SOUND), 1.0f, 1.0f, GunConfig.DEFAULT_GUN_OTHER_SOUND_DISTANCE.get(), false, SoundConfig.HIT_SOUND_CONCURRENCY_LIMIT.get(), !relative, relative);
+     }
+@@ -206,16 +248,16 @@ public class SoundPlayManager {
+         ResourceLocation gunId = message.getGunId();
+         ResourceLocation gunDisplayId = message.getGunDisplayId();
+         TimelessAPI.getGunDisplay(gunDisplayId, gunId).ifPresent(index -> {
+             String soundName = message.getSoundName();
+-            ResourceLocation soundId = index.getSounds(soundName);
+-            if (soundId == null) {
++            SoundData sound = index.getSounds(soundName);
++            if (sound == null) {
+                 return;
+             }
+             if (SoundManager.SHOOT_3P_SOUND.equals(soundName) || SoundManager.SILENCE_3P_SOUND.equals(soundName)) {
+-                playClientSound(livingEntity, soundId, message.getVolume(), message.getPitch(), message.getDistance(), true, SoundConfig.HIGH_FREQUENCY_SOUND_CONCURRENCY_LIMIT.get(), true, false);
++                playClientSound(livingEntity, sound, message.getVolume(), message.getPitch(), message.getDistance(), true, SoundConfig.HIGH_FREQUENCY_SOUND_CONCURRENCY_LIMIT.get(), true, false);
+             } else {
+-                playClientSound(livingEntity, soundId, message.getVolume(), message.getPitch(), message.getDistance());
++                playClientSound(livingEntity, sound, message.getVolume(), message.getPitch(), message.getDistance(), true, SoundConfig.DEFAULT_SOUND_CONCURRENCY_LIMIT.get(), true, false);
+             }
+         });
+     }
+ 
+@@ -331,18 +373,20 @@ public class SoundPlayManager {
+     private static boolean isLocalPlayer(Entity entity) {
+         return entity == Minecraft.getInstance().player;
+     }
+ 
+-    private static boolean hasSoundResource(Minecraft minecraft, ResourceLocation soundId) {
+-        boolean exists = SOUND_RESOURCE_EXISTS_CACHE.computeIfAbsent(soundId, id -> {
++    private static boolean hasTaczSoundResource(Minecraft minecraft, ResourceLocation soundId) {
++        return SOUND_RESOURCE_EXISTS_CACHE.computeIfAbsent(soundId, id -> {
+             ResourceLocation soundPath = TACZ_SOUND_LISTER.idToFile(id);
+             return minecraft.getResourceManager().getResource(soundPath).isPresent();
+         });
+-        if (!exists && MISSING_SOUND_WARNED.add(soundId)) {
++    }
++
++    private static void warnMissingSound(ResourceLocation soundId) {
++        if (MISSING_SOUND_WARNED.add(soundId)) {
+             ResourceLocation soundPath = TACZ_SOUND_LISTER.idToFile(soundId);
+-            GunMod.LOGGER.warn("[TACZ Sound] Missing gun sound resource, skipped. sound={}, path={}", soundId, soundPath);
++            GunMod.LOGGER.warn("[TACZ Sound] Missing tacz_sounds resource and fallback sound event, skipped. sound={}, path={}", soundId, soundPath);
+         }
+-        return exists;
+     }
+ 
+     private record SoundKey(int entityId, ResourceLocation soundId) {}
+ 

@@ -1,0 +1,2472 @@
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/ClientAmmoCount.java b/src/main/java/com/tacz/guns/client/gameplay/ClientAmmoCount.java
+new file mode 100644
+index 00000000..c286e735
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/gameplay/ClientAmmoCount.java
+@@ -0,0 +1,51 @@
++package com.tacz.guns.client.gameplay;
++
++import com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator;
++import com.tacz.guns.api.entity.IGunOperator;
++import com.tacz.guns.api.item.IAmmo;
++import com.tacz.guns.api.item.IAmmoBox;
++import com.tacz.guns.api.item.IGun;
++import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.world.entity.player.Inventory;
++import net.minecraft.world.item.ItemStack;
++
++/** Reads inventory-fed ammo without changing the gun's ItemStack. */
++public final class ClientAmmoCount {
++    public static final int MAX_DISPLAY_COUNT = 9999;
++
++    private ClientAmmoCount() {
++    }
++
++    /** Display consumers share one short-lived count; gameplay calls {@link #get} directly. */
++    public static int getCached(LocalPlayer player, ItemStack gun, IGun iGun) {
++        return IClientPlayerGunOperator.fromLocalPlayer(player).getDataHolder().getCachedAmmoCount(gun, iGun);
++    }
++
++    public static int get(LocalPlayer player, ItemStack gun, IGun iGun) {
++        if (!IGunOperator.fromLivingEntity(player).needCheckAmmo()) {
++            return MAX_DISPLAY_COUNT;
++        }
++        if (iGun.useDummyAmmo(gun)) {
++            return Math.max(0, Math.min(iGun.getDummyAmmoAmount(gun), MAX_DISPLAY_COUNT));
++        }
++
++        int count = 0;
++        Inventory inventory = player.getInventory();
++        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
++            ItemStack stack = inventory.getItem(slot);
++            if (stack.getItem() instanceof IAmmo ammo && ammo.isAmmoOfGun(gun, stack)) {
++                count += Math.min(stack.getCount(), MAX_DISPLAY_COUNT - count);
++            }
++            if (stack.getItem() instanceof IAmmoBox box && box.isAmmoBoxOfGun(gun, stack)) {
++                if (box.isAllTypeCreative(stack) || box.isCreative(stack)) {
++                    return MAX_DISPLAY_COUNT;
++                }
++                count += Math.min(Math.max(box.getAmmoCount(stack), 0), MAX_DISPLAY_COUNT - count);
++            }
++            if (count >= MAX_DISPLAY_COUNT) {
++                return MAX_DISPLAY_COUNT;
++            }
++        }
++        return count;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerAim.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerAim.java
+index 6c73f7bf..f350c40e 100644
+--- a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerAim.java
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerAim.java
+@@ -6,8 +6,9 @@ import com.tacz.guns.api.item.IGun;
+ import com.tacz.guns.network.NetworkHandler;
+ import com.tacz.guns.network.message.ClientMessagePlayerAim;
+ import com.tacz.guns.resource.modifier.custom.AdsModifier;
+ import com.tacz.guns.resource.pojo.data.gun.GunData;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.client.player.LocalPlayer;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.util.Mth;
+ import net.minecraft.world.item.ItemStack;
+@@ -28,8 +29,15 @@ public class LocalPlayerAim {
+             return;
+         }
+         ResourceLocation gunId = iGun.getGunId(mainHandItem);
+         TimelessAPI.getClientGunIndex(gunId).ifPresent(gunIndex -> {
++            if (isAim && shouldBlockAim(gunIndex.getGunData())) {
++                if (data.clientIsAiming) {
++                    data.clientIsAiming = false;
++                    NetworkHandler.CHANNEL.sendToServer(new ClientMessagePlayerAim(false));
++                }
++                return;
++            }
+             data.clientIsAiming = isAim;
+             // 发送切换开火模式的数据包，通知服务器
+             NetworkHandler.CHANNEL.sendToServer(new ClientMessagePlayerAim(isAim));
+         });
+@@ -51,13 +59,16 @@ public class LocalPlayerAim {
+             LocalPlayerDataHolder.oldAimingProgress = 0;
+             return;
+         }
+         // 如果正在收枪，则不能瞄准
+-        if (System.currentTimeMillis() - data.clientDrawTimestamp < 0) {
++        if (GunTime.nowMillis() - data.clientDrawTimestamp < 0) {
+             data.clientIsAiming = false;
+         }
+         ResourceLocation gunId = iGun.getGunId(mainHandItem);
+         TimelessAPI.getCommonGunIndex(gunId).ifPresentOrElse(index -> {
++            if (shouldBlockAim(index.getGunData())) {
++                data.clientIsAiming = false;
++            }
+             float alphaProgress = this.getAlphaProgress(index.getGunData());
+             this.aimProgressCalculate(alphaProgress);
+         }, () -> {
+             data.clientAimingProgress = 0;
+@@ -79,9 +90,18 @@ public class LocalPlayerAim {
+             if (data.clientAimingProgress < 0) {
+                 data.clientAimingProgress = 0;
+             }
+         }
+-        data.clientAimingTimestamp = System.currentTimeMillis();
++        data.clientAimingTimestamp = GunTime.nowMillis();
++    }
++
++    private boolean shouldBlockAim(GunData gunData) {
++        IGunOperator operator = IGunOperator.fromLivingEntity(this.player);
++        boolean isReloading = operator.getSynReloadState().getStateType().isReloading();
++        boolean isReloadStarting = data.clientReloadStarting;
++        boolean isBolting = data.isBolting || operator.getSynIsBolting();
++        return data.isTimedStateLocked() || (gunData.isForceAimExitOnReload() && (isReloading || isReloadStarting)) ||
++                (gunData.isForceAimExitOnBolt() && isBolting);
+     }
+ 
+     private float getAlphaProgress(GunData gunData) {
+         float aimTime = gunData.getAimTime();
+@@ -89,7 +109,7 @@ public class LocalPlayerAim {
+         if (operator.getCacheProperty() != null) {
+             aimTime = operator.getCacheProperty().<Float>getCache(AdsModifier.ID);
+         }
+         aimTime = Math.max(0, aimTime);
+-        return (System.currentTimeMillis() - data.clientAimingTimestamp + 1) / (aimTime * 1000);
++        return (GunTime.nowMillis() - data.clientAimingTimestamp + 1) / (aimTime * 1000);
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerBolt.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerBolt.java
+index c5e0bf4a..c49d3639 100644
+--- a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerBolt.java
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerBolt.java
+@@ -1,8 +1,9 @@
+ package com.tacz.guns.client.gameplay;
+ 
+ import com.tacz.guns.api.TimelessAPI;
+ import com.tacz.guns.api.client.animation.statemachine.AnimationStateMachine;
++import com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator;
+ import com.tacz.guns.api.entity.IGunOperator;
+ import com.tacz.guns.api.item.IGun;
+ import com.tacz.guns.client.animation.statemachine.GunAnimationConstant;
+ import com.tacz.guns.client.resource.index.ClientGunIndex;
+@@ -23,10 +24,10 @@ public class LocalPlayerBolt {
+         this.player = player;
+     }
+ 
+     public void bolt() {
+-        // 检查状态锁
+-        if (data.clientStateLock) {
++        // 检查状态锁及蓄力状态
++        if (data.clientStateLock || data.isCharging) {
+             return;
+         }
+         if (data.isBolting) {
+             return;
+@@ -73,8 +74,11 @@ public class LocalPlayerBolt {
+             AnimationStateMachine<?> animationStateMachine = display.getAnimationStateMachine();
+             if (animationStateMachine != null) {
+                 SoundPlayManager.playBoltSound(player, display);
+                 animationStateMachine.trigger(GunAnimationConstant.INPUT_BOLT);
++                if (gunData.isForceAimExitOnBolt()) {
++                    IClientPlayerGunOperator.fromLocalPlayer(player).aim(false);
++                }
+             }
+         });
+     }
+ 
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerCrawl.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerCrawl.java
+index ff315590..dac7a45f 100644
+--- a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerCrawl.java
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerCrawl.java
+@@ -1,12 +1,12 @@
+ package com.tacz.guns.client.gameplay;
+ 
+ import com.tacz.guns.api.TimelessAPI;
+ import com.tacz.guns.api.item.IGun;
++import com.tacz.guns.config.sync.SyncConfig;
+ import com.tacz.guns.network.NetworkHandler;
+ import com.tacz.guns.network.message.ClientMessagePlayerCrawl;
+ import net.minecraft.client.player.LocalPlayer;
+-import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.world.entity.Pose;
+ import net.minecraft.world.item.ItemStack;
+ 
+ public class LocalPlayerCrawl {
+@@ -22,73 +22,68 @@ public class LocalPlayerCrawl {
+         this.player = player;
+     }
+ 
+     public void crawl(boolean isCrawl) {
+-        // 持枪才能按键趴下
+-        ItemStack mainHandItem = player.getMainHandItem();
+-        if (!(mainHandItem.getItem() instanceof IGun iGun)) {
+-            return;
+-        }
+-        // 不允许趴下的武器
+-        if (!iGun.isCanCrawl(mainHandItem)) {
++        // 退出不能被冷却、切枪或离地拦截，且只同步实际发生的状态变化。
++        if (!isCrawl) {
++            setCrawling(false);
+             return;
+         }
+-        // 冷却时间没到，不执行
+-        if (crawCooldownTicks > 0) {
++        ItemStack mainHandItem = player.getMainHandItem();
++        if (isCrawling || crawCooldownTicks > 0 || !canCrawl()) {
+             return;
+         }
+-        if (player.isSpectator() || player.isPassenger() || !player.onGround()) {
++        if (mainHandItem.getItem() instanceof IGun gun
++                && TimelessAPI.getClientGunIndex(gun.getGunId(mainHandItem)).isEmpty()) {
+             return;
+         }
+-        ResourceLocation gunId = iGun.getGunId(mainHandItem);
+-        TimelessAPI.getClientGunIndex(gunId).ifPresent(gunIndex -> {
+-            this.isCrawling = isCrawl;
+-            this.crawCooldownTicks = COOLDOWN_TICKS;
+-            NetworkHandler.CHANNEL.sendToServer(new ClientMessagePlayerCrawl(isCrawl));
+-        });
++        setCrawling(true);
++        this.crawCooldownTicks = COOLDOWN_TICKS;
+     }
+ 
+     public void tickCrawl() {
+         if (crawCooldownTicks > 0) {
+             crawCooldownTicks--;
+         }
+-        // 持枪才能按键趴下
+-        ItemStack mainHandItem = player.getMainHandItem();
+-        if (!(mainHandItem.getItem() instanceof IGun iGun)) {
+-            isCrawling = false;
+-            this.setCrawlPose();
++        if (!isCrawling) {
+             return;
+         }
+-        // 不允许趴下的武器，则取消趴下状态
+-        if (!iGun.isCanCrawl(mainHandItem)) {
+-            isCrawling = false;
+-            this.setCrawlPose();
+-            return;
++        boolean poseChanged = player.getForcedPose() != Pose.SWIMMING;
++        if (poseChanged || !canCrawl()) {
++            setCrawling(false);
+         }
+-        // 如果获取不到 gunIndex，则取消趴下状态
+-        ResourceLocation gunId = iGun.getGunId(mainHandItem);
+-        if (TimelessAPI.getCommonGunIndex(gunId).isEmpty()) {
+-            isCrawling = false;
+-            this.setCrawlPose();
+-            return;
+-        }
+-        // 如果玩家是观察者模型、骑乘、跳跃、在游泳、不在地上，取消
+-        if (player.isSpectator() || player.isPassenger() || player.jumping || player.isSwimming() || !player.onGround()) {
+-            isCrawling = false;
+-            this.setCrawlPose();
+-            return;
+-        }
+-        this.setCrawlPose();
+     }
+ 
+     public boolean isCrawling() {
+         return isCrawling;
+     }
+ 
+-    private void setCrawlPose() {
+-        if (isCrawling) {
+-            player.setForcedPose(Pose.SWIMMING);
+-        } else {
+-            player.setForcedPose(null);
++    private boolean canCrawl() {
++        if (!SyncConfig.ENABLE_CRAWL.get()) {
++            return false;
++        }
++        boolean invalidState = !player.isAlive() || player.isSpectator() || player.isPassenger();
++        boolean invalidMovement = player.jumping || player.isSwimming() || !player.onGround();
++        boolean incompatiblePose = player.isSleeping() || player.isFallFlying() || player.isAutoSpinAttack();
++        if (invalidState || invalidMovement || incompatiblePose) {
++            return false;
++        }
++        ItemStack mainHandItem = player.getMainHandItem();
++        if (mainHandItem.getItem() instanceof IGun gun) {
++            return gun.isCanCrawl(mainHandItem)
++                    && TimelessAPI.getCommonGunIndex(gun.getGunId(mainHandItem)).isPresent();
++        }
++        return SyncConfig.ENABLE_CRAWL_WITHOUT_GUN.get();
++    }
++
++    private void setCrawling(boolean crawling) {
++        if (isCrawling == crawling) {
++            return;
++        }
++        isCrawling = crawling;
++        // 趴下状态变化时设置或清除一次
++        if (crawling || player.getForcedPose() == Pose.SWIMMING) {
++            player.setForcedPose(crawling ? Pose.SWIMMING : null);
+         }
++        NetworkHandler.CHANNEL.sendToServer(new ClientMessagePlayerCrawl(crawling));
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerDataHolder.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerDataHolder.java
+index 34f380ae..3a73aaf6 100644
+--- a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerDataHolder.java
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerDataHolder.java
+@@ -1,18 +1,33 @@
+ package com.tacz.guns.client.gameplay;
+ 
+ import com.tacz.guns.api.entity.IGunOperator;
+ import com.tacz.guns.api.entity.ReloadState;
++import com.tacz.guns.api.item.IGun;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.world.item.ItemStack;
+ 
+ import javax.annotation.Nullable;
++import java.util.Set;
++import java.util.concurrent.ConcurrentHashMap;
+ import java.util.concurrent.Executors;
+ import java.util.concurrent.ScheduledExecutorService;
+ import java.util.concurrent.ScheduledFuture;
+ import java.util.function.Predicate;
+ 
+ public class LocalPlayerDataHolder {
+     public static final ScheduledExecutorService SCHEDULED_EXECUTOR_SERVICE = Executors.newScheduledThreadPool(2);
++    private final Set<ScheduledFuture<?>> shootFutures = ConcurrentHashMap.newKeySet();
++    private static final long AMMO_COUNT_CACHE_MILLIS = 50L;
++    private static final long STATE_LOCK_TIMEOUT_MILLIS = 250L;
++    private static final Predicate<IGunOperator> TIMED_LOCKED_CONDITION = operator -> false;
++    /** 主动卸弹后暂停自动换弹，主动换弹、尝试开火或切枪时解除。 */
++    public boolean autoReloadSuppressed = false;
++    private ItemStack cachedAmmoGun;
++    private long cachedAmmoTimestamp = -1L;
++    private long cachedAmmoEpoch = -1L;
++    private int cachedAmmoCount;
+     public long clientBaseTimestamp = -1L;
+     /**
+      * 上一个 tick 的瞄准进度，用于插值，范围 0 ~ 1
+      */
+@@ -37,8 +52,9 @@ public class LocalPlayerDataHolder {
+      * 这个状态锁表示：任意时刻，正在进行的枪械操作只能为一个。
+      * 主要用于防止客户端操作表现效果重复执行。
+      */
+     public volatile boolean clientStateLock = false;
++    public volatile boolean clientReloadStarting = false;
+     /**
+      * 用于标记 bolt 是否已经执行完成，防止因为客户端、服务端异步产生的数据不同步而造成的重复 bolt
+      */
+     public boolean isBolting = false;
+@@ -74,32 +90,64 @@ public class LocalPlayerDataHolder {
+     public LocalPlayerDataHolder(LocalPlayer player) {
+         this.player = player;
+     }
+ 
++    public int getCachedAmmoCount(ItemStack gun, IGun iGun) {
++        long epoch = GunTime.epoch();
++        long now = GunTime.nowMillis();
++        long elapsed = now - cachedAmmoTimestamp;
++        if (gun != cachedAmmoGun || epoch != cachedAmmoEpoch || cachedAmmoTimestamp < 0
++                || elapsed < 0 || elapsed >= AMMO_COUNT_CACHE_MILLIS) {
++            cachedAmmoCount = ClientAmmoCount.get(player, gun, iGun);
++            cachedAmmoGun = gun;
++            cachedAmmoTimestamp = now;
++            cachedAmmoEpoch = epoch;
++        }
++        return cachedAmmoCount;
++    }
++
++    public void resetAmmoCountCache() {
++        cachedAmmoGun = null;
++        cachedAmmoTimestamp = -1L;
++        cachedAmmoEpoch = -1L;
++        cachedAmmoCount = 0;
++    }
++
+     /**
+      * 锁上状态锁
+      */
+     public void lockState(@Nullable Predicate<IGunOperator> lockedCondition) {
+         clientStateLock = true;
+-        lockTimestamp = System.currentTimeMillis();
++        lockTimestamp = GunTime.nowMillis();
+         this.lockedCondition = lockedCondition;
+     }
+ 
++    /** 复用状态锁的响应超时窗口，为瞬时操作持锁 250 ms。 */
++    public void lockState() {
++        lockState(TIMED_LOCKED_CONDITION);
++    }
++
++    /** 射击、蓄力等允许绕过普通状态锁的入口仍需遵守此限时锁。 */
++    public boolean isTimedStateLocked() {
++        return clientStateLock && lockedCondition == TIMED_LOCKED_CONDITION;
++    }
++
+     /**
+      * 此方法每 tick 执行一次，判断是否应当释放状态锁。
+      */
+     public void tickStateLock() {
+         IGunOperator gunOperator = IGunOperator.fromLivingEntity(player);
+         ReloadState reloadState = gunOperator.getSynReloadState();
+         // 如果还没完成上锁，则不能释放状态锁
+         // 上锁允许的最大响应时间，毫秒
+-        long maxLockTime = 250;
+-        long lockTime = System.currentTimeMillis() - lockTimestamp;
+-        if (lockTime < maxLockTime && lockedCondition != null && !lockedCondition.test(gunOperator)) {
++        long lockTime = GunTime.nowMillis() - lockTimestamp;
++        if (lockTime >= 0 && lockTime < STATE_LOCK_TIMEOUT_MILLIS
++                && lockedCondition != null && !lockedCondition.test(gunOperator)) {
+             return;
+         }
+         lockedCondition = null;
+         if (reloadState.getStateType().isReloading()) {
++            clientReloadStarting = true;
+             return;
+         }
+         long shootCoolDown = gunOperator.getSynShootCoolDown();
+         if (shootCoolDown > 0) {
+@@ -115,14 +163,39 @@ public class LocalPlayerDataHolder {
+             return;
+         }
+         // 释放状态锁
+         clientStateLock = false;
++        clientReloadStarting = false;
++    }
++
++    public void registerShootFuture(ScheduledFuture<?> future) {
++        shootFutures.add(future);
++    }
++
++    public boolean hasPendingShoot() {
++        // 完成/取消与注册可能来自不同线程，不让残留的 future 永久阻止卸弹。
++        shootFutures.removeIf(ScheduledFuture::isDone);
++        return !shootFutures.isEmpty();
++    }
++
++    public void unregisterShootFuture(ScheduledFuture<?> future) {
++        shootFutures.remove(future);
++    }
++
++    public void cancelShootFutures() {
++        shootFutures.forEach(future -> future.cancel(false));
++        shootFutures.clear();
+     }
+ 
+     /**
+      * 重生后各种参数的重置
+      */
+     public void reset() {
++        cancelShootFutures();
++        resetAmmoCountCache();
++        lockedCondition = null;
++        lockTimestamp = -1L;
++        autoReloadSuppressed = false;
+         // 重置客户端的 shoot 时间戳
+         isShootRecorded = true;
+         clientShootTimestamp = -1;
+         chargeProgress = 0f;
+@@ -132,8 +205,9 @@ public class LocalPlayerDataHolder {
+         clientAimingProgress = 0;
+         oldAimingProgress = 0;
+         // 重置拉栓状态
+         isBolting = false;
++        clientReloadStarting = false;
+         // 打开状态锁
+         clientStateLock = false;
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerDraw.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerDraw.java
+index 7900b359..741974d8 100644
+--- a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerDraw.java
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerDraw.java
+@@ -7,8 +7,9 @@ import com.tacz.guns.client.renderer.item.AnimateGeoItemRenderer;
+ import com.tacz.guns.client.sound.SoundPlayManager;
+ import com.tacz.guns.network.NetworkHandler;
+ import com.tacz.guns.network.message.ClientMessagePlayerDrawGun;
+ import com.tacz.guns.resource.modifier.AttachmentPropertyManager;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.player.LocalPlayer;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraftforge.client.extensions.common.IClientItemExtensions;
+@@ -30,9 +31,9 @@ public class LocalPlayerDraw {
+         this.resetData();
+ 
+         // 获取各种数据
+         ItemStack currentItem = player.getMainHandItem();
+-        long drawTime = System.currentTimeMillis() - data.clientDrawTimestamp;
++        long drawTime = GunTime.nowMillis() - data.clientDrawTimestamp;
+         IGun currentGun = IGun.getIGunOrNull(currentItem);
+         IGun lastGun = IGun.getIGunOrNull(lastItem);
+ 
+         // 计算 draw 时长和 putAway 时长
+@@ -92,31 +93,34 @@ public class LocalPlayerDraw {
+             long putAwayTime = renderer.getPutAwayTime(lastItem);
+             if (drawTime > putAwayTime) {
+                 drawTime = putAwayTime;
+             }
+-            data.clientDrawTimestamp = System.currentTimeMillis() + drawTime;
++            data.clientDrawTimestamp = GunTime.nowMillis() + drawTime;
+         } else {
+             drawTime = 0;
+-            data.clientDrawTimestamp = System.currentTimeMillis();
++            data.clientDrawTimestamp = GunTime.nowMillis();
+         }
+         return drawTime;
+     }
+ 
+     private void resetData() {
++        data.autoReloadSuppressed = false;
+         // 锁上状态锁
+         data.lockState(operator -> operator.getSynDrawCoolDown() > 0);
+         // 重置客户端的 shoot 时间戳
+         data.isShootRecorded = true;
+         data.clientShootTimestamp = -1;
+         data.chargeProgress = 0;
++        data.isCharging = false;
+         // 重置客户端瞄准状态
+         data.clientIsAiming = false;
+         data.clientAimingProgress = 0;
+         LocalPlayerDataHolder.oldAimingProgress = 0;
+         // 重置拉栓状态
+         data.isBolting = false;
++        data.clientReloadStarting = false;
+         // 更新切枪时间戳
+         if (data.clientDrawTimestamp == -1) {
+-            data.clientDrawTimestamp = System.currentTimeMillis();
++            data.clientDrawTimestamp = GunTime.nowMillis();
+         }
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerFireSelect.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerFireSelect.java
+index ba622adb..77e4950d 100644
+--- a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerFireSelect.java
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerFireSelect.java
+@@ -24,10 +24,10 @@ public class LocalPlayerFireSelect {
+         this.player = player;
+     }
+ 
+     public void fireSelect() {
+-        // 检查状态锁
+-        if (data.clientStateLock) {
++        // 检查状态锁及蓄力状态
++        if (data.clientStateLock || data.isCharging) {
+             return;
+         }
+         // 暂定为主手
+         ItemStack mainHandItem = player.getMainHandItem();
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerInspect.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerInspect.java
+index f0cedb7f..9f841b1a 100644
+--- a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerInspect.java
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerInspect.java
+@@ -30,10 +30,10 @@ public class LocalPlayerInspect {
+                 renderer.triggerAnimation(mainHandItem, GunAnimationConstant.INPUT_INSPECT);
+             }
+             return;
+         }
+-        // 检查状态锁
+-        if (data.clientStateLock) {
++        // 检查状态锁及蓄力状态
++        if (data.clientStateLock || data.isCharging) {
+             return;
+         }
+         GunData gunData = TimelessAPI.getClientGunIndex(iGun.getGunId(mainHandItem)).map(ClientGunIndex::getGunData).orElse(null);
+         if (gunData == null) {
+@@ -42,9 +42,11 @@ public class LocalPlayerInspect {
+         TimelessAPI.getGunDisplay(mainHandItem).ifPresent(gunIndex -> {
+             Bolt boltType = gunData.getBolt();
+             boolean noAmmo;
+             if (boltType == Bolt.OPEN_BOLT) {
+-                noAmmo = iGun.getCurrentAmmoCount(mainHandItem) <= 0;
++                noAmmo = iGun.useInventoryAmmo(mainHandItem)
++                        ? ClientAmmoCount.getCached(player, mainHandItem, iGun) <= 0
++                        : iGun.getCurrentAmmoCount(mainHandItem) <= 0;
+             } else {
+                 noAmmo = !iGun.hasBulletInBarrel(mainHandItem);
+             }
+             // 触发 inspect，停止播放声音
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerMelee.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerMelee.java
+index ee661ce4..36de44e3 100644
+--- a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerMelee.java
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerMelee.java
+@@ -31,10 +31,10 @@ public class LocalPlayerMelee {
+         this.player = player;
+     }
+ 
+     public void melee() {
+-        // 检查状态锁
+-        if (data.clientStateLock) {
++        // 检查状态锁及蓄力状态
++        if (data.clientStateLock || data.isCharging) {
+             return;
+         }
+         // 暂定为主手
+         ItemStack mainHandItem = player.getMainHandItem();
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerReload.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerReload.java
+index 5d3174df..5c83ace3 100644
+--- a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerReload.java
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerReload.java
+@@ -1,7 +1,8 @@
+ package com.tacz.guns.client.gameplay;
+ 
+ import com.tacz.guns.api.TimelessAPI;
++import com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator;
+ import com.tacz.guns.api.entity.IGunOperator;
+ import com.tacz.guns.api.entity.ReloadState;
+ import com.tacz.guns.api.event.common.GunReloadEvent;
+ import com.tacz.guns.api.item.IGun;
+@@ -14,8 +15,9 @@ import com.tacz.guns.network.NetworkHandler;
+ import com.tacz.guns.network.message.ClientMessagePlayerCancelReload;
+ import com.tacz.guns.network.message.ClientMessagePlayerReloadGun;
+ import com.tacz.guns.resource.pojo.data.gun.Bolt;
+ import com.tacz.guns.resource.pojo.data.gun.GunData;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.client.player.LocalPlayer;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraftforge.common.MinecraftForge;
+@@ -65,13 +67,13 @@ public class LocalPlayerReload {
+             // 检查是否为背包直读
+             if (gunItem.useInventoryAmmo(mainHandItem)) {
+                 return;
+             }
+-            // 检查状态锁
+-            if (data.clientStateLock) {
++            // 蓄力期间不接受换弹，避免重置蓄力或覆盖蓄力动画
++            if (data.clientStateLock || data.isCharging) {
+                 return;
+             }
+-            if (System.currentTimeMillis() - data.clientShootTimestamp < 100) {
++            if (GunTime.isWithin(data.clientShootTimestamp, 100)) {
+                 return;
+             }
+             // 弹药简单检查
+             boolean canReload = gunItem.canReload(player, mainHandItem);
+@@ -79,15 +81,20 @@ public class LocalPlayerReload {
+                 return;
+             }
+             // 锁上状态锁
+             data.lockState(operator -> operator.getSynReloadState().getStateType().isReloading());
++            data.clientReloadStarting = true;
+             data.chargeProgress = 0f;
+             // 触发换弹事件
+             if (MinecraftForge.EVENT_BUS.post(new GunReloadEvent(player, player.getMainHandItem(), LogicalSide.CLIENT))) {
++                data.clientReloadStarting = false;
+                 return;
+             }
+             // 发包通知服务器
+             NetworkHandler.CHANNEL.sendToServer(new ClientMessagePlayerReloadGun());
++            if (gunData.isForceAimExitOnReload()) {
++                IClientPlayerGunOperator.fromLocalPlayer(player).aim(false);
++            }
+             // 执行客户端 reload 相关内容
+             this.doReload(gunItem, display, gunData, mainHandItem);
+         });
+     }
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerShoot.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerShoot.java
+index d41a39ef..c7fa199b 100644
+--- a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerShoot.java
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerShoot.java
+@@ -5,8 +5,9 @@ import com.tacz.guns.api.client.animation.statemachine.AnimationStateMachine;
+ import com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator;
+ import com.tacz.guns.api.entity.IGunOperator;
+ import com.tacz.guns.api.entity.ShootResult;
+ import com.tacz.guns.api.event.common.GunFireEvent;
++import com.tacz.guns.api.event.common.GunFirePostEvent;
+ import com.tacz.guns.api.event.common.GunShootEvent;
+ import com.tacz.guns.api.item.IGun;
+ import com.tacz.guns.api.item.gun.FireMode;
+ import com.tacz.guns.client.animation.statemachine.GunAnimationConstant;
+@@ -22,8 +23,9 @@ import com.tacz.guns.resource.pojo.data.gun.Bolt;
+ import com.tacz.guns.resource.pojo.data.gun.ChargeData;
+ import com.tacz.guns.resource.pojo.data.gun.ChargeType;
+ import com.tacz.guns.resource.pojo.data.gun.GunData;
+ import com.tacz.guns.sound.SoundManager;
++import com.tacz.guns.util.time.GunTime;
+ import it.unimi.dsi.fastutil.Pair;
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.player.LocalPlayer;
+ import net.minecraft.resources.ResourceLocation;
+@@ -35,8 +37,9 @@ import org.jetbrains.annotations.Nullable;
+ import java.util.Optional;
+ import java.util.concurrent.ScheduledFuture;
+ import java.util.concurrent.TimeUnit;
+ import java.util.concurrent.atomic.AtomicInteger;
++import java.util.concurrent.atomic.AtomicReference;
+ import java.util.function.Predicate;
+ 
+ public class LocalPlayerShoot {
+     private static final Predicate<IGunOperator> SHOOT_LOCKED_CONDITION = operator -> operator.getSynShootCoolDown() > 0;
+@@ -48,8 +51,10 @@ public class LocalPlayerShoot {
+         this.player = player;
+     }
+ 
+     public boolean chargeShoot(boolean isCharging) {
++        // 每次重新计算蓄力状态，避免提前返回或松开扳机后保留状态
++        data.isCharging = false;
+         // 因为开火冷却检测用了特别定制的方法，所以不检查状态锁，而是手动检查是否换弹、切枪
+         IGunOperator gunOperator = IGunOperator.fromLivingEntity(player);
+         ItemStack mainHandItem = player.getMainHandItem();
+         // 暂定为只有主手能开枪
+@@ -60,16 +65,18 @@ public class LocalPlayerShoot {
+         ResourceLocation gunId = iGun.getGunId(mainHandItem);
+         Optional<ClientGunIndex> gunIndexOptional = TimelessAPI.getClientGunIndex(gunId);
+         GunDisplayInstance display = TimelessAPI.getGunDisplay(mainHandItem).orElse(null);
+         if (gunIndexOptional.isEmpty() || display == null) {
++            data.chargeProgress = 0f;
+             return false;
+         }
+         ClientGunIndex gunIndex = gunIndexOptional.get();
+         GunData gunData = gunIndex.getGunData();
+         FireMode fireMode = iGun.getFireMode(mainHandItem);
+ 
+         ChargeData chargeData = gunData.getChargeData(fireMode);
+         if (chargeData == null) {
++            data.chargeProgress = 0f;
+             return isCharging;
+         }
+ 
+         boolean canChargeDuringCooldown = chargeData.isChargeDuringCooldown() || getCoolDown(iGun, mainHandItem, gunData) < 50;
+@@ -181,9 +188,9 @@ public class LocalPlayerShoot {
+     private @Nullable ShootResult preCheck(IGun iGun, IGunOperator gunOperator, ClientGunIndex gunIndex, ItemStack mainHandItem,
+                                            GunDisplayInstance display, GunData gunData, boolean playDrySound) {
+         // 按钮冷却时间未到，防止点击按钮后误触开火
+         // 默认设置为 50 ms
+-        if (System.currentTimeMillis() - LocalPlayerDataHolder.clientClickButtonTimestamp < 50) {
++        if (GunTime.isWithin(LocalPlayerDataHolder.clientClickButtonTimestamp, 50)) {
+             return ShootResult.COOL_DOWN;
+         }
+ 
+         // 检查是否正在换弹
+@@ -242,34 +249,52 @@ public class LocalPlayerShoot {
+         Bolt boltType = gunData.getBolt();
+         // 获取余弹数
+         boolean consumeAmmo = IGunOperator.fromLivingEntity(player).consumesAmmoOrNot();
+         boolean hasAmmoInBarrel = iGun.hasBulletInBarrel(mainHandItem) && boltType != Bolt.OPEN_BOLT;
+-        int ammoCount = consumeAmmo ? iGun.getCurrentAmmoCount(mainHandItem) + (hasAmmoInBarrel ? 1 : 0) : Integer.MAX_VALUE;
++        int ammoCount = consumeAmmo
++                ? (iGun.useInventoryAmmo(mainHandItem)
++                    ? ClientAmmoCount.get(player, mainHandItem, iGun) + (hasAmmoInBarrel ? 1 : 0)
++                    : iGun.getCurrentAmmoCount(mainHandItem) + (hasAmmoInBarrel ? 1 : 0))
++                : Integer.MAX_VALUE;
+         // 连发射击间隔
+         long period = fireMode == FireMode.BURST ? gunData.getBurstShootInterval() : 1;
+         // 最大连发数
+         final int maxCount = Math.min(ammoCount, fireMode == FireMode.BURST ? gunData.getBurstData().getCount() : 1);
+         // 连发计数器
+         AtomicInteger count = new AtomicInteger(0);
++        long scheduledEpoch = GunTime.epoch();
++        AtomicReference<ScheduledFuture<?>> futureRef = new AtomicReference<>();
++        Runnable stop = () -> {
++            ScheduledFuture<?> future = futureRef.get();
++            if (future != null) {
++                future.cancel(false);
++                data.unregisterShootFuture(future);
++            }
++        };
+ 
+-        LocalPlayerDataHolder.SCHEDULED_EXECUTOR_SERVICE.scheduleAtFixedRate(() -> {
++        ScheduledFuture<?> future = LocalPlayerDataHolder.SCHEDULED_EXECUTOR_SERVICE.scheduleAtFixedRate(() -> {
++            if (GunTime.epoch() != scheduledEpoch || Minecraft.getInstance().player != player || data.isTimedStateLocked()) {
++                stop.run();
++                return;
++            }
++            if (!GunTime.shouldTick()) {
++                return;
++            }
+ 
+             if (count.get() == 0) {
+                 // 转换 isRecord 状态，允许下一个tick的开火检测。
+                 data.isShootRecorded = true;
+             }
+             //Handle Heat Data
+             if(gunData.hasHeatData()) {
+                 if(iGun.isOverheatLocked(mainHandItem)) {
+-                    ScheduledFuture<?> future = (ScheduledFuture<?>) Thread.currentThread();
+-                    future.cancel(false); // 取消当前任务
++                    stop.run();
+                     return;
+                 }
+             }
+             // 如果达到最大连发次数，或者玩家已经死亡，取消任务
+             if (count.get() >= maxCount || player.isDeadOrDying()) {
+-                ScheduledFuture<?> future = (ScheduledFuture<?>) Thread.currentThread();
+-                future.cancel(false); // 取消当前任务
++                stop.run();
+                 return;
+             }
+ 
+             // 以下逻辑只需要执行一次
+@@ -279,17 +304,21 @@ public class LocalPlayerShoot {
+                     return;
+                 }
+                 // 记录新的开火时间戳
+                 data.clientLastShootTimestamp = data.clientShootTimestamp;
+-                data.clientShootTimestamp = System.currentTimeMillis();
++                data.clientShootTimestamp = GunTime.nowMillis();
+                 // 发送开火的数据包，通知服务器
+                 NetworkHandler.CHANNEL.sendToServer(new ClientMessagePlayerShoot(data.clientShootTimestamp - data.clientBaseTimestamp, chargeProgress));
+             }
+ 
+             // todo 需要检查
+             // 播放声音和状态机触发需要从异步线程上传到主线程执行，否则会引起cme
+             Minecraft.getInstance().submitAsync(() -> {
+-                // 触发击发事件
++                if (GunTime.epoch() != scheduledEpoch || Minecraft.getInstance().player != player || !GunTime.shouldTick()
++                        || data.isTimedStateLocked()) {
++                    return;
++                }
++                // 本机预测效果也区分可取消的前置事件与成功后的通知。
+                 boolean fire = !MinecraftForge.EVENT_BUS.post(new GunFireEvent(player, mainHandItem, LogicalSide.CLIENT));
+                 if (fire) {
+                     // 动画和声音循环播放
+                     AnimationStateMachine<?> animationStateMachine = display.getAnimationStateMachine();
+@@ -304,13 +333,20 @@ public class LocalPlayerShoot {
+                         SoundPlayManager.playSilenceSound(player, display, gunData);
+                     } else {
+                         SoundPlayManager.playShootSound(player, display, gunData);
+                     }
++                    MinecraftForge.EVENT_BUS.post(new GunFirePostEvent(player, mainHandItem, LogicalSide.CLIENT));
+                 }
+             });
+ 
+-            count.getAndIncrement();
++            if (count.incrementAndGet() >= maxCount) {
++                stop.run();
++            }
+         }, delay, period, TimeUnit.MILLISECONDS);
++        futureRef.set(future);
++        if (!future.isDone()) {
++            data.registerShootFuture(future);
++        }
+     }
+ 
+     private boolean useSilenceSound() {
+         AttachmentCacheProperty cacheProperty = IGunOperator.fromLivingEntity(player).getCacheProperty();
+@@ -324,11 +360,11 @@ public class LocalPlayerShoot {
+     private long getCoolDown(IGun iGun, ItemStack mainHandItem, GunData gunData) {
+         FireMode fireMode = iGun.getFireMode(mainHandItem);
+         long coolDown;
+         if (fireMode == FireMode.BURST) {
+-            coolDown = (long) (gunData.getBurstData().getMinInterval() * 1000f) - (System.currentTimeMillis() - data.clientShootTimestamp);
++            coolDown = (long) (gunData.getBurstData().getMinInterval() * 1000f) - (GunTime.nowMillis() - data.clientShootTimestamp);
+         } else {
+-            coolDown = gunData.getShootInterval(this.player, fireMode, mainHandItem) - (System.currentTimeMillis() - data.clientShootTimestamp);
++            coolDown = gunData.getShootInterval(this.player, fireMode, mainHandItem) - (GunTime.nowMillis() - data.clientShootTimestamp);
+         }
+         return Math.max(coolDown, 0);
+     }
+ 
+diff --git a/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerUnload.java b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerUnload.java
+new file mode 100644
+index 00000000..61b76998
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/client/gameplay/LocalPlayerUnload.java
+@@ -0,0 +1,90 @@
++package com.tacz.guns.client.gameplay;
++
++import com.tacz.guns.api.TimelessAPI;
++import com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator;
++import com.tacz.guns.api.entity.IGunOperator;
++import com.tacz.guns.api.item.gun.AbstractGunItem;
++import com.tacz.guns.client.animation.statemachine.GunAnimationConstant;
++import com.tacz.guns.client.sound.SoundPlayManager;
++import com.tacz.guns.network.NetworkHandler;
++import com.tacz.guns.network.message.ClientMessagePlayerUnloadGun;
++import com.tacz.guns.resource.pojo.data.gun.Bolt;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.network.chat.Component;
++import net.minecraft.world.item.ItemStack;
++
++public class LocalPlayerUnload {
++    private final LocalPlayerDataHolder data;
++    private final LocalPlayer player;
++
++    public LocalPlayerUnload(LocalPlayerDataHolder data, LocalPlayer player) {
++        this.data = data;
++        this.player = player;
++    }
++
++    public void unloadAmmo() {
++        if (isLocalIdle()) {
++            showCannotUnload();
++            return;
++        }
++        ItemStack stack = player.getMainHandItem();
++        if (!(stack.getItem() instanceof AbstractGunItem gun)) {
++            showCannotUnload();
++            return;
++        }
++        IGunOperator operator = IGunOperator.fromLivingEntity(player);
++        if (isSyncIdle(operator)) {
++            showCannotUnload();
++            return;
++        }
++        var gunId = gun.getGunId(stack);
++        var index = TimelessAPI.getCommonGunIndex(gunId).orElse(null);
++        if (index == null) {
++            showCannotUnload();
++            return;
++        }
++        if (!index.canUnloadAmmo() || gun.useInventoryAmmo(stack)) {
++            player.displayClientMessage(Component.translatable("message.tacz.unload.unsupported"), true);
++            return;
++        }
++        if (gun.getCurrentAmmoCount(stack) <= 0
++                && (index.getGunData().getBolt() == Bolt.OPEN_BOLT || !gun.hasBulletInBarrel(stack))) {
++            player.displayClientMessage(Component.translatable("message.tacz.unload.no_ammo"), true);
++            return;
++        }
++
++        data.lockState();
++        data.autoReloadSuppressed = true;
++        data.chargeProgress = 0;
++        TimelessAPI.getGunDisplay(stack).ifPresent(display -> {
++            SoundPlayManager.stopPlayGunSound();
++            var stateMachine = display.getAnimationStateMachine();
++            if (stateMachine != null) {
++                stateMachine.trigger(GunAnimationConstant.INPUT_INSPECT_BREAK_OUT);
++            }
++        });
++        if (Minecraft.getInstance().gameMode != null) {
++            Minecraft.getInstance().gameMode.ensureHasSentCarriedItem();
++        }
++        NetworkHandler.CHANNEL.sendToServer(new ClientMessagePlayerUnloadGun(player.getInventory().selected, gunId));
++    }
++
++    private void showCannotUnload() {
++        player.displayClientMessage(Component.translatable("message.tacz.unload.cannot"), true);
++    }
++
++    private boolean isSyncIdle(IGunOperator operator) {
++        return operator.getSynReloadState().getStateType().isReloading() || operator.getSynIsBolting()
++                || operator.getSynShootCoolDown() != 0 || operator.getSynDrawCoolDown() != 0
++                || operator.getSynMeleeCoolDown() != 0 || operator.getSynSprintTime() > 0
++                || IClientPlayerGunOperator.fromLocalPlayer(player).getClientShootCoolDown() > 0;
++    }
++
++    private boolean isLocalIdle() {
++        return !player.isAlive() || player.isSpectator() || data.clientStateLock
++                || data.isCharging || data.isBolting || data.clientReloadStarting
++                || !data.isShootRecorded || data.hasPendingShoot()
++                || data.clientIsAiming || data.clientAimingProgress > 0 || player.isSprinting();
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/config/common/AmmoConfig.java b/src/main/java/com/tacz/guns/config/common/AmmoConfig.java
+index 5e6032c9..e0f71d08 100644
+--- a/src/main/java/com/tacz/guns/config/common/AmmoConfig.java
++++ b/src/main/java/com/tacz/guns/config/common/AmmoConfig.java
+@@ -1,20 +1,30 @@
+ package com.tacz.guns.config.common;
+ 
+ import com.google.common.collect.Lists;
++import net.minecraft.resources.ResourceLocation;
+ import net.minecraftforge.common.ForgeConfigSpec;
+ 
+ import java.util.List;
+ 
+ public class AmmoConfig {
++    public static final List<String> DEFAULT_DESTROY_BLOCKS = List.of("#forge:glass", "#forge:glass_panes");
++    public static final List<String> DEFAULT_BULLET_DAMAGE_IGNORE_LIST = List.of(
++            "minecraft:painting", "minecraft:item_frame", "minecraft:glow_item_frame");
++
+     public static ForgeConfigSpec.BooleanValue EXPLOSIVE_AMMO_DESTROYS_BLOCK;
+     public static ForgeConfigSpec.BooleanValue EXPLOSIVE_AMMO_FIRE;
+     public static ForgeConfigSpec.BooleanValue EXPLOSIVE_AMMO_KNOCK_BACK;
+     public static ForgeConfigSpec.IntValue EXPLOSIVE_AMMO_VISIBLE_DISTANCE;
+-    public static ForgeConfigSpec.ConfigValue<List<String>> PASS_THROUGH_BLOCKS;
++    public static ForgeConfigSpec.ConfigValue<List<? extends String>> PASS_THROUGH_BLOCKS;
+     public static ForgeConfigSpec.BooleanValue DESTROY_GLASS;
++    public static ForgeConfigSpec.ConfigValue<List<? extends String>> DESTROY_BLOCKS;
++    public static ForgeConfigSpec.DoubleValue DESTROY_BLOCK_HARDNESS_THRESHOLD;
+     public static ForgeConfigSpec.BooleanValue IGNITE_BLOCK;
+     public static ForgeConfigSpec.BooleanValue IGNITE_ENTITY;
++    public static ForgeConfigSpec.BooleanValue IGNORE_TEAM_FRIENDLY_FIRE;
++    public static ForgeConfigSpec.BooleanValue ENABLE_BULLET_DAMAGE_IGNORE_LIST;
++    public static ForgeConfigSpec.ConfigValue<List<? extends String>> BULLET_DAMAGE_IGNORE_LIST;
+     public static ForgeConfigSpec.DoubleValue GLOBAL_BULLET_SPEED_MODIFIER;
+ 
+     public static void init(ForgeConfigSpec.Builder builder) {
+         builder.push("ammo");
+@@ -30,20 +40,36 @@ public class AmmoConfig {
+ 
+         builder.comment("The distance at which the explosion effect can be seen");
+         EXPLOSIVE_AMMO_VISIBLE_DISTANCE = builder.defineInRange("ExplosiveAmmoVisibleDistance", 192, 0, Integer.MAX_VALUE);
+ 
+-        builder.comment("Those blocks that the ammo can pass through");
+-        PASS_THROUGH_BLOCKS = builder.define("PassThroughBlocks", Lists.newArrayList());
++        builder.comment("Blocks that bullets can pass through. Accepts block IDs and tags prefixed with #, e.g. minecraft:glass or #forge:glass.");
++        PASS_THROUGH_BLOCKS = builder.defineListAllowEmpty("PassThroughBlocks", Lists.newArrayList(), value -> value instanceof String);
+ 
+-        builder.comment("Whether a ammo can break the glass");
++        builder.comment("Allow bullets to destroy blocks listed in DestroyBlocks without drops. The name is retained for compatibility; the list is not limited to glass.");
+         DESTROY_GLASS = builder.define("DestroyGlass", true);
+ 
++        builder.comment("Blocks that bullets can destroy when DestroyGlass is enabled, subject to DestroyBlockHardnessThreshold. Accepts block IDs and tags prefixed with #, e.g. minecraft:glass or #forge:glass.");
++        DESTROY_BLOCKS = builder.defineListAllowEmpty("DestroyBlocks", Lists.newArrayList(DEFAULT_DESTROY_BLOCKS), value -> value instanceof String);
++
++        builder.comment("Maximum block hardness for direct bullet destruction. Blocks above this threshold or with negative hardness (unbreakable) are never destroyed, even if listed in DestroyBlocks. Default: 1.0; vanilla glass has hardness 0.3.");
++        DESTROY_BLOCK_HARDNESS_THRESHOLD = builder.defineInRange("DestroyBlockHardnessThreshold", 1.0, 0.0, Double.MAX_VALUE);
++
+         builder.comment("Whether a ammo can ignite the block");
+         IGNITE_BLOCK = builder.define("IgniteBlock", true);
+ 
+         builder.comment("Whether a ammo can ignite the entity");
+         IGNITE_ENTITY = builder.define("IgniteEntity", true);
+ 
++        builder.comment("Bullets pass through members of the shooter's scoreboard team when friendly fire is disabled, without consuming pierce count");
++        IGNORE_TEAM_FRIENDLY_FIRE = builder.define("IgnoreTeamFriendlyFire", false);
++
++        builder.comment("Enable the entity bullet damage ignore list. Listed entities are ignored by bullet hit detection and take no damage or knockback from ammo explosions.");
++        ENABLE_BULLET_DAMAGE_IGNORE_LIST = builder.define("EnableBulletDamageIgnoreList", false);
++
++        builder.comment("Entity type IDs protected from bullets and ammo explosions when EnableBulletDamageIgnoreList is enabled.");
++        BULLET_DAMAGE_IGNORE_LIST = builder.defineListAllowEmpty("BulletDamageIgnoreList", Lists.newArrayList(DEFAULT_BULLET_DAMAGE_IGNORE_LIST),
++                value -> value instanceof String id && ResourceLocation.tryParse(id) != null);
++
+         builder.comment("Global bullet speed modifier, the init speed of the bullet will be multiplied by this value, default is 2.0");
+         builder.comment("This is to compensate the side effects introduced while fixing the shooter variable input issue");
+         GLOBAL_BULLET_SPEED_MODIFIER = builder.defineInRange("GlobalBulletSpeedModifier", 2.0, 0.01, 20);
+ 
+diff --git a/src/main/java/com/tacz/guns/config/common/GunConfig.java b/src/main/java/com/tacz/guns/config/common/GunConfig.java
+index 35d5e5c3..0debfda3 100644
+--- a/src/main/java/com/tacz/guns/config/common/GunConfig.java
++++ b/src/main/java/com/tacz/guns/config/common/GunConfig.java
+@@ -2,11 +2,16 @@ package com.tacz.guns.config.common;
+ 
+ import net.minecraftforge.common.ForgeConfigSpec;
+ 
+ public class GunConfig {
++    public static final int MAX_GUN_SOUND_MOB_ANGER_DISTANCE = 64;
++
+     public static ForgeConfigSpec.IntValue DEFAULT_GUN_FIRE_SOUND_DISTANCE;
+     public static ForgeConfigSpec.IntValue DEFAULT_GUN_SILENCE_SOUND_DISTANCE;
+     public static ForgeConfigSpec.IntValue DEFAULT_GUN_OTHER_SOUND_DISTANCE;
++    public static ForgeConfigSpec.BooleanValue ENABLE_GUN_SOUND_ANGER;
++    public static ForgeConfigSpec.IntValue DEFAULT_GUN_SOUND_NEUTRAL_MOB_ANGER_DISTANCE;
++    public static ForgeConfigSpec.IntValue DEFAULT_GUN_SOUND_HOSTILE_MOB_ANGER_DISTANCE;
+     public static ForgeConfigSpec.BooleanValue CREATIVE_PLAYER_CONSUME_AMMO;
+     public static ForgeConfigSpec.BooleanValue AUTO_RELOAD_WHEN_RESPAWN;
+ 
+     public static void init(ForgeConfigSpec.Builder builder) {
+@@ -20,8 +25,17 @@ public class GunConfig {
+ 
+         builder.comment("The range (block) of other gun sound, reloading sound etc.");
+         DEFAULT_GUN_OTHER_SOUND_DISTANCE = builder.defineInRange("DefaultGunOtherSoundDistance", 16, 0, Integer.MAX_VALUE);
+ 
++        builder.comment("Whether or not gunfire sound angers nearby mobs");
++        ENABLE_GUN_SOUND_ANGER = builder.define("EnableGunSoundAnger", true);
++
++        builder.comment("The default range (block) for gunfire sound to anger neutral mobs");
++        DEFAULT_GUN_SOUND_NEUTRAL_MOB_ANGER_DISTANCE = builder.defineInRange("DefaultGunSoundNeutralMobAngerDistance", 24, 0, MAX_GUN_SOUND_MOB_ANGER_DISTANCE);
++
++        builder.comment("The default range (block) for gunfire sound to attract hostile mobs");
++        DEFAULT_GUN_SOUND_HOSTILE_MOB_ANGER_DISTANCE = builder.defineInRange("DefaultGunSoundHostileMobAngerDistance", 32, 0, MAX_GUN_SOUND_MOB_ANGER_DISTANCE);
++
+         builder.comment("Whether or not the player will consume ammo in creative mode");
+         CREATIVE_PLAYER_CONSUME_AMMO = builder.define("CreativePlayerConsumeAmmo", true);
+ 
+         builder.comment("Auto reload all the guns in player inventory, useful for pvp servers");
+diff --git a/src/main/java/com/tacz/guns/config/common/OtherConfig.java b/src/main/java/com/tacz/guns/config/common/OtherConfig.java
+index 1737247f..0b50dc7d 100644
+--- a/src/main/java/com/tacz/guns/config/common/OtherConfig.java
++++ b/src/main/java/com/tacz/guns/config/common/OtherConfig.java
+@@ -11,10 +11,9 @@ public class OtherConfig {
+ 
+     public static void init(ForgeConfigSpec.Builder builder) {
+         builder.push("other");
+ 
+-        builder.comment("Deprecated: now move to .minecraft/tacz/tacz-pre.toml or <your version>/tacz/tacz-pre.toml");
+-        builder.comment("When enabled, the reload command will not overwrite the default model file under config");
++        builder.comment("Deprecated and ignored: use [gunpack].DefaultPackDebug in <game directory>/tacz/tacz-pre.toml.");
+         DEFAULT_PACK_DEBUG = builder.define("DefaultPackDebug", false);
+ 
+         builder.comment("The farthest sound distance of the target, including minecarts type");
+         TARGET_SOUND_DISTANCE = builder.defineInRange("TargetSoundDistance", 128, 0, Integer.MAX_VALUE);
+@@ -36,5 +35,5 @@ public class OtherConfig {
+ 
+         builder.comment("The maximum latency (in milliseconds) for the server hitbox latency fix saved");
+         SERVER_HITBOX_LATENCY_MAX_SAVE_MS = builder.defineInRange("ServerHitboxLatencyMaxSaveMs", 1000, 250, Double.MAX_VALUE);
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/src/main/java/com/tacz/guns/config/sync/SyncConfig.java b/src/main/java/com/tacz/guns/config/sync/SyncConfig.java
+index 6711e21a..477c6ebf 100644
+--- a/src/main/java/com/tacz/guns/config/sync/SyncConfig.java
++++ b/src/main/java/com/tacz/guns/config/sync/SyncConfig.java
+@@ -10,11 +10,15 @@ public class SyncConfig {
+     public static ForgeConfigSpec.ConfigValue<List<String>> INTERACT_KEY_WHITELIST_BLOCKS;
+     public static ForgeConfigSpec.ConfigValue<List<String>> INTERACT_KEY_WHITELIST_ENTITIES;
+     public static ForgeConfigSpec.ConfigValue<List<String>> INTERACT_KEY_BLACKLIST_BLOCKS;
+     public static ForgeConfigSpec.ConfigValue<List<String>> INTERACT_KEY_BLACKLIST_ENTITIES;
++    public static ForgeConfigSpec.ConfigValue<List<String>> GUN_PEGBOARD_WHITELIST_ITEMS;
++    public static ForgeConfigSpec.ConfigValue<List<String>> GUN_PEGBOARD_BLACKLIST_ITEMS;
+     public static ForgeConfigSpec.BooleanValue ENABLE_TABLE_FILTER;
++    public static ForgeConfigSpec.IntValue BULLET_HIT_BLOCK_EFFECT_SEND_DISTANCE;
+     public static ForgeConfigSpec.BooleanValue SERVER_SHOOT_NETWORK_V;
+     public static ForgeConfigSpec.BooleanValue SERVER_SHOOT_COOLDOWN_V;
++    public static ForgeConfigSpec.BooleanValue USE_HIP_FIRE_INACCURACY_WHILE_AIRBORNE;
+ 
+     // 三个全局系数，用于客户端枪械文本提示，需要同步
+     public static ForgeConfigSpec.DoubleValue DAMAGE_BASE_MULTIPLIER;
+     public static ForgeConfigSpec.DoubleValue ARMOR_IGNORE_BASE_MULTIPLIER;
+@@ -28,11 +32,16 @@ public class SyncConfig {
+     // 客户端需要下载的枪械包
+     public static ForgeConfigSpec.ConfigValue<List<List<String>>> CLIENT_GUN_PACK_DOWNLOAD_URLS;
+     // 禁用趴下战术动作
+     public static ForgeConfigSpec.BooleanValue ENABLE_CRAWL;
++    public static ForgeConfigSpec.BooleanValue ENABLE_CRAWL_WITHOUT_GUN;
++    // 持枪趴下时的最大仰角和俯角，单位为度，需要同步到客户端。
++    public static ForgeConfigSpec.DoubleValue CRAWL_MAX_UP_ANGLE;
++    public static ForgeConfigSpec.DoubleValue CRAWL_MAX_DOWN_ANGLE;
+ 
+     public static void init(ForgeConfigSpec.Builder builder) {
+         interactKey(builder);
++        gunPegboard(builder);
+         baseMultiplier(builder);
+         misc(builder);
+     }
+ 
+@@ -53,8 +62,20 @@ public class SyncConfig {
+ 
+         builder.pop();
+     }
+ 
++    private static void gunPegboard(ForgeConfigSpec.Builder builder) {
++        builder.push("gun_pegboard");
++
++        builder.comment("Extra item ids allowed on the gun pegboard, in addition to TACZ guns, attachments, ammo, and ammo boxes");
++        GUN_PEGBOARD_WHITELIST_ITEMS = builder.define("GunPegboardWhitelistItems", Lists.newArrayList());
++
++        builder.comment("Item ids denied on the gun pegboard. This list takes priority over the default allowed TACZ item types and whitelist");
++        GUN_PEGBOARD_BLACKLIST_ITEMS = builder.define("GunPegboardBlacklistItems", Lists.newArrayList());
++
++        builder.pop();
++    }
++
+     private static void baseMultiplier(ForgeConfigSpec.Builder builder) {
+         builder.push("base_multiplier");
+ 
+         builder.comment("All base damage number is multiplied by this factor");
+@@ -87,11 +108,26 @@ public class SyncConfig {
+ 
+         builder.comment("Whether or not players are allowed to use the crawl feature");
+         ENABLE_CRAWL = builder.define("EnableCrawl", true);
+ 
++        builder.comment("Allow players to crawl without holding a TACZ gun. EnableCrawl must also be enabled");
++        ENABLE_CRAWL_WITHOUT_GUN = builder.define("EnableCrawlWithoutGun", true);
++
++        builder.comment("Maximum upward look angle in degrees while crawling with a gun. Set both crawl angle limits to 90 for the full vanilla pitch range");
++        CRAWL_MAX_UP_ANGLE = builder.defineInRange("CrawlMaxUpAngle", 45.0D, 0.0D, 90.0D);
++
++        builder.comment("Maximum downward look angle in degrees while crawling with a gun");
++        CRAWL_MAX_DOWN_ANGLE = builder.defineInRange("CrawlMaxDownAngle", 30.0D, 0.0D, 90.0D);
++
++        builder.comment("Use only move or stand hip-fire inaccuracy while not on the ground, including jumping and falling. Ignore aiming, prone, and sneaking inaccuracy");
++        USE_HIP_FIRE_INACCURACY_WHILE_AIRBORNE = builder.define("UseHipFireInaccuracyWhileAirborne", false);
++
+         builder.comment("Enable the recipe limit of default gunsmith table or not");
+         ENABLE_TABLE_FILTER = builder.define("EnableDefaultGunSmithTableFilter", true);
+ 
++        builder.comment("The farthest distance for the server to send bullet hit block effect packets, 0 means no limit");
++        BULLET_HIT_BLOCK_EFFECT_SEND_DISTANCE = builder.defineInRange("BulletHitBlockEffectSendDistance", 128, 0, Integer.MAX_VALUE);
++
+         builder.comment("[Debug Option] Do server-side network check while shooting or not");
+         SERVER_SHOOT_NETWORK_V = builder.define("ServerShootNetworkCheck", true);
+ 
+         builder.comment("[Debug Option] Do server-side shoot cooldown check or not." +
+diff --git a/src/main/java/com/tacz/guns/entity/EntityKineticBullet.java b/src/main/java/com/tacz/guns/entity/EntityKineticBullet.java
+index 14bb7a7c..66132e9d 100644
+--- a/src/main/java/com/tacz/guns/entity/EntityKineticBullet.java
++++ b/src/main/java/com/tacz/guns/entity/EntityKineticBullet.java
+@@ -17,11 +17,11 @@ import com.tacz.guns.config.common.AmmoConfig;
+ import com.tacz.guns.config.sync.SyncConfig;
+ import com.tacz.guns.entity.shooter.ShooterDataHolder;
+ import com.tacz.guns.init.ModDamageTypes;
+ import com.tacz.guns.network.NetworkHandler;
++import com.tacz.guns.network.message.ServerMessageBulletHitBlock;
+ import com.tacz.guns.network.message.event.ServerMessageGunHurt;
+ import com.tacz.guns.network.message.event.ServerMessageGunKill;
+-import com.tacz.guns.particles.BulletHoleOption;
+ import com.tacz.guns.resource.modifier.AttachmentCacheProperty;
+ import com.tacz.guns.resource.modifier.custom.DamageModifier;
+ import com.tacz.guns.resource.modifier.custom.ExplosionModifier;
+ import com.tacz.guns.resource.modifier.custom.IgniteModifier;
+@@ -42,8 +42,9 @@ import net.minecraft.network.FriendlyByteBuf;
+ import net.minecraft.network.protocol.Packet;
+ import net.minecraft.network.protocol.game.ClientGamePacketListener;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.tags.TagKey;
+ import net.minecraft.util.Mth;
+ import net.minecraft.util.RandomSource;
+ import net.minecraft.world.damagesource.DamageSource;
+@@ -67,8 +68,9 @@ import net.minecraftforge.entity.IEntityAdditionalSpawnData;
+ import net.minecraftforge.entity.PartEntity;
+ import net.minecraftforge.fml.DistExecutor;
+ import net.minecraftforge.fml.LogicalSide;
+ import net.minecraftforge.network.NetworkHooks;
++import net.minecraftforge.network.PacketDistributor;
+ import org.apache.commons.lang3.tuple.Pair;
+ import org.jetbrains.annotations.ApiStatus;
+ import org.jetbrains.annotations.Nullable;
+ import org.joml.Vector2d;
+@@ -140,11 +142,11 @@ public class EntityKineticBullet extends Projectile implements IEntityAdditional
+     private float cameraXRot;
+     private float cameraYRot;
+     private Vector3f firstPersonRenderOffset;
+     // 发射的枪械 ID
+-    private ResourceLocation gunId;
++    private ResourceLocation gunId = DefaultAssets.EMPTY_GUN_ID;
+     // 枪械display ID
+-    private ResourceLocation gunDisplayId;
++    private ResourceLocation gunDisplayId = DefaultAssets.DEFAULT_GUN_DISPLAY_ID;
+     private float armorIgnore;
+     private float headShot;
+     private float shotDamageMultiplier = 1f;
+ 
+@@ -171,17 +173,17 @@ public class EntityKineticBullet extends Projectile implements IEntityAdditional
+                                   boolean isTracerAmmo, GunData gunData, BulletData bulletData) {
+         this(type, throwerIn.getX(), throwerIn.getEyeY() - (double) 0.1F, throwerIn.getZ(), worldIn);
+         this.setOwner(throwerIn);
+         // gunId 提前赋值，以让 modifyProperty 可以在构造函数中运行
+-        this.gunId = gunId;
++        this.gunId = Objects.requireNonNullElse(gunId, DefaultAssets.EMPTY_GUN_ID);
+         AttachmentCacheProperty cacheProperty = Objects.requireNonNull(IGunOperator.fromLivingEntity(throwerIn).getCacheProperty());
+         float armorIgnore = modifyProperty(GunProperties.ARMOR_IGNORE, Float.class, cacheProperty.getCache(GunProperties.ARMOR_IGNORE));
+         float headshot = modifyProperty(GunProperties.HEADSHOT_MULTIPLIER, Float.class, cacheProperty.getCache(GunProperties.HEADSHOT_MULTIPLIER));
+         float knockback = modifyProperty(GunProperties.KNOCKBACK, Float.class, cacheProperty.getCache(GunProperties.KNOCKBACK));
+         this.armorIgnore = Mth.clamp(armorIgnore, 0f, 1f);
+         this.headShot = Math.max(headshot, 0f);
+         this.knockback = Math.max(knockback, 0f);
+-        this.ammoId = ammoId;
++        this.ammoId = Objects.requireNonNullElse(ammoId, DefaultAssets.EMPTY_AMMO_ID);
+         float lifeSecond = modifyProperty(BULLET_LIFE, Float.class, bulletData.getLifeSecond());
+         this.life = Mth.clamp((int) (lifeSecond * 20), 1, Integer.MAX_VALUE);
+         // speed 字段是无效的，实际生效的速度是 shootOnce 里传给 doBulletSpread 的速度
+         this.gravity = Mth.clamp(modifyProperty(BULLET_GRAVITY, Float.class, bulletData.getGravity()), 0f, Float.MAX_VALUE);
+@@ -218,9 +220,9 @@ public class EntityKineticBullet extends Projectile implements IEntityAdditional
+         double posZ = throwerIn.zOld + (throwerIn.getZ() - throwerIn.zOld) / 2.0;
+         this.setPos(posX, posY, posZ);
+         this.startPos = this.position();
+         this.isTracerAmmo = isTracerAmmo;
+-        this.gunDisplayId = gunDisplayId;
++        this.gunDisplayId = Objects.requireNonNullElse(gunDisplayId, DefaultAssets.DEFAULT_GUN_DISPLAY_ID);
+     }
+ 
+     @ApiStatus.Internal
+     public void applyShotgunDamageSpread(int bulletCount) {
+@@ -391,8 +393,11 @@ public class EntityKineticBullet extends Projectile implements IEntityAdditional
+         }
+     }
+ 
+     protected void onHitEntity(TacHitResult result, Vec3 startVec, Vec3 endVec) {
++        if (EntityUtil.isBulletDamageIgnored(result.getEntity())) {
++            return;
++        }
+         if (result.getEntity() instanceof ITargetEntity targetEntity) {
+             DamageSource source = this.damageSources().thrown(this, this.getOwner());
+             targetEntity.onProjectileHit(this, result, source, this.getDamage(result.getLocation()));
+             // 打靶直接返回
+@@ -414,19 +419,19 @@ public class EntityKineticBullet extends Projectile implements IEntityAdditional
+             return;
+         }
+         // 刷新由Pre事件修改后的参数
+         entity = preEvent.getHurtEntity();
++        if (entity == null || EntityUtil.isBulletDamageIgnored(entity)) {
++            return;
++        }
+         // 受击目标
+         var parts = MaybeMultipartEntity.of(entity);
+         attacker = preEvent.getAttacker();
+         var newGunId = preEvent.getGunId();
+         damage = preEvent.getBaseAmount();
+         sources = Pair.of(preEvent.getDamageSource(NON_ARMOR_PIERCING), preEvent.getDamageSource(ARMOR_PIERCING));
+         headshot = preEvent.isHeadShot();
+         headShotMultiplier = preEvent.getHeadshotMultiplier();
+-        if (entity == null) {
+-            return;
+-        }
+         // 点燃
+         if (this.igniteEntity && AmmoConfig.IGNITE_ENTITY.get()) {
+             entity.setSecondsOnFire(this.igniteEntityTime);
+             // 给予粒子效果
+@@ -495,10 +500,10 @@ public class EntityKineticBullet extends Projectile implements IEntityAdditional
+             return;
+         }
+         // 弹孔与点燃特效
+         if (this.level() instanceof ServerLevel serverLevel) {
+-            BulletHoleOption bulletHoleOption = new BulletHoleOption(result.getDirection(), result.getBlockPos(), this.ammoId.toString(), this.gunId.toString(), this.gunDisplayId.toString());
+-            serverLevel.sendParticles(bulletHoleOption, hitVec.x, hitVec.y, hitVec.z, 1, 0, 0, 0, 0);
++            ServerMessageBulletHitBlock message = new ServerMessageBulletHitBlock(hitVec, result.getDirection(), result.getBlockPos(), this.ammoId.toString(), this.gunId.toString(), this.gunDisplayId.toString(), this.igniteEntity);
++            sendBulletHitBlockEffect(serverLevel, message, hitVec, this.getOwner());
+             if (this.igniteBlock) {
+                 serverLevel.sendParticles(ParticleTypes.LAVA, hitVec.x, hitVec.y, hitVec.z, 1, 0, 0, 0, 0);
+             }
+         }
+@@ -512,8 +517,19 @@ public class EntityKineticBullet extends Projectile implements IEntityAdditional
+         }
+         this.discard();
+     }
+ 
++    private static void sendBulletHitBlockEffect(ServerLevel serverLevel, ServerMessageBulletHitBlock message, Vec3 hitVec, @Nullable Entity owner) {
++        int maxDistance = SyncConfig.BULLET_HIT_BLOCK_EFFECT_SEND_DISTANCE.get();
++        double maxDistanceSqr = (double) maxDistance * (double) maxDistance;
++        for (ServerPlayer player : serverLevel.players()) {
++            if (maxDistance > 0 && player != owner && player.distanceToSqr(hitVec) > maxDistanceSqr) {
++                continue;
++            }
++            NetworkHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), message);
++        }
++    }
++
+     // 根据距离进行伤害衰减设计
+     public float getDamage(Vec3 hitVec) {
+         // 如果忘记写最大值，那我就直接认为你伤害为 0
+         float base = 0;
+@@ -602,9 +618,9 @@ public class EntityKineticBullet extends Projectile implements IEntityAdditional
+         buffer.writeDouble(getDeltaMovement().y);
+         buffer.writeDouble(getDeltaMovement().z);
+         Entity entity = getOwner();
+         buffer.writeInt(entity != null ? entity.getId() : 0);
+-        buffer.writeResourceLocation(ammoId);
++        buffer.writeResourceLocation(Objects.requireNonNullElse(this.ammoId, DefaultAssets.EMPTY_AMMO_ID));
+         buffer.writeFloat(this.gravity);
+         buffer.writeBoolean(this.explosion);
+         buffer.writeBoolean(this.igniteEntity);
+         buffer.writeBoolean(this.igniteBlock);
+@@ -614,10 +630,10 @@ public class EntityKineticBullet extends Projectile implements IEntityAdditional
+         buffer.writeFloat(this.speed);
+         buffer.writeFloat(this.friction);
+         buffer.writeInt(this.pierce);
+         buffer.writeBoolean(this.isTracerAmmo);
+-        buffer.writeResourceLocation(this.gunId);
+-        buffer.writeResourceLocation(this.gunDisplayId);
++        buffer.writeResourceLocation(Objects.requireNonNullElse(this.gunId, DefaultAssets.EMPTY_GUN_ID));
++        buffer.writeResourceLocation(Objects.requireNonNullElse(this.gunDisplayId, DefaultAssets.DEFAULT_GUN_DISPLAY_ID));
+     }
+ 
+     @Override
+     public void readSpawnData(FriendlyByteBuf additionalData) {
+diff --git a/src/main/java/com/tacz/guns/entity/shooter/GunScriptGuard.java b/src/main/java/com/tacz/guns/entity/shooter/GunScriptGuard.java
+new file mode 100644
+index 00000000..9f960ff3
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/entity/shooter/GunScriptGuard.java
+@@ -0,0 +1,58 @@
++package com.tacz.guns.entity.shooter;
++
++import com.tacz.guns.GunMod;
++import com.tacz.guns.api.item.IGun;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.item.ItemStack;
++import org.luaj.vm2.LuaError;
++
++import javax.annotation.Nullable;
++import java.util.function.Supplier;
++
++// 兜底，防止脚本爆炸连服务端一起扬了
++public class GunScriptGuard {
++    private GunScriptGuard() {
++    }
++
++    public static void run(ShooterDataHolder data, LivingEntity shooter, @Nullable ResourceLocation gunId,
++                           String operation, Runnable action) {
++        run(data, shooter, gunId, operation, () -> {
++            action.run();
++            return null;
++        }, null);
++    }
++
++    public static <T> T run(ShooterDataHolder data, LivingEntity shooter, @Nullable ResourceLocation gunId,
++                            String operation, Supplier<T> action, T fallback) {
++        if (data.gunScriptFailed) {
++            return fallback;
++        }
++        if (gunId == null || !gunId.equals(data.currentGunId)) {
++            return fallback;
++        }
++        ItemStack current = data.currentGunItem == null ? ItemStack.EMPTY : data.currentGunItem.get();
++        if (!hasGunId(current, gunId) || !hasGunId(shooter.getMainHandItem(), gunId)) {
++            data.cancelGunScriptState();
++            return fallback;
++        }
++        try {
++            T result = action.get();
++            return data.gunScriptFailed ? fallback : result;
++        } catch (LuaError exception) {
++            data.cancelGunScriptState();
++            data.gunScriptFailed = true;
++            GunMod.LOGGER.error("Gun script failed for {} during {} (entity {}); paused until next draw",
++                    gunId, operation, shooter.getUUID(), exception);
++            return fallback;
++        }
++    }
++
++    private static boolean hasGunId(@Nullable ItemStack stack, ResourceLocation gunId) {
++        if (stack == null || stack.isEmpty()) {
++            return false;
++        }
++        IGun gun = IGun.getIGunOrNull(stack);
++        return gun != null && gunId.equals(gun.getGunId(stack));
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityAim.java b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityAim.java
+index cf178b6c..03b6d0ad 100644
+--- a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityAim.java
++++ b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityAim.java
+@@ -9,8 +9,9 @@ import com.tacz.guns.api.item.attachment.AttachmentType;
+ import com.tacz.guns.api.item.nbt.AttachmentItemDataAccessor;
+ import com.tacz.guns.resource.index.CommonGunIndex;
+ import com.tacz.guns.resource.modifier.custom.AdsModifier;
+ import com.tacz.guns.resource.pojo.data.gun.GunData;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.nbt.CompoundTag;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.item.ItemStack;
+@@ -26,11 +27,33 @@ public class LivingEntityAim {
+         this.data = data;
+     }
+ 
+     public void aim(boolean isAim) {
++        if (isAim && shouldBlockAim()) {
++            data.isAiming = false;
++            return;
++        }
+         data.isAiming = isAim;
+     }
+ 
++    private boolean shouldBlockAim() {
++        if (data.currentGunItem == null) {
++            return false;
++        }
++        ItemStack currentGunItem = data.currentGunItem.get();
++        if (!(currentGunItem.getItem() instanceof IGun iGun)) {
++            return false;
++        }
++        ResourceLocation gunId = iGun.getGunId(currentGunItem);
++        Optional<CommonGunIndex> gunIndexOptional = TimelessAPI.getCommonGunIndex(gunId);
++        if (gunIndexOptional.isEmpty()) {
++            return false;
++        }
++        GunData gunData = gunIndexOptional.get().getGunData();
++        return (gunData.isForceAimExitOnReload() && data.reloadStateType.isReloading()) ||
++                (gunData.isForceAimExitOnBolt() && data.isBolting);
++    }
++
+     public void zoom() {
+         if (data.currentGunItem == null) {
+             return;
+         }
+@@ -54,9 +77,9 @@ public class LivingEntityAim {
+     public void tickAimingProgress() {
+         // currentGunItem 如果为 null，则取消瞄准状态并将 aimingProgress 归零。
+         if (data.currentGunItem == null || !(data.currentGunItem.get().getItem() instanceof IGun iGun)) {
+             data.aimingProgress = 0;
+-            data.aimingTimestamp = System.currentTimeMillis();
++            data.aimingTimestamp = GunTime.nowMillis();
+             return;
+         }
+         ItemStack currentGunItem = data.currentGunItem.get();
+         // 如果获取不到 gunIndex，则取消瞄准状态并将 aimingProgress 归零，返回。
+@@ -71,9 +94,9 @@ public class LivingEntityAim {
+         if (this.data.cacheProperty != null) {
+             aimTime = this.data.cacheProperty.<Float>getCache(AdsModifier.ID);
+         }
+         aimTime = Math.max(0, aimTime);
+-        float alphaProgress = (System.currentTimeMillis() - data.aimingTimestamp + 1) / (aimTime * 1000);
++        float alphaProgress = (GunTime.nowMillis() - data.aimingTimestamp + 1) / (aimTime * 1000);
+         if (data.isAiming) {
+             // 处于执行瞄准状态，增加 aimingProgress
+             data.aimingProgress += alphaProgress;
+             if (data.aimingProgress > 1) {
+@@ -85,9 +108,9 @@ public class LivingEntityAim {
+             if (data.aimingProgress < 0) {
+                 data.aimingProgress = 0;
+             }
+         }
+-        data.aimingTimestamp = System.currentTimeMillis();
++        data.aimingTimestamp = GunTime.nowMillis();
+     }
+ 
+     public void tickSprint() {
+         IGunOperator operator = IGunOperator.fromLivingEntity(shooter);
+@@ -95,9 +118,9 @@ public class LivingEntityAim {
+         if (data.isAiming || (reloadState.getStateType().isReloading() && !reloadState.getStateType().isReloadFinishing())) {
+             shooter.setSprinting(false);
+         }
+         if (data.sprintTimestamp == -1) {
+-            data.sprintTimestamp = System.currentTimeMillis();
++            data.sprintTimestamp = GunTime.nowMillis();
+         }
+         if (data.currentGunItem == null) {
+             return;
+         }
+@@ -108,18 +131,18 @@ public class LivingEntityAim {
+         }
+         TimelessAPI.getCommonGunIndex(iGun.getGunId(gunItem)).ifPresentOrElse(gunIndex -> {
+             float gunSprintTime = gunIndex.getGunData().getSprintTime();
+             if (shooter.isSprinting() && !shooter.isCrouching()) {
+-                data.sprintTimeS += (System.currentTimeMillis() - data.sprintTimestamp) / 1000f;
++                data.sprintTimeS += (GunTime.nowMillis() - data.sprintTimestamp) / 1000f;
+                 if (data.sprintTimeS > gunSprintTime) {
+                     data.sprintTimeS = gunSprintTime;
+                 }
+             } else {
+-                data.sprintTimeS -= (System.currentTimeMillis() - data.sprintTimestamp) / 1000f;
++                data.sprintTimeS -= (GunTime.nowMillis() - data.sprintTimestamp) / 1000f;
+                 if (data.sprintTimeS < 0) {
+                     data.sprintTimeS = 0;
+                 }
+             }
+         }, () -> data.sprintTimeS = 0);
+-        data.sprintTimestamp = System.currentTimeMillis();
++        data.sprintTimestamp = GunTime.nowMillis();
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityBolt.java b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityBolt.java
+index 03e74aa5..2c4d81bf 100644
+--- a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityBolt.java
++++ b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityBolt.java
+@@ -4,8 +4,9 @@ import com.tacz.guns.api.TimelessAPI;
+ import com.tacz.guns.api.entity.IGunOperator;
+ import com.tacz.guns.api.item.gun.AbstractGunItem;
+ import com.tacz.guns.resource.index.CommonGunIndex;
+ import com.tacz.guns.resource.pojo.data.gun.Bolt;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.item.ItemStack;
+ 
+@@ -72,10 +73,13 @@ public class LivingEntityBolt {
+             // 检查弹匣内是否有子弹
+             if (noAmmo) {
+                 return;
+             }
+-            data.boltTimestamp = System.currentTimeMillis();
++            data.boltTimestamp = GunTime.nowMillis();
+             data.isBolting = iGun.startBolt(data, currentGunItem, shooter);
++            if (data.isBolting && gunIndex.getGunData().isForceAimExitOnBolt()) {
++                gunOperator.aim(false);
++            }
+         });
+     }
+ 
+     public void tickBolt() {
+diff --git a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityCrawl.java b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityCrawl.java
+index b6db02c9..4539feab 100644
+--- a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityCrawl.java
++++ b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityCrawl.java
+@@ -1,9 +1,9 @@
+ package com.tacz.guns.entity.shooter;
+ 
+ import com.tacz.guns.api.TimelessAPI;
+ import com.tacz.guns.api.item.IGun;
+-import net.minecraft.resources.ResourceLocation;
++import com.tacz.guns.config.sync.SyncConfig;
+ import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.entity.Pose;
+ import net.minecraft.world.entity.player.Player;
+ import net.minecraft.world.item.ItemStack;
+@@ -17,51 +17,52 @@ public class LivingEntityCrawl {
+         this.data = data;
+     }
+ 
+     public void crawl(boolean isCrawl) {
+-        data.isCrawling = isCrawl;
++        setCrawling(isCrawl && canCrawl());
+     }
+ 
+     public void tickCrawling() {
+-        // currentGunItem 如果为 null，则取消趴下状态
+-        if (data.currentGunItem == null || !(data.currentGunItem.get().getItem() instanceof IGun iGun)) {
+-            data.isCrawling = false;
+-            this.setCrawlPose();
++        if (!data.isCrawling) {
+             return;
+         }
+-        ItemStack currentGunItem = data.currentGunItem.get();
+-        // 不允许趴下的武器，则取消趴下状态
+-        if (!iGun.isCanCrawl(currentGunItem)) {
+-            data.isCrawling = false;
+-            this.setCrawlPose();
+-            return;
++        boolean poseChanged = shooter instanceof Player player && player.getForcedPose() != Pose.SWIMMING;
++        if (poseChanged || !canCrawl()) {
++            setCrawling(false);
+         }
+-        // 如果获取不到 gunIndex，则取消趴下状态
+-        ResourceLocation gunId = iGun.getGunId(currentGunItem);
+-        if (TimelessAPI.getCommonGunIndex(gunId).isEmpty()) {
+-            data.isCrawling = false;
+-            this.setCrawlPose();
+-            return;
++    }
++
++    private boolean canCrawl() {
++        if (!SyncConfig.ENABLE_CRAWL.get()) {
++            return false;
+         }
+-        // 如果是观察者模型、骑乘、跳跃、在游泳、不在地上，取消
+-        if (shooter.isSpectator() || shooter.isPassenger() || shooter.jumping || shooter.isSwimming() || !shooter.onGround()) {
+-            data.isCrawling = false;
+-            this.setCrawlPose();
+-            return;
++        boolean invalidState = !shooter.isAlive() || shooter.isSpectator() || shooter.isPassenger();
++        boolean invalidMovement = shooter.jumping || shooter.isSwimming() || !shooter.onGround();
++        boolean incompatiblePose = shooter.isSleeping() || shooter.isFallFlying() || shooter.isAutoSpinAttack();
++        if (invalidState || invalidMovement || incompatiblePose) {
++            return false;
+         }
+-        this.setCrawlPose();
++        // 玩家可以从未持过枪，也可能刚切换物品，以实际主手物品为准。
++        ItemStack gunItem = shooter instanceof Player ? shooter.getMainHandItem()
++                : data.currentGunItem == null ? ItemStack.EMPTY : data.currentGunItem.get();
++        if (gunItem.getItem() instanceof IGun gun) {
++            return gun.isCanCrawl(gunItem)
++                    && TimelessAPI.getCommonGunIndex(gun.getGunId(gunItem)).isPresent();
++        }
++        return shooter instanceof Player && SyncConfig.ENABLE_CRAWL_WITHOUT_GUN.get();
+     }
+ 
+-    private void setCrawlPose() {
+-        if (data.isCrawling) {
+-            if (shooter instanceof Player player) {
+-                player.setForcedPose(Pose.SWIMMING);
+-            } else {
+-                this.shooter.setPose(Pose.SWIMMING);
++    private void setCrawling(boolean crawling) {
++        if (data.isCrawling == crawling) {
++            return;
++        }
++        data.isCrawling = crawling;
++        // 只在 TACZ 的趴下状态变化时设置或清除一次，不持续写入姿态。
++        if (shooter instanceof Player player) {
++            if (crawling || player.getForcedPose() == Pose.SWIMMING) {
++                player.setForcedPose(crawling ? Pose.SWIMMING : null);
+             }
+         } else {
+-            if (shooter instanceof Player player) {
+-                player.setForcedPose(null);
+-            }
++            shooter.setPose(crawling ? Pose.SWIMMING : Pose.STANDING);
+         }
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityDrawGun.java b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityDrawGun.java
+index 2699f688..60546f4f 100644
+--- a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityDrawGun.java
++++ b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityDrawGun.java
+@@ -6,8 +6,9 @@ import com.tacz.guns.api.item.IGun;
+ import com.tacz.guns.network.NetworkHandler;
+ import com.tacz.guns.network.message.event.ServerMessageGunDraw;
+ import com.tacz.guns.resource.index.CommonGunIndex;
+ import com.tacz.guns.resource.modifier.AttachmentPropertyManager;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraftforge.common.MinecraftForge;
+@@ -30,28 +31,28 @@ public class LivingEntityDrawGun {
+         data.initialData();
+ 
+         // 更新切枪时间戳
+         if (data.drawTimestamp == -1) {
+-            data.drawTimestamp = System.currentTimeMillis();
++            data.drawTimestamp = GunTime.nowMillis();
+         }
+         if (data.heatTimestamp == -1) {
+-            data.heatTimestamp = System.currentTimeMillis();
++            data.heatTimestamp = GunTime.nowMillis();
+         }
+-        long drawTime = System.currentTimeMillis() - data.drawTimestamp;
++        long drawTime = GunTime.nowMillis() - data.drawTimestamp;
+         if (drawTime >= 0) {
+             // 如果不处于收枪状态，则需要计算收枪时长
+             if (drawTime < data.currentPutAwayTimeS * 1000) {
+                 // 从开始切枪到现在，抬枪的时间小于收枪需要的时间，则按抬枪时间计算。
+-                data.drawTimestamp = System.currentTimeMillis() + drawTime;
++                data.drawTimestamp = GunTime.nowMillis() + drawTime;
+             } else {
+                 // 从开始切枪到现在，抬枪的时间大于收枪需要的时间，则按收枪时间计算。
+-                data.drawTimestamp = System.currentTimeMillis() + (long) (data.currentPutAwayTimeS * 1000);
++                data.drawTimestamp = GunTime.nowMillis() + (long) (data.currentPutAwayTimeS * 1000);
+             }
+         }
+         ItemStack lastItem = data.currentGunItem == null ? ItemStack.EMPTY : data.currentGunItem.get();
+         MinecraftForge.EVENT_BUS.post(new GunDrawEvent(shooter, lastItem, gunItemSupplier.get(), LogicalSide.SERVER));
+         NetworkHandler.sendToTrackingEntity(new ServerMessageGunDraw(shooter.getId(), lastItem, gunItemSupplier.get()), shooter);
+-        data.currentGunItem = gunItemSupplier;
++        data.setCurrentGunItem(gunItemSupplier);
+         // 刷新配件数据
+         AttachmentPropertyManager.postChangeEvent(shooter, gunItemSupplier.get());
+         updatePutAwayTime();
+     }
+@@ -66,9 +67,9 @@ public class LivingEntityDrawGun {
+         }
+         ResourceLocation gunId = iGun.getGunId(currentGunItem);
+         Optional<CommonGunIndex> gunIndex = TimelessAPI.getCommonGunIndex(gunId);
+         return gunIndex.map(index -> {
+-            long coolDown = (long) (index.getGunData().getDrawTime() * 1000) - (System.currentTimeMillis() - data.drawTimestamp);
++            long coolDown = (long) (index.getGunData().getDrawTime() * 1000) - (GunTime.nowMillis() - data.drawTimestamp);
+             // 给 5 ms 的窗口时间，以平衡延迟
+             coolDown = coolDown - 5;
+             if (coolDown < 0) {
+                 return 0L;
+diff --git a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityMelee.java b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityMelee.java
+index 6e0548ee..f9f8453e 100644
+--- a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityMelee.java
++++ b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityMelee.java
+@@ -11,8 +11,9 @@ import com.tacz.guns.network.message.event.ServerMessageGunMelee;
+ import com.tacz.guns.resource.index.CommonGunIndex;
+ import com.tacz.guns.resource.pojo.data.attachment.MeleeData;
+ import com.tacz.guns.resource.pojo.data.gun.GunDefaultMeleeData;
+ import com.tacz.guns.resource.pojo.data.gun.GunMeleeData;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraftforge.common.MinecraftForge;
+@@ -54,9 +55,9 @@ public class LivingEntityMelee {
+             return;
+         }
+         NetworkHandler.sendToTrackingEntity(new ServerMessageGunMelee(shooter.getId(), currentGunItem), shooter);
+         if (currentGunItem.getItem() instanceof AbstractGunItem logicGun) {
+-            data.meleeTimestamp = System.currentTimeMillis();
++            data.meleeTimestamp = GunTime.nowMillis();
+ 
+             ResourceLocation muzzleId = logicGun.getAttachmentId(currentGunItem, AttachmentType.MUZZLE);
+             MeleeData muzzleMeleeData = getMeleeData(muzzleId);
+             if (muzzleMeleeData != null) {
+@@ -135,9 +136,9 @@ public class LivingEntityMelee {
+     }
+ 
+     private long getTotalCooldownTime(GunMeleeData meleeData, float extraCooldownTime) {
+         float totalCooldownTime = meleeData.getCooldown() + extraCooldownTime;
+-        long coolDown = (long) (totalCooldownTime * 1000) - (System.currentTimeMillis() - data.meleeTimestamp);
++        long coolDown = (long) (totalCooldownTime * 1000) - (GunTime.nowMillis() - data.meleeTimestamp);
+         // 给 5 ms 的窗口时间，以平衡延迟
+         coolDown = coolDown - 5;
+         if (coolDown < 0) {
+             return 0L;
+diff --git a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityReload.java b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityReload.java
+index cfb5658a..5634ca0b 100644
+--- a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityReload.java
++++ b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityReload.java
+@@ -2,13 +2,16 @@ package com.tacz.guns.entity.shooter;
+ 
+ import com.tacz.guns.api.TimelessAPI;
+ import com.tacz.guns.api.entity.IGunOperator;
+ import com.tacz.guns.api.entity.ReloadState;
++import com.tacz.guns.api.event.common.GunFinishReloadEvent;
+ import com.tacz.guns.api.event.common.GunReloadEvent;
+ import com.tacz.guns.api.item.gun.AbstractGunItem;
+ import com.tacz.guns.network.NetworkHandler;
++import com.tacz.guns.network.message.event.ServerMessageGunFinishReload;
+ import com.tacz.guns.network.message.event.ServerMessageGunReload;
+ import com.tacz.guns.resource.pojo.data.gun.Bolt;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraftforge.common.MinecraftForge;
+@@ -57,9 +60,10 @@ public class LivingEntityReload {
+             if (data.isBolting) {
+                 return;
+             }
+             // 检查弹药
+-            if (IGunOperator.fromLivingEntity(shooter).needCheckAmmo() && !gunItem.canReload(shooter, currentGunItem)) {
++            IGunOperator gunOperator = IGunOperator.fromLivingEntity(shooter);
++            if (gunOperator.needCheckAmmo() && !gunItem.canReload(shooter, currentGunItem)) {
+                 return;
+             }
+             // 触发装弹事件
+             if (MinecraftForge.EVENT_BUS.post(new GunReloadEvent(shooter, currentGunItem, LogicalSide.SERVER))) {
+@@ -74,13 +78,15 @@ public class LivingEntityReload {
+             } else {
+                 // 初始化战术换弹的 tick 的状态
+                 data.reloadStateType = ReloadState.StateType.TACTICAL_RELOAD_FEEDING;
+             }
+-            data.reloadTimestamp = System.currentTimeMillis();
++            data.reloadTimestamp = GunTime.nowMillis();
+             // 调用枪械逻辑
+             if (!gunItem.startReload(data, currentGunItem, shooter)) {
+                 data.reloadStateType = ReloadState.StateType.NOT_RELOADING;
+                 data.reloadTimestamp = -1;
++            } else if (gunIndex.getGunData().isForceAimExitOnReload()) {
++                gunOperator.aim(false);
+             }
+         });
+     }
+ 
+@@ -104,19 +110,26 @@ public class LivingEntityReload {
+         // 如果没有在换弹，直接返回
+         if (data.reloadTimestamp == -1) {
+             return result;
+         }
+-        // 调用枪械逻辑
+-        if (data.currentGunItem != null) {
+-            ItemStack currentGunItem = data.currentGunItem.get();
+-            if (currentGunItem != null && currentGunItem.getItem() instanceof AbstractGunItem abstractGunItem) {
+-                 result = abstractGunItem.tickReload(data, currentGunItem, shooter);
+-            }
++        ItemStack currentGunItem = data.currentGunItem == null ? ItemStack.EMPTY : data.currentGunItem.get();
++        boolean finishedReload = false;
++        // 调用枪械逻辑，默认换弹和脚本换弹共用结束事件。
++        if (currentGunItem != null && currentGunItem.getItem() instanceof AbstractGunItem abstractGunItem
++                && TimelessAPI.getCommonGunIndex(abstractGunItem.getGunId(currentGunItem)).isPresent()) {
++            result = abstractGunItem.tickReload(data, currentGunItem, shooter);
++            finishedReload = data.reloadTimestamp != -1 && data.reloadStateType.isReloading()
++                    && !result.getStateType().isReloading() && !currentGunItem.isEmpty();
+         }
+         // 将 tick 的结果保存到 data holder
+         data.reloadStateType = result.getStateType();
+         if (!result.getStateType().isReloading()) {
+             data.reloadTimestamp = -1;
+         }
++        // 状态更新后再通知监听器。
++        if (finishedReload) {
++            MinecraftForge.EVENT_BUS.post(new GunFinishReloadEvent(shooter, currentGunItem, LogicalSide.SERVER));
++            NetworkHandler.sendToTrackingEntityAndSelf(shooter, new ServerMessageGunFinishReload(shooter.getId(), currentGunItem));
++        }
+         return result;
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityShoot.java b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityShoot.java
+index 59dad648..05543c31 100644
+--- a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityShoot.java
++++ b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityShoot.java
+@@ -14,8 +14,9 @@ import com.tacz.guns.network.message.event.ServerMessageGunShoot;
+ import com.tacz.guns.resource.index.CommonGunIndex;
+ import com.tacz.guns.resource.pojo.data.gun.Bolt;
+ import com.tacz.guns.resource.pojo.data.gun.ChargeData;
+ import com.tacz.guns.resource.pojo.data.gun.ChargeType;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.server.MinecraftServer;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.entity.LivingEntity;
+@@ -76,9 +77,9 @@ public class LivingEntityShoot {
+         if (SyncConfig.SERVER_SHOOT_NETWORK_V.get()) {
+             // 根据 tick time 和 允许的网络延迟波动 计算 时间戳的接受窗口
+             MinecraftServer server = Objects.requireNonNull(shooter.getServer());
+             double tickTime = Math.max(server.tickTimes[server.getTickCount() % 100] * 1.0E-6D, 50);
+-            long alpha = System.currentTimeMillis() - data.baseTimestamp - timestamp;
++            long alpha = GunTime.nowMillis() - data.baseTimestamp - timestamp;
+             if (alpha < -300 || alpha > 300 + tickTime * 2) { // 允许 +- 300ms 的网络波动、窗口下限再扩大 2 个 tick time 时间(最坏情况射击会延迟2个 tick)
+                 if (shooter instanceof ServerPlayer player) {
+                     NetworkHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new ServerMessageSyncBaseTimestamp());
+                 }
+@@ -147,9 +148,9 @@ public class LivingEntityShoot {
+         }
+ 
+         NetworkHandler.sendToTrackingEntity(new ServerMessageGunShoot(shooter.getId(), currentGunItem), shooter);
+         data.lastShootTimestamp = data.shootTimestamp;
+-        data.heatTimestamp = System.currentTimeMillis();
++        data.heatTimestamp = GunTime.nowMillis();
+         data.shootTimestamp = timestamp;
+         data.chargeProgress = validateChargeProgress(chargeData, chargeProgress, hasChargeContext);
+         // 执行枪械射击逻辑
+         if (iGun instanceof AbstractGunItem logicGun) {
+@@ -202,12 +203,12 @@ public class LivingEntityShoot {
+ 
+     private long getChargeElapsedMillis() {
+         if (data.shootTimestamp >= 0) {
+             long startTimestamp = data.baseTimestamp + data.shootTimestamp;
+-            return System.currentTimeMillis() - startTimestamp;
++            return GunTime.nowMillis() - startTimestamp;
+         }
+         if (data.drawTimestamp >= 0) {
+-            return System.currentTimeMillis() - data.drawTimestamp;
++            return GunTime.nowMillis() - data.drawTimestamp;
+         }
+         return 0L;
+     }
+ 
+@@ -225,9 +226,9 @@ public class LivingEntityShoot {
+      * 以当前时间戳查询射击冷却。返回值一般不会超过枪械的射击间隔
+      * @return 射击冷却
+      */
+     public long getShootCoolDown() {
+-        return getShootCoolDown(System.currentTimeMillis() - data.baseTimestamp);
++        return getShootCoolDown(GunTime.nowMillis() - data.baseTimestamp);
+     }
+ 
+     /**
+      * 查询指定的 timestamp 下的射击冷却。根据情况返回值可能超过枪械的射击间隔。
+diff --git a/src/main/java/com/tacz/guns/entity/shooter/LivingEntityUnload.java b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityUnload.java
+new file mode 100644
+index 00000000..3c9dfd61
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/entity/shooter/LivingEntityUnload.java
+@@ -0,0 +1,43 @@
++package com.tacz.guns.entity.shooter;
++
++import com.tacz.guns.api.TimelessAPI;
++import com.tacz.guns.api.item.gun.AbstractGunItem;
++import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.item.ItemStack;
++
++public class LivingEntityUnload {
++    private final LivingEntity shooter;
++    private final ShooterDataHolder data;
++    private final LivingEntityDrawGun draw;
++    private final LivingEntityShoot shoot;
++    private final LivingEntityMelee melee;
++
++    public LivingEntityUnload(LivingEntity shooter, ShooterDataHolder data, LivingEntityDrawGun draw,
++                              LivingEntityShoot shoot, LivingEntityMelee melee) {
++        this.shooter = shooter;
++        this.data = data;
++        this.draw = draw;
++        this.shoot = shoot;
++        this.melee = melee;
++    }
++
++    public void unloadAmmo() {
++        if (shooter.level().isClientSide() || !shooter.isAlive() || shooter.isSpectator()
++                || data.currentGunItem == null || data.reloadStateType.isReloading() || data.isBolting
++                || data.meleePrepTickCount >= 0 || draw.getDrawCoolDown() != 0
++                || shoot.getShootCoolDown() != 0 || melee.getMeleeCoolDown() != 0
++                || data.isAiming || data.aimingProgress > 0 || data.sprintTimeS > 0 || shooter.isSprinting()) {
++            return;
++        }
++        ItemStack stack = shooter.getMainHandItem();
++        if (stack != data.currentGunItem.get() || !(stack.getItem() instanceof AbstractGunItem gun)
++                || gun.useInventoryAmmo(stack)) {
++            return;
++        }
++        var index = TimelessAPI.getCommonGunIndex(gun.getGunId(stack)).orElse(null);
++        if (index == null || !index.canUnloadAmmo()) {
++            return;
++        }
++        gun.unloadAmmo(data, stack, shooter);
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/entity/shooter/ShooterDataHolder.java b/src/main/java/com/tacz/guns/entity/shooter/ShooterDataHolder.java
+index 9ffd356a..3463941a 100644
+--- a/src/main/java/com/tacz/guns/entity/shooter/ShooterDataHolder.java
++++ b/src/main/java/com/tacz/guns/entity/shooter/ShooterDataHolder.java
+@@ -1,8 +1,11 @@
+ package com.tacz.guns.entity.shooter;
+ 
+ import com.tacz.guns.api.entity.ReloadState;
++import com.tacz.guns.api.item.IGun;
+ import com.tacz.guns.resource.modifier.AttachmentCacheProperty;
++import com.tacz.guns.util.time.GunTime;
++import net.minecraft.resources.ResourceLocation;
+ import net.minecraft.world.item.ItemStack;
+ import org.luaj.vm2.LuaValue;
+ 
+ import javax.annotation.Nonnull;
+@@ -12,9 +15,9 @@ import java.util.function.Supplier;
+ public class ShooterDataHolder {
+     /**
+      * 基时间戳，用于一些需要精密计算时间的场景。目前只有 shoot 使用。
+      */
+-    public long baseTimestamp = System.currentTimeMillis();
++    public long baseTimestamp = GunTime.nowMillis();
+     /**
+      * 射击时间戳，射击成功时更新，单位 ms。
+      * 用于计算射击的冷却时间。
+      */
+@@ -70,8 +73,15 @@ public class ShooterDataHolder {
+      * 当前操作的枪械物品的 Supplier。在切枪时 (draw 方法) 更新。
+      */
+     @Nullable
+     public Supplier<ItemStack> currentGunItem = null;
++    /**
++     * draw 时确认的枪械 ID，拿来做简单检查
++     */
++    @Nullable
++    public ResourceLocation currentGunId = null;
++    /** 当前持枪期间的脚本发生异常后暂停执行，下一次初始化或 draw 时恢复。 */
++    public boolean gunScriptFailed = false;
+     /**
+      * 缓存当前枪械的收枪时间，以确保下一次切枪的时候使用此时间计算收枪。
+      * 此数值不会因 tacz$CurrentGunItem 提供的 ItemStack 改变而改变，因此应当在恰当的时机调用 updatePutAwayTime() 进行更新。
+      */
+@@ -106,8 +116,25 @@ public class ShooterDataHolder {
+      */
+     @Nullable
+     public AttachmentCacheProperty cacheProperty = null;
+ 
++    public void setCurrentGunItem(Supplier<ItemStack> gunItemSupplier) {
++        currentGunItem = gunItemSupplier;
++        ItemStack stack = gunItemSupplier.get();
++        IGun gun = IGun.getIGunOrNull(stack);
++        currentGunId = gun == null ? null : gun.getGunId(stack);
++    }
++
++    /** 中止旧枪操作，不调用可能已经属于新枪的脚本，也不重置射击冷却。 */
++    public void cancelGunScriptState() {
++        reloadTimestamp = -1;
++        reloadStateType = ReloadState.StateType.NOT_RELOADING;
++        boltTimestamp = -1;
++        isBolting = false;
++        meleePrepTickCount = -1;
++        scriptData = null;
++    }
++
+     public void initialData() {
+         // 重置各个状态
+         shootTimestamp = -1;
+         meleeTimestamp = -1;
+@@ -123,6 +150,8 @@ public class ShooterDataHolder {
+         shootCount = 0;
+         chargeProgress = 0f;
+         scriptData = null;
+         heatTimestamp = -1;
++        currentGunId = null;
++        gunScriptFailed = false;
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/event/GunSoundAngerEvent.java b/src/main/java/com/tacz/guns/event/GunSoundAngerEvent.java
+new file mode 100644
+index 00000000..43751cc0
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/event/GunSoundAngerEvent.java
+@@ -0,0 +1,106 @@
++package com.tacz.guns.event;
++
++import com.tacz.guns.GunMod;
++import com.tacz.guns.api.TimelessAPI;
++import com.tacz.guns.api.event.common.GunFireEvent;
++import com.tacz.guns.api.item.IGun;
++import com.tacz.guns.config.common.GunConfig;
++import com.tacz.guns.resource.modifier.custom.SilenceModifier;
++import com.tacz.guns.resource.pojo.data.gun.GunData;
++import com.tacz.guns.util.AttachmentDataUtils;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.entity.Mob;
++import net.minecraft.world.entity.NeutralMob;
++import net.minecraft.world.entity.TamableAnimal;
++import net.minecraft.world.entity.animal.IronGolem;
++import net.minecraft.world.entity.monster.Enemy;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.Level;
++import net.minecraftforge.common.util.FakePlayer;
++import net.minecraftforge.eventbus.api.EventPriority;
++import net.minecraftforge.eventbus.api.SubscribeEvent;
++import net.minecraftforge.fml.LogicalSide;
++import net.minecraftforge.fml.common.Mod;
++
++@Mod.EventBusSubscriber(modid = GunMod.MOD_ID)
++public class GunSoundAngerEvent {
++    @SubscribeEvent(priority = EventPriority.LOWEST)
++    public static void onGunFire(GunFireEvent event) {
++        if (event.isCanceled() || !GunConfig.ENABLE_GUN_SOUND_ANGER.get()) {
++            return;
++        }
++        if (event.getLogicalSide() != LogicalSide.SERVER || !(event.getShooter() instanceof ServerPlayer player)) {
++            return;
++        }
++        if (player instanceof FakePlayer || player.isCreative() || player.isSpectator()) {
++            return;
++        }
++
++        ItemStack gunItem = event.getGunItemStack();
++        IGun gun = IGun.getIGunOrNull(gunItem);
++        if (gun == null) {
++            return;
++        }
++
++        TimelessAPI.getCommonGunIndex(gun.getGunId(gunItem)).ifPresent(gunIndex -> {
++            GunData gunData = gunIndex.getGunData();
++            if (hasSilencer(gunItem, gunData)) {
++                return;
++            }
++
++            float fireMultiplier = gunData.getFireSound().getFireMultiplier();
++            int neutralRadius = getCappedRadius(GunConfig.DEFAULT_GUN_SOUND_NEUTRAL_MOB_ANGER_DISTANCE.get(), fireMultiplier);
++            int hostileRadius = getCappedRadius(GunConfig.DEFAULT_GUN_SOUND_HOSTILE_MOB_ANGER_DISTANCE.get(), fireMultiplier);
++            if (neutralRadius <= 0 && hostileRadius <= 0) {
++                return;
++            }
++
++            angerMobs(player, neutralRadius, hostileRadius);
++        });
++    }
++
++    private static boolean hasSilencer(ItemStack gunItem, GunData gunData) {
++        final boolean[] found = {false};
++        AttachmentDataUtils.getAllAttachmentData(gunItem, gunData, attachmentData -> {
++            if (attachmentData.getModifier().containsKey(SilenceModifier.ID)) {
++                found[0] = true;
++            }
++        });
++        return found[0];
++    }
++
++    private static int getCappedRadius(int baseRadius, float multiplier) {
++        return Math.min(Math.round(baseRadius * multiplier), GunConfig.MAX_GUN_SOUND_MOB_ANGER_DISTANCE);
++    }
++
++    private static void angerMobs(ServerPlayer player, int neutralRadius, int hostileRadius) {
++        Level level = player.level();
++        int searchRadius = Math.max(neutralRadius, hostileRadius);
++        double neutralRadiusSqr = (double) neutralRadius * neutralRadius;
++        double hostileRadiusSqr = (double) hostileRadius * hostileRadius;
++        level.getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(searchRadius), mob -> shouldAnger(player, mob, neutralRadiusSqr, hostileRadiusSqr))
++                .forEach(mob -> {
++                    if (mob instanceof NeutralMob) {
++                        mob.setLastHurtByMob(player);
++                    } else {
++                        mob.setTarget(player);
++                    }
++                });
++    }
++
++    private static boolean shouldAnger(ServerPlayer player, Mob mob, double neutralRadiusSqr, double hostileRadiusSqr) {
++        if (!mob.isAlive() || mob.getTarget() != null) {
++            return false;
++        }
++        if (mob.isAlliedTo(player) || !mob.canAttack(player)) {
++            return false;
++        }
++        if (mob instanceof NeutralMob) {
++            if (mob instanceof TamableAnimal tamable && tamable.isTame()) {
++                return false;
++            }
++            return !(mob instanceof IronGolem ironGolem && ironGolem.isPlayerCreated()) && mob.distanceToSqr(player) <= neutralRadiusSqr;
++        }
++        return mob instanceof Enemy && mob.distanceToSqr(player) <= hostileRadiusSqr;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/event/ammo/DestroyGlassBlock.java b/src/main/java/com/tacz/guns/event/ammo/DestroyGlassBlock.java
+index 6c2bcbce..2dfc5edf 100644
+--- a/src/main/java/com/tacz/guns/event/ammo/DestroyGlassBlock.java
++++ b/src/main/java/com/tacz/guns/event/ammo/DestroyGlassBlock.java
+@@ -1,33 +1,32 @@
+ package com.tacz.guns.event.ammo;
+ 
+ import com.tacz.guns.api.event.server.AmmoHitBlockEvent;
+ import com.tacz.guns.config.common.AmmoConfig;
++import com.tacz.guns.config.util.AmmoBlockConfigRead;
+ import com.tacz.guns.entity.EntityKineticBullet;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.world.level.Level;
+-import net.minecraft.world.level.block.AbstractGlassBlock;
+-import net.minecraft.world.level.block.Block;
+-import net.minecraft.world.level.block.IronBarsBlock;
+-import net.minecraft.world.level.block.StainedGlassPaneBlock;
+ import net.minecraft.world.level.block.state.BlockState;
+-import net.minecraft.world.level.block.state.properties.NoteBlockInstrument;
+ import net.minecraftforge.eventbus.api.SubscribeEvent;
+ import net.minecraftforge.fml.common.Mod;
+ 
+ @Mod.EventBusSubscriber
+ public class DestroyGlassBlock {
+     @SubscribeEvent
+     public static void onAmmoHitBlock(AmmoHitBlockEvent event) {
++        if (!AmmoConfig.DESTROY_GLASS.get()) {
++            return;
++        }
+         Level level = event.getLevel();
+         BlockState state = event.getState();
+         BlockPos pos = event.getHitResult().getBlockPos();
++        float hardness = state.getDestroySpeed(level, pos);
++        if (hardness < 0 || hardness > AmmoConfig.DESTROY_BLOCK_HARDNESS_THRESHOLD.get()) {
++            return;
++        }
+         EntityKineticBullet ammo = event.getAmmo();
+-        Block stateBlock = state.getBlock();
+-        NoteBlockInstrument instrument = state.instrument();
+-        if (AmmoConfig.DESTROY_GLASS.get() && (stateBlock instanceof AbstractGlassBlock ||
+-                stateBlock instanceof StainedGlassPaneBlock ||
+-                (stateBlock instanceof IronBarsBlock && instrument.equals(NoteBlockInstrument.HAT)))) {
++        if (AmmoBlockConfigRead.canDestroy(state)) {
+             level.destroyBlock(pos, false, ammo.getOwner());
+         }
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/item/ModernKineticGunScriptAPI.java b/src/main/java/com/tacz/guns/item/ModernKineticGunScriptAPI.java
+index 6abb826f..afbc03aa 100644
+--- a/src/main/java/com/tacz/guns/item/ModernKineticGunScriptAPI.java
++++ b/src/main/java/com/tacz/guns/item/ModernKineticGunScriptAPI.java
+@@ -5,8 +5,9 @@ import com.tacz.guns.api.GunProperties;
+ import com.tacz.guns.api.GunProperty;
+ import com.tacz.guns.api.TimelessAPI;
+ import com.tacz.guns.api.entity.IGunOperator;
+ import com.tacz.guns.api.event.common.GunFireEvent;
++import com.tacz.guns.api.event.common.GunFirePostEvent;
+ import com.tacz.guns.api.item.IAmmo;
+ import com.tacz.guns.api.item.IAmmoBox;
+ import com.tacz.guns.api.item.attachment.AttachmentType;
+ import com.tacz.guns.api.item.gun.AbstractGunItem;
+@@ -15,24 +16,33 @@ import com.tacz.guns.api.util.LuaEntityAccessor;
+ import com.tacz.guns.api.util.LuaNbtAccessor;
+ import com.tacz.guns.client.animation.statemachine.GunAnimationStateContext;
+ import com.tacz.guns.config.common.AmmoConfig;
+ import com.tacz.guns.entity.EntityKineticBullet;
++import com.tacz.guns.entity.shooter.GunScriptGuard;
+ import com.tacz.guns.entity.shooter.ShooterDataHolder;
+ import com.tacz.guns.network.NetworkHandler;
+ import com.tacz.guns.network.message.event.ServerMessageGunFire;
++import com.tacz.guns.network.message.event.ServerMessageGunFirePost;
+ import com.tacz.guns.resource.index.CommonGunIndex;
+ import com.tacz.guns.resource.modifier.AttachmentCacheProperty;
++import com.tacz.guns.resource.modifier.custom.RecoilPushModifier;
+ import com.tacz.guns.resource.modifier.custom.SilenceModifier;
+ import com.tacz.guns.resource.pojo.data.gun.*;
+ import com.tacz.guns.sound.SoundManager;
+ import com.tacz.guns.util.AttachmentDataUtils;
+ import com.tacz.guns.util.CycleTaskHelper;
++import com.tacz.guns.util.time.GunTime;
+ import it.unimi.dsi.fastutil.Pair;
++import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
+ import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.util.Mth;
+ import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.entity.Pose;
++import net.minecraft.world.entity.player.Player;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
+ import net.minecraftforge.common.MinecraftForge;
+ import net.minecraftforge.common.capabilities.ForgeCapabilities;
+ import net.minecraftforge.fml.LogicalSide;
+ import org.luaj.vm2.LuaError;
+@@ -147,9 +157,9 @@ public class ModernKineticGunScriptAPI {
+         int cycles = modifyProperty(GunProperties.RuntimeOnly.BURST_COUNT, Integer.class, fireMode == FireMode.BURST ? gunData.getBurstData().getCount() : 1);
+         // 连发间隔
+         long period = modifyProperty(GunProperties.RuntimeOnly.BURST_SHOOT_INTERVAL, Long.class, fireMode == FireMode.BURST ? gunData.getBurstShootInterval() : 1);
+ 
+-        CycleTaskHelper.addCycleTask(() -> {
++        CycleTaskHelper.addCycleTask(() -> GunScriptGuard.run(dataHolder, shooter, gunId, "shoot", () -> {
+             // 如果射击者死亡，取消射击
+             if (shooter.isDeadOrDying()) {
+                 return false;
+             }
+@@ -178,8 +188,9 @@ public class ModernKineticGunScriptAPI {
+                 }
+                 // 获取射击方向（pitch 和 yaw）
+                 float pitch = pitchSupplier != null ? pitchSupplier.get() : shooter.getXRot();
+                 float yaw = yawSupplier != null ? yawSupplier.get() : shooter.getYRot();
++                applyRecoilPush(cacheProperty, bulletAmount, pitch, yaw);
+                 // 生成子弹
+                 Level world = shooter.level();
+                 ResourceLocation ammoId = gunData.getAmmoId();
+                 for (int i = 0; i < bulletAmount; i++) {
+@@ -196,11 +207,36 @@ public class ModernKineticGunScriptAPI {
+                 if (soundDistance > 0) {
+                     String soundId = useSilenceSound ? SoundManager.SILENCE_3P_SOUND : SoundManager.SHOOT_3P_SOUND;
+                     SoundManager.sendSoundToNearby(shooter, soundDistance, gunId, gunDisplayId, soundId, 0.8f, 0.9f + shooter.getRandom().nextFloat() * 0.125f);
+                 }
++                // 仅成功击发才发布后置事件并通知旁观客户端。
++                MinecraftForge.EVENT_BUS.post(new GunFirePostEvent(shooter, itemStack, LogicalSide.SERVER));
++                NetworkHandler.sendToTrackingEntity(new ServerMessageGunFirePost(shooter.getId(), itemStack), shooter);
+             }
+             return true;
+-        }, period, cycles);
++        }, false), period, cycles);
++    }
++
++    private void applyRecoilPush(AttachmentCacheProperty cacheProperty, int bulletAmount, float pitch, float yaw) {
++        GunRecoilPushData recoilPush = cacheProperty.getCache(RecoilPushModifier.ID);
++        if (recoilPush == null) {
++            return;
++        }
++        if (!(shooter instanceof Player player) || player.isPassenger()) {
++            return;
++        }
++        boolean crawling = !player.isSwimming() && player.getPose() == Pose.SWIMMING;
++        boolean onGround = player.onGround() || crawling;
++        boolean sneaking = player.getPose() == Pose.CROUCHING;
++        double strength = recoilPush.getFinalStrength(onGround, sneaking, crawling, bulletAmount);
++        if (strength <= 0.0D) {
++            return;
++        }
++        Vec3 push = Vec3.directionFromRotation(pitch, yaw).scale(-strength);
++        player.setDeltaMovement(player.getDeltaMovement().add(push));
++        if (player instanceof ServerPlayer serverPlayer) {
++            serverPlayer.connection.send(new ClientboundSetEntityMotionPacket(serverPlayer));
++        }
+     }
+ 
+     private <T> T modifyProperty(GunProperty<?> property, Class<T> type, T value) {
+         return abstractGunItem.modifyProperty(dataHolder, itemStack, shooter, property, type, value);
+@@ -300,9 +336,9 @@ public class ModernKineticGunScriptAPI {
+     public long getReloadTime() {
+         if (dataHolder.reloadTimestamp == -1) {
+             return 0;
+         }
+-        return System.currentTimeMillis() - dataHolder.reloadTimestamp;
++        return GunTime.nowMillis() - dataHolder.reloadTimestamp;
+     }
+ 
+     /**
+      * 获取从开始拉栓到现在经历的时间，单位为 ms
+@@ -312,9 +348,9 @@ public class ModernKineticGunScriptAPI {
+     public long getBoltTime() {
+         if (!dataHolder.isBolting) {
+             return 0;
+         }
+-        return System.currentTimeMillis() - dataHolder.boltTimestamp;
++        return GunTime.nowMillis() - dataHolder.boltTimestamp;
+     }
+ 
+     /**
+      * 获取枪械的射击间隔，单位毫秒）
+@@ -335,14 +371,14 @@ public class ModernKineticGunScriptAPI {
+         return Math.max(coolDown, 0L);
+     }
+ 
+     /**
+-     * 返回上次射击的 timestamp(系统时间)，单位为毫秒。此值在切枪时会重置为 -1。
++     * 返回上次射击的枪械时间，单位为毫秒。此值在切枪时会重置为 -1。
+      *
+      * @return 上次射击的 timestamp，在切枪时会重置为 -1。
+      */
+     public long getLastShootTimestamp() {
+-        return dataHolder.lastShootTimestamp + dataHolder.baseTimestamp;
++        return dataHolder.lastShootTimestamp < 0 ? -1 : dataHolder.lastShootTimestamp + dataHolder.baseTimestamp;
+     }
+ 
+     /**
+      * 调整射击间隔。
+@@ -490,9 +526,9 @@ public class ModernKineticGunScriptAPI {
+      *
+      * @return 换弹是否需要消耗弹药
+      */
+     public boolean isReloadingNeedConsumeAmmo() {
+-        return IGunOperator.fromLivingEntity(shooter).needCheckAmmo();
++        return IGunOperator.fromLivingEntity(shooter).needCheckAmmo() && !gunIndex.getGunData().getReloadData().isInfinite();
+     }
+ 
+     /**
+      * 获取当前枪械需要的弹药数量。
+@@ -629,8 +665,26 @@ public class ModernKineticGunScriptAPI {
+     public int getAmmoCountInMagazine() {
+         return abstractGunItem.getCurrentAmmoCount(itemStack);
+     }
+ 
++    /**
++     * 按数量卸弹，优先返还匹配弹种的普通弹药盒，再返还背包，剩余掉落。
++     * Lua 调用为 unloadAmmo(barrel, amount)，两个参数都必须是整数。
++     * 开膛待击不计算膛内一发，虚拟备弹返还虚拟备弹；创造模式、无限弹药和燃料不生成返还物品。
++     * 仅在服务端结算，脚本自行控制调用时刻以及是否只调用一次。
++     * 经由枪械物品执行结算，不会再次触发 unload_ammo 回调。
++     *
++     * @param barrel 0 保留膛内，1 卸出膛内
++     * @param amount 弹匣卸出数量，不含膛内；0 保留弹匣，-1 清空弹匣
++     * @return 实际卸出总数（含膛内）；无效取值、背包直读或客户端调用返回 0
++     */
++    public int unloadAmmo(int barrel, int amount) {
++        if ((barrel != 0 && barrel != 1) || amount < -1) {
++            return 0;
++        }
++        return abstractGunItem.unloadAmmo(itemStack, shooter, barrel == 1, amount);
++    }
++
+     /**
+      * 获取枪膛内是否有子弹。
+      *
+      * @return 枪膛内是否有子弹.如果是开膛待击的枪械，则此方法返回 false。
+@@ -684,17 +738,24 @@ public class ModernKineticGunScriptAPI {
+      * @param cycles   最大循环次数。-1 代表无限次。
+      */
+     public void safeAsyncTask(LuaValue value, long delayMs, long periodMs, int cycles) {
+         LuaFunction func = value.checkfunction();
+-        CycleTaskHelper.addCycleTask(() -> func.call().checkboolean(), delayMs, periodMs, cycles);
++        CycleTaskHelper.addCycleTask(() -> GunScriptGuard.run(dataHolder, shooter, gunId, "safe_async_task",
++                () -> func.call().checkboolean(), false), delayMs, periodMs, cycles);
+     }
+ 
+     /**
+-     * 获取当前系统时间，单位毫秒。
++     * 获取当前枪械时间，单位毫秒。单人游戏暂停时此时间不前进。
++     * 此时间不是 Unix 时间戳；如需真实系统时间，使用 {@link #getRealSystemTimestamp()}。
+      *
+-     * @return 当前系统时间
++     * @return 当前枪械时间
+      */
+     public long getCurrentTimestamp() {
++        return GunTime.nowMillis();
++    }
++
++    /** 获取真实系统时间（Unix 毫秒时间戳），不受游戏暂停影响。 */
++    public long getRealSystemTimestamp() {
+         return System.currentTimeMillis();
+     }
+ 
+     /**
+@@ -827,9 +888,9 @@ public class ModernKineticGunScriptAPI {
+ 
+     public float calcHeatReduction(long heatTimestamp) {
+         GunHeatData heatData = gunIndex.getGunData().getHeatData();
+         if (heatData != null) {
+-            return ((float)(System.currentTimeMillis() - heatTimestamp) / 10000f)
++            return ((float)(GunTime.nowMillis() - heatTimestamp) / 10000f)
+                     * heatData.getCoolingMultiplier();
+         }
+         return 0f;
+     }
+diff --git a/src/main/java/com/tacz/guns/resource/pojo/data/gun/InaccuracyType.java b/src/main/java/com/tacz/guns/resource/pojo/data/gun/InaccuracyType.java
+index 8b1fb9ec..811cc9fd 100644
+--- a/src/main/java/com/tacz/guns/resource/pojo/data/gun/InaccuracyType.java
++++ b/src/main/java/com/tacz/guns/resource/pojo/data/gun/InaccuracyType.java
+@@ -2,8 +2,9 @@ package com.tacz.guns.resource.pojo.data.gun;
+ 
+ import com.google.common.collect.Maps;
+ import com.google.gson.annotations.SerializedName;
+ import com.tacz.guns.api.entity.IGunOperator;
++import com.tacz.guns.config.sync.SyncConfig;
+ import com.tacz.guns.util.HitboxHelper;
+ import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.entity.Pose;
+ import net.minecraft.world.entity.player.Player;
+@@ -43,10 +44,13 @@ public enum InaccuracyType {
+      * @param livingEntity 射手
+      * @return 不准度情况
+      */
+     public static InaccuracyType getInaccuracyType(LivingEntity livingEntity) {
++        if (!livingEntity.onGround() && SyncConfig.USE_HIP_FIRE_INACCURACY_WHILE_AIRBORNE.get()) {
++            return isMove(livingEntity) ? InaccuracyType.MOVE : InaccuracyType.STAND;
++        }
+         float aimingProgress = IGunOperator.fromLivingEntity(livingEntity).getSynAimingProgress();
+-        // 瞄准优先级最高
++        // 瞄准优先于地面姿态和移动状态。
+         if (aimingProgress == 1.0f) {
+             return InaccuracyType.AIM;
+         }
+         // MOJANG 的奇妙设计，趴下的姿势名称是 SWIMMING
+diff --git a/src/main/java/com/tacz/guns/util/block/ProjectileExplosion.java b/src/main/java/com/tacz/guns/util/block/ProjectileExplosion.java
+index bbdd5fc4..700de130 100644
+--- a/src/main/java/com/tacz/guns/util/block/ProjectileExplosion.java
++++ b/src/main/java/com/tacz/guns/util/block/ProjectileExplosion.java
+@@ -1,8 +1,9 @@
+ package com.tacz.guns.util.block;
+ 
+ import com.google.common.collect.Sets;
+ import com.tacz.guns.config.common.AmmoConfig;
++import com.tacz.guns.util.EntityUtil;
+ import com.tacz.guns.util.HitboxHelper;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.util.Mth;
+ import net.minecraft.world.damagesource.DamageSource;
+@@ -55,8 +56,12 @@ public class ProjectileExplosion extends Explosion {
+     }
+ 
+     @Override
+     public void explode() {
++        // 防止直接调用时使用无效半径进行爆炸计算
++        if (!Float.isFinite(this.radius) || this.radius <= 0) {
++            return;
++        }
+         this.level.gameEvent(this.exploder, GameEvent.EXPLODE, BlockPos.containing(this.x, this.y, this.z));
+         Set<BlockPos> set = Sets.newHashSet();
+         int i = 16;
+ 
+@@ -115,9 +120,9 @@ public class ProjectileExplosion extends Explosion {
+         net.minecraftforge.event.ForgeEventFactory.onExplosionDetonate(this.level, this, entities, radius);
+         Vec3 explosionPos = new Vec3(this.x, this.y, this.z);
+ 
+         for (Entity entity : entities) {
+-            if (entity.ignoreExplosion()) {
++            if (entity.ignoreExplosion() || EntityUtil.isBulletDamageIgnored(entity)) {
+                 continue;
+             }
+ 
+             AABB boundingBox = HitboxHelper.getFixedBoundingBox(entity, this.owner);

@@ -1,0 +1,1665 @@
+diff --git a/src/main/java/com/tacz/guns/api/entity/IGunOperator.java b/src/main/java/com/tacz/guns/api/entity/IGunOperator.java
+index e7c64752..5c502e60 100644
+--- a/src/main/java/com/tacz/guns/api/entity/IGunOperator.java
++++ b/src/main/java/com/tacz/guns/api/entity/IGunOperator.java
+@@ -78,8 +78,11 @@ public interface IGunOperator {
+      * 服务端换弹逻辑
+      */
+     void reload();
+ 
++    /** 服务端主动卸弹，仅在逻辑空闲时结算。 */
++    void unloadAmmo();
++
+     /**
+      * 服务端取消换弹逻辑
+      */
+     void cancelReload();
+diff --git a/src/main/java/com/tacz/guns/network/NetworkHandler.java b/src/main/java/com/tacz/guns/network/NetworkHandler.java
+index 46411828..ffde2717 100644
+--- a/src/main/java/com/tacz/guns/network/NetworkHandler.java
++++ b/src/main/java/com/tacz/guns/network/NetworkHandler.java
+@@ -25,9 +25,9 @@ import java.util.Optional;
+ import java.util.concurrent.atomic.AtomicInteger;
+ import java.util.function.Function;
+ 
+ public class NetworkHandler {
+-    private static final String VERSION = "1.0.5";
++    private static final String VERSION = "1.0.14";
+ 
+     public static final SimpleChannel HANDSHAKE_CHANNEL = NetworkRegistry.newSimpleChannel(new ResourceLocation(GunMod.MOD_ID, "handshake"),
+             () -> VERSION, it -> it.equals(VERSION), it -> it.equals(VERSION));
+     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(new ResourceLocation(GunMod.MOD_ID, "network"),
+@@ -52,16 +52,20 @@ public class NetworkHandler {
+         CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessagePlayerDrawGun.class, ClientMessagePlayerDrawGun::encode, ClientMessagePlayerDrawGun::decode, ClientMessagePlayerDrawGun::handle,
+                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
+         CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ServerMessageSound.class, ServerMessageSound::encode, ServerMessageSound::decode, ServerMessageSound::handle,
+                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ServerMessageBulletHitBlock.class, ServerMessageBulletHitBlock::encode, ServerMessageBulletHitBlock::decode, ServerMessageBulletHitBlock::handle,
++                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+         CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessageCraft.class, ClientMessageCraft::encode, ClientMessageCraft::decode, ClientMessageCraft::handle,
+                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
+         CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ServerMessageCraft.class, ServerMessageCraft::encode, ServerMessageCraft::decode, ServerMessageCraft::handle,
+                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+         CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessagePlayerZoom.class, ClientMessagePlayerZoom::encode, ClientMessagePlayerZoom::decode, ClientMessagePlayerZoom::handle,
+                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
+         CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessageRefitGun.class, ClientMessageRefitGun::encode, ClientMessageRefitGun::decode, ClientMessageRefitGun::handle,
+                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessageInstallVirtualAttachment.class, ClientMessageInstallVirtualAttachment::encode, ClientMessageInstallVirtualAttachment::decode, ClientMessageInstallVirtualAttachment::handle,
++                Optional.of(NetworkDirection.PLAY_TO_SERVER));
+         CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ServerMessageRefreshRefitScreen.class, ServerMessageRefreshRefitScreen::encode, ServerMessageRefreshRefitScreen::decode, ServerMessageRefreshRefitScreen::handle,
+                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+         CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessageUnloadAttachment.class, ClientMessageUnloadAttachment::encode, ClientMessageUnloadAttachment::decode, ClientMessageUnloadAttachment::handle,
+                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
+@@ -100,8 +104,28 @@ public class NetworkHandler {
+                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
+ 
+         CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessageLaserColor.class, ClientMessageLaserColor::encode, ClientMessageLaserColor::decode, ClientMessageLaserColor::handle,
+                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessageAmmoStorageInteract.class, ClientMessageAmmoStorageInteract::encode, ClientMessageAmmoStorageInteract::decode, ClientMessageAmmoStorageInteract::handle,
++                Optional.of(NetworkDirection.PLAY_TO_SERVER));
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessageSetAttachmentVariant.class, ClientMessageSetAttachmentVariant::encode, ClientMessageSetAttachmentVariant::decode, ClientMessageSetAttachmentVariant::handle,
++                Optional.of(NetworkDirection.PLAY_TO_SERVER));
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessageSetSlotAdapter.class, ClientMessageSetSlotAdapter::encode, ClientMessageSetSlotAdapter::decode, ClientMessageSetSlotAdapter::handle,
++                Optional.of(NetworkDirection.PLAY_TO_SERVER));
++
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessageAmmoStorageClick.class, ClientMessageAmmoStorageClick::encode, ClientMessageAmmoStorageClick::decode, ClientMessageAmmoStorageClick::handle,
++                Optional.of(NetworkDirection.PLAY_TO_SERVER));
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ServerMessageAmmoStorageContents.class, ServerMessageAmmoStorageContents::encode, ServerMessageAmmoStorageContents::decode, ServerMessageAmmoStorageContents::handle,
++                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ServerMessageGunFinishReload.class, ServerMessageGunFinishReload::encode, ServerMessageGunFinishReload::decode, ServerMessageGunFinishReload::handle,
++                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ServerMessageGunFirePost.class, ServerMessageGunFirePost::encode, ServerMessageGunFirePost::decode, ServerMessageGunFirePost::handle,
++                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
++
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ClientMessagePlayerUnloadGun.class, ClientMessagePlayerUnloadGun::encode, ClientMessagePlayerUnloadGun::decode, ClientMessagePlayerUnloadGun::handle,
++                Optional.of(NetworkDirection.PLAY_TO_SERVER));
++        CHANNEL.registerMessage(ID_COUNT.getAndIncrement(), ServerMessageGunUnload.class, ServerMessageGunUnload::encode, ServerMessageGunUnload::decode, ServerMessageGunUnload::handle,
++                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+ 
+         registerAcknowledge();
+         registerHandshakeMessage(ServerMessageSyncedEntityDataMapping.class, null);
+     }
+diff --git a/src/main/java/com/tacz/guns/network/message/ClientMessageAmmoStorageClick.java b/src/main/java/com/tacz/guns/network/message/ClientMessageAmmoStorageClick.java
+new file mode 100644
+index 00000000..987728e9
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/ClientMessageAmmoStorageClick.java
+@@ -0,0 +1,33 @@
++package com.tacz.guns.network.message;
++
++import com.tacz.guns.inventory.AmmoStorageMenu;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraftforge.network.NetworkEvent;
++
++import java.util.function.Supplier;
++
++/** A virtual entry interaction, not a vanilla inventory-slot click. */
++public record ClientMessageAmmoStorageClick(int containerId, int entryId, AmmoStorageMenu.Action action) {
++    public static void encode(ClientMessageAmmoStorageClick message, FriendlyByteBuf buf) {
++        buf.writeVarInt(message.containerId);
++        buf.writeVarInt(message.entryId);
++        buf.writeEnum(message.action);
++    }
++
++    public static ClientMessageAmmoStorageClick decode(FriendlyByteBuf buf) {
++        return new ClientMessageAmmoStorageClick(buf.readVarInt(), buf.readVarInt(), buf.readEnum(AmmoStorageMenu.Action.class));
++    }
++
++    public static void handle(ClientMessageAmmoStorageClick message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        context.enqueueWork(() -> {
++            ServerPlayer player = context.getSender();
++            if (player != null && player.containerMenu instanceof AmmoStorageMenu menu
++                    && menu.containerId == message.containerId) {
++                menu.handleInteraction(player, message.entryId, message.action);
++            }
++        });
++        context.setPacketHandled(true);
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/network/message/ClientMessageAmmoStorageInteract.java b/src/main/java/com/tacz/guns/network/message/ClientMessageAmmoStorageInteract.java
+new file mode 100644
+index 00000000..cd0a8c32
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/ClientMessageAmmoStorageInteract.java
+@@ -0,0 +1,105 @@
++package com.tacz.guns.network.message;
++
++import com.tacz.guns.api.TimelessAPI;
++import com.tacz.guns.api.item.IGun;
++import com.tacz.guns.block.entity.AmmoStorageBlockEntity;
++import com.tacz.guns.util.AmmoStorageHelper;
++import net.minecraft.core.BlockPos;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.chat.Component;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.sounds.SoundEvents;
++import net.minecraft.sounds.SoundSource;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraftforge.network.NetworkEvent;
++
++import java.util.function.Supplier;
++
++public class ClientMessageAmmoStorageInteract {
++    private static final String LAST_PICKUP_TAG = "TacAmmoStorageLastPickup";
++    private static final String LAST_ACCUMULATE_TAG = "TacAmmoStorageLastAccumulate";
++    private static final String ACCUMULATE_AMMO_TAG = "TacAmmoStorageAccumulateAmmo";
++    private static final String ACCUMULATE_COUNT_TAG = "TacAmmoStorageAccumulateCount";
++    private static final long PICKUP_COOLDOWN_TICKS = 5L;
++    private static final long ACCUMULATE_WINDOW_TICKS = 20L;
++
++    private final BlockPos pos;
++
++    public ClientMessageAmmoStorageInteract(BlockPos pos) {
++        this.pos = pos;
++    }
++
++    public static void encode(ClientMessageAmmoStorageInteract message, FriendlyByteBuf buf) {
++        buf.writeBlockPos(message.pos);
++    }
++
++    public static ClientMessageAmmoStorageInteract decode(FriendlyByteBuf buf) {
++        return new ClientMessageAmmoStorageInteract(buf.readBlockPos());
++    }
++
++    public static void handle(ClientMessageAmmoStorageInteract message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        if (context.getDirection().getReceptionSide().isServer()) {
++            context.enqueueWork(() -> {
++                ServerPlayer player = context.getSender();
++                if (player == null || player.isSpectator()) {
++                    return;
++                }
++                long gameTime = player.level().getGameTime();
++                long lastPickup = player.getPersistentData().getLong(LAST_PICKUP_TAG);
++                if (lastPickup > 0L && gameTime - lastPickup < PICKUP_COOLDOWN_TICKS) {
++                    return;
++                }
++                if (player.distanceToSqr(message.pos.getX() + 0.5D, message.pos.getY() + 0.5D, message.pos.getZ() + 0.5D) > 36.0D) {
++                    return;
++                }
++                ItemStack gunStack = player.getMainHandItem();
++                if (!(gunStack.getItem() instanceof IGun gun)) {
++                    return;
++                }
++                ResourceLocation ammoId = TimelessAPI.getCommonGunIndex(gun.getGunId(gunStack))
++                        .map(index -> index.getGunData().getAmmoId())
++                        .orElse(null);
++                if (ammoId == null) {
++                    return;
++                }
++                BlockEntity blockEntity = player.level().getBlockEntity(message.pos);
++                if (!(blockEntity instanceof AmmoStorageBlockEntity storage)) {
++                    return;
++                }
++                int amount = AmmoStorageHelper.getStackSize(AmmoStorageHelper.createAmmoStack(ammoId, 1));
++                ItemStack extracted = storage.extractAmmo(ammoId, amount, false);
++                if (extracted.isEmpty()) {
++                    player.getPersistentData().putLong(LAST_PICKUP_TAG, gameTime);
++                    player.displayClientMessage(Component.translatable("message.tacz.ammo_storage.no_gun_stock"), true);
++                    return;
++                }
++                player.getPersistentData().putLong(LAST_PICKUP_TAG, gameTime);
++                int count = extracted.getCount();
++                if (!player.getInventory().add(extracted)) {
++                    player.drop(extracted, false);
++                }
++                int accumulatedCount = getAccumulatedCount(player, ammoId, count, gameTime);
++                player.displayClientMessage(Component.translatable("message.tacz.ammo_storage.picked", AmmoStorageHelper.createAmmoStack(ammoId, 1).getHoverName(), accumulatedCount), true);
++                player.level().playSound(null, player.blockPosition(), SoundEvents.ARMOR_EQUIP_IRON, SoundSource.PLAYERS, 0.8F, 1.0F);
++            });
++        }
++        context.setPacketHandled(true);
++    }
++
++    private static int getAccumulatedCount(ServerPlayer player, ResourceLocation ammoId, int count, long gameTime) {
++        String ammoKey = ammoId.toString();
++        long lastAccumulate = player.getPersistentData().getLong(LAST_ACCUMULATE_TAG);
++        String lastAmmoKey = player.getPersistentData().getString(ACCUMULATE_AMMO_TAG);
++        int accumulated = count;
++        if (lastAccumulate > 0L && gameTime - lastAccumulate <= ACCUMULATE_WINDOW_TICKS && ammoKey.equals(lastAmmoKey)) {
++            accumulated += player.getPersistentData().getInt(ACCUMULATE_COUNT_TAG);
++        }
++        player.getPersistentData().putLong(LAST_ACCUMULATE_TAG, gameTime);
++        player.getPersistentData().putString(ACCUMULATE_AMMO_TAG, ammoKey);
++        player.getPersistentData().putInt(ACCUMULATE_COUNT_TAG, accumulated);
++        return accumulated;
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/network/message/ClientMessageInstallVirtualAttachment.java b/src/main/java/com/tacz/guns/network/message/ClientMessageInstallVirtualAttachment.java
+new file mode 100644
+index 00000000..ee7422ad
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/ClientMessageInstallVirtualAttachment.java
+@@ -0,0 +1,81 @@
++package com.tacz.guns.network.message;
++
++import com.tacz.guns.api.item.IAttachment;
++import com.tacz.guns.advancement.GunRefitTrigger;
++import com.tacz.guns.api.item.IGun;
++import com.tacz.guns.api.item.attachment.AttachmentType;
++import com.tacz.guns.api.item.builder.AttachmentItemBuilder;
++import com.tacz.guns.network.NetworkHandler;
++import com.tacz.guns.resource.modifier.AttachmentPropertyManager;
++import com.tacz.guns.util.VirtualOemAttachment;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.entity.player.Inventory;
++import net.minecraft.world.item.ItemStack;
++import net.minecraftforge.network.NetworkEvent;
++
++import java.util.function.Supplier;
++
++public class ClientMessageInstallVirtualAttachment {
++    private final int gunSlotIndex;
++    private final AttachmentType attachmentType;
++    private final ResourceLocation attachmentId;
++
++    public ClientMessageInstallVirtualAttachment(int gunSlotIndex, AttachmentType attachmentType, ResourceLocation attachmentId) {
++        this.gunSlotIndex = gunSlotIndex;
++        this.attachmentType = attachmentType;
++        this.attachmentId = attachmentId;
++    }
++
++    public static void encode(ClientMessageInstallVirtualAttachment message, FriendlyByteBuf buf) {
++        buf.writeInt(message.gunSlotIndex);
++        buf.writeEnum(message.attachmentType);
++        buf.writeResourceLocation(message.attachmentId);
++    }
++
++    public static ClientMessageInstallVirtualAttachment decode(FriendlyByteBuf buf) {
++        return new ClientMessageInstallVirtualAttachment(buf.readInt(), buf.readEnum(AttachmentType.class), buf.readResourceLocation());
++    }
++
++    public static void handle(ClientMessageInstallVirtualAttachment message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        if (context.getDirection().getReceptionSide().isServer()) {
++            context.enqueueWork(() -> {
++                ServerPlayer player = context.getSender();
++                if (player == null) {
++                    return;
++                }
++                Inventory inventory = player.getInventory();
++                ItemStack gunItem = inventory.getItem(message.gunSlotIndex);
++                IGun iGun = IGun.getIGunOrNull(gunItem);
++                if (iGun == null || iGun.hasAttachmentLock(gunItem)) {
++                    return;
++                }
++                if (!VirtualOemAttachment.isAllowedVirtualOem(iGun.getGunId(gunItem), message.attachmentId, message.attachmentType)) {
++                    return;
++                }
++                ItemStack virtualAttachment = AttachmentItemBuilder.create().setId(message.attachmentId).build();
++                IAttachment iAttachment = IAttachment.getIAttachmentOrNull(virtualAttachment);
++                if (iAttachment == null || iAttachment.getType(virtualAttachment) != message.attachmentType || !iGun.allowAttachment(gunItem, virtualAttachment)) {
++                    return;
++                }
++                ItemStack oldAttachmentItem = iGun.getAttachment(gunItem, message.attachmentType);
++                if (!oldAttachmentItem.isEmpty() && !VirtualOemAttachment.isMarked(oldAttachmentItem) && inventory.getFreeSlot() == -1) {
++                    return;
++                }
++                VirtualOemAttachment.mark(virtualAttachment);
++                ItemStack beforeRefit = gunItem.copy();
++                iGun.installAttachment(gunItem, virtualAttachment);
++                GunRefitTrigger.INSTANCE.trigger(player, beforeRefit, gunItem);
++                if (!oldAttachmentItem.isEmpty() && !VirtualOemAttachment.isMarked(oldAttachmentItem)) {
++                    inventory.add(oldAttachmentItem);
++                }
++                AttachmentPropertyManager.postChangeEvent(player, gunItem);
++                player.inventoryMenu.broadcastChanges();
++                NetworkHandler.sendToClientPlayer(new ServerMessageRefreshRefitScreen(), player);
++            });
++        }
++        context.setPacketHandled(true);
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/network/message/ClientMessagePlayerCrawl.java b/src/main/java/com/tacz/guns/network/message/ClientMessagePlayerCrawl.java
+index 2be323d3..32260f0a 100644
+--- a/src/main/java/com/tacz/guns/network/message/ClientMessagePlayerCrawl.java
++++ b/src/main/java/com/tacz/guns/network/message/ClientMessagePlayerCrawl.java
+@@ -1,8 +1,7 @@
+ package com.tacz.guns.network.message;
+ 
+ import com.tacz.guns.api.entity.IGunOperator;
+-import com.tacz.guns.config.sync.SyncConfig;
+ import net.minecraft.network.FriendlyByteBuf;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraftforge.network.NetworkEvent;
+ 
+@@ -30,11 +29,9 @@ public class ClientMessagePlayerCrawl {
+                 ServerPlayer entity = context.getSender();
+                 if (entity == null) {
+                     return;
+                 }
+-                if (!SyncConfig.ENABLE_CRAWL.get()) {
+-                    return;
+-                }
++                // 进入条件由服务端趴下逻辑统一验证；禁用功能后仍允许退出。
+                 IGunOperator.fromLivingEntity(entity).crawl(message.isCrawl);
+             });
+         }
+         context.setPacketHandled(true);
+diff --git a/src/main/java/com/tacz/guns/network/message/ClientMessagePlayerUnloadGun.java b/src/main/java/com/tacz/guns/network/message/ClientMessagePlayerUnloadGun.java
+new file mode 100644
+index 00000000..fb00db48
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/ClientMessagePlayerUnloadGun.java
+@@ -0,0 +1,90 @@
++package com.tacz.guns.network.message;
++
++import com.tacz.guns.api.TimelessAPI;
++import com.tacz.guns.api.entity.IGunOperator;
++import com.tacz.guns.api.item.IGun;
++import com.tacz.guns.network.NetworkHandler;
++import com.tacz.guns.resource.pojo.data.gun.Bolt;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.chat.Component;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.item.ItemStack;
++import net.minecraftforge.network.NetworkEvent;
++
++import java.util.function.Supplier;
++
++public class ClientMessagePlayerUnloadGun {
++    private final int slot;
++    private final ResourceLocation gunId;
++
++    public ClientMessagePlayerUnloadGun(int slot, ResourceLocation gunId) {
++        this.slot = slot;
++        this.gunId = gunId;
++    }
++
++    public static void encode(ClientMessagePlayerUnloadGun message, FriendlyByteBuf buf) {
++        buf.writeVarInt(message.slot);
++        buf.writeResourceLocation(message.gunId);
++    }
++
++    public static ClientMessagePlayerUnloadGun decode(FriendlyByteBuf buf) {
++        return new ClientMessagePlayerUnloadGun(buf.readVarInt(), buf.readResourceLocation());
++    }
++
++    public static void handle(ClientMessagePlayerUnloadGun message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        if (context.getDirection().getReceptionSide().isServer()) {
++            context.enqueueWork(() -> {
++                ServerPlayer player = context.getSender();
++                if (player == null) {
++                    return;
++                }
++                if (!player.isAlive() || player.isSpectator()
++                        || message.slot < 0 || message.slot >= 9 || player.getInventory().selected != message.slot) {
++                    showCannotUnload(player);
++                    return;
++                }
++                var stack = player.getMainHandItem();
++                IGun gun = IGun.getIGunOrNull(stack);
++                if (gun == null || !message.gunId.equals(gun.getGunId(stack))) {
++                    showCannotUnload(player);
++                    return;
++                }
++                var index = TimelessAPI.getCommonGunIndex(message.gunId).orElse(null);
++                if (index == null) {
++                    showCannotUnload(player);
++                    return;
++                }
++                if (!index.canUnloadAmmo() || gun.useInventoryAmmo(stack)) {
++                    player.displayClientMessage(Component.translatable("message.tacz.unload.unsupported"), true);
++                    return;
++                }
++                Bolt bolt = index.getGunData().getBolt();
++                long ammoBefore = getLoadedAmmoCount(gun, stack, bolt);
++                if (ammoBefore == 0) {
++                    player.displayClientMessage(Component.translatable("message.tacz.unload.no_ammo"), true);
++                    return;
++                }
++                var gunDisplayId = gun.getGunDisplayId(stack);
++                IGunOperator.fromLivingEntity(player).unloadAmmo();
++                player.inventoryMenu.broadcastChanges();
++                if (getLoadedAmmoCount(gun, stack, bolt) < ammoBefore) {
++                    NetworkHandler.sendToClientPlayer(new ServerMessageGunUnload(message.gunId, gunDisplayId), player);
++                } else {
++                    showCannotUnload(player);
++                }
++            });
++        }
++        context.setPacketHandled(true);
++    }
++
++    private static long getLoadedAmmoCount(IGun gun, ItemStack stack, Bolt bolt) {
++        return Math.max(0L, gun.getCurrentAmmoCount(stack))
++                + (bolt != Bolt.OPEN_BOLT && gun.hasBulletInBarrel(stack) ? 1L : 0L);
++    }
++
++    private static void showCannotUnload(ServerPlayer player) {
++        player.displayClientMessage(Component.translatable("message.tacz.unload.cannot"), true);
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/network/message/ClientMessageRefitGun.java b/src/main/java/com/tacz/guns/network/message/ClientMessageRefitGun.java
+index cf7fdd9e..2ad7bf66 100644
+--- a/src/main/java/com/tacz/guns/network/message/ClientMessageRefitGun.java
++++ b/src/main/java/com/tacz/guns/network/message/ClientMessageRefitGun.java
+@@ -1,11 +1,13 @@
+ package com.tacz.guns.network.message;
+ 
+ import com.tacz.guns.api.item.IAttachment;
++import com.tacz.guns.advancement.GunRefitTrigger;
+ import com.tacz.guns.api.item.IGun;
+ import com.tacz.guns.api.item.attachment.AttachmentType;
+ import com.tacz.guns.network.NetworkHandler;
+ import com.tacz.guns.resource.modifier.AttachmentPropertyManager;
++import com.tacz.guns.util.VirtualOemAttachment;
+ import net.minecraft.network.FriendlyByteBuf;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.entity.player.Inventory;
+ import net.minecraft.world.item.ItemStack;
+@@ -58,12 +60,14 @@ public class ClientMessageRefitGun {
+                             return;
+                         }
+                         AttachmentType realType = iAttachment.getType(attachmentItem);
+                         ItemStack oldAttachmentItem = iGun.getAttachment(gunItem, realType);
++                        ItemStack beforeRefit = gunItem.copy();
+                         iGun.installAttachment(gunItem, attachmentItem);
++                        GunRefitTrigger.INSTANCE.trigger(player, beforeRefit, gunItem);
+                         // 刷新配件数据
+                         AttachmentPropertyManager.postChangeEvent(player, gunItem);
+-                        inventory.setItem(message.attachmentSlotIndex, oldAttachmentItem);
++                        inventory.setItem(message.attachmentSlotIndex, VirtualOemAttachment.isMarked(oldAttachmentItem) ? ItemStack.EMPTY : oldAttachmentItem);
+                         // 如果卸载的是扩容弹匣，吐出所有子弹
+                         if (realType == AttachmentType.EXTENDED_MAG) {
+                             iGun.dropAllAmmo(player, gunItem);
+                         }
+diff --git a/src/main/java/com/tacz/guns/network/message/ClientMessageSetAttachmentVariant.java b/src/main/java/com/tacz/guns/network/message/ClientMessageSetAttachmentVariant.java
+new file mode 100644
+index 00000000..9bf337f6
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/ClientMessageSetAttachmentVariant.java
+@@ -0,0 +1,90 @@
++package com.tacz.guns.network.message;
++
++import com.tacz.guns.api.item.IAttachment;
++import com.tacz.guns.advancement.GunRefitTrigger;
++import com.tacz.guns.api.item.IGun;
++import com.tacz.guns.api.item.attachment.AttachmentType;
++import com.tacz.guns.network.NetworkHandler;
++import com.tacz.guns.resource.modifier.AttachmentPropertyManager;
++import com.tacz.guns.util.VariantHelper;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.entity.player.Inventory;
++import net.minecraft.world.item.ItemStack;
++import net.minecraftforge.network.NetworkEvent;
++import org.jetbrains.annotations.Nullable;
++
++import java.util.function.Supplier;
++
++public class ClientMessageSetAttachmentVariant {
++    private final int gunSlotIndex;
++    private final AttachmentType attachmentType;
++    @Nullable
++    private final ResourceLocation variantId;
++
++    public ClientMessageSetAttachmentVariant(int gunSlotIndex, AttachmentType attachmentType, @Nullable ResourceLocation variantId) {
++        this.gunSlotIndex = gunSlotIndex;
++        this.attachmentType = attachmentType;
++        this.variantId = variantId;
++    }
++
++    public static void encode(ClientMessageSetAttachmentVariant message, FriendlyByteBuf buf) {
++        buf.writeInt(message.gunSlotIndex);
++        buf.writeEnum(message.attachmentType);
++        buf.writeBoolean(message.variantId != null);
++        if (message.variantId != null) {
++            buf.writeResourceLocation(message.variantId);
++        }
++    }
++
++    public static ClientMessageSetAttachmentVariant decode(FriendlyByteBuf buf) {
++        int gunSlotIndex = buf.readInt();
++        AttachmentType attachmentType = buf.readEnum(AttachmentType.class);
++        ResourceLocation variantId = buf.readBoolean() ? buf.readResourceLocation() : null;
++        return new ClientMessageSetAttachmentVariant(gunSlotIndex, attachmentType, variantId);
++    }
++
++    public static void handle(ClientMessageSetAttachmentVariant message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        if (context.getDirection().getReceptionSide().isServer()) {
++            context.enqueueWork(() -> handleServer(message, context.getSender()));
++        }
++        context.setPacketHandled(true);
++    }
++
++    private static void handleServer(ClientMessageSetAttachmentVariant message, @Nullable ServerPlayer player) {
++        if (player == null) {
++            return;
++        }
++        Inventory inventory = player.getInventory();
++        ItemStack gunItem = inventory.getItem(message.gunSlotIndex);
++        IGun gun = IGun.getIGunOrNull(gunItem);
++        if (gun == null || gun.hasAttachmentLock(gunItem)) {
++            return;
++        }
++        ItemStack attachmentItem = gun.getAttachment(gunItem, message.attachmentType);
++        IAttachment attachment = IAttachment.getIAttachmentOrNull(attachmentItem);
++        if (attachment == null || attachmentItem.isEmpty()) {
++            return;
++        }
++        ItemStack beforeRefit = gunItem.copy();
++        ResourceLocation attachmentId = attachment.getAttachmentId(attachmentItem);
++        if (message.variantId == null) {
++            VariantHelper.removeVariant(attachmentItem);
++        } else {
++            boolean valid = com.tacz.guns.api.TimelessAPI.getCommonAttachmentVariantIndex(message.variantId)
++                    .map(index -> index.appliesTo(attachmentId))
++                    .orElse(false);
++            if (!valid) {
++                return;
++            }
++            VariantHelper.setVariant(attachmentItem, message.variantId);
++        }
++        gun.installAttachment(gunItem, attachmentItem);
++        GunRefitTrigger.INSTANCE.trigger(player, beforeRefit, gunItem);
++        AttachmentPropertyManager.postChangeEvent(player, gunItem);
++        player.inventoryMenu.broadcastChanges();
++        NetworkHandler.sendToClientPlayer(new ServerMessageRefreshRefitScreen(), player);
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/network/message/ClientMessageSetSlotAdapter.java b/src/main/java/com/tacz/guns/network/message/ClientMessageSetSlotAdapter.java
+new file mode 100644
+index 00000000..02e89f15
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/ClientMessageSetSlotAdapter.java
+@@ -0,0 +1,102 @@
++package com.tacz.guns.network.message;
++
++import com.tacz.guns.api.item.IAttachment;
++import com.tacz.guns.advancement.GunRefitTrigger;
++import com.tacz.guns.api.item.IGun;
++import com.tacz.guns.api.item.attachment.AttachmentType;
++import com.tacz.guns.network.NetworkHandler;
++import com.tacz.guns.resource.modifier.AttachmentPropertyManager;
++import com.tacz.guns.util.SlotAdapterHelper;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.entity.player.Inventory;
++import net.minecraft.world.item.ItemStack;
++import net.minecraftforge.network.NetworkEvent;
++import org.jetbrains.annotations.Nullable;
++
++import java.util.function.Supplier;
++
++public class ClientMessageSetSlotAdapter {
++    private final int gunSlotIndex;
++    private final AttachmentType attachmentType;
++    @Nullable
++    private final ResourceLocation adapterId;
++
++    public ClientMessageSetSlotAdapter(int gunSlotIndex, AttachmentType attachmentType, @Nullable ResourceLocation adapterId) {
++        this.gunSlotIndex = gunSlotIndex;
++        this.attachmentType = attachmentType;
++        this.adapterId = adapterId;
++    }
++
++    public static void encode(ClientMessageSetSlotAdapter message, FriendlyByteBuf buf) {
++        buf.writeInt(message.gunSlotIndex);
++        buf.writeEnum(message.attachmentType);
++        buf.writeBoolean(message.adapterId != null);
++        if (message.adapterId != null) {
++            buf.writeResourceLocation(message.adapterId);
++        }
++    }
++
++    public static ClientMessageSetSlotAdapter decode(FriendlyByteBuf buf) {
++        int gunSlotIndex = buf.readInt();
++        AttachmentType attachmentType = buf.readEnum(AttachmentType.class);
++        ResourceLocation adapterId = buf.readBoolean() ? buf.readResourceLocation() : null;
++        return new ClientMessageSetSlotAdapter(gunSlotIndex, attachmentType, adapterId);
++    }
++
++    public static void handle(ClientMessageSetSlotAdapter message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        if (context.getDirection().getReceptionSide().isServer()) {
++            context.enqueueWork(() -> handleServer(message, context.getSender()));
++        }
++        context.setPacketHandled(true);
++    }
++
++    private static void handleServer(ClientMessageSetSlotAdapter message, @Nullable ServerPlayer player) {
++        if (player == null || message.attachmentType == AttachmentType.NONE) {
++            return;
++        }
++        Inventory inventory = player.getInventory();
++        if (message.gunSlotIndex < 0 || message.gunSlotIndex >= inventory.getContainerSize()) {
++            return;
++        }
++        ItemStack gunItem = inventory.getItem(message.gunSlotIndex);
++        IGun gun = IGun.getIGunOrNull(gunItem);
++        if (gun == null || gun.hasAttachmentLock(gunItem) || !gun.allowAttachmentType(gunItem, message.attachmentType)) {
++            return;
++        }
++
++        ItemStack attachmentItem = gun.getAttachment(gunItem, message.attachmentType);
++        ResourceLocation attachmentId = null;
++        if (!attachmentItem.isEmpty()) {
++            IAttachment attachment = IAttachment.getIAttachmentOrNull(attachmentItem);
++            if (attachment == null || attachment.getType(attachmentItem) != message.attachmentType) {
++                return;
++            }
++            attachmentId = attachment.getAttachmentId(attachmentItem);
++        }
++
++        ItemStack beforeRefit = gunItem.copy();
++        if (message.adapterId == null) {
++            if (attachmentId != null && !SlotAdapterHelper.allowsDirectAttachment(gunItem, attachmentId)) {
++                return;
++            }
++            SlotAdapterHelper.removeSlotAdapter(gunItem, message.attachmentType);
++        } else {
++            ResourceLocation currentAttachmentId = attachmentId;
++            boolean validSelection = SlotAdapterHelper.getAvailableSlotAdapters(gunItem, message.attachmentType).stream()
++                    .filter(entry -> entry.getKey().equals(message.adapterId))
++                    .anyMatch(entry -> currentAttachmentId == null || entry.getValue().allowsAttachment(currentAttachmentId));
++            if (!validSelection) {
++                return;
++            }
++            SlotAdapterHelper.setSlotAdapter(gunItem, message.attachmentType, message.adapterId);
++        }
++
++        AttachmentPropertyManager.postChangeEvent(player, gunItem);
++        GunRefitTrigger.INSTANCE.trigger(player, beforeRefit, gunItem);
++        player.inventoryMenu.broadcastChanges();
++        NetworkHandler.sendToClientPlayer(new ServerMessageRefreshRefitScreen(), player);
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/network/message/ClientMessageSyncBaseTimestamp.java b/src/main/java/com/tacz/guns/network/message/ClientMessageSyncBaseTimestamp.java
+index 486de041..dea93cf7 100644
+--- a/src/main/java/com/tacz/guns/network/message/ClientMessageSyncBaseTimestamp.java
++++ b/src/main/java/com/tacz/guns/network/message/ClientMessageSyncBaseTimestamp.java
+@@ -2,8 +2,9 @@ package com.tacz.guns.network.message;
+ 
+ import com.tacz.guns.GunMod;
+ import com.tacz.guns.api.entity.IGunOperator;
+ import com.tacz.guns.entity.shooter.ShooterDataHolder;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.network.FriendlyByteBuf;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraftforge.network.NetworkEvent;
+ import org.apache.logging.log4j.Marker;
+@@ -24,9 +25,9 @@ public class ClientMessageSyncBaseTimestamp {
+ 
+     public static void handle(ClientMessageSyncBaseTimestamp message, Supplier<NetworkEvent.Context> contextSupplier) {
+         NetworkEvent.Context context = contextSupplier.get();
+         if (context.getDirection().getReceptionSide().isServer()) {
+-            long timestamp = System.currentTimeMillis();
++            long timestamp = GunTime.nowMillis();
+             context.enqueueWork(() -> {
+                 ServerPlayer entity = context.getSender();
+                 if (entity == null) {
+                     return;
+diff --git a/src/main/java/com/tacz/guns/network/message/ClientMessageUnloadAttachment.java b/src/main/java/com/tacz/guns/network/message/ClientMessageUnloadAttachment.java
+index fd90a61d..9fa936c9 100644
+--- a/src/main/java/com/tacz/guns/network/message/ClientMessageUnloadAttachment.java
++++ b/src/main/java/com/tacz/guns/network/message/ClientMessageUnloadAttachment.java
+@@ -1,10 +1,12 @@
+ package com.tacz.guns.network.message;
+ 
+ import com.tacz.guns.api.item.IGun;
++import com.tacz.guns.advancement.GunRefitTrigger;
+ import com.tacz.guns.api.item.attachment.AttachmentType;
+ import com.tacz.guns.network.NetworkHandler;
+ import com.tacz.guns.resource.modifier.AttachmentPropertyManager;
++import com.tacz.guns.util.VirtualOemAttachment;
+ import net.minecraft.network.FriendlyByteBuf;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.entity.player.Inventory;
+ import net.minecraft.world.item.ItemStack;
+@@ -46,10 +48,12 @@ public class ClientMessageUnloadAttachment {
+                     if (iGun.hasAttachmentLock(gunItem)) {
+                         return;
+                     }
+                     ItemStack attachmentItem = iGun.getAttachment(gunItem, message.attachmentType);
+-                    if (!attachmentItem.isEmpty() && inventory.add(attachmentItem)) {
++                    if (!attachmentItem.isEmpty() && (VirtualOemAttachment.isMarked(attachmentItem) || inventory.add(attachmentItem))) {
++                        ItemStack beforeRefit = gunItem.copy();
+                         iGun.unloadAttachment(gunItem, message.attachmentType);
++                        GunRefitTrigger.INSTANCE.trigger(player, beforeRefit, gunItem);
+                         // 刷新配件数据
+                         AttachmentPropertyManager.postChangeEvent(player, gunItem);
+                         // 如果卸载的是扩容弹匣，吐出所有子弹
+                         if (message.attachmentType == AttachmentType.EXTENDED_MAG) {
+diff --git a/src/main/java/com/tacz/guns/network/message/ServerMessageAmmoStorageContents.java b/src/main/java/com/tacz/guns/network/message/ServerMessageAmmoStorageContents.java
+new file mode 100644
+index 00000000..e868cf8b
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/ServerMessageAmmoStorageContents.java
+@@ -0,0 +1,72 @@
++package com.tacz.guns.network.message;
++
++import com.tacz.guns.inventory.AmmoStorageEntry;
++import com.tacz.guns.inventory.AmmoStorageMenu;
++import io.netty.handler.codec.DecoderException;
++import net.minecraft.client.Minecraft;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.world.item.ItemStack;
++import net.minecraftforge.api.distmarker.Dist;
++import net.minecraftforge.api.distmarker.OnlyIn;
++import net.minecraftforge.network.NetworkEvent;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.function.Supplier;
++
++public record ServerMessageAmmoStorageContents(int containerId, int capacityStacks, long usedStacks,
++                                               List<AmmoStorageEntry> entries) {
++    public ServerMessageAmmoStorageContents {
++        entries = List.copyOf(entries);
++    }
++
++    public static void encode(ServerMessageAmmoStorageContents message, FriendlyByteBuf buf) {
++        buf.writeVarInt(message.containerId);
++        buf.writeVarInt(message.capacityStacks);
++        buf.writeVarLong(message.usedStacks);
++        buf.writeVarInt(message.entries.size());
++        for (AmmoStorageEntry entry : message.entries) {
++            buf.writeVarInt(entry.id());
++            buf.writeItem(entry.sample());
++            buf.writeVarLong(entry.count());
++            buf.writeVarLong(entry.remainingCapacity());
++        }
++    }
++
++    public static ServerMessageAmmoStorageContents decode(FriendlyByteBuf buf) {
++        int containerId = buf.readVarInt();
++        int capacityStacks = buf.readVarInt();
++        long usedStacks = buf.readVarLong();
++        int size = buf.readVarInt();
++        if (capacityStacks < 0 || usedStacks < 0 || size < 0 || size > AmmoStorageMenu.STORAGE_SLOT_COUNT) {
++            throw new DecoderException("Invalid ammo storage entry count: " + size);
++        }
++        List<AmmoStorageEntry> entries = new ArrayList<>(size);
++        for (int i = 0; i < size; i++) {
++            int id = buf.readVarInt();
++            ItemStack sample = buf.readItem();
++            long count = buf.readVarLong();
++            long remaining = buf.readVarLong();
++            if (id < 0 || sample.isEmpty() || count <= 0 || remaining < 0) {
++                throw new DecoderException("Invalid ammo storage entry");
++            }
++            entries.add(new AmmoStorageEntry(id, sample, count, remaining));
++        }
++        return new ServerMessageAmmoStorageContents(containerId, capacityStacks, usedStacks, entries);
++    }
++
++    public static void handle(ServerMessageAmmoStorageContents message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        context.enqueueWork(() -> updateContents(message));
++        context.setPacketHandled(true);
++    }
++
++    @OnlyIn(Dist.CLIENT)
++    private static void updateContents(ServerMessageAmmoStorageContents message) {
++        var player = Minecraft.getInstance().player;
++        if (player != null && player.containerMenu instanceof AmmoStorageMenu menu
++                && menu.containerId == message.containerId) {
++            menu.setContents(message.capacityStacks, message.usedStacks, message.entries);
++        }
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/network/message/ServerMessageBulletHitBlock.java b/src/main/java/com/tacz/guns/network/message/ServerMessageBulletHitBlock.java
+new file mode 100644
+index 00000000..07748799
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/ServerMessageBulletHitBlock.java
+@@ -0,0 +1,99 @@
++package com.tacz.guns.network.message;
++
++import com.tacz.guns.client.particle.HitBlockEffectHandler;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.multiplayer.ClientLevel;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.world.phys.Vec3;
++import net.minecraftforge.api.distmarker.Dist;
++import net.minecraftforge.api.distmarker.OnlyIn;
++import net.minecraftforge.network.NetworkEvent;
++
++import java.util.function.Supplier;
++
++public class ServerMessageBulletHitBlock {
++    private final double hitX;
++    private final double hitY;
++    private final double hitZ;
++    private final Direction direction;
++    private final BlockPos blockPos;
++    private final String ammoId;
++    private final String gunId;
++    private final String gunDisplayId;
++    private final boolean incendiary;
++
++    public ServerMessageBulletHitBlock(Vec3 hitPos, Direction direction, BlockPos blockPos, String ammoId, String gunId, String gunDisplayId, boolean incendiary) {
++        this.hitX = hitPos.x;
++        this.hitY = hitPos.y;
++        this.hitZ = hitPos.z;
++        this.direction = direction;
++        this.blockPos = blockPos;
++        this.ammoId = ammoId;
++        this.gunId = gunId;
++        this.gunDisplayId = gunDisplayId;
++        this.incendiary = incendiary;
++    }
++
++    public ServerMessageBulletHitBlock(double hitX, double hitY, double hitZ, Direction direction, BlockPos blockPos, String ammoId, String gunId, String gunDisplayId, boolean incendiary) {
++        this.hitX = hitX;
++        this.hitY = hitY;
++        this.hitZ = hitZ;
++        this.direction = direction;
++        this.blockPos = blockPos;
++        this.ammoId = ammoId;
++        this.gunId = gunId;
++        this.gunDisplayId = gunDisplayId;
++        this.incendiary = incendiary;
++    }
++
++    public static void encode(ServerMessageBulletHitBlock message, FriendlyByteBuf buf) {
++        buf.writeDouble(message.hitX);
++        buf.writeDouble(message.hitY);
++        buf.writeDouble(message.hitZ);
++        buf.writeEnum(message.direction);
++        buf.writeBlockPos(message.blockPos);
++        buf.writeUtf(message.ammoId);
++        buf.writeUtf(message.gunId);
++        buf.writeUtf(message.gunDisplayId);
++        buf.writeBoolean(message.incendiary);
++    }
++
++    public static ServerMessageBulletHitBlock decode(FriendlyByteBuf buf) {
++        double hitX = buf.readDouble();
++        double hitY = buf.readDouble();
++        double hitZ = buf.readDouble();
++        Direction direction = buf.readEnum(Direction.class);
++        BlockPos blockPos = buf.readBlockPos();
++        String ammoId = buf.readUtf();
++        String gunId = buf.readUtf();
++        String gunDisplayId = buf.readUtf();
++        boolean incendiary = buf.readBoolean();
++        return new ServerMessageBulletHitBlock(hitX, hitY, hitZ, direction, blockPos, ammoId, gunId, gunDisplayId, incendiary);
++    }
++
++    public static void handle(ServerMessageBulletHitBlock message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        if (context.getDirection().getReceptionSide().isClient()) {
++            context.enqueueWork(() -> handleClient(message));
++        }
++        context.setPacketHandled(true);
++    }
++
++    @OnlyIn(Dist.CLIENT)
++    private static void handleClient(ServerMessageBulletHitBlock message) {
++        ClientLevel level = Minecraft.getInstance().level;
++        if (level == null) {
++            return;
++        }
++        HitBlockEffectHandler.handle(level,
++                new Vec3(message.hitX, message.hitY, message.hitZ),
++                message.direction,
++                message.blockPos,
++                message.ammoId,
++                message.gunId,
++                message.gunDisplayId,
++                message.incendiary);
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/network/message/ServerMessageGunUnload.java b/src/main/java/com/tacz/guns/network/message/ServerMessageGunUnload.java
+new file mode 100644
+index 00000000..6db59c1b
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/ServerMessageGunUnload.java
+@@ -0,0 +1,48 @@
++package com.tacz.guns.network.message;
++
++import com.tacz.guns.client.sound.SoundPlayManager;
++import net.minecraft.client.Minecraft;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.resources.ResourceLocation;
++import net.minecraft.world.entity.player.Player;
++import net.minecraftforge.api.distmarker.Dist;
++import net.minecraftforge.api.distmarker.OnlyIn;
++import net.minecraftforge.network.NetworkEvent;
++
++import java.util.function.Supplier;
++
++/** 仅在服务端确认本次主动卸弹实际减少了枪内弹药后发送给操作者。 */
++public class ServerMessageGunUnload {
++    private final ResourceLocation gunId;
++    private final ResourceLocation gunDisplayId;
++
++    public ServerMessageGunUnload(ResourceLocation gunId, ResourceLocation gunDisplayId) {
++        this.gunId = gunId;
++        this.gunDisplayId = gunDisplayId;
++    }
++
++    public static void encode(ServerMessageGunUnload message, FriendlyByteBuf buf) {
++        buf.writeResourceLocation(message.gunId);
++        buf.writeResourceLocation(message.gunDisplayId);
++    }
++
++    public static ServerMessageGunUnload decode(FriendlyByteBuf buf) {
++        return new ServerMessageGunUnload(buf.readResourceLocation(), buf.readResourceLocation());
++    }
++
++    public static void handle(ServerMessageGunUnload message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        if (context.getDirection().getReceptionSide().isClient()) {
++            context.enqueueWork(() -> playSound(message));
++        }
++        context.setPacketHandled(true);
++    }
++
++    @OnlyIn(Dist.CLIENT)
++    private static void playSound(ServerMessageGunUnload message) {
++        Player player = Minecraft.getInstance().player;
++        if (player != null) {
++            SoundPlayManager.playUnloadSound(player, message.gunId, message.gunDisplayId);
++        }
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/network/message/ServerMessageSyncBaseTimestamp.java b/src/main/java/com/tacz/guns/network/message/ServerMessageSyncBaseTimestamp.java
+index 975afde3..e5b19d0b 100644
+--- a/src/main/java/com/tacz/guns/network/message/ServerMessageSyncBaseTimestamp.java
++++ b/src/main/java/com/tacz/guns/network/message/ServerMessageSyncBaseTimestamp.java
+@@ -3,8 +3,9 @@ package com.tacz.guns.network.message;
+ import com.tacz.guns.GunMod;
+ import com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator;
+ import com.tacz.guns.client.gameplay.LocalPlayerDataHolder;
+ import com.tacz.guns.network.NetworkHandler;
++import com.tacz.guns.util.time.GunTime;
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.player.LocalPlayer;
+ import net.minecraft.network.FriendlyByteBuf;
+ import net.minecraftforge.api.distmarker.Dist;
+@@ -29,9 +30,9 @@ public class ServerMessageSyncBaseTimestamp {
+ 
+     public static void handle(ServerMessageSyncBaseTimestamp message, Supplier<NetworkEvent.Context> contextSupplier) {
+         NetworkEvent.Context context = contextSupplier.get();
+         if (context.getDirection().getReceptionSide().isClient()) {
+-            long timestamp = System.currentTimeMillis();
++            long timestamp = GunTime.nowMillis();
+             context.enqueueWork(() -> updateBaseTimestamp(timestamp));
+         }
+         context.setPacketHandled(true);
+         NetworkHandler.CHANNEL.reply(new ClientMessageSyncBaseTimestamp(), context);
+diff --git a/src/main/java/com/tacz/guns/network/message/ServerMessageSyncGunPack.java b/src/main/java/com/tacz/guns/network/message/ServerMessageSyncGunPack.java
+index dcf32317..9b834014 100644
+--- a/src/main/java/com/tacz/guns/network/message/ServerMessageSyncGunPack.java
++++ b/src/main/java/com/tacz/guns/network/message/ServerMessageSyncGunPack.java
+@@ -1,60 +1,144 @@
+ package com.tacz.guns.network.message;
+ 
++import com.tacz.guns.GunMod;
+ import com.tacz.guns.client.resource.ClientIndexManager;
+ import com.tacz.guns.resource.CommonAssetsManager;
+ import com.tacz.guns.resource.network.CommonNetworkCache;
+ import com.tacz.guns.resource.network.DataType;
++import com.tacz.guns.resource.network.GunPackSync;
++import io.netty.buffer.Unpooled;
++import io.netty.handler.codec.DecoderException;
++import net.minecraft.client.Minecraft;
++import net.minecraft.network.Connection;
+ import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.network.chat.Component;
+ import net.minecraft.resources.ResourceLocation;
+ import net.minecraftforge.api.distmarker.Dist;
+ import net.minecraftforge.api.distmarker.OnlyIn;
+ import net.minecraftforge.network.NetworkEvent;
+ 
++import java.io.IOException;
++import java.io.UncheckedIOException;
++import java.util.EnumMap;
++import java.util.HashMap;
++import java.util.List;
+ import java.util.Map;
+ import java.util.function.Supplier;
+ 
+ 
+ public class ServerMessageSyncGunPack {
+-    private final Map<DataType, Map<ResourceLocation, String>> cache;
++    private static final GunPackSync.Receiver RECEIVER = new GunPackSync.Receiver();
++    private final GunPackSync.Part part;
+ 
+-    public ServerMessageSyncGunPack(Map<DataType, Map<ResourceLocation, String>> cache) {
+-        this.cache = cache;
++    public ServerMessageSyncGunPack(GunPackSync.Part part) {
++        this.part = part;
++    }
++
++    /** 资源重载后仅调用一次，所有玩家复用同一组压缩分片。 */
++    public static List<ServerMessageSyncGunPack> createMessages(Map<DataType, Map<ResourceLocation, String>> cache) {
++        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer(256, GunPackSync.MAX_SYNC_SIZE));
++        try {
++            buf.writeMap(cache, FriendlyByteBuf::writeEnum, (buffer, map) ->
++                    buffer.writeMap(map, FriendlyByteBuf::writeResourceLocation,
++                            (buffer1, json) -> buffer1.writeUtf(json, GunPackSync.MAX_SYNC_SIZE)));
++            byte[] uncompressed = new byte[buf.readableBytes()];
++            buf.readBytes(uncompressed);
++            List<GunPackSync.Part> parts = GunPackSync.compressAndSplit(uncompressed);
++            GunMod.LOGGER.info("Prepared gun pack sync: {} bytes -> {} compressed bytes, {} part(s)",
++                    uncompressed.length, parts.get(0).compressedSize(), parts.size());
++            return parts.stream().map(ServerMessageSyncGunPack::new).toList();
++        } catch (IOException e) {
++            throw new UncheckedIOException("Failed to prepare gun pack sync", e);
++        } finally {
++            buf.release();
++        }
+     }
+ 
+     public static void encode(ServerMessageSyncGunPack message, FriendlyByteBuf buf) {
+-        buf.writeMap(message.getCache(), FriendlyByteBuf::writeEnum, (buf1, map) -> {
+-            buf1.writeMap(map, FriendlyByteBuf::writeResourceLocation, FriendlyByteBuf::writeUtf);
+-        });
++        GunPackSync.Part part = message.part;
++        buf.writeUUID(part.transferId());
++        buf.writeVarInt(part.index());
++        buf.writeVarInt(part.compressedSize());
++        buf.writeVarInt(part.uncompressedSize());
++        buf.writeByteArray(part.data());
+     }
+ 
+     public static ServerMessageSyncGunPack decode(FriendlyByteBuf buf) {
+-        var map = buf.readMap(buf1 -> buf1.readEnum(DataType.class), buf2 -> {
+-            return buf2.readMap(FriendlyByteBuf::readResourceLocation, FriendlyByteBuf::readUtf);
+-        });
+-        return new ServerMessageSyncGunPack(map);
++        return new ServerMessageSyncGunPack(new GunPackSync.Part(buf.readUUID(), buf.readVarInt(),
++                buf.readVarInt(), buf.readVarInt(), buf.readByteArray(GunPackSync.CHUNK_SIZE)));
+     }
+ 
+     public static void handle(ServerMessageSyncGunPack message, Supplier<NetworkEvent.Context> contextSupplier) {
+         NetworkEvent.Context context = contextSupplier.get();
+         if (context.getDirection().getReceptionSide().isClient()) {
+-            boolean remoteConnection = context.getNetworkManager() != null && !context.getNetworkManager().isMemoryConnection();
+-            context.enqueueWork(() -> doSync(message, remoteConnection));
++            Connection connection = context.getNetworkManager();
++            context.enqueueWork(() -> doSync(message, connection));
+         }
+         context.setPacketHandled(true);
+     }
+ 
+ 
+-    public Map<DataType, Map<ResourceLocation, String>> getCache() {
+-        return cache;
++    @OnlyIn(Dist.CLIENT)
++    public static void clearPendingSync() {
++        RECEIVER.clear();
+     }
+ 
+     @OnlyIn(Dist.CLIENT)
+-    private static void doSync(ServerMessageSyncGunPack message, boolean remoteConnection) {
+-        if (remoteConnection) {
+-            CommonAssetsManager.clearInstance();
++    private static void doSync(ServerMessageSyncGunPack message, Connection connection) {
++        var listener = Minecraft.getInstance().getConnection();
++        if (listener == null || listener.getConnection() != connection || !connection.isConnected()) {
++            return;
++        }
++        try {
++            byte[] uncompressed = RECEIVER.accept(message.part);
++            if (uncompressed == null) {
++                return;
++            }
++            Map<DataType, Map<ResourceLocation, String>> cache = readCache(uncompressed);
++            if (!connection.isMemoryConnection()) {
++                CommonAssetsManager.clearInstance();
++            }
++            CommonNetworkCache.INSTANCE.fromNetwork(cache);
++            // 等待完整快照收齐后再一次性重建索引。
++            ClientIndexManager.reload();
++        } catch (IOException | RuntimeException e) {
++            RECEIVER.clear();
++            GunMod.LOGGER.error("Failed to synchronize gun pack data", e);
++            connection.disconnect(Component.literal("Failed to synchronize gun pack data"));
++        }
++    }
++
++    private static Map<DataType, Map<ResourceLocation, String>> readCache(byte[] uncompressed) {
++        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.wrappedBuffer(uncompressed));
++        try {
++            int types = buf.readVarInt();
++            if (types < 0 || types > DataType.values().length) {
++                throw new DecoderException("Invalid gun pack sync data type count: " + types);
++            }
++            Map<DataType, Map<ResourceLocation, String>> cache = new EnumMap<>(DataType.class);
++            for (int i = 0; i < types; i++) {
++                DataType type = buf.readEnum(DataType.class);
++                int entries = buf.readVarInt();
++                if (entries < 0 || entries > buf.readableBytes() / 2) {
++                    throw new DecoderException("Invalid gun pack sync entry count: " + entries);
++                }
++                Map<ResourceLocation, String> data = new HashMap<>();
++                for (int j = 0; j < entries; j++) {
++                    ResourceLocation id = buf.readResourceLocation();
++                    if (data.put(id, buf.readUtf(GunPackSync.MAX_SYNC_SIZE)) != null) {
++                        throw new DecoderException("Duplicate gun pack sync resource: " + id);
++                    }
++                }
++                if (cache.put(type, data) != null) {
++                    throw new DecoderException("Duplicate gun pack sync data type: " + type);
++                }
++            }
++            if (buf.isReadable()) {
++                throw new DecoderException("Trailing gun pack sync data");
++            }
++            return cache;
++        } finally {
++            buf.release();
+         }
+-        CommonNetworkCache.INSTANCE.fromNetwork(message.cache);
+-        // 通知客户端重新构建ClientIndex
+-        ClientIndexManager.reload();
+     }
+ }
+diff --git a/src/main/java/com/tacz/guns/network/message/event/ServerMessageGunFinishReload.java b/src/main/java/com/tacz/guns/network/message/event/ServerMessageGunFinishReload.java
+new file mode 100644
+index 00000000..e4fba25e
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/event/ServerMessageGunFinishReload.java
+@@ -0,0 +1,55 @@
++package com.tacz.guns.network.message.event;
++
++import com.tacz.guns.api.event.common.GunFinishReloadEvent;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.multiplayer.ClientLevel;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.item.ItemStack;
++import net.minecraftforge.api.distmarker.Dist;
++import net.minecraftforge.api.distmarker.OnlyIn;
++import net.minecraftforge.common.MinecraftForge;
++import net.minecraftforge.fml.LogicalSide;
++import net.minecraftforge.network.NetworkEvent;
++
++import java.util.function.Supplier;
++
++public class ServerMessageGunFinishReload {
++    private final int shooterId;
++    private final ItemStack gunItemStack;
++
++    public ServerMessageGunFinishReload(int shooterId, ItemStack gunItemStack) {
++        this.shooterId = shooterId;
++        this.gunItemStack = gunItemStack;
++    }
++
++    public static void encode(ServerMessageGunFinishReload message, FriendlyByteBuf buf) {
++        buf.writeVarInt(message.shooterId);
++        buf.writeItem(message.gunItemStack);
++    }
++
++    public static ServerMessageGunFinishReload decode(FriendlyByteBuf buf) {
++        int shooterId = buf.readVarInt();
++        ItemStack gunItemStack = buf.readItem();
++        return new ServerMessageGunFinishReload(shooterId, gunItemStack);
++    }
++
++    public static void handle(ServerMessageGunFinishReload message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        if (context.getDirection().getReceptionSide().isClient()) {
++            context.enqueueWork(() -> doClientEvent(message));
++        }
++        context.setPacketHandled(true);
++    }
++
++    @OnlyIn(Dist.CLIENT)
++    private static void doClientEvent(ServerMessageGunFinishReload message) {
++        ClientLevel level = Minecraft.getInstance().level;
++        if (level == null) {
++            return;
++        }
++        if (level.getEntity(message.shooterId) instanceof LivingEntity shooter) {
++            MinecraftForge.EVENT_BUS.post(new GunFinishReloadEvent(shooter, message.gunItemStack, LogicalSide.CLIENT));
++        }
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/network/message/event/ServerMessageGunFirePost.java b/src/main/java/com/tacz/guns/network/message/event/ServerMessageGunFirePost.java
+new file mode 100644
+index 00000000..277d89cc
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/network/message/event/ServerMessageGunFirePost.java
+@@ -0,0 +1,55 @@
++package com.tacz.guns.network.message.event;
++
++import com.tacz.guns.api.event.common.GunFirePostEvent;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.multiplayer.ClientLevel;
++import net.minecraft.network.FriendlyByteBuf;
++import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.item.ItemStack;
++import net.minecraftforge.api.distmarker.Dist;
++import net.minecraftforge.api.distmarker.OnlyIn;
++import net.minecraftforge.common.MinecraftForge;
++import net.minecraftforge.fml.LogicalSide;
++import net.minecraftforge.network.NetworkEvent;
++
++import java.util.function.Supplier;
++
++public class ServerMessageGunFirePost {
++    private final int shooterId;
++    private final ItemStack gunItemStack;
++
++    public ServerMessageGunFirePost(int shooterId, ItemStack gunItemStack) {
++        this.shooterId = shooterId;
++        this.gunItemStack = gunItemStack;
++    }
++
++    public static void encode(ServerMessageGunFirePost message, FriendlyByteBuf buf) {
++        buf.writeVarInt(message.shooterId);
++        buf.writeItem(message.gunItemStack);
++    }
++
++    public static ServerMessageGunFirePost decode(FriendlyByteBuf buf) {
++        int shooterId = buf.readVarInt();
++        ItemStack gunItemStack = buf.readItem();
++        return new ServerMessageGunFirePost(shooterId, gunItemStack);
++    }
++
++    public static void handle(ServerMessageGunFirePost message, Supplier<NetworkEvent.Context> contextSupplier) {
++        NetworkEvent.Context context = contextSupplier.get();
++        if (context.getDirection().getReceptionSide().isClient()) {
++            context.enqueueWork(() -> doClientEvent(message));
++        }
++        context.setPacketHandled(true);
++    }
++
++    @OnlyIn(Dist.CLIENT)
++    private static void doClientEvent(ServerMessageGunFirePost message) {
++        ClientLevel level = Minecraft.getInstance().level;
++        if (level == null) {
++            return;
++        }
++        if (level.getEntity(message.shooterId) instanceof LivingEntity shooter) {
++            MinecraftForge.EVENT_BUS.post(new GunFirePostEvent(shooter, message.gunItemStack, LogicalSide.CLIENT));
++        }
++    }
++}
+diff --git a/src/main/java/com/tacz/guns/resource/network/CommonNetworkCache.java b/src/main/java/com/tacz/guns/resource/network/CommonNetworkCache.java
+index d7f315f0..ea67f023 100644
+--- a/src/main/java/com/tacz/guns/resource/network/CommonNetworkCache.java
++++ b/src/main/java/com/tacz/guns/resource/network/CommonNetworkCache.java
+@@ -1,21 +1,21 @@
+ package com.tacz.guns.resource.network;
+ 
+ import com.google.gson.JsonElement;
+-import com.google.gson.JsonObject;
+ import com.google.gson.JsonParseException;
+ import com.google.gson.reflect.TypeToken;
+ import com.tacz.guns.GunMod;
+-import com.tacz.guns.api.modifier.JsonProperty;
+ import com.tacz.guns.resource.CommonAssetsManager;
+ import com.tacz.guns.resource.ICommonResourceProvider;
+ import com.tacz.guns.resource.filter.RecipeFilter;
+-import com.tacz.guns.resource.index.CommonAmmoIndex;
+-import com.tacz.guns.resource.index.CommonAttachmentIndex;
+-import com.tacz.guns.resource.index.CommonBlockIndex;
+-import com.tacz.guns.resource.index.CommonGunIndex;
+-import com.tacz.guns.resource.modifier.AttachmentPropertyManager;
++import com.tacz.guns.resource.index.*;
++import com.tacz.guns.resource.manager.AttachmentDataManager;
++import com.tacz.guns.resource.manager.GunDataManager;
++import com.tacz.guns.resource.pojo.AttachmentVariantIndexPOJO;
++import com.tacz.guns.resource.pojo.SlotAdapterIndexPOJO;
+ import com.tacz.guns.resource.pojo.data.attachment.AttachmentData;
++import com.tacz.guns.resource.pojo.data.attachment.SlotAdapterData;
++import com.tacz.guns.resource.pojo.data.attachment.VariantData;
+ import com.tacz.guns.resource.pojo.data.block.BlockData;
+ import com.tacz.guns.resource.pojo.data.gun.GunData;
+ import com.tacz.guns.util.AllowAttachmentTagMatcher;
+ import net.minecraft.resources.ResourceLocation;
+@@ -24,21 +24,25 @@ import org.luaj.vm2.LuaTable;
+ 
+ import java.util.*;
+ 
+ /**
+- * 网络位置的缓存<br/>
+- * 用于存储从网络获取的数据
++ * 缃戠粶浣嶇疆鐨勭紦瀛?br/>
++ * 鐢ㄤ簬瀛樺偍浠庣綉缁滆幏鍙栫殑鏁版嵁
+  */
+ public enum CommonNetworkCache implements ICommonResourceProvider {
+     INSTANCE;
+ 
+     public Map<ResourceLocation, GunData> gunData = new HashMap<>();
+     public Map<ResourceLocation, AttachmentData> attachmentData = new HashMap<>();
++    public Map<ResourceLocation, VariantData> attachmentVariantData = new HashMap<>();
++    public Map<ResourceLocation, SlotAdapterData> slotAdapterData = new HashMap<>();
+     public Map<ResourceLocation, RecipeFilter> recipeFilter = new HashMap<>();
+     public Map<ResourceLocation, BlockData> blockData = new HashMap<>();
+     public Map<ResourceLocation, CommonGunIndex> gunIndex = new HashMap<>();
+     public Map<ResourceLocation, CommonAmmoIndex> ammoIndex = new HashMap<>();
+     public Map<ResourceLocation, CommonAttachmentIndex> attachmentIndex = new HashMap<>();
++    public Map<ResourceLocation, CommonAttachmentVariantIndex> attachmentVariantIndex = new HashMap<>();
++    public Map<ResourceLocation, CommonSlotAdapterIndex> slotAdapterIndex = new HashMap<>();
+     public Map<ResourceLocation, CommonBlockIndex> blockIndex = new HashMap<>();
+     public Map<ResourceLocation, Set<String>> attachmentTags = new HashMap<>();
+     public Map<ResourceLocation, Set<String>> allowAttachmentTags = new HashMap<>();
+ 
+@@ -53,8 +57,20 @@ public enum CommonNetworkCache implements ICommonResourceProvider {
+     public AttachmentData getAttachmentData(ResourceLocation attachmentId) {
+         return attachmentData.get(attachmentId);
+     }
+ 
++    @Nullable
++    @Override
++    public VariantData getAttachmentVariantData(ResourceLocation variantDataId) {
++        return attachmentVariantData.get(variantDataId);
++    }
++
++    @Nullable
++    @Override
++    public SlotAdapterData getSlotAdapterData(ResourceLocation adapterDataId) {
++        return slotAdapterData.get(adapterDataId);
++    }
++
+     @Nullable
+     @Override
+     public BlockData getBlockData(ResourceLocation id) {
+         return blockData.get(id);
+@@ -81,16 +97,26 @@ public enum CommonNetworkCache implements ICommonResourceProvider {
+     public @Nullable CommonAttachmentIndex getAttachmentIndex(ResourceLocation attachmentId) {
+         return attachmentIndex.get(attachmentId);
+     }
+ 
++    @Override
++    public @Nullable CommonAttachmentVariantIndex getAttachmentVariantIndex(ResourceLocation variantId) {
++        return attachmentVariantIndex.get(variantId);
++    }
++
++    @Override
++    public @Nullable CommonSlotAdapterIndex getSlotAdapterIndex(ResourceLocation adapterId) {
++        return slotAdapterIndex.get(adapterId);
++    }
++
+     @Override
+     public @Nullable CommonBlockIndex getBlockIndex(ResourceLocation blockId) {
+         return blockIndex.get(blockId);
+     }
+ 
+     @Override
+     public @Nullable LuaTable getScript(ResourceLocation scriptId) {
+-        return null; // 脚本不需要同步
++        return null;
+     }
+ 
+     @Override
+     public Set<Map.Entry<ResourceLocation, CommonGunIndex>> getAllGuns() {
+@@ -106,8 +132,18 @@ public enum CommonNetworkCache implements ICommonResourceProvider {
+     public Set<Map.Entry<ResourceLocation, CommonAttachmentIndex>> getAllAttachments() {
+         return attachmentIndex.entrySet();
+     }
+ 
++    @Override
++    public Set<Map.Entry<ResourceLocation, CommonAttachmentVariantIndex>> getAllAttachmentVariants() {
++        return attachmentVariantIndex.entrySet();
++    }
++
++    @Override
++    public Set<Map.Entry<ResourceLocation, CommonSlotAdapterIndex>> getAllSlotAdapters() {
++        return slotAdapterIndex.entrySet();
++    }
++
+     @Override
+     public Set<Map.Entry<ResourceLocation, CommonBlockIndex>> getAllBlocks() {
+         return blockIndex.entrySet();
+     }
+@@ -124,33 +160,38 @@ public enum CommonNetworkCache implements ICommonResourceProvider {
+ 
+     public void clear() {
+         gunData.clear();
+         attachmentData.clear();
++        attachmentVariantData.clear();
++        slotAdapterData.clear();
+         gunIndex.clear();
+         ammoIndex.clear();
+         attachmentIndex.clear();
++        attachmentVariantIndex.clear();
++        slotAdapterIndex.clear();
+         blockIndex.clear();
+         recipeFilter.clear();
+         blockData.clear();
+-
+         attachmentTags.clear();
+         allowAttachmentTags.clear();
+         AllowAttachmentTagMatcher.resetCache();
+     }
+ 
+     public void fromNetwork(Map<DataType, Map<ResourceLocation, String>> cache) {
+         clear();
+-        // 延后处理
+         Map<DataType, Map<ResourceLocation, String>> delayed = new HashMap<>();
+         for (Map.Entry<DataType, Map<ResourceLocation, String>> entry : cache.entrySet()) {
+             switch (entry.getKey()) {
+                 case GUN_INDEX:
+                 case AMMO_INDEX:
+                 case ATTACHMENT_INDEX:
++                case ATTACHMENT_VARIANT_INDEX:
++                case SLOT_ADAPTER_INDEX:
+                 case BLOCK_INDEX:
+                     delayed.put(entry.getKey(), entry.getValue());
+                     break;
+-                default: fromNetwork(entry.getKey(), entry.getValue());
++                default:
++                    fromNetwork(entry.getKey(), entry.getValue());
+             }
+         }
+         for (Map.Entry<DataType, Map<ResourceLocation, String>> entry : delayed.entrySet()) {
+             fromNetwork(entry.getKey(), entry.getValue());
+@@ -164,52 +205,52 @@ public enum CommonNetworkCache implements ICommonResourceProvider {
+     private AttachmentData parseAttachmentData(String json) {
+         AttachmentData data = CommonAssetsManager.GSON.fromJson(json, AttachmentData.class);
+         JsonElement element = CommonAssetsManager.GSON.fromJson(json, JsonElement.class);
+         if (data != null) {
+-            // 序列化注册的配件属性修改
+-            AttachmentPropertyManager.getModifiers().forEach((key, value) -> {
+-                if (!element.isJsonObject()) {
+-                    return;
+-                }
+-                JsonObject jsonObject = element.getAsJsonObject();
+-                if (jsonObject.has(key)) {
+-                    JsonProperty<?> property = value.readJson(json);
+-                    property.initComponents();
+-                    data.addModifier(key, property);
+-                } else if (jsonObject.has(value.getOptionalFields())) {
+-                    // 为了兼容旧版本，读取可选字段名
+-                    JsonProperty<?> property = value.readJson(json);
+-                    property.initComponents();
+-                    data.addModifier(key, property);
+-                }
+-            });
++            AttachmentDataManager.initModifiers(data, element, CommonAssetsManager.GSON);
+         }
+         return data;
+     }
+ 
++    private GunData parseGunData(String json) {
++        GunData data = CommonAssetsManager.GSON.fromJson(json, GunData.class);
++        JsonElement element = CommonAssetsManager.GSON.fromJson(json, JsonElement.class);
++        GunDataManager.initExclusiveAttachmentModifiers(data, element);
++        return data;
++    }
++
+     private void resolveAttachmentTags(Map<ResourceLocation, String> data) {
+         for (Map.Entry<ResourceLocation, String> entry : data.entrySet()) {
+-            List<String> tags = CommonAssetsManager.GSON.fromJson(entry.getValue(), new TypeToken<>(){});
+-            if (entry.getKey().getPath().startsWith("allow_attachments/") && entry.getKey().getPath().length()>18) {
++            List<String> parsed = CommonAssetsManager.GSON.fromJson(entry.getValue(), new TypeToken<>(){});
++            Set<String> ordered = parsed == null
++                    ? Collections.emptySet()
++                    : Collections.unmodifiableSet(new LinkedHashSet<>(parsed));
++            if (entry.getKey().getPath().startsWith("allow_attachments/") && entry.getKey().getPath().length() > 18) {
+                 ResourceLocation gunId = entry.getKey().withPath(entry.getKey().getPath().substring(18));
+-                allowAttachmentTags.computeIfAbsent(gunId, (v) -> new HashSet<>()).addAll(tags);
++                allowAttachmentTags.put(gunId, ordered);
+             } else {
+-                attachmentTags.computeIfAbsent(entry.getKey(), (v) -> new HashSet<>()).addAll(tags);
++                attachmentTags.put(entry.getKey(), ordered);
+             }
+         }
+     }
+ 
+-
+     private void fromNetwork(DataType type, Map<ResourceLocation, String> data) {
++        if (type == DataType.ATTACHMENT_TAGS) {
++            resolveAttachmentTags(data);
++            return;
++        }
+         for (Map.Entry<ResourceLocation, String> entry : data.entrySet()) {
+             try {
+                 switch (type) {
+-                    case GUN_DATA -> gunData.put(entry.getKey(), parse(entry.getValue(), GunData.class));
++                    case GUN_DATA -> gunData.put(entry.getKey(), parseGunData(entry.getValue()));
+                     case GUN_INDEX -> gunIndex.put(entry.getKey(), parse(entry.getValue(), CommonGunIndex.class));
+                     case AMMO_INDEX -> ammoIndex.put(entry.getKey(), parse(entry.getValue(), CommonAmmoIndex.class));
+                     case ATTACHMENT_DATA -> attachmentData.put(entry.getKey(), parseAttachmentData(entry.getValue()));
+                     case ATTACHMENT_INDEX -> attachmentIndex.put(entry.getKey(), parse(entry.getValue(), CommonAttachmentIndex.class));
+-                    case ATTACHMENT_TAGS -> resolveAttachmentTags(data);
++                    case ATTACHMENT_VARIANT_DATA -> attachmentVariantData.put(entry.getKey(), parse(entry.getValue(), VariantData.class));
++                    case ATTACHMENT_VARIANT_INDEX -> attachmentVariantIndex.put(entry.getKey(), CommonAttachmentVariantIndex.getInstance(parse(entry.getValue(), AttachmentVariantIndexPOJO.class)));
++                    case SLOT_ADAPTER_DATA -> slotAdapterData.put(entry.getKey(), parse(entry.getValue(), SlotAdapterData.class));
++                    case SLOT_ADAPTER_INDEX -> slotAdapterIndex.put(entry.getKey(), CommonSlotAdapterIndex.getInstance(parse(entry.getValue(), SlotAdapterIndexPOJO.class)));
+                     case BLOCK_INDEX -> blockIndex.put(entry.getKey(), parse(entry.getValue(), CommonBlockIndex.class));
+                     case RECIPE_FILTER -> recipeFilter.put(entry.getKey(), parse(entry.getValue(), RecipeFilter.class));
+                     case BLOCK_DATA -> blockData.put(entry.getKey(), parse(entry.getValue(), BlockData.class));
+                 }
+diff --git a/src/main/java/com/tacz/guns/resource/network/DataType.java b/src/main/java/com/tacz/guns/resource/network/DataType.java
+index 0e43b905..dc3854fd 100644
+--- a/src/main/java/com/tacz/guns/resource/network/DataType.java
++++ b/src/main/java/com/tacz/guns/resource/network/DataType.java
+@@ -14,5 +14,9 @@ public enum DataType {
+     ATTACHMENT_TAGS,
+     ALLOW_ATTACHMENT_TAGS,
+     BLOCK_DATA,
+     BLOCK_INDEX,
++    ATTACHMENT_VARIANT_DATA,
++    ATTACHMENT_VARIANT_INDEX,
++    SLOT_ADAPTER_DATA,
++    SLOT_ADAPTER_INDEX,
+ }
+diff --git a/src/main/java/com/tacz/guns/resource/network/GunPackSync.java b/src/main/java/com/tacz/guns/resource/network/GunPackSync.java
+new file mode 100644
+index 00000000..6d8461e9
+--- /dev/null
++++ b/src/main/java/com/tacz/guns/resource/network/GunPackSync.java
+@@ -0,0 +1,110 @@
++package com.tacz.guns.resource.network;
++
++import java.io.ByteArrayInputStream;
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.util.*;
++import java.util.zip.GZIPInputStream;
++import java.util.zip.GZIPOutputStream;
++
++/** 服务端缓存快照与客户端接收端共用的压缩、分片协议。 */
++public final class GunPackSync {
++    public static final int CHUNK_SIZE = 256 * 1024;
++    public static final int MAX_SYNC_SIZE = 64 * 1024 * 1024;
++
++    private GunPackSync() {
++    }
++
++    public static List<Part> compressAndSplit(byte[] uncompressed) throws IOException {
++        checkSize(uncompressed.length);
++        ByteArrayOutputStream output = new ByteArrayOutputStream();
++        try (GZIPOutputStream gzip = new GZIPOutputStream(output)) {
++            gzip.write(uncompressed);
++        }
++        byte[] compressed = output.toByteArray();
++        checkSize(compressed.length);
++
++        UUID transferId = UUID.randomUUID();
++        List<Part> parts = new ArrayList<>();
++        for (int offset = 0; offset < compressed.length; offset += CHUNK_SIZE) {
++            parts.add(new Part(transferId, offset / CHUNK_SIZE, compressed.length, uncompressed.length,
++                    Arrays.copyOfRange(compressed, offset, Math.min(offset + CHUNK_SIZE, compressed.length))));
++        }
++        return List.copyOf(parts);
++    }
++
++    private static byte[] decompress(byte[] compressed, int uncompressedSize) throws IOException {
++        try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
++            // 多读取一个字节以检查长度声明，避免无上限地解压数据。
++            byte[] uncompressed = gzip.readNBytes(uncompressedSize + 1);
++            if (uncompressed.length != uncompressedSize) {
++                throw new IOException("Gun pack sync decompressed size does not match " + uncompressedSize);
++            }
++            return uncompressed;
++        }
++    }
++
++    private static void checkSize(int size) {
++        if (size <= 0 || size > MAX_SYNC_SIZE) {
++            throw new IllegalArgumentException("Gun pack sync size must be between 1 and " + MAX_SYNC_SIZE + " bytes: " + size);
++        }
++    }
++
++    public record Part(UUID transferId, int index, int compressedSize, int uncompressedSize, byte[] data) {
++        public Part {
++            Objects.requireNonNull(transferId);
++            Objects.requireNonNull(data);
++            checkSize(compressedSize);
++            checkSize(uncompressedSize);
++            int partCount = (compressedSize + CHUNK_SIZE - 1) / CHUNK_SIZE;
++            if (index < 0 || index >= partCount) {
++                throw new IllegalArgumentException("Invalid gun pack sync part index: " + index);
++            }
++            int expectedSize = Math.min(CHUNK_SIZE, compressedSize - index * CHUNK_SIZE);
++            if (data.length != expectedSize) {
++                throw new IllegalArgumentException("Invalid gun pack sync part size: " + data.length);
++            }
++        }
++    }
++
++    /** 同时只接收一个同步快照；连接切换时需要清理。 */
++    public static final class Receiver {
++        private UUID transferId;
++        private byte[] compressed;
++        private int uncompressedSize;
++        private int nextIndex;
++
++        /** TCP 保证分片有序，只有收到最后一片才返回解压后的完整数据。 */
++        public byte[] accept(Part part) throws IOException {
++            if (part.index() == 0) {
++                clear();
++                transferId = part.transferId();
++                compressed = new byte[part.compressedSize()];
++                uncompressedSize = part.uncompressedSize();
++            }
++            if (!part.transferId().equals(transferId) || part.index() != nextIndex
++                    || compressed.length != part.compressedSize() || uncompressedSize != part.uncompressedSize()) {
++                clear();
++                throw new IllegalArgumentException("Inconsistent or out-of-order gun pack sync part");
++            }
++            int offset = part.index() * CHUNK_SIZE;
++            System.arraycopy(part.data(), 0, compressed, offset, part.data().length);
++            nextIndex++;
++            if (offset + part.data().length < compressed.length) {
++                return null;
++            }
++
++            byte[] complete = compressed;
++            int completeSize = uncompressedSize;
++            clear();
++            return decompress(complete, completeSize);
++        }
++
++        public void clear() {
++            transferId = null;
++            compressed = null;
++            uncompressedSize = 0;
++            nextIndex = 0;
++        }
++    }
++}
