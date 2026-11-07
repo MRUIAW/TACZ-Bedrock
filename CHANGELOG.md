@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.34] - 2026-11-07
+
+### Fixed
+
+- Charged triggers can interrupt round-by-round reloads before receiving a ready
+  grant, matching TACZ 1.2.0's rejected-charge cancellation path. HOLD presses are
+  included; successful semi-auto held presses and the once-per-client-tick cancel
+  gate remain unchanged. No shot is sent without the existing server grant.
+- Add synthetic regression coverage for input decisions, tick gating, stale grants,
+  reload decay and authoritative post-cancel charging. Java comparison, retained
+  differences and runtime checklist: `docs/COMPAT-120-B-0.4.34.md`.
+- Reserve 0.4.33 for the independent compat-120-a batch; this batch does not include it.
+
 ## [0.4.32] - 2026-11-07
 
 ### Added

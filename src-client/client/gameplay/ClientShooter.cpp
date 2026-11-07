@@ -53,6 +53,7 @@
 #include "gun/ClientWorldSession.h"
 #include "gun/ClientStateLock.h"
 #include "gun/ClientTickGate.h"
+#include "gun/ChargeRules.h"
 #include "gun/BoltRules.h"
 #include "gun/HeatSync.h"
 #include "mod/TaczMod.h"
@@ -568,21 +569,18 @@ void frame() {
         if (!chargeGun) return;
     }
     bool continuous = gun::firesContinuously(gun->entry->data, gun->state.fireMode);
-    if (!chargeGun && !continuous && lastShotSucceeded) return;
-    if (auto charge = gun->entry->data.chargeDataFor(gun->state.fireMode)) {
-        if ((charge->type == pack::ChargeType::Auto && !triggerDown)
-            || (charge->type == pack::ChargeType::Hold && triggerDown)) return;
-    }
-    if (chargeGun && (!localSyncedState().chargeReady()
-        || localSyncedState().chargeScope() != chargeScope
-        || localSyncedState().chargeSequence() == consumedChargeSequence)) return;
+    auto actions = gun::clientChargeActions(gun->entry->data.chargeDataFor(gun->state.fireMode),
+        triggerDown.load(), continuous, lastShotSucceeded, localSyncedState().chargeReady(),
+        localSyncedState().chargeScope(), chargeScope, localSyncedState().chargeSequence(), consumedChargeSequence,
+        gun::isReloading(reloadType()), reloadCancelTickGate, clientTickCount.load(std::memory_order_relaxed));
     // Java's shoot attempts/cancellation run once per client tick (ShootKey.java:
-    // 40-43, LocalPlayerMixin.java:34-36). Only cancel side effects are tick-gated;
+    // 40-43, LocalPlayerMixin.java:169-172). Only cancel side effects are tick-gated;
     // retain frame-driven shooting and success-only semi-auto press consumption.
-    if (gun::isReloading(reloadType()) && reloadCancelTickGate.tryAcquire(clientTickCount.load(std::memory_order_relaxed))) {
+    if (actions.cancelReload) {
         net::CancelReloadPacket{}.sendToServer();
         anim::cancelReload();
     }
+    if (!actions.attemptShoot) return;
     if (shoot(*gun, nowMs(), continuous && lastShotSucceeded)) lastShotSucceeded = true;
 }
 

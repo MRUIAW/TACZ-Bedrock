@@ -10,6 +10,127 @@
 
 using namespace tacz;
 
+TEST_CASE("Charge reload interruption responds before a server grant without shooting") {
+    gun::ClientTickGate gate;
+    for (auto type : {pack::ChargeType::Auto, pack::ChargeType::Hold, pack::ChargeType::Delay}) {
+        pack::ChargeData d; d.type = type;
+        gate.reset();
+        auto action = gun::clientChargeActions(&d, true, false, false, false, 1, 1, 0, 0, true, gate, 7);
+        CHECK(action.cancelReload); // round-by-round feeding, no ready grant
+        CHECK_FALSE(action.attemptShoot);
+    }
+}
+
+TEST_CASE("Charge reload cancellation remains once per client tick and uses Java isCharge input") {
+    pack::ChargeData d;
+    gun::ClientTickGate gate;
+    auto decide = [&](bool held, bool continuous, bool succeeded, bool reloading, uint64_t tick) {
+        return gun::clientChargeActions(&d, held, continuous, succeeded, false, 1, 1, 0, 0, reloading, gate, tick);
+    };
+    CHECK_FALSE(decide(true, false, false, false, 7).cancelReload);
+    CHECK(decide(true, false, false, true, 7).cancelReload); // non-reload did not consume gate
+    for (int frame = 0; frame < 8; ++frame) {
+        auto action = decide(true, false, false, true, 7);
+        CHECK_FALSE(action.cancelReload);
+        CHECK_FALSE(action.attemptShoot);
+    }
+    CHECK_FALSE(decide(false, false, false, true, 7).cancelReload);
+    CHECK_FALSE(decide(true, false, false, true, 7).cancelReload); // release never rearms gate
+    CHECK(decide(true, false, false, true, 8).cancelReload);
+    CHECK_FALSE(decide(true, false, true, true, 9).cancelReload); // successful SEMI held press
+    CHECK(decide(true, true, true, true, 9).cancelReload); // AUTO/continuous BURST
+    gate.reset();
+    CHECK(decide(true, false, false, true, 9).cancelReload);
+    for (auto type : {pack::ChargeType::Auto, pack::ChargeType::Hold, pack::ChargeType::Delay}) {
+        d.type = type;
+        auto released = decide(false, false, false, true, 10);
+        CHECK_FALSE(released.cancelReload);
+        CHECK_FALSE(released.attemptShoot);
+        auto idle = decide(true, false, false, false, 10);
+        CHECK_FALSE(idle.cancelReload);
+        CHECK_FALSE(idle.attemptShoot);
+    }
+}
+
+TEST_CASE("Charge input actions preserve ordinary guns and scope and sequence authorization") {
+    gun::ClientTickGate gate;
+    for (bool held : {false, true}) for (bool continuous : {false, true}) for (bool succeeded : {false, true}) {
+        gate.reset();
+        auto action = gun::clientChargeActions(nullptr, held, continuous, succeeded, false, 9, 1, 0, 0, true, gate, 1);
+        bool expected = held && (continuous || !succeeded);
+        CHECK(action.cancelReload == expected);
+        CHECK(action.attemptShoot == expected);
+    }
+    pack::ChargeData d;
+    for (bool ready : {false, true}) for (int64_t scope : {1, 2}) for (int64_t sequence : {4, 5}) {
+        auto action = gun::clientChargeActions(&d, true, false, false, ready, scope, 1, sequence, 4, false, gate, 2);
+        CHECK_FALSE(action.cancelReload);
+        CHECK(action.attemptShoot == (ready && scope == 1 && sequence != 4));
+    }
+    d.type = pack::ChargeType::Hold;
+    CHECK_FALSE(gun::clientChargeActions(&d, true, false, false, true, 1, 1, 5, 4, false, gate, 3).attemptShoot);
+    CHECK(gun::clientChargeActions(&d, false, false, false, true, 1, 1, 5, 4, false, gate, 3).attemptShoot);
+    d.type = pack::ChargeType::Delay;
+    CHECK(gun::clientChargeActions(&d, false, false, false, true, 1, 1, 5, 4, false, gate, 3).attemptShoot);
+}
+
+TEST_CASE("Charge cancelled reload waits for authoritative ticks and cannot create a ready grant") {
+    pack::ChargeData d;
+    d.increasePerTick = .25f; d.decreasePerTick = .125f; d.decreaseOnFire = 1;
+    gun::ChargeState server;
+    gun::ClientTickGate gate;
+    server.input(true);
+    server.tick(&d, false, true, false); // reload preCheck -> IS_RELOADING
+    auto cancel = gun::clientChargeActions(&d, true, false, false, server.ready, 1, 1,
+        server.readySequence, 0, true, gate, 1);
+    REQUIRE(cancel.cancelReload);
+    CHECK_FALSE(cancel.attemptShoot);
+    CHECK_FALSE(server.accepts(server.readySequence));
+    // interrupt_reload requests a stop; the current shell/finishing animation may still run.
+    for (int i = 0; i < 3; ++i) server.tick(&d, false, true, false);
+    CHECK(server.progress == 0);
+    CHECK(server.readySequence == 0);
+    for (int i = 0; i < 3; ++i) {
+        server.tick(&d, true, true, false); // tickReload finally reported idle
+        auto waiting = gun::clientChargeActions(&d, true, false, false, server.ready, 1, 1,
+            server.readySequence, 0, false, gate, 2 + i);
+        CHECK_FALSE(waiting.cancelReload);
+        CHECK_FALSE(waiting.attemptShoot);
+        CHECK_FALSE(server.ready);
+    }
+    server.tick(&d, true, true, false);
+    REQUIRE(server.ready);
+    auto fire = gun::clientChargeActions(&d, true, false, false, server.ready, 1, 1,
+        server.readySequence, 0, false, gate, 5);
+    CHECK_FALSE(fire.cancelReload);
+    CHECK(fire.attemptShoot);
+    auto granted = server.readySequence;
+    REQUIRE(server.accepts(granted));
+    server.fired(d);
+    CHECK_FALSE(server.accepts(granted));
+}
+
+TEST_CASE("Charge reload blocking decays AUTO and DELAY but preserves HOLD threshold without grant") {
+    for (auto type : {pack::ChargeType::Auto, pack::ChargeType::Hold, pack::ChargeType::Delay}) {
+        pack::ChargeData d; d.type = type;
+        d.increasePerTick = .25f; d.decreasePerTick = .125f; d.fireThreshold = .5f;
+        gun::ChargeState server;
+        server.input(true);
+        server.tick(&d, true, true, false);
+        server.tick(&d, true, true, false);
+        server.tick(&d, false, true, false); // same canCharge=false as tickCharge while reloading
+        CHECK_FALSE(server.ready);
+        CHECK(server.readySequence == 0);
+        CHECK(server.progress == (type == pack::ChargeType::Hold ? .5f : .375f));
+        if (type != pack::ChargeType::Hold) CHECK_FALSE(server.charging);
+        server.clear(); server.input(true); server.tick(&d, true, true, false);
+        server.tick(&d, false, true, false); // HOLD below threshold decays too
+        CHECK(server.progress == .125f);
+        CHECK_FALSE(server.charging);
+        CHECK_FALSE(server.ready);
+    }
+}
+
 TEST_CASE("Charge data is per fire mode and uses Java POJO defaults") {
     auto data = pack::parseGunData(pack::parseJsonText(R"({"charging":{"semi":{},"auto":{
         "type":"hold","increase_per_tick":0.1,"decrease_per_tick":0.2,"decrease_on_fire":0.8,
