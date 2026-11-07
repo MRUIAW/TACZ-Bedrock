@@ -182,7 +182,7 @@ TEST_CASE("HUD PNGs are authorized TACZ jar assets and embedded byte-for-byte") 
         auto relative=std::filesystem::relative(entry.path(),textures).generic_string();
         auto embedded=pack::builtinAsset("assets/tacz/textures/"+relative); REQUIRE(embedded);
         std::ifstream file(entry.path(),std::ios::binary); std::string bytes{std::istreambuf_iterator<char>(file),{}};
-        std::ifstream authorized(root/"_reference/TACZ/src/main/resources/assets/tacz/textures"/relative,std::ios::binary);
+        std::ifstream authorized(root/"_reference/TACZ-1.1.8/src/main/resources/assets/tacz/textures"/relative,std::ios::binary);
         std::string reference{std::istreambuf_iterator<char>(authorized),{}};
         CHECK(bytes==reference); CHECK(*embedded==bytes); REQUIRE(embedded->size()>8);
         CHECK(embedded->substr(0,8)==std::string_view("\x89PNG\r\n\x1a\n",8)); ++count;

@@ -3,7 +3,7 @@ import json
 import math
 from pathlib import Path
 
-SOURCE = Path(__file__).resolve().parents[1] / "_reference/TACZ/src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/geo_models/gun/ak47_geo.json"
+SOURCE = Path(__file__).resolve().parents[1] / "_reference/TACZ-1.1.8/src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/geo_models/gun/ak47_geo.json"
 
 
 def sub(a, b):

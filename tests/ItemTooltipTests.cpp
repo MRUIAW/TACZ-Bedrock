@@ -23,7 +23,7 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
         auto path=std::string("assets/tacz/lang/")+locale+".json";
         auto embedded=pack::builtinAsset(path); REQUIRE(embedded);
         auto selected=pack::parseJsonText(std::string(*embedded));
-        std::ifstream input(std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ/src/main/resources"/path);
+        std::ifstream input(std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.1.8/src/main/resources"/path);
         REQUIRE(input.good()); auto source=nlohmann::json::parse(input);
         REQUIRE(selected.size()==10);
         for (auto const& [key,value]:selected.items()) {

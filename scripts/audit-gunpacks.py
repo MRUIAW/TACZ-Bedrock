@@ -97,7 +97,7 @@ def main():
     }
     # Compare serialized field names against upstream TACZ POJOs, not a guessed
     # Arcana schema. Custom script_param and transform/maps are intentionally opaque.
-    java = ROOT / "_reference/TACZ/src/main/java/com/tacz/guns"
+    java = ROOT / "_reference/TACZ-1.1.8/src/main/java/com/tacz/guns"
     def fields(name):
         matches = list(java.rglob(name + ".java"))
         return set(re.findall(r'@SerializedName\("([^"]+)"\)', matches[0].read_text(encoding="utf-8"))) if matches else set()

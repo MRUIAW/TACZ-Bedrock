@@ -156,7 +156,7 @@ target("tacz-tests")
     add_defines(format('TACZ_PROJECT_DIR="%s"', os.projectdir():gsub("\\", "/")))
     -- The reference TACZ checkout supplies the default gun pack for integration tests.
     add_defines(format('TACZ_DEFAULT_PACK_DIR="%s"',
-        path.join(os.projectdir(), "_reference/TACZ/src/main/resources/assets/tacz/custom/tacz_default_gun"):gsub("\\", "/")))
+        path.join(os.projectdir(), "_reference/TACZ-1.1.8/src/main/resources/assets/tacz/custom/tacz_default_gun"):gsub("\\", "/")))
 
 target("tacz-pack-audit")
     add_rules("tacz.builtin_assets")

@@ -1,8 +1,8 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.32**（2026-11-07，爆炸 0.4.29、过热 0.4.30、蓄力 0.4.31、背包直接供弹 0.4.32 均已实现待验收；已验收适配基线 0.4.28，目标 Minecraft Bedrock 1.26.60 + LeviLamina 26.60.3）。server 临时按 ID 判断靶方块，待 LL 修复导出后恢复 vftable。
+> 当前开发版本 **0.4.32**（2026-11-07，目标 Minecraft Bedrock 1.26.60 + LeviLamina 26.60.3，对照 TACZ 1.1.8）。爆炸、过热、蓄力、背包直接供弹已实机验收（爆炸粒子有两个已知问题）。server 临时按 ID 判断靶方块，待 LL 修复导出后恢复 vftable。
 >
-> - **近期进展**：26.60 移植验收通过，含网络包握手、子弹命中玩家（0.4.27，此前 26.51 上也打不到玩家）、鼠标拿起枪/弹药的图标（0.4.28）。子弹命中方块时调用原版方块回调（标靶红石、钟）因 Bedrock 标靶要求 ProjectileComponent 而搁置，见 [PORT-26.60](PORT-26.60.md) 与第四节。原生手臂 D2 仍搁置，D1 记录保留。0.4.25 袖层细线消失仅初步验收，见 [SLEEVE-INSET](SLEEVE-INSET.md)。
+> - **近期进展**：阶段 4 的爆炸、过热、蓄力、背包供弹（0.4.29–0.4.32）验收；剩近战。参考源码已区分为 `_reference/TACZ-1.1.8`（我们移植的版本）和 `TACZ-1.2.0`，正在做只读差异审计，尚未决定是否跟进 1.2.0。26.60 移植验收通过，含网络包握手、子弹命中玩家（0.4.27，此前 26.51 上也打不到玩家）、鼠标拿起枪/弹药的图标（0.4.28）。子弹命中方块时调用原版方块回调（标靶红石、钟）因 Bedrock 标靶要求 ProjectileComponent 而搁置，见 [PORT-26.60](PORT-26.60.md) 与第四节。原生手臂 D2 仍搁置，D1 记录保留。0.4.25 袖层细线消失仅初步验收，见 [SLEEVE-INSET](SLEEVE-INSET.md)。
 > - **已知缺口**：烟遇墙无碰撞（含碰撞组件的粒子定义会被引擎丢弃，原因未定位）；经典皮肤仍未绑定；右手袖层末端细线已初步消除（0.4.25），有袖层贴图的皮肤上是否正常待经典皮肤绑定后复查。
 > - **烟能飘多远**：未装 UtilityRenderDistanceExpansion 时，约 80 格后随原生追踪范围停止（与 Java 的 80 格一致）；装了该模组（服务端 `actor_interest_chunks`、客户端 `entity_range`）后可延伸到很远，这是扩展，不是 Java 行为。
 > - **搁置项**：server 靶方块临时方案待 LL 修复导出后撤回；粒子后续工作、经典皮肤绑定、标靶红石仍暂缓，见第四节。曳光弹顺延 **0.4.29+**。
@@ -108,12 +108,13 @@
 | 项目 | 状态 | 版本 | 备注 |
 | --- | :---: | --- | --- |
 | 手动拉栓（AWP、Kar98、M870 等栓动/泵动枪） | ✅ | 0.4.8–0.4.11 | 默认拉栓（0.4.8）、Lua 拉栓（0.4.9）、getAttachment（0.4.10）、Lua 射击（0.4.11）已按版本记录验收；见 [BOLT-0.4.8](BOLT-0.4.8.md)、[BOLT-0.4.9](BOLT-0.4.9.md)、[ATTACHMENT-0.4.10](ATTACHMENT-0.4.10.md)、[SHOOT-0.4.11](SHOOT-0.4.11.md) |
-| 过热（Minigun 等 heat 数据枪） | 🟡 已实现待验收 | 0.4.30 | 服务端权威热量/冷却/锁、NBT、间隔/散布倍率、Lua、同步/动画/HUD；见 [HEAT-0.4.30](HEAT-0.4.30.md)；Minigun 需与背包供弹一起实测 |
-| 背包直接供弹（Minigun、sfms:tb23） | 🟡 已实现待验收 | 0.4.32 | 服务端背包/虚拟备弹扣除、客户端检查及 HUD/动画供弹视图；见 [INVENTORY-AMMO-0.4.32](INVENTORY-AMMO-0.4.32.md) |
-| 蓄力（Rhino 357、Taurus 等） | 🟡 已实现待验收 | 0.4.31 | AUTO/HOLD/DELAY、服务端权威 tick、输入/同步、Lua/动画；见 [CHARGE-0.4.31](CHARGE-0.4.31.md) |
-| 爆炸（M320、RPG-7 等） | 🟡 已实现待验收 | 0.4.29 | 服务端命中/空中引信、Java 自定义范围伤害/击退、单实体判定、原生表现及按枪包破坏方块；无新 hook，双端实机待验收，见 [EXPLOSION-0.4.29](EXPLOSION-0.4.29.md) |
+| 过热（Minigun 等 heat 数据枪） | ✅ | 0.4.30 | 服务端权威热量/冷却/锁、NBT、间隔/散布倍率、Lua、同步/动画/HUD；用户实测 Minigun 过热正常（2026-11-07）；见 [HEAT-0.4.30](HEAT-0.4.30.md) |
+| 背包直接供弹（Minigun、sfms:tb23） | ✅ | 0.4.32 | 服务端背包/虚拟备弹扣除、客户端检查及 HUD/动画供弹视图；用户实测 Minigun 背包供弹正常（2026-11-07）；未实现弹药盒（本项目没有该物品）；见 [INVENTORY-AMMO-0.4.32](INVENTORY-AMMO-0.4.32.md) |
+| 蓄力（Rhino 357、Taurus 等） | ✅ | 0.4.31 | AUTO/HOLD/DELAY、服务端权威 tick、输入/同步、Lua/动画；用户实测蓄力正常（2026-11-07）；HOLD/DELAY 模式没有用独立配置测试；见 [CHARGE-0.4.31](CHARGE-0.4.31.md) |
+| 爆炸（M320、RPG-7 等） | 🟡 | 0.4.29 | 服务端命中/空中引信、Java 自定义范围伤害/击退、单实体判定、按枪包破坏方块；用户实测伤害和方块破坏正常（2026-11-07）。**已知问题：爆炸粒子在约 32 格外不显示；RPG 与 M320 的爆炸粒子半透明**（原生爆炸表现，未查原因，随粒子后续处理）；见 [EXPLOSION-0.4.29](EXPLOSION-0.4.29.md) |
 | 近战（螳螂刀、武士刀等） | ⬜ | — | tick_heat 分发验收不代表近战机制完成 |
 | 自带配件 `builtin_attachments`（如 AUG 默认瞄具） | → | — | 用户决定（2026-11-07）移交阶段 7，与配件系统一起做：Java 渲染、瞄准倍率、相机、鼠标灵敏度都要先查配件索引，依赖配件数据加载 |
+| 命令 `/tacz give ammo` 的弹药 ID 参数 | ⬜ | — | 0.4.32 实测：`/tacz give ammo tacz:308 64` 报语法错误（意外的 `:`），加引号 `"tacz:308"` 可用。参数类型按冒号处理，待改成直接接受命名空间 ID（`/tacz ammo <数量>` 不受影响） |
 | 第三方枪包扩展字段与 Lua 接口 | 🟡 | 0.4.10–0.4.11 | 已完成上述配件查询及 Lua 射击接口，其余按审计清单逐项实现；Arcana 专属部分见阶段 9 |
 
 ### 阶段 5：效果 🟡
@@ -219,7 +220,7 @@
 | --- | --- | --- |
 | 子弹命中方块时调用原版 onProjectileHit（标靶红石、钟等） | ⬜ 搁置（2026-11-06） | **Bedrock TargetBlock 需要 ProjectileComponent，当前 tacz:bullet 没有该组件；按用户要求停止接入。** Java TACZ 在 AmmoHitBlockEvent 未取消后、爆炸/弹孔前调用原版行为。仅移动 actor 到命中点不能通过门禁；可选方案与资格/命中数据要求见 [PROJECTILE-BLOCK-26.60](PROJECTILE-BLOCK-26.60.md)。未改子弹组件/类型，未接入回调。 |
 | 升级到 LeviLamina 26.60 / MC 1.26.60 | 🔧 双端链接通过，待实机验收 | **用户新决定（2026-11-06）：server 临时按方块 ID 判断靶方块，client 保留 vftable，待 LL 修复 server 导出后恢复。** 0.4.26 双端 Release 编译/链接成功，缺失符号均为 0；484 用例 / 1,330,026 断言通过，双端产物与 BP/RP 已 stage。未部署/未发布；hi2 与 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60` 的 LL 由用户自行升到 26.60.3，本轮不操作实例。保留 overlay/helper/cursor 风险和原生手臂搁置状态，详见 [PORT-26.60](PORT-26.60.md) |
-| 粒子后续（暂缓） | 等粒子 API 完善 | **用户决定（2026-11-05）：粒子相关等粒子 API 完善后再做。** 包含：campfire 尾迹碰撞（含碰撞组件的定义被引擎丢弃，原因未定位）、`smoke` / `mycelium` 迁移为自定义粒子（解决 AWP 距离与首段）、Java 任意粒子到 Bedrock 的映射（枪包扫描见下）、运行时直接注册粒子定义（TACZ 1.2.0 枪包可能自带粒子）、回收监控。**已完成的 campfire 尾迹保持现状。** 现有枪包实际用到的 Java 粒子：`mycelium` 17、`campfire_signal_smoke` 3、`lava` 4、`end_rod` 2、`crit` 2、`smoke` 1（另 11 处名字为空，模板未填，忽略） |
+| 粒子后续（暂缓） | 等粒子 API 完善 | **用户决定（2026-11-05）：粒子相关等粒子 API 完善后再做。** 包含：爆炸粒子两个问题（0.4.29 实测，2026-11-07：约 32 格外不显示；RPG/M320 半透明，原因均未查）、campfire 尾迹碰撞（含碰撞组件的定义被引擎丢弃，原因未定位）、`smoke` / `mycelium` 迁移为自定义粒子（解决 AWP 距离与首段）、Java 任意粒子到 Bedrock 的映射（枪包扫描见下）、运行时直接注册粒子定义（TACZ 1.2.0 枪包可能自带粒子）、回收监控。**已完成的 campfire 尾迹保持现状。** 现有枪包实际用到的 Java 粒子：`mycelium` 17、`campfire_signal_smoke` 3、`lava` 4、`end_rod` 2、`crit` 2、`smoke` 1（另 11 处名字为空，模板未填，忽略） |
 | 经典皮肤绑定 | 等 API / 线程与发布契约复核 | **用户决定（2026-11-05）：继续等 API，不放宽资格判断、不批准 hook。** 0.4.24 的 26.51 SDK 中四个关键类型为空；26.60.1 已补 `GeometryPtr`、`SkinProcessingRequest`、`PersonaNetworkHandlerDelegate`、`FrameUpdateContext` 成员，但不代表 ThreadOwner 跨线程读取与发布契约已经验证，本轮仅升级，不开展绑定。引擎按 serialized full ID 创建独立皮肤资源，不能直接当本地玩家组件读取。见 [SKIN-0.4.24](SKIN-0.4.24.md) 与 [PORT-26.60](PORT-26.60.md)。现状：保留默认 Steve/Alex 和"更新中拒绝旧纹理"保护。**用户判断（2026-11-06）：所需 API 里有涉及 marketplace 的部分，那些不会下放，改为优先走下面的原生手臂路线** 26.60.3 API 只读复核（2026-11-07）：仍受 owner/身份世代/发布契约阻塞，见 [SKIN-26.60](SKIN-26.60.md)。 |
 | 原生手臂路线（引擎自己画带皮肤的手，TACZ 只控制姿态） | ⬜ 搁置（2026-11-06） | **D2 实测崩溃，用户决定搁置分支 `native-arm-d1`，优先做 26.60 升级。** D2（`89099b3`，在 D1 基础上再加 `Model::dataDrivenDraw`、`ModelPart::generateBoneTransformMatrices` 两个只读 hook，后者 vectorcall）部署到 hi2 后，用户空手执行 `/taczarm diag 30` 即崩溃；D1 单独运行时无崩溃，故疑点在 D2 新增的两个 hook 或其观察代码，**未分析转储、未定位原因**。之前的说明保留如下：| **用户决定（2026-11-06）：继续推进。** 理由：原生玩家渲染本身支持皮肤、宽细手臂、袖层、Persona 和自定义模型，可以绕开经典皮肤读取所需的、可能永远不会开放的 marketplace 相关 API。可行性调查见 `Temp/opencode/native-arm-feasibility.md`。分阶段：D1 只读观察（已完成）→ D2 观察矩阵最终被谁使用 → E1 有限姿态覆盖实验 → E2 复杂皮肤、生命周期与三后端 |
 | 原生手臂 D1：只读诊断（分支 `native-arm-d1`，`21a222e`） | 🔘 ✅ 完成（2026-11-06，hi2 / deferred） | 恰好新增 2 个只读 hook：`DataDrivenRenderer::$render`、`ClientAnimationComponent::getBoneOrientationsFromGeometry`；命令 `/taczarm diag <N>`，见 `docs/NATIVE-ARM-D1.md`（在该分支）。用户实测 4 个窗口（空手、挥手、地图、持枪），无崩溃：① 第一人称 pass 里引擎画的是**本地玩家**（`actorLocal=true`、`owningClient=true`），渲染器为 `DataDrivenRenderer`；② `default` 几何 17 块骨骼中可读到 `leftarm`、`leftsleeve`、`rightarm`、`rightsleeve`，**袖层矩阵与对应手臂完全一致**；另有 48 块骨骼的 `layer` 几何，无手臂骨骼；③ 骨骼读取全部发生在**原生渲染过程中**（`during-origin`），每次渲染读 3 次；④ 手臂姿态实时变化（窗口内右臂 15 种、左臂 11 种矩阵，含挥手与地图姿态）；⑤ 持枪时 `scopeOpened=false`、`originPasses=0`、`gunSkipped=1`，与预期一致：持枪时 TACZ 接管渲染，原版画手路径不执行。**未验证**：修改骨骼矩阵能否改变屏幕上的手臂；持枪时如何放行原版画手又不画出原版物品；`variable.is_first_person` 未读；第一人称 pass 外还有大量其他 actor 渲染，需靠 `actorLocal` 区分 |
