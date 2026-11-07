@@ -344,6 +344,7 @@ GunData parseGunData(nlohmann::json const& j) {
     }
     read(j, "can_crawl", data.canCrawl);
     read(j, "can_slide", data.canSlide);
+    read(j, "allow_ammo_unload", data.allowAmmoUnload);
     readEnum(j, "bolt", data.bolt, parseBolt);
     read(j, "rpm", data.rpm);
     if (auto* bullet = object(j, "bullet")) data.bullet = parseBullet(*bullet);

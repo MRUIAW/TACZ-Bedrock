@@ -15,6 +15,7 @@
 #include <sol/sol.hpp>
 #include "lua/BooleanCoercion.h"
 #include "lua/NumericCoercion.h"
+#include "gun/UnloadEligibility.h"
 
 namespace tacz::lua {
 
@@ -87,6 +88,8 @@ struct GunLogic::Impl {
     sol::protected_function      boltDispatch;
     sol::protected_function      voidDispatch;
     sol::protected_function      asyncDispatch;
+    sol::protected_function      unloadDispatch;
+    sol::protected_function      unloadCapability;
 
     std::unordered_map<std::string, std::optional<sol::table>> scripts;      // by module name
     std::map<pack::ResourceId, sol::table>                     scriptParams; // GunData.script_param
@@ -135,6 +138,21 @@ struct GunLogic::Impl {
         lua["UNKNOWN"] = 3;
 
         registerApi();
+
+        unloadCapability = lua.safe_script(R"(
+            local type = type
+            return function(module) return type(module.unload_ammo) == 'function' end
+        )", sol::script_pass_on_error).get<sol::protected_function>();
+        unloadDispatch = lua.safe_script(R"(
+            local type, error = type, error
+            return function(api, module)
+                local fn = module.unload_ammo
+                if fn == nil then return false end
+                if type(fn) ~= 'function' then error('unload_ammo: function or nil expected') end
+                fn(api)
+                return true
+            end
+        )", sol::script_pass_on_error).get<sol::protected_function>();
 
         // Strict boolean-hook dispatch, shared by bolt and reload start.
         // Protect lookup too: __index may execute Lua or throw. Nil alone means
@@ -465,6 +483,32 @@ bool GunLogic::tickBolt(ScriptApi& api) {
 }
 
 void GunLogic::shoot(ScriptApi& api) { api.logic = this; mImpl->dispatchVoid(api, "shoot", 0, true); }
+bool GunLogic::hasUnloadAmmoScript(pack::GunData const& data) {
+    auto table = data.script ? mImpl->script(*data.script) : std::nullopt;
+    if (!table) return false;
+    mImpl->instructionBudget = InstructionLimit;
+    auto result = mImpl->unloadCapability(*table);
+    if (!result.valid()) {
+        sol::error error = result;
+        mImpl->warnOnce("unload-capability:" + data.script->toString(), error.what());
+        return false;
+    }
+    return result.get<bool>();
+}
+bool GunLogic::canUnloadAmmo(pack::GunData const& data) {
+    return gun::canUnloadAmmo(data, hasUnloadAmmoScript(data));
+}
+bool GunLogic::unloadAmmo(ScriptApi& api) {
+    api.logic = this;
+    if (!canUnloadAmmo(*api.data)) return false;
+    auto fallback = [&] { api.refreshView(); api.unloadAmmo(1, -1); api.commitView(); };
+    auto table = api.data->script ? mImpl->script(*api.data->script) : std::nullopt;
+    if (!table) { fallback(); return true; }
+    auto result = mImpl->call(api, mImpl->unloadDispatch, "unload_ammo", *table);
+    if (!result.valid()) return false;
+    if (!result.get<bool>()) fallback();
+    return true;
+}
 void GunLogic::tickHeat(ScriptApi& api, int64_t timestamp) { api.logic = this; mImpl->dispatchHeat(api, "tick_heat", timestamp, false); }
 bool GunLogic::handleShootHeat(ScriptApi& api) { api.logic = this; return mImpl->dispatchHeat(api, "handle_shoot_heat", 0, true); }
 void GunLogic::tickTasks(int64_t key) {

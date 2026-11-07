@@ -133,6 +133,7 @@ struct GunData {
     std::optional<std::vector<int>>          extendedMagAmmoAmount;
     bool                                     canCrawl = true;
     bool                                     canSlide = true;
+    bool                                     allowAmmoUnload = false;
     std::optional<Bolt>                      bolt     = Bolt::OpenBolt;
     int                                      rpm      = 300;
     BulletData                               bullet;

@@ -57,6 +57,7 @@
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
 #include "nbt/InventoryAmmo.h"
+#include "gun/UnloadEligibility.h"
 #include "nbt/GunItem.h"
 #include "net/GunPackets.h"
 #include "server/BulletSystem.h"
@@ -836,6 +837,13 @@ void publishShooterData(Player& player, ShooterState& s) {
     snapshot.set({gun::sync::Key::ChargeReady, s.charge.ready});
     snapshot.set({gun::sync::Key::ChargeSequence, s.charge.readySequence});
     snapshot.set({gun::sync::Key::ChargeScope, s.chargeActive ? s.chargeScope : int64_t{0}});
+    bool hasUnload = data && gunLogic().hasUnloadAmmoScript(*data);
+    snapshot.set({gun::sync::Key::HasUnloadAmmoScript, hasUnload});
+    snapshot.set({gun::sync::Key::CanUnloadAmmo, data && gun::canUnloadAmmo(*data, hasUnload)});
+    // Slot/ID binding only, NOT an item-incarnation scope. Active entry remains
+    // disabled until same-slot same-ID replacement observation is proven.
+    snapshot.set({gun::sync::Key::UnloadIdentity, item && data
+        ? gun::heatIdentity(item->gunId, player.getSelectedItemSlot()) : int64_t{0}});
     char const* fullReason = nullptr;
     {
         std::lock_guard lock(syncQueueMutex);

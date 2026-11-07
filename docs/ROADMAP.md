@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.40**（2026-11-08，目标 Minecraft Bedrock 1.26.60 + LeviLamina 26.60.3；实现按 TACZ 1.1.8，并已加入 1.2.0 的第一批兼容修复）。0.4.40 库存冷却已实现待验收，见 [INVENTORY-COOLING-0.4.40](INVENTORY-COOLING-0.4.40.md)。0.4.39 修复开镜世界放大过大（冻结腰射基准，灵敏度对齐 Expo），已实机验收，见 [ADS-WORLD-BASE-0.4.39](ADS-WORLD-BASE-0.4.39.md)；世界 FOV 只读诊断默认关闭，见 [ADS-FOV-DIAG-0.4.38](ADS-FOV-DIAG-0.4.38.md)；腰射 model_fov 与 ADS 预设见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md)。爆炸、过热、蓄力、背包直接供弹已实机验收（爆炸粒子有两个已知问题）。server 临时按 ID 判断靶方块，待 LL 修复导出后恢复 vftable。
+> 当前开发版本 **0.4.41**（2026-11-08，目标 Minecraft Bedrock 1.26.60 + LeviLamina 26.60.3；实现按 TACZ 1.1.8，并已加入 1.2.0 的第一批兼容修复）。0.4.41 卸弹规则/资格无主动入口，见 [UNLOAD-RULES-0.4.41](UNLOAD-RULES-0.4.41.md)。0.4.40 库存冷却已实现待验收，见 [INVENTORY-COOLING-0.4.40](INVENTORY-COOLING-0.4.40.md)。0.4.39 修复开镜世界放大过大（冻结腰射基准，灵敏度对齐 Expo），已实机验收，见 [ADS-WORLD-BASE-0.4.39](ADS-WORLD-BASE-0.4.39.md)；世界 FOV 只读诊断默认关闭，见 [ADS-FOV-DIAG-0.4.38](ADS-FOV-DIAG-0.4.38.md)；腰射 model_fov 与 ADS 预设见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md)。爆炸、过热、蓄力、背包直接供弹已实机验收（爆炸粒子有两个已知问题）。server 临时按 ID 判断靶方块，待 LL 修复导出后恢复 vftable。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -286,6 +286,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| 0.4.41 | 11-08 | TACZ 1.2.0 卸弹规则/资格：allow 字段、Lua 回调能力/分派、持枪能力同步 revision 4；无主动输入/卸弹请求。Dummy 按 Java 截断，普通返还失败余量留枪；见 [UNLOAD-RULES-0.4.41](UNLOAD-RULES-0.4.41.md)。不改阶段验收状态。 |
 | 0.4.40 | 11-08 | TACZ 1.2.0 库存冷却：非主手枪按 `inventory_cooling_per_tick` 每 tick 减热并在零热解锁；背包/快捷栏/副手、旧包兼容及 Java 时间线 synthetic 回归；无新增 hook/符号/网络包。**已实现待验收**，见 [INVENTORY-COOLING-0.4.40](INVENTORY-COOLING-0.4.40.md) |
 | 0.4.39 | 11-07 | 冻结腰射世界基准，去除 ADS 减速叠加放大；松镜平滑交还原生 FOV，灵敏度对齐 Java 1.2.0 Expo，保留真实 base/returned 诊断。**实机通过**：PKM 稳态倍率 1.329971（修前 1.82），与 Java 目测一致；RPG-7 起变时机、疾跑、开镜中改 FOV 均正常。见 [ADS-WORLD-BASE-0.4.39](ADS-WORLD-BASE-0.4.39.md) |
 | 0.4.38 | 11-07 | **仅诊断**：默认关闭的世界 FOV 双 variable/base/返回值、稳态腰射/ADS、现有世界 effects pass 投影读取；不改行为、不新增 hook/网络包，见 [ADS-FOV-DIAG-0.4.38](ADS-FOV-DIAG-0.4.38.md) |

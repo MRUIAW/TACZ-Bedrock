@@ -46,6 +46,10 @@ public:
     bool tickBolt(ScriptApi& api);
 
     void shoot(ScriptApi& api);
+    [[nodiscard]] bool hasUnloadAmmoScript(pack::GunData const& data);
+    [[nodiscard]] bool canUnloadAmmo(pack::GunData const& data);
+    // False is refusal/error, never permission to retry default settlement.
+    bool unloadAmmo(ScriptApi& api);
     void tickHeat(ScriptApi& api, int64_t heatTimestamp);
     bool handleShootHeat(ScriptApi& api);
     void tickTasks(int64_t shooterKey);
