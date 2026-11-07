@@ -20,8 +20,8 @@ round, the minor number goes up by 1 for each finished feature or phase.
   use raw progress, independently smoothed unless `smooth: false`.
 - Legacy position matches 0.4.36 at 0, .1, …, 1. Legacy FOV deliberately follows
   Java 1.2.0 Expo instead of the old port's linear target; hip/ADS endpoints stay
-  unchanged for old default-pack guns at native 70°. Inline model-only FOV keeps
-  preset world by task-specific policy (different from the Java reference).
+  unchanged for old default-pack guns at native 70°. Inline `ads_fov` replaces the
+  entire preset FOV group, matching Java; missing world uses Expo with smoothing.
 - Preserve local precision rebasing, common gun/arms/effects projection and actual
   smoothed muzzle FOV publication. No new hooks, symbols, depth-state changes,
   network changes or gun-pack edits. Runtime acceptance remains pending;

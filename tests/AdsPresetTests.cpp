@@ -86,16 +86,33 @@ TEST_CASE("ADS presets: validation defaults, invalid channels and malformed type
     auto null=pack::parseAdsPreset({{"ads_path",{{"x",nullptr}}}});
     CHECK_FALSE(null.path->valid());
 }
-TEST_CASE("ADS presets: whole path override, whole model channel and task-specific world inheritance") {
+TEST_CASE("ADS presets: Java whole path and FOV override without channel inheritance") {
     auto preset=pack::parseAdsPreset(pack::parseJsonText(R"({"ads_path":{"x":{"ease":"ease_in_cubic"},"y":{"end":0.8}},"ads_fov":{"model":{"start":0.2},"world":{"ease":"smoothstep"}}})"));
     auto overrides=pack::parseAdsPreset(pack::parseJsonText(R"({"ads_path":{"x":{"end":0.5}},"ads_fov":{"model":{"ease":"easeOutCubic","smooth":false}}})"));
     auto result=pack::resolveAdsPreset(preset,overrides);
     REQUIRE(result.path); CHECK(result.path->x.end==.5f); CHECK(result.path->x.ease==pack::AdsEase::Linear);
     CHECK(result.path->y.end==1); // no deep per-axis merge
     REQUIRE(result.fov); REQUIRE(result.fov->model); CHECK(result.fov->model->start==0);
-    CHECK_FALSE(pack::adsFovSmooth(result.fov->model)); CHECK(result.fov->world->ease==pack::AdsEase::Smoothstep);
+    CHECK_FALSE(pack::adsFovSmooth(result.fov->model));
+    CHECK_FALSE(result.fov->world);
+    CHECK(pack::adsFovProgress(result.fov->world,.5f)==doctest::Approx(.03125));
+    CHECK(pack::adsFovSmooth(result.fov->world));
+    CHECK(model::worldAimFov(70,2,.5f,result.fov->world)==doctest::Approx(model::magnificationToFov(70,1.03125f)));
+    auto complete=pack::parseAdsPreset(pack::parseJsonText(R"({"ads_fov":{"model":{"ease":"ease_in_quad","smooth":false},"world":{"ease":"ease_out_quad","smooth":false}}})"));
+    auto replaced=pack::resolveAdsPreset(preset,complete);
+    REQUIRE(replaced.fov); REQUIRE(replaced.fov->model); REQUIRE(replaced.fov->world);
+    CHECK(replaced.fov->model->start==0);
+    CHECK(pack::adsFovProgress(replaced.fov->model,.5f)==doctest::Approx(.25));
+    CHECK(pack::adsFovProgress(replaced.fov->world,.5f)==doctest::Approx(.75));
+    CHECK_FALSE(pack::adsFovSmooth(replaced.fov->world));
+    auto inherited=pack::resolveAdsPreset(preset,pack::parseAdsPreset(nlohmann::json::object()));
+    REQUIRE(inherited.fov); REQUIRE(inherited.fov->model); REQUIRE(inherited.fov->world);
+    CHECK(inherited.fov->model->start==.2f);
+    CHECK(inherited.fov->world->ease==pack::AdsEase::Smoothstep);
+    CHECK(pack::adsFovProgress(inherited.fov->world,.25f)==doctest::Approx(.15625));
     auto invalid=pack::parseAdsPreset(pack::parseJsonText(R"({"ads_fov":{"world":{"ease":"bad"}}})"));
     CHECK(pack::adsFovProgress(pack::resolveAdsPreset(preset,invalid).fov->world,.5f)==doctest::Approx(.03125));
+    CHECK(pack::adsFovSmooth(pack::resolveAdsPreset(preset,invalid).fov->world));
 }
 TEST_CASE("ADS presets: JSONC loading later pack override missing warning once and reload fallback") {
     auto first=std::make_unique<AdsSource>();

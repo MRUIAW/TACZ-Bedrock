@@ -17,7 +17,7 @@ Java commit `618c927fe4b1a41ddbbfd11dfcb8af638ac570f0`。
 | J/client/resource/pojo/display/gun/AdsPath.java:7–30 | `src/pack/GunPackParser.cpp:475–485`、`AdsPreset.cpp` | 缺轴默认linear/clamp=true；任意无效轴令整组无效 |
 | J/client/resource/pojo/display/gun/AdsFov.java:6–24 | `src/pack/AdsPreset.cpp:86–92` | 模型/世界通道独立校验，smooth默认true，无效通道Expo回落 |
 | J/client/resource/ClientAssetsManager.java:102,132–134 | `src/pack/GunPackLoader.cpp:282–294` | `assets/<ns>/ads_presets/<path>.json`，JSONC，Listed覆盖规则 |
-| J/client/resource/GunDisplayInstance.java:401–407,900–910 | `src/pack/GunPackLoader.cpp:283–294`、`AdsPreset.cpp:94–105` | 缺省/丢失legacy，内联组优先；world继承例外见下文 |
+| J/client/resource/GunDisplayInstance.java:401–407,900–910 | `src/pack/GunPackLoader.cpp:283–294`、`AdsPreset.cpp:92–99` | 缺省/丢失legacy，内联path/FOV整组覆盖、不深合并，对齐Java |
 | J/client/event/FirstPersonRenderGunEvent.java:130–142,221–235 | `src/model/Aiming.cpp:88–111`、`src-client/client/render/GunRenderer.cpp:1011–1018` | 平滑位置进度，旋转slerp，XYZ各自插值同一端点 |
 | J/client/event/CameraSetupEvent.java:139–167,171–179 | `src/model/Aiming.cpp:112–115`、`src-client/client/render/GunRenderer.cpp:1023–1046` | 作者腰射FOV→枪机瞄FOV，raw进度曲线，独立模型平滑器 |
 | J/client/event/CameraSetupEvent.java:99–119 | `src-client/client/gameplay/ClientAim.cpp:88–128` | 复用现有variable=true世界FOV hook，world曲线→ironZoom→独立平滑器 |
@@ -37,10 +37,10 @@ Java commit `618c927fe4b1a41ddbbfd11dfcb8af638ac570f0`。
 - 单枪 `ads_path` 整组覆盖；只写x时其它轴取默认linear/clamp=true，**不继承预设各轴**。
   有组但任一轴无效时不重新继承预设，按Java getter回落原始线性位置。
 - FOV model/world各自可缺省；无效或缺失通道用Expo/smooth=true。
-  **任务指定例外**：内联 `ads_fov` 只写model时，world沿用预设world。
-  Java `GunDisplayInstance:908–910`和参考`docs/ads-presets.md:31`实际上写的是整组覆盖，
-  缺world回原行为、**不继承预设world**。本实现有意服从本轮任务要求，不能称这一处逐字对齐Java。
-  除此例外，无深合并；内联model只写ease不会保留预设model.start。
+  内联 `ads_fov` 整组覆盖预设，**不合并model/world通道**，对齐Java `GunDisplayInstance:908–910`。
+  单枪只写model时world缺失，**不继承预设world**；调用方按 `CameraSetupEvent:171–179`
+  使用 `easeInExpo(rawProgress)`，并按`:117–118`保留世界FOV独立平滑器输出。
+  单枪写完整组则两通道均用单枪配置；未写组才使用预设。内联model只写ease不会保留预设model.start。
 - `0 <= start < end <= 1`且端点有限，ease必须已知。缺参数使用默认值。
   未知ease、null ease、start>=end等使该曲线无效，而不是把整个display拒绝；
   错误JSON结构/字段类型按现有Gson兼容reader拒绝文件。Java对此类无效曲线不单独警告，本端相同。
@@ -153,7 +153,7 @@ xmake build -y tacz-tests
 
 构建/最终测试与SHA256记录见制品目录的`evidence/`、`SHA256SUMS`。
 server先行构建、client构建均成功；最终制品另按client→server顺序分别复制，最终配置恢复client。
-最终测试为 **573用例 / 13,611,840断言全部通过**（基线560 / 13,610,262，新增13用例/1,578断言）。
+最终测试为 **573用例 / 13,611,857断言全部通过**（基线560 / 13,610,262，新增13用例/1,595断言）。
 所有既有half gap/重基/模型回归测试继续执行，不减少基线。
 离线测试不能证明引擎实帧缓存时序、截图对齐、切枪/收枪/焦点实机手感或最终GPU后端正确性。
 

@@ -93,12 +93,8 @@ AdsPreset resolveAdsPreset(AdsPreset const& preset,AdsPreset const& overrides) {
     auto result=preset;
     if (overrides.path) result.path=overrides.path;
     if (result.path && !result.path->valid()) result.path.reset();
-    if (overrides.fov) {
-        auto world=result.fov ? result.fov->world : std::nullopt;
-        result.fov=overrides.fov;
-        // Task-specific compatibility policy: absent world inherits the preset.
-        if (!result.fov->world) result.fov->world=world;
-    }
+    // Java GunDisplayInstance.getAdsFov: replace the entire group, never merge channels.
+    if (overrides.fov) result.fov=overrides.fov;
     return result;
 }
 } // namespace tacz::pack
