@@ -59,6 +59,7 @@
 #include "model/RenderResourceKey.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
+#include "gun/InventoryAmmoRules.h"
 #include "nbt/GunItem.h"
 #include "nbt/PackItem.h"
 #include "ll/api/memory/Hook.h"
@@ -560,13 +561,13 @@ void draw(MinecraftUIRenderContext& context) {
     if (!bitmap) return; // repository not yet ready; no dangling/cached font reference
     auto& font=*bitmap;
     float fontUnit=model::hud::bitmapScale(static_cast<float>(context.getLineLength(font,"0",1,false)));
-    auto const& selected=player->getSelectedItem();
-    auto const& tag=selected.mUserData;
-    bool dummy=tag && tag->contains("DummyAmmo",Tag::Int);
-    if (ammoGun!=gun->gunId.toString() || countAt<0 || now-countAt>=50) {
-        ammoGun=gun->gunId.toString(); countAt=now;
-        reserve=player->isCreative() ? model::hud::MaxAmmo : dummy ? std::max(0,static_cast<int>((*tag)["DummyAmmo"]))
-            : data.ammoId ? nbt::countAmmo(*player,*data.ammoId) : 0;
+    bool dummy=gun->dummyAmmo.has_value();
+    auto ammoKey=gun->gunId.toString()+":"+std::to_string(player->getSelectedItemSlot())+":"
+        +std::to_string(gun->dummyAmmo.value_or(-1))+":"+std::to_string(player->isCreative());
+    if (ammoGun!=ammoKey || countAt<0 || now-countAt>=50) {
+        ammoGun=ammoKey; countAt=now;
+        reserve=gun::reserveAmmoCount(!player->isCreative(),gun->dummyAmmo,
+            !dummy && data.ammoId ? nbt::countAmmo(*player,*data.ammoId) : 0);
     }
     bool inventory=data.reload.type==pack::FeedType::Inventory;
     auto heat=shooter::syncedHeat(gun->gunId,player->getSelectedItemSlot(),gun->heat.value_or(gun::HeatState{}));

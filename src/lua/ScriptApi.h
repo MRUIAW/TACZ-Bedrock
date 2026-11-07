@@ -11,6 +11,7 @@
 #include "gun/BoltRules.h"
 #include "gun/AttachmentRules.h"
 #include "gun/ShootTiming.h"
+#include "gun/InventoryAmmoRules.h"
 #include "pack/GunData.h"
 #include "pack/ResourceId.h"
 
@@ -27,6 +28,7 @@ struct ScriptApi {
     gun::GunAmmo            ammo;
     gun::HeatState          heat;
     bool                    heatStored = false;
+    std::optional<int>      dummyAmmo; // read-only IGun reserve view, refreshed by adapter
     int                     maxAmmo        = 0; // ammo_amount (extended magazines come with attachments)
     int                     magExtentLevel = 0;
     std::optional<pack::FireMode> fireMode;
@@ -96,6 +98,8 @@ struct ScriptApi {
 
     [[nodiscard]] pack::Bolt bolt() const { return data->bolt.value_or(pack::Bolt::OpenBolt); }
     [[nodiscard]] bool useInventoryAmmo() const { return data->reload.type == pack::FeedType::Inventory; }
+    [[nodiscard]] bool useDummyAmmo() const { return dummyAmmo.has_value(); }
+    [[nodiscard]] int getDummyAmmoAmount() const { return std::max(0, dummyAmmo.value_or(0)); }
 
     [[nodiscard]] int  getNeededAmmoAmount() const { return maxAmmo - ammo.magazine; }
     [[nodiscard]] int  getAmmoAmount() const { return ammo.magazine; }
@@ -129,6 +133,7 @@ struct ScriptApi {
     }
 
     int consumeAmmoFromPlayer(int needed) {
+        if (needed <= 0) return 0;
         if (useInventoryAmmo() && !needCheckAmmo) return needed;
         return extractAmmo ? std::max(extractAmmo(needed), 0) : 0;
     }
@@ -136,6 +141,12 @@ struct ScriptApi {
     [[nodiscard]] bool hasAmmoToConsume() const {
         if (!needCheckAmmo) return true;
         return inventoryHasAmmo && inventoryHasAmmo();
+    }
+
+    bool reduceAmmoOnce() {
+        return useInventoryAmmo()
+            ? gun::reduceInventoryAmmoOnce(bolt(), ammo, hasAmmoToConsume(), [&](int n) { return consumeAmmoFromPlayer(n); })
+            : gun::reduceAmmoOnce(bolt(), ammo);
     }
 
     // TACZ FireMode ordinals: AUTO 0, SEMI 1, BURST 2, UNKNOWN 3.

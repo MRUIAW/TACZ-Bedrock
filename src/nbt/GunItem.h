@@ -23,6 +23,8 @@ struct GunItemState {
     bool                          barrel = false;
     std::optional<pack::ResourceId> displayId;
     std::optional<gun::HeatState> heat; // HeatAmount float + OverHeated byte; absent on old/non-heat items
+    std::optional<int>             dummyAmmo; // presence selects virtual reserve, including zero
+    std::optional<int>             maxDummyAmmo;
 };
 
 // "AUTO" / "SEMI" / "BURST" / "UNKNOWN".
