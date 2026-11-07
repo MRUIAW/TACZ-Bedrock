@@ -132,7 +132,7 @@
 | 本地第一人称真实弹壳模型 | ✅ | 0.4.16 | Lua popShellFrom 与已发布骨骼姿态；Java 视图帧解析运动、旋转及墙钟寿命，每窗口上限 129，切枪/换维度/退出/资源变化清理；见 [SHELL-0.4.16](SHELL-0.4.16.md) |
 | 抛壳三后端与玩法回归 | ✅ | 0.4.16 | 2026-11-01 普通/deferred/RTX 验收：Kar98/霰弹枪各一壳，ADS/快转、切枪/重进及射击/命中/声音无回归；切 RTX 曾崩溃一次，栈仅 D3D12Core/game、无 tacz.dll，判为游戏 RTX 问题，见 logs/crash/trace_2026-11-01_17-47-07.log |
 | 第三人称/其他玩家抛壳 | → | — | 自己的第三人称抛壳留阶段 7，其他玩家留阶段 8 |
-| 第一人称持枪离屏幕的距离 | ⬜ 待调查 | — | 用户反馈（2026-11-07，0.4.36）：Java 版持枪离屏幕更近，我们的略远。未量化、未定位原因；可能与手持枪的基础位移、模型 FOV（`model_fov`）或投影处理有关，均为推测。调查时需对比 Java 的第一人称枪渲染变换（`FirstPersonRenderGunEvent` / `GunItemRendererWrapper`）与我们 `GunRenderer.cpp` 的 placement，并让用户提供两边同一把枪、同一视角的截图 |
+| 第一人称持枪离屏幕的距离 | ⬜ 待调查 | — | 用户反馈（2026-11-07，0.4.36）：Java 版持枪离屏幕更近，我们的略远。未量化、未定位原因；可能与手持枪的基础位移、模型 FOV（`model_fov`）或投影处理有关，均为推测。调查时需对比 Java 的第一人称枪渲染变换（`FirstPersonRenderGunEvent` / `GunItemRendererWrapper`）与我们 `GunRenderer.cpp` 的 placement，并让用户提供两边同一把枪、同一视角的截图。只读诊断与对齐方案见 [GUNDIST-DIAG.md](GUNDIST-DIAG.md)（已定位缺少腰射 model_fov，尚未实施修复） |
 | world-physics shells（可选） | 🔘 ⬜ | — | 世界空间弹壳碰撞、反弹、留在地上；不属于当前 Java 视图帧抛壳，未在 0.4.16 实现 |
 | 本地第一人称枪口火焰 | 🟡 | 0.4.17 | 实际每发呈现触发，首帧捕获 muzzle_flash 姿态后固定；Java 双层全亮、随机旋转、25 ms 放大曲线、50 ms 仍显示/51 ms 消失；普通/deferred 外观已验收，RTX 按用户决定固定双层 alpha cutout（Java 0.1 遮罩），接受硬边和无加法发光；见 [MUZZLE-0.4.17](MUZZLE-0.4.17.md) |
 | 只读逐帧枪口偏移 API | 🟡 | 0.4.17 | 已实现，为 0.4.22+ 曳光弹打基础，不参与游戏逻辑；消音器抑制（独立开关接口）留阶段 7，第三人称/其他玩家火焰留阶段 7/8 |
