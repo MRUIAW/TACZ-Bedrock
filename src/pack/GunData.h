@@ -112,6 +112,7 @@ struct GunHeatData {
     float max               = 100;
     float perShot           = 3;
     float coolingMultiplier = 1;
+    float inventoryCoolingPerTick = 0; // Java retains invalid values; tick disables non-finite / <= 0
     long long coolingDelay  = 1000; // ms
     long long overHeatTime  = 3000; // ms
     float minInaccuracy     = 1;
