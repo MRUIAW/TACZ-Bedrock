@@ -10,6 +10,71 @@
 
 using namespace tacz;
 
+TEST_CASE("Charge action matrix follows Java isCharge and semi success guard even with a synced grant") {
+    for (auto type : {pack::ChargeType::Auto, pack::ChargeType::Hold, pack::ChargeType::Delay})
+    for (bool down : {false, true}) for (bool continuous : {false, true})
+    for (bool succeeded : {false, true}) for (bool ready : {false, true}) {
+        pack::ChargeData data; data.type = type;
+        gun::ClientTickGate gate;
+        bool isCharge = down && (continuous || !succeeded);
+        bool canShoot = ready && (type == pack::ChargeType::Delay
+            || (type == pack::ChargeType::Auto ? isCharge : !isCharge));
+        bool attempt = canShoot && (continuous || !succeeded);
+        auto action = gun::clientChargeActions(&data, down, continuous, succeeded, ready, 1, 1, 2, 1, true, gate, 1);
+        CAPTURE(static_cast<int>(type));
+        CAPTURE(down);
+        CAPTURE(continuous);
+        CAPTURE(succeeded);
+        CAPTURE(ready);
+        CHECK(action.attemptShoot == attempt);
+        CHECK(action.cancelReload == (isCharge || attempt));
+    }
+}
+
+TEST_CASE("Taurus semi reload interruption rearms when release and repress occur between frames") {
+    pack::ChargeData charge;
+    gun::ClientTickGate gate;
+    bool lastSucceeded = true; // previous shot, no release frame observed yet
+    // Input callback receives up then down before frame(): triggerDown is true again.
+    bool triggerDown = true, releasedSinceFrame = true;
+    // Retained release must clear success even though triggerDown is true again.
+    lastSucceeded = gun::clientShotSucceededAfterInput(lastSucceeded, triggerDown, releasedSinceFrame);
+    auto action = gun::clientChargeActions(&charge, triggerDown, false, lastSucceeded, false,
+        1, 1, 0, 0, true, gate, 10);
+    CAPTURE(releasedSinceFrame);
+    CHECK(action.cancelReload);
+    CHECK_FALSE(action.attemptShoot);
+}
+
+TEST_CASE("Semi success latch remains consumed while held and clears on observed or queued release") {
+    for (bool succeeded : {false, true}) for (bool down : {false, true}) for (bool released : {false, true}) {
+        CHECK(gun::clientShotSucceededAfterInput(succeeded, down, released) == (succeeded && down && !released));
+    }
+}
+
+TEST_CASE("Retained trigger release also rearms existing server semi charge input without granting a shot") {
+    pack::ChargeData data; data.increasePerTick = .1f; data.maxCharge = .2f;
+    gun::ChargeState server;
+    server.input(true); server.tick(&data, true, true, false); server.tick(&data, true, true, false);
+    REQUIRE(server.ready);
+    server.fired(data);
+    REQUIRE(server.succeeded);
+    // A held packet alone cannot rearm. The client now forwards the queued up first.
+    server.input(true);
+    server.tick(&data, true, true, false);
+    CHECK_FALSE(server.ready);
+    server.input(false); server.input(true);
+    CHECK_FALSE(server.succeeded);
+    CHECK_FALSE(server.ready);
+    server.tick(&data, false, true, false); // ongoing reload still prohibits grants
+    CHECK_FALSE(server.ready);
+    server.clear(); server.input(true); // normal completed reload clears progress
+    server.tick(&data, true, true, false);
+    CHECK_FALSE(server.ready);
+    server.tick(&data, true, true, false);
+    CHECK(server.ready);
+}
+
 TEST_CASE("Charge reload interruption responds before a server grant without shooting") {
     gun::ClientTickGate gate;
     for (auto type : {pack::ChargeType::Auto, pack::ChargeType::Hold, pack::ChargeType::Delay}) {

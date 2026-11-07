@@ -78,6 +78,7 @@ ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); 
 
 // Written from the window procedure / packet threads, consumed in frame().
 std::atomic<bool> triggerDown{false};
+std::atomic<bool> triggerReleased{false}; // retain up/down pairs between rendered frames
 std::atomic<bool> resetPending{false};
 std::atomic<bool> reloadKeyPressed{false};
 std::atomic<bool> fireSelectPressed{false};
@@ -419,6 +420,7 @@ void applyServerData(LocalPlayer& player) {
 void frame() {
     if (resetPending.exchange(false)) {
         triggerDown = false;
+        triggerReleased = false;
         reloadKeyPressed = fireSelectPressed = inspectPressed = false;
         for (auto& down : actionKeyDown) down = false;
         {
@@ -494,12 +496,18 @@ void frame() {
     }
     auto const* display = gun && gun->entry->index.display
         ? TaczMod::getInstance().gunPacks().gunDisplay(*gun->entry->index.display) : nullptr;
+    applyServerData(*player);
+    if (gun::clientSprintCancelsReload(inGameplay() && life.usable, mainHand.has_value() && display,
+        aim::nativeSprintIntent(*player), reloadType(), reloadCancelTickGate,
+        clientTickCount.load(std::memory_order_relaxed))) {
+        net::CancelReloadPacket{}.sendToServer();
+        anim::cancelReload();
+    }
     aim::frame(*client, *player, gun ? std::optional{gun->state.gunId} : std::nullopt,
         gun ? &gun->entry->data : nullptr, display, selectionChanged || sprintSelectionChanged, anim::aimAllowed(),
         gun::shootStopsSprint(inGameplay(), mainHand.has_value(),
             player->isSpectator(), triggerDown.load() || (chargeInputActive
                 && localSyncedState().chargeScope() == chargeScope && localSyncedState().chargeReady())));
-    applyServerData(*player);
     if (gun && gun->entry->data.heat) gun->state.heat = syncedHeat(gun->state.gunId, player->getSelectedItemSlot(), gun->state.heat.value_or(gun::HeatState{}));
     // Observe every frame before shooting can consume a newly synced chambered round.
     boltLatch.observeItem(mainHand.has_value(), mainHand && mainHand->barrel);
@@ -531,9 +539,14 @@ void frame() {
     bool wantsReload     = reloadKeyPressed.exchange(false);
     bool wantsFireSelect = fireSelectPressed.exchange(false);
     bool wantsInspect = inspectPressed.exchange(false);
+    bool releasedSinceFrame = triggerReleased.exchange(false);
+    lastShotSucceeded = gun::clientShotSucceededAfterInput(lastShotSucceeded, triggerDown.load(), releasedSinceFrame);
     if (gun && gun->entry->data.chargeDataFor(gun->state.fireMode)) {
         bool active = inGameplay() && life.usable;
         if (!active && chargeInputActive) { clearChargeView(); triggerDown = false; }
+        // Forward a retained release before a fast repress, so the existing server
+        // semi-auto latch observes both edges too. No progress/grant is invented.
+        if (releasedSinceFrame && chargeInputHeld.value_or(false)) chargeInput(*gun, player->getSelectedItemSlot(), active, false);
         chargeInput(*gun, player->getSelectedItemSlot(), active, active && triggerDown.load());
     }
     if (!inGameplay() || player->isSpectator()) return;
@@ -739,7 +752,7 @@ void enable() {
         }
         if (event.actionButtonId() != MouseAction::ActionLeft) return;
         bool down = event.buttonData() == MouseAction::DataDown;
-        if (!down) triggerDown = false; // always release, even if the gun was put away meanwhile
+        if (!down) { triggerDown = false; triggerReleased = true; } // retain release even across a fast repress
         if (!inGameplay() || !hasMainHandGun()) return;
         // Both edges are swallowed while a gun is held (verified in 0.1.x: no mining, no attack).
         event.cancel();

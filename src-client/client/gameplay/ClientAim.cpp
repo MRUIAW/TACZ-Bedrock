@@ -224,6 +224,15 @@ bool mouse(bool down, bool gameplay, bool gunHeld) {
     }
     return true;
 }
+bool nativeSprintIntent(LocalPlayer& player) {
+    if (!shooter::worldToken() || focusReset.load()) return false;
+    auto input = player.getEntityContext().tryGetComponent<MoveInputComponent>();
+    // Existing input hook restores this native latch after its temporary mask.
+    // RawMoveInput/auth packet bits are separate, already-filtered consumers.
+    return player.isSprinting() || (input && (
+        input->mRawInputState->mFlagValues->test(static_cast<size_t>(MoveInputState::Flag::SprintDown))
+        || input->mFlagValues->test(static_cast<size_t>(MoveInputComponent::Flag::Sprinting))));
+}
 void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::ResourceId> gun,
     pack::GunData const* data, pack::GunDisplay const* display, bool selectionChanged, bool allowed, bool stopSprint) {
     auto now = Clock::now();

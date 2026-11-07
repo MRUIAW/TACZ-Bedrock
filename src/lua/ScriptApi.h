@@ -149,12 +149,14 @@ struct ScriptApi {
 
     int consumeAmmoFromPlayer(int needed) {
         if (needed <= 0) return 0;
-        if (useInventoryAmmo() && !needCheckAmmo) return needed;
+        if (useInventoryAmmo() && !isReloadingNeedConsumeAmmo()) return needed;
         return extractAmmo ? std::max(extractAmmo(needed), 0) : 0;
     }
 
+    [[nodiscard]] bool isReloadingNeedConsumeAmmo() const { return needCheckAmmo && !data->reload.infinite; }
+
     [[nodiscard]] bool hasAmmoToConsume() const {
-        if (!needCheckAmmo) return true;
+        if (!isReloadingNeedConsumeAmmo()) return true;
         return inventoryHasAmmo && inventoryHasAmmo();
     }
 

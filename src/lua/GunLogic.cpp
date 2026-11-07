@@ -225,7 +225,7 @@ struct GunLogic::Impl {
             "hasAmmoToConsume",
             live(&ScriptApi::hasAmmoToConsume),
             "isReloadingNeedConsumeAmmo",
-            [](ScriptApi& a) { a.refreshView(); return a.needCheckAmmo; },
+            live(&ScriptApi::isReloadingNeedConsumeAmmo),
             "isShootingNeedConsumeAmmo",
             [](ScriptApi& a) { a.refreshView(); return a.consumesAmmo; },
             "useInventoryAmmo",

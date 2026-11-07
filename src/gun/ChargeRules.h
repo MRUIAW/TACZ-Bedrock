@@ -14,21 +14,27 @@ struct ClientChargeActions {
     bool attemptShoot = false;
 };
 
+// A release callback must survive a repress before the next render frame.
+inline bool clientShotSucceededAfterInput(bool succeeded, bool triggerDown, bool releasedSinceFrame) {
+    return succeeded && triggerDown && !releasedSinceFrame;
+}
+
 // Input-side decisions only: never creates or consumes a server charge grant.
 inline ClientChargeActions clientChargeActions(
     pack::ChargeData const* charge, bool triggerDown, bool continuous, bool lastShotSucceeded,
     bool ready, int64_t scope, int64_t expectedScope, int64_t sequence, int64_t consumedSequence,
     bool reloading, ClientTickGate& cancelGate, uint64_t tick
 ) {
-    bool attempt = triggerDown && (continuous || !lastShotSucceeded);
+    bool shouldCharge = triggerDown && (continuous || !lastShotSucceeded);
+    bool attempt = shouldCharge;
     if (charge) {
-        attempt = !((charge->type == pack::ChargeType::Auto && !triggerDown)
-            || (charge->type == pack::ChargeType::Hold && triggerDown))
-            && ready && scope == expectedScope && sequence != consumedSequence;
+        attempt = !((charge->type == pack::ChargeType::Auto && !shouldCharge)
+            || (charge->type == pack::ChargeType::Hold && shouldCharge))
+            && ready && scope == expectedScope && sequence != consumedSequence
+            && (continuous || !lastShotSucceeded); // ShootKey.java:63-65, even with a stale ready grant
     }
     // LocalPlayerMixin.chargeShoot: a rejected charge still interrupts reload
     // when ShootKey's isCharge is true. HOLD press must reach this too.
-    bool shouldCharge = charge && triggerDown && (continuous || !lastShotSucceeded);
     return {reloading && (attempt || shouldCharge) && cancelGate.tryAcquire(tick), attempt};
 }
 

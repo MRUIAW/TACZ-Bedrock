@@ -2,9 +2,42 @@
 
 #include <limits>
 #include "gun/Sprint.h"
+#include "gun/ChargeRules.h"
 #include "model/SprintInput.h"
 
 using namespace tacz;
+
+TEST_CASE("Native sprint cancels every reload stage but neither idle nor non-gun gameplay") {
+    using R = gun::ReloadStateType;
+    for (bool gameplay : {false, true}) for (bool held : {false, true}) for (bool intent : {false, true})
+    for (auto reload : {R::NotReloading, R::EmptyFeeding, R::EmptyFinishing, R::TacticalFeeding, R::TacticalFinishing}) {
+        gun::ClientTickGate gate;
+        CHECK(gun::clientSprintCancelsReload(gameplay, held, intent, reload, gate, 1)
+            == (gameplay && held && intent && gun::isReloading(reload)));
+    }
+}
+
+TEST_CASE("Standing reload sprint press and sprinting reload next tick share cancellation gate with fire") {
+    using R = gun::ReloadStateType;
+    gun::ClientTickGate gate;
+    CHECK_FALSE(gun::clientSprintCancelsReload(true, true, false, R::EmptyFeeding, gate, 1));
+    CHECK(gun::clientSprintCancelsReload(true, true, true, R::EmptyFeeding, gate, 2));
+    for (int frame = 0; frame < 10; ++frame) {
+        CHECK_FALSE(gun::clientSprintCancelsReload(true, true, true, R::EmptyFeeding, gate, 2));
+        CHECK_FALSE(gun::clientChargeActions(nullptr, true, true, false, false, 1, 1, 0, 0, true, gate, 2).cancelReload);
+    }
+    gate.reset();
+    CHECK_FALSE(gun::clientSprintCancelsReload(true, true, true, R::NotReloading, gate, 10));
+    // Reload starts while native SprintDown remains latched, even when our processed sprint is false.
+    model::SprintInputGate native;
+    auto blocked = native.sample(gun::blocksSprint(false, false, R::EmptyFeeding), true, true);
+    CHECK_FALSE(blocked.down); CHECK_FALSE(blocked.sprint);
+    CHECK(gun::clientSprintCancelsReload(true, true, true, R::EmptyFeeding, gate, 11));
+    CHECK(gun::blocksSprint(false, false, R::EmptyFeeding)); // no early sprint grant
+    CHECK(gun::clientSprintCancelsReload(true, true, true, R::EmptyFinishing, gate, 12));
+    CHECK_FALSE(gun::blocksSprint(false, false, R::EmptyFinishing));
+    CHECK(native.sample(false, true, false).resumed);
+}
 
 TEST_CASE("Sprint recovery grows by elapsed seconds and caps at the held gun limit") {
     float time = 0;

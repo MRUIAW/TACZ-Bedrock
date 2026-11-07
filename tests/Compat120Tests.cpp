@@ -6,6 +6,8 @@
 #include <map>
 #include <numeric>
 #include "gun/UnloadAmmo.h"
+#include "gun/ChargeRules.h"
+#include "gun/Sprint.h"
 #include "lua/GunLogic.h"
 #include "model/FunctionalBones.h"
 #include "pack/GunPackParser.h"
@@ -70,6 +72,139 @@ TEST_CASE("1.2 xmag actual script empty reload queries bolt, open bolt has no fa
     data.bolt.reset(); lua::ScriptApi unknown; unknown.data = &data;
     CHECK(unknown.getBoltByInt() == 0);
     CHECK(warnings.empty());
+}
+
+TEST_CASE("Taurus943 actual 1.2 reload completes or interrupts preserving settled rounds") {
+    std::ifstream file(newPack() / "data/tacz/data/guns/taurus943_data.json");
+    REQUIRE(file.good());
+    std::string text{std::istreambuf_iterator<char>(file), {}};
+    auto data = pack::parseGunData(pack::parseJsonText(text));
+    REQUIRE(data.script);
+    auto registry = scriptRegistry(data.script->path, newScript(data.script->path));
+    for (bool interrupt : {false, true}) for (int initial : {0, 2}) {
+        std::vector<std::string> warnings;
+        lua::GunLogic logic(registry, [&](auto const& w) { warnings.push_back(w); });
+        lua::ScriptApi api; api.data = &data; api.gunId = {"tacz", "taurus943"};
+        api.maxAmmo = data.ammoAmount; api.ammo = {initial, false};
+        api.reloadState = initial ? gun::ReloadStateType::TacticalFeeding : gun::ReloadStateType::EmptyFeeding;
+        // Production live() bindings refresh before every API call and commit writes.
+        gun::GunAmmo stored = api.ammo;
+        int reserve = 20, consumed = 0, returned = 0, unloadCalls = 0;
+        api.refresh = [&](lua::ScriptApi& a) { a.ammo = stored; };
+        api.commit = [&](lua::ScriptApi const& a) { stored = a.ammo; };
+        api.inventoryHasAmmo = [&] { return reserve > 0; };
+        api.extractAmmo = [&](int n) { CHECK(n == 1); int taken = std::min(n, reserve); reserve -= taken; consumed += taken; return taken; };
+        api.unload = [&](lua::ScriptApi& a, int barrel, int amount) {
+            ++unloadCalls; CHECK(barrel == 0); CHECK(amount == 8);
+            return gun::unloadAmmo(a.ammo, a.bolt(), barrel, amount, false, true, true, a.dummyAmmo,
+                [&](int n) { reserve += n; returned += n; return n; });
+        };
+        REQUIRE(logic.startReload(api) == lua::ReloadStartResult::Started);
+        bool finishing = false;
+        for (int ms = 0; ms <= 6500 && gun::isReloading(api.reloadState); ms += 50) {
+            api.reloadTimeMs = ms;
+            if (interrupt && ms == 2100) {
+                CHECK(stored.magazine == 2);
+                gun::ClientTickGate gate;
+                auto action = gun::clientChargeActions(data.chargeDataFor(pack::FireMode::Semi), true, false, false,
+                    false, 1, 1, 0, 0, true, gate, 42);
+                REQUIRE(action.cancelReload); CHECK_FALSE(action.attemptShoot);
+                logic.interruptReload(api);
+            }
+            auto next = logic.tickReload(api);
+            api.reloadState = next.type;
+            if (interrupt && ms == 2100) CHECK(next.type == gun::ReloadStateType::EmptyFinishing);
+            // Both held fire and sprint may repeat cancellation during finishing.
+            // The script must not restart its ending or discard settled rounds.
+            if (interrupt && ms > 2100 && gun::isReloading(next.type)) logic.interruptReload(api);
+            finishing |= next.type == gun::ReloadStateType::EmptyFinishing;
+        }
+        CHECK(finishing); CHECK(api.reloadState == gun::ReloadStateType::NotReloading);
+        CHECK(stored.magazine == (interrupt ? 2 : 8)); CHECK_FALSE(stored.barrel);
+        CHECK(consumed == stored.magazine); CHECK(returned == initial); CHECK(unloadCalls == 1);
+        CHECK(reserve + stored.magazine == 20 + initial);
+        CHECK(warnings.empty());
+    }
+}
+
+TEST_CASE("Taurus cancellation before first reload tick is accepted and finishes without loading") {
+    std::ifstream file(newPack() / "data/tacz/data/guns/taurus943_data.json");
+    REQUIRE(file.good());
+    std::string text{std::istreambuf_iterator<char>(file), {}};
+    auto data = pack::parseGunData(pack::parseJsonText(text));
+    auto registry = scriptRegistry(data.script->path, newScript(data.script->path));
+    std::vector<std::string> warnings;
+    lua::GunLogic logic(registry, [&](auto const& w) { warnings.push_back(w); });
+    lua::ScriptApi api; api.data = &data; api.gunId = {"tacz", "taurus943"}; api.maxAmmo = 8;
+    // handleReload sets state and timestamp before startReload, under the same mutex
+    // used by handleCancelReload; no tick is required to make cancellation eligible.
+    api.reloadState = gun::ReloadStateType::EmptyFeeding;
+    REQUIRE(logic.startReload(api) == lua::ReloadStartResult::Started);
+    REQUIRE(gun::isReloading(api.reloadState));
+    logic.interruptReload(api);
+    auto next = logic.tickReload(api);
+    CHECK(next.type == gun::ReloadStateType::EmptyFinishing);
+    CHECK(next.countDown == 750);
+    api.reloadState = next.type; api.reloadTimeMs = 750;
+    CHECK(logic.tickReload(api).type == gun::ReloadStateType::NotReloading);
+    CHECK(api.ammo.magazine == 0); CHECK(warnings.empty());
+}
+
+TEST_CASE("Java infinite reload API bypasses reserve checks in actual Taurus script") {
+    std::ifstream file(newPack() / "data/tacz/data/guns/taurus943_data.json");
+    REQUIRE(file.good());
+    std::string text{std::istreambuf_iterator<char>(file), {}};
+    auto data = pack::parseGunData(pack::parseJsonText(text));
+    data.reload.infinite = true;
+    auto registry = scriptRegistry(data.script->path, newScript(data.script->path));
+    std::vector<std::string> warnings;
+    lua::GunLogic logic(registry, [&](auto const& w) { warnings.push_back(w); });
+    lua::ScriptApi api; api.data = &data; api.gunId = {"tacz", "taurus943"};
+    api.maxAmmo = 8; api.reloadState = gun::ReloadStateType::EmptyFeeding;
+    api.inventoryHasAmmo = [] { return false; };
+    api.extractAmmo = [](int) { FAIL("Infinite reload must not extract reserve"); return 0; };
+    REQUIRE(logic.startReload(api) == lua::ReloadStartResult::Started);
+    for (int ms = 0; ms <= 6500 && gun::isReloading(api.reloadState); ms += 50) {
+        api.reloadTimeMs = ms;
+        api.reloadState = logic.tickReload(api).type;
+    }
+    CHECK(api.ammo.magazine == 8);
+    CHECK(api.reloadState == gun::ReloadStateType::NotReloading);
+    CHECK(warnings.empty());
+}
+
+TEST_CASE("Sprint cancel dispatch interrupts actual M1014 but default magazine reload is a no-op") {
+    for (bool scripted : {false, true}) {
+        std::ifstream file(newPack() / "data/tacz/data/guns/m1014_data.json");
+        REQUIRE(file.good());
+        std::string text{std::istreambuf_iterator<char>(file), {}};
+        auto data = pack::parseGunData(pack::parseJsonText(text));
+        REQUIRE(data.script);
+        auto registry = scriptRegistry(data.script->path, newScript(data.script->path));
+        if (!scripted) data.script.reset();
+        std::vector<std::string> warnings;
+        lua::GunLogic logic(registry, [&](auto const& w) { warnings.push_back(w); });
+        lua::ScriptApi api; api.data = &data; api.gunId = {"tacz", "m1014"};
+        api.maxAmmo = data.ammoAmount; api.needCheckAmmo = false;
+        api.reloadState = gun::ReloadStateType::EmptyFeeding;
+        REQUIRE(logic.startReload(api) == lua::ReloadStartResult::Started);
+        api.reloadTimeMs = 100;
+        api.reloadState = logic.tickReload(api).type;
+        REQUIRE(gun::isReloading(api.reloadState));
+        gun::ClientTickGate gate;
+        REQUIRE(gun::clientSprintCancelsReload(true, true, true, api.reloadState, gate, 1));
+        logic.interruptReload(api);
+        auto next = logic.tickReload(api);
+        CHECK(next.type == (scripted ? gun::ReloadStateType::EmptyFinishing : gun::ReloadStateType::EmptyFeeding));
+        api.reloadState = next.type;
+        for (int ms = 150; ms <= 15000 && gun::isReloading(api.reloadState); ms += 50) {
+            api.reloadTimeMs = ms; api.reloadState = logic.tickReload(api).type;
+        }
+        CHECK(api.reloadState == gun::ReloadStateType::NotReloading);
+        CHECK(api.ammo.magazine == (scripted ? 0 : data.ammoAmount - 1));
+        CHECK(api.ammo.barrel == !scripted);
+        CHECK(warnings.empty());
+    }
 }
 
 TEST_CASE("1.2 unload API is callable from M870 M1897 Taurus actual reload scripts on both sides") {

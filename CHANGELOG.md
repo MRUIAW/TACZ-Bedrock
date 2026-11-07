@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.35] - 2026-11-07
+
+### Fixed
+
+- Retain trigger release events between rendered frames so a quick release/repress
+  rearms semi-auto charged reload interruption. Apply Java's semi success guard
+  to synced ready grants without changing server charge authorization.
+- Native sprint intent now requests the existing cancel-reload packet before the
+  processed sprint state can hide it. Keep feeding sprint suppression and the
+  shared once-per-client-tick cancel gate; scripts decide interruption behavior.
+- Match Java's infinite reload reserve checks in the Lua API. Exercise actual
+  TACZ 1.2.0 Taurus 943 and M1014 scripts, reload completion, interruption and ammo
+  conservation. Runtime cause confirmation and acceptance remain pending:
+  `docs/COMPAT-120-C-0.4.35.md`.
+
 ## [0.4.34] - 2026-11-07
 
 ### Fixed

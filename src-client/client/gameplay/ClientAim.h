@@ -23,6 +23,8 @@ void clear();
 bool mouse(bool down, bool gameplay, bool gunHeld);
 // stopSprint is ShootKey's scoped main-hand-gun/non-spectator/gameplay intent,
 // independent of ADS/display readiness and whether a shot succeeds.
+// Frame thread only, after world/player validation and before sprint suppression.
+bool nativeSprintIntent(LocalPlayer& player);
 void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::ResourceId> gun,
     pack::GunData const* data, pack::GunDisplay const* display, bool selectionChanged, bool allowed, bool stopSprint);
 void tick(); // real client tick; no render-frame-dependent progression

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include "gun/Reload.h"
+#include "gun/ClientTickGate.h"
 
 namespace tacz::gun {
 // ShootKey.autoShoot: independent of ADS/display readiness, ammo and shot success.
@@ -40,6 +41,13 @@ struct ShootSprintIntent {
 
 inline bool blocksSprint(bool stopIntent, bool aiming, ReloadStateType reload) {
     return stopIntent || aiming || (isReloading(reload) && !isReloadFinishing(reload));
+}
+
+// LocalPlayerMixin.swapSprintStatus: inspect native intent BEFORE blocking sprint.
+// Finishing still counts as reloading; interrupt_reload decides whether to act.
+inline bool clientSprintCancelsReload(bool gameplay, bool mainHandGun, bool sprintIntent,
+    ReloadStateType reload, ClientTickGate& gate, uint64_t tick) {
+    return gameplay && mainHandGun && sprintIntent && isReloading(reload) && gate.tryAcquire(tick);
 }
 
 // LivingEntityAim.tickSprint. The adapter supplies real elapsed seconds, not a
