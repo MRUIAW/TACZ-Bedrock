@@ -124,7 +124,6 @@ public:
 // payloads are dropped there, never exposed as partial entity state.
 class SyncedShooterDataPacket final : public ll::network::PacketBase<SyncedShooterDataPacket> {
 public:
-    static constexpr uint PacketVersion{1};
     static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
     static constexpr uint PacketVersion{gun::sync::ProtocolRevision};
     std::string payload;
