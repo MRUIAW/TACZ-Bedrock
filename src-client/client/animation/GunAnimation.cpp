@@ -152,12 +152,17 @@ void refresh() {
         session->itemNbt = tag ? tag->clone() : nullptr;
         auto timing = shooter::animationTiming();
         c.fireMode = timing.fireMode;
+        c.charging = timing.charging;
+        c.chargeProgress = timing.chargeProgress;
+        c.maxCharge = timing.maxCharge;
+        c.chargeThreshold = timing.chargeThreshold;
         c.shootInterval = timing.interval;
         c.shootCooldown = timing.cooldown;
         c.lastShootTimestamp = timing.lastShootTimestamp;
         c.reloadState = static_cast<int>(shooter::reloadState());
     }
     c.timestamp = timestamp();
+    if (hand.puttingAway) { c.charging = false; c.chargeProgress = 0; }
     auto aiming = aim::snapshot();
     c.aiming = !hand.puttingAway && aiming.gun == currentGun && aiming.aiming;
     c.aimingProgress = !hand.puttingAway && aiming.gun == currentGun ? aiming.progress : 0;

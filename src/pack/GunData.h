@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "pack/ResourceId.h"
+#include "pack/ChargeData.h"
 
 // Gun pack data model. Field names, defaults and JSON keys follow TACZ's POJOs
 // (com.tacz.guns.resource.pojo.*) so that the same pack files load identically.
@@ -159,7 +160,13 @@ struct GunData {
     nlohmann::json                           melee;
     nlohmann::json                           exclusiveAttachments;
     nlohmann::json                           builtinAttachments;
-    nlohmann::json                           charging;
+    std::map<FireMode, ChargeData>           charging;
+
+    [[nodiscard]] ChargeData const* chargeDataFor(std::optional<FireMode> mode) const {
+        if (!mode) return nullptr;
+        auto it = charging.find(*mode);
+        return it == charging.end() ? nullptr : &it->second;
+    }
 
     // An unset mode (TACZ FireMode.UNKNOWN) has no adjustments.
     [[nodiscard]] FireModeAdjust const* fireModeAdjustFor(std::optional<FireMode> mode) const {

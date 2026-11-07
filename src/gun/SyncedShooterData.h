@@ -19,18 +19,20 @@
 // Game-independent counterpart of entity/sync/ModSyncedEntityData.java:14-60.
 namespace tacz::gun::sync {
 
-inline constexpr uint32_t ProtocolRevision = 2;
+inline constexpr uint32_t ProtocolRevision = 3;
 enum class Key : uint8_t {
     ShootCoolDown, MeleeCoolDown, ReloadState, AimingProgress,
     DrawCoolDown, IsAiming, SprintTime, IsBolting,
-    HeatAmount, IsOverheatLocked, HeatIdentity, Count
+    HeatAmount, IsOverheatLocked, HeatIdentity,
+    ChargeProgress, IsCharging, ChargeReady, ChargeSequence, ChargeScope, Count
 };
 inline constexpr size_t KeyCount = static_cast<size_t>(Key::Count);
 enum class SyncMode { All };
 inline constexpr SyncMode mode(Key) { return SyncMode::All; }
 inline constexpr std::array ProducedKeys{Key::ShootCoolDown, Key::MeleeCoolDown, Key::ReloadState,
     Key::AimingProgress, Key::DrawCoolDown, Key::IsAiming, Key::SprintTime, Key::IsBolting,
-    Key::HeatAmount, Key::IsOverheatLocked, Key::HeatIdentity};
+    Key::HeatAmount, Key::IsOverheatLocked, Key::HeatIdentity,
+    Key::ChargeProgress, Key::IsCharging, Key::ChargeReady, Key::ChargeSequence, Key::ChargeScope};
 inline constexpr size_t MaxPayloadSize = 4 + 8 + 1 + KeyCount * (1 + 1 + 8);
 
 using Value = std::variant<int64_t, gun::ReloadState, float, bool>;
@@ -42,8 +44,9 @@ inline Value defaultValue(Key key) {
     case Key::ShootCoolDown: case Key::MeleeCoolDown: case Key::DrawCoolDown: return int64_t{-1};
     case Key::HeatIdentity: return int64_t{0};
     case Key::ReloadState: return gun::ReloadState{};
-    case Key::AimingProgress: case Key::SprintTime: case Key::HeatAmount: return 0.f;
-    case Key::IsAiming: case Key::IsBolting: case Key::IsOverheatLocked: return false;
+    case Key::ChargeSequence: case Key::ChargeScope: return int64_t{0};
+    case Key::AimingProgress: case Key::SprintTime: case Key::HeatAmount: case Key::ChargeProgress: return 0.f;
+    case Key::IsAiming: case Key::IsBolting: case Key::IsOverheatLocked: case Key::IsCharging: case Key::ChargeReady: return false;
     default: throw std::invalid_argument("unknown shooter sync key");
     }
 }
@@ -83,6 +86,11 @@ public:
     float heatAmount() const { return std::get<float>(get(Key::HeatAmount)); }
     bool isOverheatLocked() const { return std::get<bool>(get(Key::IsOverheatLocked)); }
     int64_t heatIdentity() const { return std::get<int64_t>(get(Key::HeatIdentity)); }
+    float chargeProgress() const { return std::get<float>(get(Key::ChargeProgress)); }
+    bool isCharging() const { return std::get<bool>(get(Key::IsCharging)); }
+    bool chargeReady() const { return std::get<bool>(get(Key::ChargeReady)); }
+    int64_t chargeSequence() const { return std::get<int64_t>(get(Key::ChargeSequence)); }
+    int64_t chargeScope() const { return std::get<int64_t>(get(Key::ChargeScope)); }
 };
 
 inline Message full(uint64_t runtimeId, Snapshot const& state, std::span<Key const> keys = ProducedKeys) {

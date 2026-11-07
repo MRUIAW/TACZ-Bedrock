@@ -38,6 +38,7 @@ struct ScriptApi {
     int64_t              reloadTimeMs = 0; // since the reload started
     int64_t              nowMs        = 0;
     float                aimingProgress = 0;
+    float                chargeProgress = 0; // last accepted trigger's pre-consumption amount, as Java
     bool                 isBolting = false;
     int64_t              boltNowMs = 0; // deterministic clock when boltClock is unset
     int64_t              boltTimestamp = 0; // caller reads back after script calls
@@ -139,6 +140,20 @@ struct ScriptApi {
 
     // TACZ FireMode ordinals: AUTO 0, SEMI 1, BURST 2, UNKNOWN 3.
     [[nodiscard]] int getFireMode() const { return fireMode ? static_cast<int>(*fireMode) : 3; }
+    [[nodiscard]] bool hasChargeData() const { return data && data->chargeDataFor(fireMode); }
+    [[nodiscard]] float getChargeProgress() const { return chargeProgress; }
+    [[nodiscard]] float getMaxCharge() const {
+        auto charge = data ? data->chargeDataFor(fireMode) : nullptr;
+        return charge ? charge->maxCharge : 0.f;
+    }
+    [[nodiscard]] float getFireThreshold() const {
+        auto charge = data ? data->chargeDataFor(fireMode) : nullptr;
+        return charge ? charge->fireThreshold : 0.f;
+    }
+    [[nodiscard]] float getChargeRatio() const {
+        auto max = getMaxCharge();
+        return max > 0 ? std::clamp(getChargeProgress() / max, 0.f, 1.f) : 0.f;
+    }
     // Java long subtraction wraps; preserve it without C++ signed overflow.
     static int64_t subtractTime(int64_t a, int64_t b) {
         return std::bit_cast<int64_t>(static_cast<uint64_t>(a) - static_cast<uint64_t>(b));

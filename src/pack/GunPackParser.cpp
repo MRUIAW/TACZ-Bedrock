@@ -414,7 +414,28 @@ GunData parseGunData(nlohmann::json const& j) {
     data.melee                = raw(j, "melee");
     data.exclusiveAttachments = raw(j, "exclusive_attachments");
     data.builtinAttachments   = raw(j, "builtin_attachments");
-    data.charging             = raw(j, "charging");
+    if (auto* charges = object(j, "charging")) {
+        for (auto const& [name, value] : charges->items()) {
+            auto mode = parseFireMode(name);
+            if (!mode || value.is_null()) continue;
+            requireObject(value, "charging entry");
+            ChargeData charge;
+            if (auto it = value.find("type"); it != value.end() && !it->is_null()) {
+                if (!it->is_string()) fail("charging.type", "a string");
+                auto type = it->get<std::string>();
+                charge.type = type == "auto" ? std::optional{ChargeType::Auto}
+                    : type == "hold" ? std::optional{ChargeType::Hold}
+                    : type == "delay" ? std::optional{ChargeType::Delay} : std::nullopt;
+            }
+            read(value, "increase_per_tick", charge.increasePerTick);
+            read(value, "decrease_per_tick", charge.decreasePerTick);
+            read(value, "decrease_on_fire", charge.decreaseOnFire);
+            read(value, "max_charge", charge.maxCharge);
+            read(value, "fire_threshold", charge.fireThreshold);
+            read(value, "charge_during_cooldown", charge.chargeDuringCooldown);
+            data.charging[*mode] = charge;
+        }
+    }
     return data;
 }
 

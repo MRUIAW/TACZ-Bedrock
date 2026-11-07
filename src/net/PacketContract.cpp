@@ -5,6 +5,7 @@
 #include "net/BulletPacket.h"
 #include "net/DebugPackets.h"
 #include "net/GunPackets.h"
+#include "net/ChargeInputPacket.h"
 #include "net/HitFeedbackPacket.h"
 
 namespace tacz::net {
@@ -14,6 +15,7 @@ static_assert(AimPacket::Side == PacketSide::Server && !AimPacket::Optional);
 static_assert(ShootSprintPacket::Side == PacketSide::Server && !ShootSprintPacket::Optional);
 static_assert(DrawPacket::Side == PacketSide::Server && !DrawPacket::Optional);
 static_assert(ShootPacket::Side == PacketSide::Server && !ShootPacket::Optional);
+static_assert(ChargeInputPacket::Side == PacketSide::Server && !ChargeInputPacket::Optional);
 static_assert(FireSelectPacket::Side == PacketSide::Server && !FireSelectPacket::Optional);
 static_assert(BoltPacket::Side == PacketSide::Server && !BoltPacket::Optional);
 static_assert(ReloadPacket::Side == PacketSide::Server && !ReloadPacket::Optional);
