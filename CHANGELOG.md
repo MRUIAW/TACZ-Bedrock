@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.36] - 2026-11-07
+
+### Fixed
+
+- Preserve AK-12 receiver and PKM drum surface gaps in simulated half-float
+  position uploads. Choose binary-grid local frames by measured error benefit,
+  and split residual overlapping thin planes into ordered precision domains.
+  Bone transforms compensate exactly in real arithmetic; no source model,
+  depth state, SDK layout or hook changes. Runtime acceptance remains pending.
+- Add production-loader gap reproductions and ordered geometry, UV subdivision,
+  bone compensation and half-error audits of all 54 / 70 default-pack guns.
+  Draw-count costs and runtime checklist: `docs/ZFIGHT-FIX-0.4.36.md`.
+
 ## [0.4.35] - 2026-11-07
 
 ### Fixed

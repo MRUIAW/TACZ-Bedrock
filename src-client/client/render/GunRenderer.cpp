@@ -316,8 +316,9 @@ bool uploadTexture(IClientInstance& client, std::string const& png, std::string 
     }
     std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> decoded(pixels,stbi_image_free);
     auto rgba=std::span<uint8_t const>(pixels,static_cast<size_t>(w)*h*4);
+    auto classes=model::rigidGroupAlpha(visual.rigid.groups,rgba,w,h);
     for (size_t i=0;i<visual.rigid.groups.size();++i) {
-        auto kind=model::groupAlpha(visual.rigid.groups[i].vertices,rgba,w,h);
+        auto kind=classes[i];
         visual.alphaClasses.push_back(kind);
         (kind==model::AlphaClass::Opaque ? visual.opaqueGroups : visual.alphaGroups).push_back(i);
     }

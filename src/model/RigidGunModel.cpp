@@ -1,6 +1,9 @@
 #include "model/RigidGunModel.h"
+#include "model/LocalMeshFrame.h"
+#include <glm/gtc/packing.hpp>
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace tacz::model {
 namespace {
@@ -39,7 +42,55 @@ void compile(GeoModel const& model,int index,int anchor,glm::mat4 relative,Rigid
         compile(model,out.magazine,-1,glm::mat4(1),out,static_cast<int>(model.bones.size()));
 }
 }
-RigidGunModel compileRigidGunModel(GeoModel const& model) {
+std::vector<RigidGunGroup> splitHalfPrecisionDomains(RigidGunGroup const& group) {
+    auto const& v=group.vertices;
+    if (v.empty() || v.size()%4) return {group};
+    auto origin=localMeshOrigin(v);
+    struct Plane { size_t quad; float p; glm::vec3 lo,hi; };
+    std::array<std::map<uint16_t,std::vector<Plane>>,3> planes;
+    // -1 is the original domain. A marked quad's key is its normal axis and
+    // nearest 1/16 plane. Only adjacent equal keys can merge: never bucket-sort.
+    std::vector<std::pair<int,float>> domains(v.size()/4,{-1,0});
+    for (size_t i=0;i<v.size();i+=4) {
+        auto lo=v[i].pos,hi=lo;
+        for (int k=1;k<4;++k) { lo=glm::min(lo,v[i+k].pos); hi=glm::max(hi,v[i+k].pos); }
+        for (int a=0;a<3;++a) {
+            if (!std::isfinite(lo[a]) || lo[a]!=hi[a] || std::abs(lo[a])>1024) continue;
+            int b=(a+1)%3,c=(a+2)%3;
+            if (hi[b]-lo[b]<=1e-6f || hi[c]-lo[c]<=1e-6f) continue;
+            auto packed=glm::packHalf1x16(lo[a]-origin[a]);
+            auto& bucket=planes[a][packed];
+            Plane current{i/4,lo[a],lo,hi};
+            for (auto const& other:bucket) {
+                // Exclude authored ties and float noise from helper transforms.
+                float gap=std::abs(current.p-other.p);
+                // Sub-model-unit float noise is not authored layering. Limit
+                // extra draws to sub-1/1024-model-unit gaps (1/16384 block).
+                if (gap<=1e-6f || gap>1.f/16384.f
+                    || std::min(hi[b],other.hi[b])-std::max(lo[b],other.lo[b])<=1e-6f
+                    || std::min(hi[c],other.hi[c])-std::max(lo[c],other.lo[c])<=1e-6f) continue;
+                float shift=std::round(current.p*16.f)/16.f;
+                if (shift!=std::round(other.p*16.f)/16.f) continue;
+                auto restored=[&](float p) { return glm::unpackHalf1x16(glm::packHalf1x16(p-shift))+shift; };
+                if (restored(current.p)==restored(other.p)) continue;
+                // Both planes must benefit, not just the pair's distance.
+                float old=glm::unpackHalf1x16(packed)+origin[a];
+                if (std::abs(restored(current.p)-current.p)>std::abs(old-current.p)
+                    || std::abs(restored(other.p)-other.p)>std::abs(old-other.p)) continue;
+                domains[current.quad]=domains[other.quad]={a,shift};
+            }
+            bucket.push_back(current);
+        }
+    }
+    std::vector<RigidGunGroup> result;
+    for (size_t q=0;q<domains.size();++q) {
+        if (q==0 || domains[q]!=domains[q-1]) result.push_back({group.bone,group.illuminated,{},group.drawRun});
+        auto& out=result.back().vertices;
+        out.insert(out.end(),v.begin()+q*4,v.begin()+q*4+4);
+    }
+    return result;
+}
+RigidGunModel compileRigidGunModel(GeoModel const& model,bool precisionDomains) {
     RigidGunModel result;
     result.magazine=model.find("magazine");
     result.additionalMagazine=model.find("additional_magazine");
@@ -51,6 +102,15 @@ RigidGunModel compileRigidGunModel(GeoModel const& model) {
     result.restLocal.reserve(model.bones.size());
     for (auto const& bone:model.bones) result.restLocal.push_back(partTransform(bone));
     for (int root:model.roots) compile(model,root,-1,glm::mat4(1),result);
+    for (size_t i=0;i<result.groups.size();++i) result.groups[i].drawRun=static_cast<int>(i);
+    if (precisionDomains) {
+        std::vector<RigidGunGroup> groups;
+        for (auto const& group:result.groups) {
+            auto split=splitHalfPrecisionDomains(group);
+            for (auto& part:split) groups.push_back(std::move(part));
+        }
+        result.groups=std::move(groups);
+    }
     return result;
 }
 bool rigidGunPoseCompatible(animation::Pose const& pose) { return !pose.contains(""); }

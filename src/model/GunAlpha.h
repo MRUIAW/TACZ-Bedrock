@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <span>
 #include "model/GeoModel.h"
+#include "model/RigidGunModel.h"
+#include <map>
 
 namespace tacz::model {
 enum class AlphaClass { Opaque, Cutout, Fractional };
@@ -32,5 +34,18 @@ inline AlphaClass groupAlpha(std::span<Vertex const> vertices,std::span<uint8_t 
         }
     }
     return zero ? AlphaClass::Cutout : AlphaClass::Opaque;
+}
+// Keep the original run's material phase after precision splitting. Otherwise
+// an opaque subset of an alpha run could jump ahead of intervening faces.
+inline std::vector<AlphaClass> rigidGroupAlpha(std::span<RigidGunGroup const> groups,std::span<uint8_t const> rgba,int w,int h) {
+    std::vector<AlphaClass> result;
+    std::map<int,AlphaClass> runs;
+    for (auto const& g:groups) {
+        auto kind=groupAlpha(g.vertices,rgba,w,h);
+        result.push_back(kind);
+        if (g.drawRun>=0) runs[g.drawRun]=std::max(runs[g.drawRun],kind);
+    }
+    for (size_t i=0;i<groups.size();++i) if (groups[i].drawRun>=0) result[i]=runs[groups[i].drawRun];
+    return result;
 }
 } // namespace tacz::model

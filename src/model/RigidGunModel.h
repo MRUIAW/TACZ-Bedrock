@@ -10,6 +10,7 @@ struct RigidGunGroup {
     int bone=-1;
     bool illuminated=false;
     std::vector<Vertex> vertices;
+    int drawRun=-1; // split children retain the original alpha/material phase
 };
 struct RigidGunModel {
     std::vector<glm::mat4> restLocal;
@@ -22,7 +23,11 @@ struct BoneFrame {
     std::vector<glm::mat4> world;
     std::vector<uint8_t> visible, parentVisible;
 };
-RigidGunModel compileRigidGunModel(GeoModel const& model);
+// Pure, order-preserving partition of one draw run. Axis-aligned, overlapping
+// planes that still collapse under half packing get separate precision domains.
+std::vector<RigidGunGroup> splitHalfPrecisionDomains(RigidGunGroup const& group);
+// Disabling the partition is for reference/audits, not a different pose path.
+RigidGunModel compileRigidGunModel(GeoModel const& model,bool precisionDomains=true);
 // Anonymous helpers have no authored name. An explicitly empty-name animation is
 // not eligible for static folding; caller can safely use the retained baked path.
 bool rigidGunPoseCompatible(animation::Pose const& pose);
