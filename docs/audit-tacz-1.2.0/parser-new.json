@@ -1,0 +1,832 @@
+{
+  "ammo_loaded": 25,
+  "animation_errors": {},
+  "asset_issues": {
+    "tacz:aa12": [
+      "sound=minecraft:aa12_drop (assets/minecraft/tacz_sounds/aa12_drop.ogg)",
+      "sound=minecraft:aa12_inspect_end (assets/minecraft/tacz_sounds/aa12_inspect_end.ogg)",
+      "sound=minecraft:aa12_inspect_magin (assets/minecraft/tacz_sounds/aa12_inspect_magin.ogg)",
+      "sound=minecraft:aa12_inspect_magout (assets/minecraft/tacz_sounds/aa12_inspect_magout.ogg)",
+      "sound=minecraft:aa12_inspect_mvmnt (assets/minecraft/tacz_sounds/aa12_inspect_mvmnt.ogg)",
+      "sound=minecraft:aa12_raise (assets/minecraft/tacz_sounds/aa12_raise.ogg)",
+      "sound=minecraft:aa12_reload_drum_mvmnt (assets/minecraft/tacz_sounds/aa12_reload_drum_mvmnt.ogg)",
+      "sound=minecraft:aa12_reload_empty_boltpull (assets/minecraft/tacz_sounds/aa12_reload_empty_boltpull.ogg)",
+      "sound=minecraft:aa12_reload_empty_end (assets/minecraft/tacz_sounds/aa12_reload_empty_end.ogg)",
+      "sound=minecraft:aa12_reload_empty_fast_drum_boltforward (assets/minecraft/tacz_sounds/aa12_reload_empty_fast_drum_boltforward.ogg)",
+      "sound=minecraft:aa12_reload_empty_magin (assets/minecraft/tacz_sounds/aa12_reload_empty_magin.ogg)",
+      "sound=minecraft:aa12_reload_empty_magout (assets/minecraft/tacz_sounds/aa12_reload_empty_magout.ogg)",
+      "sound=minecraft:aa12_reload_end (assets/minecraft/tacz_sounds/aa12_reload_end.ogg)",
+      "sound=minecraft:aa12_reload_fast_magout (assets/minecraft/tacz_sounds/aa12_reload_fast_magout.ogg)",
+      "sound=minecraft:aa12_reload_maghits (assets/minecraft/tacz_sounds/aa12_reload_maghits.ogg)",
+      "sound=minecraft:aa12_reload_magin (assets/minecraft/tacz_sounds/aa12_reload_magin.ogg)",
+      "sound=minecraft:aa12_reload_mvmnt (assets/minecraft/tacz_sounds/aa12_reload_mvmnt.ogg)",
+      "sound=minecraft:aa12_reload_raise (assets/minecraft/tacz_sounds/aa12_reload_raise.ogg)",
+      "sound=minecraft:iw8_phys_mag_drop_br_poly_dirt_03 (assets/minecraft/tacz_sounds/iw8_phys_mag_drop_br_poly_dirt_03.ogg)",
+      "sound=minecraft:weap_mike4_deadtrigger_plr_ads_05 (assets/minecraft/tacz_sounds/weap_mike4_deadtrigger_plr_ads_05.ogg)",
+      "sound=minecraft:weap_mike4_fire_dryfire_plr_ads_01 (assets/minecraft/tacz_sounds/weap_mike4_fire_dryfire_plr_ads_01.ogg)",
+      "sound=minecraft:wfoly_sh_jak12_raise (assets/minecraft/tacz_sounds/wfoly_sh_jak12_raise.ogg)",
+      "sound=minecraft:wfoly_sh_jak12_reload_empty_boltpull (assets/minecraft/tacz_sounds/wfoly_sh_jak12_reload_empty_boltpull.ogg)",
+      "sound=minecraft:wfoly_sh_jak12_reload_raise (assets/minecraft/tacz_sounds/wfoly_sh_jak12_reload_raise.ogg)"
+    ],
+    "tacz:ai_awp": [
+      "sound=minecraft:p23_sn_alpha50_drop_rattle (assets/minecraft/tacz_sounds/p23_sn_alpha50_drop_rattle.ogg)",
+      "sound=minecraft:p23_sn_alpha50_raise_quick_rattle (assets/minecraft/tacz_sounds/p23_sn_alpha50_raise_quick_rattle.ogg)",
+      "sound=tacz:ai_awp/awp_bolt (assets/tacz/tacz_sounds/ai_awp/awp_bolt.ogg)",
+      "sound=tacz:ai_awp/awp_inspect (assets/tacz/tacz_sounds/ai_awp/awp_inspect.ogg)",
+      "sound=tacz:ai_awp/awp_inspect_empty (assets/tacz/tacz_sounds/ai_awp/awp_inspect_empty.ogg)",
+      "sound=tacz:ai_awp/awp_reload_empty (assets/tacz/tacz_sounds/ai_awp/awp_reload_empty.ogg)",
+      "sound=tacz:ai_awp/awp_reload_tactical (assets/tacz/tacz_sounds/ai_awp/awp_reload_tactical.ogg)"
+    ],
+    "tacz:ak47": [
+      "sound=minecraft:ar_akilo_drop (assets/minecraft/tacz_sounds/ar_akilo_drop.ogg)",
+      "sound=minecraft:ar_akilo_raise_shoulder (assets/minecraft/tacz_sounds/ar_akilo_raise_shoulder.ogg)",
+      "sound=tacz:ak47/ak47_inspect (assets/tacz/tacz_sounds/ak47/ak47_inspect.ogg)",
+      "sound=tacz:ak47/ak47_inspect_empty (assets/tacz/tacz_sounds/ak47/ak47_inspect_empty.ogg)",
+      "sound=tacz:ak47/ak47_reload_empty (assets/tacz/tacz_sounds/ak47/ak47_reload_empty.ogg)",
+      "sound=tacz:ak47/ak47_reload_tactical (assets/tacz/tacz_sounds/ak47/ak47_reload_tactical.ogg)"
+    ],
+    "tacz:aug": [
+      "sound=tacz:aug/aug_inspect (assets/tacz/tacz_sounds/aug/aug_inspect.ogg)",
+      "sound=tacz:aug/aug_inspect_empty (assets/tacz/tacz_sounds/aug/aug_inspect_empty.ogg)",
+      "sound=tacz:aug/aug_reload_empty (assets/tacz/tacz_sounds/aug/aug_reload_empty.ogg)",
+      "sound=tacz:aug/aug_reload_tactical (assets/tacz/tacz_sounds/aug/aug_reload_tactical.ogg)"
+    ],
+    "tacz:db_long": [
+      "sound=minecraft:blt_case_bounce_shotgun_dirt_close_lrg_03 (assets/minecraft/tacz_sounds/blt_case_bounce_shotgun_dirt_close_lrg_03.ogg)",
+      "sound=minecraft:p14_sh_charlie725_drop_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_drop_rattle.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_breechclose.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_breechopen (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_breechopen.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_end (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_end.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_grab (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_grab.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_raise (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_raise.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rattle.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_rattle2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rattle2.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_rotate (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rotate.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_breechclose.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_breechopen (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_breechopen.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_empty_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_breechclose.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_empty_fast_end (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_fast_end.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_empty_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_rattle.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_empty_shellin1 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_shellin1.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_empty_shellin2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_shellin2.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_rattle.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_rattle2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_rattle2.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_shellin (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_shellin.ogg)",
+      "sound=minecraft:weap_charlie725_fire_first_plr_02 (assets/minecraft/tacz_sounds/weap_charlie725_fire_first_plr_02.ogg)",
+      "sound=minecraft:weap_charlie725_fire_first_plr_04 (assets/minecraft/tacz_sounds/weap_charlie725_fire_first_plr_04.ogg)"
+    ],
+    "tacz:db_short": [
+      "sound=minecraft:blt_case_bounce_shotgun_dirt_close_lrg_03 (assets/minecraft/tacz_sounds/blt_case_bounce_shotgun_dirt_close_lrg_03.ogg)",
+      "sound=minecraft:p14_sh_charlie725_drop_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_drop_rattle.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_breechclose.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_breechopen (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_breechopen.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_end (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_end.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_grab (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_grab.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_raise (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_raise.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rattle.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_rattle2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rattle2.ogg)",
+      "sound=minecraft:p14_sh_charlie725_inspect_rotate (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rotate.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_breechclose.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_breechopen (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_breechopen.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_empty_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_breechclose.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_empty_fast_end (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_fast_end.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_empty_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_rattle.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_empty_shellin1 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_shellin1.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_empty_shellin2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_shellin2.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_rattle.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_rattle2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_rattle2.ogg)",
+      "sound=minecraft:p14_sh_charlie725_reload_shellin (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_shellin.ogg)",
+      "sound=minecraft:weap_charlie725_fire_first_plr_02 (assets/minecraft/tacz_sounds/weap_charlie725_fire_first_plr_02.ogg)",
+      "sound=minecraft:weap_charlie725_fire_first_plr_04 (assets/minecraft/tacz_sounds/weap_charlie725_fire_first_plr_04.ogg)"
+    ],
+    "tacz:deagle": [
+      "sound=minecraft:p25_pi_decho_raise_grab (assets/minecraft/tacz_sounds/p25_pi_decho_raise_grab.ogg)",
+      "sound=minecraft:sks_tactical_draw (assets/minecraft/tacz_sounds/sks_tactical_draw.ogg)",
+      "sound=minecraft:weap_deagle_fire_npc_mech_02 (assets/minecraft/tacz_sounds/weap_deagle_fire_npc_mech_02.ogg)",
+      "sound=minecraft:weap_decho_fire_first_plr_03 (assets/minecraft/tacz_sounds/weap_decho_fire_first_plr_03.ogg)"
+    ],
+    "tacz:deagle_golden": [
+      "sound=minecraft:p25_pi_decho_raise_grab (assets/minecraft/tacz_sounds/p25_pi_decho_raise_grab.ogg)",
+      "sound=minecraft:sks_tactical_draw (assets/minecraft/tacz_sounds/sks_tactical_draw.ogg)",
+      "sound=minecraft:weap_deagle_fire_npc_mech_02 (assets/minecraft/tacz_sounds/weap_deagle_fire_npc_mech_02.ogg)",
+      "sound=minecraft:weap_decho_fire_first_plr_03 (assets/minecraft/tacz_sounds/weap_decho_fire_first_plr_03.ogg)"
+    ],
+    "tacz:fn_evolys": [
+      "sound=minecraft:m249_reload_empty_load_belt (assets/minecraft/tacz_sounds/m249_reload_empty_load_belt.ogg)"
+    ],
+    "tacz:fn_fal": [
+      "sound=tacz:fn_fal/reload_empty (assets/tacz/tacz_sounds/fn_fal/reload_empty.ogg)",
+      "sound=tacz:fn_fal/reload_tactical (assets/tacz/tacz_sounds/fn_fal/reload_tactical.ogg)"
+    ],
+    "tacz:glock_17": [
+      "sound=minecraft:p24_pi_golf17_stockskel_raise (assets/minecraft/tacz_sounds/p24_pi_golf17_stockskel_raise.ogg)"
+    ],
+    "tacz:hk416d": [
+      "sound=minecraft:m4a1_raise_v2 (assets/minecraft/tacz_sounds/m4a1_raise_v2.ogg)",
+      "sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg)"
+    ],
+    "tacz:hk_g3": [
+      "sound=minecraft:vm_p02_ar_golf3_ubgl_drop_mvt (assets/minecraft/tacz_sounds/vm_p02_ar_golf3_ubgl_drop_mvt.ogg)",
+      "sound=minecraft:vm_p02_ar_kilo53_raise (assets/minecraft/tacz_sounds/vm_p02_ar_kilo53_raise.ogg)",
+      "sound=tacz:hk_g3/hk_g3_inspect (assets/tacz/tacz_sounds/hk_g3/hk_g3_inspect.ogg)",
+      "sound=tacz:hk_g3/hk_g3_inspect_empty (assets/tacz/tacz_sounds/hk_g3/hk_g3_inspect_empty.ogg)",
+      "sound=tacz:hk_g3/hk_g3_reload_empty (assets/tacz/tacz_sounds/hk_g3/hk_g3_reload_empty.ogg)",
+      "sound=tacz:hk_g3/hk_g3_reload_tactical (assets/tacz/tacz_sounds/hk_g3/hk_g3_reload_tactical.ogg)"
+    ],
+    "tacz:hk_mp5a5": [
+      "sound=minecraft:p02_sm_mpapa5_raise (assets/minecraft/tacz_sounds/p02_sm_mpapa5_raise.ogg)",
+      "sound=minecraft:weap_mpapa5_fire_first_plr_01 (assets/minecraft/tacz_sounds/weap_mpapa5_fire_first_plr_01.ogg)",
+      "sound=minecraft:wfoly_sm_mpapa5_drop (assets/minecraft/tacz_sounds/wfoly_sm_mpapa5_drop.ogg)",
+      "sound=tacz:hk_mp5a5/hk_mp5a5_inspect (assets/tacz/tacz_sounds/hk_mp5a5/hk_mp5a5_inspect.ogg)",
+      "sound=tacz:hk_mp5a5/hk_mp5a5_inspect_empty (assets/tacz/tacz_sounds/hk_mp5a5/hk_mp5a5_inspect_empty.ogg)",
+      "sound=tacz:hk_mp5a5/hk_mp5a5_reload_empty (assets/tacz/tacz_sounds/hk_mp5a5/hk_mp5a5_reload_empty.ogg)",
+      "sound=tacz:hk_mp5a5/hk_mp5a5_reload_tactical (assets/tacz/tacz_sounds/hk_mp5a5/hk_mp5a5_reload_tactical.ogg)"
+    ],
+    "tacz:m1014": [
+      "sound=tacz:m1014/cloth_move_3 (assets/tacz/tacz_sounds/m1014/cloth_move_3.ogg)"
+    ],
+    "tacz:m16a1": [
+      "sound=minecraft:iw8_phys_mag_drop_ar_poly_dirt_02 (assets/minecraft/tacz_sounds/iw8_phys_mag_drop_ar_poly_dirt_02.ogg)",
+      "sound=minecraft:m4a1_raise_v2 (assets/minecraft/tacz_sounds/m4a1_raise_v2.ogg)",
+      "sound=minecraft:p01_ar_mike16_inspect_boltclose (assets/minecraft/tacz_sounds/p01_ar_mike16_inspect_boltclose.ogg)",
+      "sound=minecraft:p01_ar_mike16_reload_empty_fast_end (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_empty_fast_end.ogg)",
+      "sound=minecraft:p01_ar_mike16_reload_empty_fast_rattle (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_empty_fast_rattle.ogg)",
+      "sound=minecraft:p01_ar_mike16_reload_fast_magout (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_fast_magout.ogg)",
+      "sound=minecraft:p01_ar_mike16_reload_magin (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_magin.ogg)",
+      "sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg)",
+      "sound=minecraft:p01_ar_mike4_hybrid01_off_arm (assets/minecraft/tacz_sounds/p01_ar_mike4_hybrid01_off_arm.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_boltclose (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_boltclose.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_boltpull (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_boltpull.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_empty_charge (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_charge.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_empty_handle (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_handle.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_empty_rack (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_rack.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_end (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_end.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_lift.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_maghit (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_maghit.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_magin (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_magin.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_empty_end (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_end.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_empty_fast_xmag_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_fast_xmag_lift.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_empty_fast_xmag_rattle (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_fast_xmag_rattle.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_empty_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_lift.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_empty_rattle (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_rattle.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_magout (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_magout.ogg)",
+      "sound=minecraft:p06_ar_falpha_inspect_maghit1 (assets/minecraft/tacz_sounds/p06_ar_falpha_inspect_maghit1.ogg)",
+      "sound=minecraft:p06_ar_falpha_inspect_maghit2 (assets/minecraft/tacz_sounds/p06_ar_falpha_inspect_maghit2.ogg)"
+    ],
+    "tacz:m16a4": [
+      "sound=minecraft:iw8_phys_mag_drop_ar_poly_dirt_02 (assets/minecraft/tacz_sounds/iw8_phys_mag_drop_ar_poly_dirt_02.ogg)",
+      "sound=minecraft:m4a1_raise_v2 (assets/minecraft/tacz_sounds/m4a1_raise_v2.ogg)",
+      "sound=minecraft:p01_ar_mike16_inspect_boltclose (assets/minecraft/tacz_sounds/p01_ar_mike16_inspect_boltclose.ogg)",
+      "sound=minecraft:p01_ar_mike16_reload_empty_fast_end (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_empty_fast_end.ogg)",
+      "sound=minecraft:p01_ar_mike16_reload_empty_fast_rattle (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_empty_fast_rattle.ogg)",
+      "sound=minecraft:p01_ar_mike16_reload_fast_magout (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_fast_magout.ogg)",
+      "sound=minecraft:p01_ar_mike16_reload_magin (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_magin.ogg)",
+      "sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg)",
+      "sound=minecraft:p01_ar_mike4_hybrid01_off_arm (assets/minecraft/tacz_sounds/p01_ar_mike4_hybrid01_off_arm.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_boltclose (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_boltclose.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_boltpull (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_boltpull.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_empty_charge (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_charge.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_empty_handle (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_handle.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_empty_rack (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_rack.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_end (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_end.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_lift.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_maghit (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_maghit.ogg)",
+      "sound=minecraft:p01_ar_mike4_inspect_magin (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_magin.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_empty_end (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_end.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_empty_fast_xmag_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_fast_xmag_lift.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_empty_fast_xmag_rattle (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_fast_xmag_rattle.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_empty_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_lift.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_empty_rattle (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_rattle.ogg)",
+      "sound=minecraft:p01_ar_mike4_reload_magout (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_magout.ogg)",
+      "sound=minecraft:p06_ar_falpha_inspect_maghit1 (assets/minecraft/tacz_sounds/p06_ar_falpha_inspect_maghit1.ogg)",
+      "sound=minecraft:p06_ar_falpha_inspect_maghit2 (assets/minecraft/tacz_sounds/p06_ar_falpha_inspect_maghit2.ogg)"
+    ],
+    "tacz:m1866": [
+      "sound=minecraft:m1866_reload_loop_arm (assets/minecraft/tacz_sounds/m1866_reload_loop_arm.ogg)",
+      "sound=tacz:m1866/m1866_silence (assets/tacz/tacz_sounds/m1866/m1866_silence.ogg)",
+      "sound=tacz:m1866/m1866_silence_3p (assets/tacz/tacz_sounds/m1866/m1866_silence_3p.ogg)"
+    ],
+    "tacz:m249": [
+      "sound=minecraft:bruenmk9_fire_plr_03 (assets/minecraft/tacz_sounds/bruenmk9_fire_plr_03.ogg)",
+      "sound=minecraft:bruenmk9_raise (assets/minecraft/tacz_sounds/bruenmk9_raise.ogg)",
+      "sound=tacz:m249/m249_inspect (assets/tacz/tacz_sounds/m249/m249_inspect.ogg)",
+      "sound=tacz:m249/m249_inspect_empty (assets/tacz/tacz_sounds/m249/m249_inspect_empty.ogg)",
+      "sound=tacz:m249/m249_reload_empty (assets/tacz/tacz_sounds/m249/m249_reload_empty.ogg)",
+      "sound=tacz:m249/m249_reload_tactical (assets/tacz/tacz_sounds/m249/m249_reload_tactical.ogg)"
+    ],
+    "tacz:m4a1": [
+      "sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg)",
+      "sound=minecraft:p01_ar_mike4_raise (assets/minecraft/tacz_sounds/p01_ar_mike4_raise.ogg)",
+      "sound=minecraft:weap_iw9_mike4_fire_plr_02 (assets/minecraft/tacz_sounds/weap_iw9_mike4_fire_plr_02.ogg)"
+    ],
+    "tacz:m700": [
+      "sound=minecraft:spr208_inspect_xmags_up (assets/minecraft/tacz_sounds/spr208_inspect_xmags_up.ogg)",
+      "sound=minecraft:spr208_raise (assets/minecraft/tacz_sounds/spr208_raise.ogg)"
+    ],
+    "tacz:m95": [
+      "sound=tacz:m95/mag_drup_large_drum_dirt (assets/tacz/tacz_sounds/m95/mag_drup_large_drum_dirt.ogg)"
+    ],
+    "tacz:mcx_spear_lt": [
+      "sound=minecraft:m4a1_raise_v2 (assets/minecraft/tacz_sounds/m4a1_raise_v2.ogg)",
+      "sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg)"
+    ],
+    "tacz:minigun": [
+      "sound=tacz:minigun/minigun_silence (assets/tacz/tacz_sounds/minigun/minigun_silence.ogg)",
+      "sound=tacz:minigun/minigun_silence_3p (assets/tacz/tacz_sounds/minigun/minigun_silence_3p.ogg)"
+    ],
+    "tacz:mk14": [
+      "sound=minecraft:p18_dm_mike14_reload_empty_end (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_end.ogg)",
+      "sound=minecraft:p18_dm_mike14_reload_empty_maghit (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_maghit.ogg)",
+      "sound=minecraft:p18_dm_mike14_reload_empty_magin (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_magin.ogg)",
+      "sound=minecraft:p18_dm_mike14_reload_empty_quick_charge (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_quick_charge.ogg)",
+      "sound=minecraft:p18_dm_mike14_reload_empty_quick_magout (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_quick_magout.ogg)",
+      "sound=minecraft:p18_dm_mike14_reload_empty_raise (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_raise.ogg)",
+      "sound=minecraft:p18_dm_mike14_reload_end (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_end.ogg)",
+      "sound=minecraft:p18_dm_mike14_reload_maghit (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_maghit.ogg)",
+      "sound=minecraft:p18_dm_mike14_reload_magin (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_magin.ogg)",
+      "sound=minecraft:p18_dm_mike14_reload_magout (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_magout.ogg)",
+      "sound=minecraft:p18_dm_mike14_reload_movemnt (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_movemnt.ogg)"
+    ],
+    "tacz:mk18": [
+      "sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg)",
+      "sound=minecraft:p01_ar_mike4_raise (assets/minecraft/tacz_sounds/p01_ar_mike4_raise.ogg)",
+      "sound=minecraft:weap_iw9_mike4_fire_plr_02 (assets/minecraft/tacz_sounds/weap_iw9_mike4_fire_plr_02.ogg)"
+    ],
+    "tacz:mrad": [
+      "sound=classicr:mrad/mrad_raise_first_rattle (assets/classicr/tacz_sounds/mrad/mrad_raise_first_rattle.ogg)",
+      "sound=classicr:mrad/mrad_raise_quick_rattle (assets/classicr/tacz_sounds/mrad/mrad_raise_quick_rattle.ogg)"
+    ],
+    "tacz:p90": [
+      "sound=minecraft:p07_sm_papa90_inspect_tilt (assets/minecraft/tacz_sounds/p07_sm_papa90_inspect_tilt.ogg)",
+      "sound=minecraft:p07_sm_papa90_retracted_out (assets/minecraft/tacz_sounds/p07_sm_papa90_retracted_out.ogg)",
+      "sound=tacz:p90/p90_inspect (assets/tacz/tacz_sounds/p90/p90_inspect.ogg)",
+      "sound=tacz:p90/p90_inspect_empty (assets/tacz/tacz_sounds/p90/p90_inspect_empty.ogg)",
+      "sound=tacz:p90/p90_reload_empty (assets/tacz/tacz_sounds/p90/p90_reload_empty.ogg)",
+      "sound=tacz:p90/p90_reload_tactical (assets/tacz/tacz_sounds/p90/p90_reload_tactical.ogg)"
+    ],
+    "tacz:qbz_191": [
+      "sound=tacz:qbz_191/qbz_95_reload_empty_fast_rotate (assets/tacz/tacz_sounds/qbz_191/qbz_95_reload_empty_fast_rotate.ogg)"
+    ],
+    "tacz:rpg7": [
+      "sound=minecraft:p30_la_rpapa7_drop_hip_rattle (assets/minecraft/tacz_sounds/p30_la_rpapa7_drop_hip_rattle.ogg)",
+      "sound=minecraft:p30_la_rpapa7_inspect_hip_end (assets/minecraft/tacz_sounds/p30_la_rpapa7_inspect_hip_end.ogg)",
+      "sound=minecraft:p30_la_rpapa7_inspect_hip_raise (assets/minecraft/tacz_sounds/p30_la_rpapa7_inspect_hip_raise.ogg)",
+      "sound=minecraft:p30_la_rpapa7_inspect_hip_rotate (assets/minecraft/tacz_sounds/p30_la_rpapa7_inspect_hip_rotate.ogg)",
+      "sound=minecraft:p30_la_rpapa7_reload_hip_end (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_end.ogg)",
+      "sound=minecraft:p30_la_rpapa7_reload_hip_magin (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_magin.ogg)",
+      "sound=minecraft:p30_la_rpapa7_reload_hip_magin2 (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_magin2.ogg)",
+      "sound=minecraft:p30_la_rpapa7_reload_hip_magin3 (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_magin3.ogg)",
+      "sound=minecraft:p30_la_rpapa7_reload_hip_raise (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_raise.ogg)",
+      "sound=minecraft:p30_la_rpapa7_reload_hip_safetyclick (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_safetyclick.ogg)",
+      "sound=minecraft:rpg7_reload_lower (assets/minecraft/tacz_sounds/rpg7_reload_lower.ogg)",
+      "sound=minecraft:weap_rpapa7_fire_plr_mech_01 (assets/minecraft/tacz_sounds/weap_rpapa7_fire_plr_mech_01.ogg)"
+    ],
+    "tacz:rpk": [
+      "sound=minecraft:ak47_drum_reload_end (assets/minecraft/tacz_sounds/ak47_drum_reload_end.ogg)",
+      "sound=minecraft:ak47_drum_reload_twist (assets/minecraft/tacz_sounds/ak47_drum_reload_twist.ogg)",
+      "sound=minecraft:p04_lm_rkilo_drop_rattle (assets/minecraft/tacz_sounds/p04_lm_rkilo_drop_rattle.ogg)",
+      "sound=minecraft:p04_lm_rkilo_raise_first_end (assets/minecraft/tacz_sounds/p04_lm_rkilo_raise_first_end.ogg)"
+    ],
+    "tacz:spas_12": [
+      "sound=minecraft:p38_sh_spapa12_pump_back_04 (assets/minecraft/tacz_sounds/p38_sh_spapa12_pump_back_04.ogg)",
+      "sound=minecraft:p38_sh_spapa12_pump_forward_04 (assets/minecraft/tacz_sounds/p38_sh_spapa12_pump_forward_04.ogg)",
+      "sound=minecraft:spas_12/spas12_silence_3p (assets/minecraft/tacz_sounds/spas_12/spas12_silence_3p.ogg)"
+    ],
+    "tacz:spr15hb": [
+      "sound=minecraft:spr15hb_reload_empty_maghit (assets/minecraft/tacz_sounds/spr15hb_reload_empty_maghit.ogg)"
+    ],
+    "tacz:timeless50": [
+      "sound=minecraft:iw8_phys_mag_drop_smg_poly_concrete_01 (assets/minecraft/tacz_sounds/iw8_phys_mag_drop_smg_poly_concrete_01.ogg)",
+      "sound=tacz:timeless50/timeless50_inspect (assets/tacz/tacz_sounds/timeless50/timeless50_inspect.ogg)",
+      "sound=tacz:timeless50/timeless50_inspect_empty (assets/tacz/tacz_sounds/timeless50/timeless50_inspect_empty.ogg)",
+      "sound=tacz:timeless50/timeless50_reload_empty (assets/tacz/tacz_sounds/timeless50/timeless50_reload_empty.ogg)",
+      "sound=tacz:timeless50/timeless50_reload_tactical (assets/tacz/tacz_sounds/timeless50/timeless50_reload_tactical.ogg)"
+    ],
+    "tacz:type_81": [
+      "sound=tacz:type_81/type_81_inspect (assets/tacz/tacz_sounds/type_81/type_81_inspect.ogg)",
+      "sound=tacz:type_81/type_81_inspect_empty (assets/tacz/tacz_sounds/type_81/type_81_inspect_empty.ogg)",
+      "sound=tacz:type_81/type_81_reload_empty (assets/tacz/tacz_sounds/type_81/type_81_reload_empty.ogg)",
+      "sound=tacz:type_81/type_81_reload_tactical (assets/tacz/tacz_sounds/type_81/type_81_reload_tactical.ogg)"
+    ],
+    "tacz:ump45": [
+      "sound=minecraft:ump45_drop (assets/minecraft/tacz_sounds/ump45_drop.ogg)",
+      "sound=minecraft:ump45_drop_quick (assets/minecraft/tacz_sounds/ump45_drop_quick.ogg)",
+      "sound=minecraft:ump45_raise_quick (assets/minecraft/tacz_sounds/ump45_raise_quick.ogg)",
+      "sound=minecraft:ump45_reload_empty_bolt_release (assets/minecraft/tacz_sounds/ump45_reload_empty_bolt_release.ogg)",
+      "sound=minecraft:ump45_reload_empty_end (assets/minecraft/tacz_sounds/ump45_reload_empty_end.ogg)",
+      "sound=minecraft:ump45_reload_empty_fast_charge (assets/minecraft/tacz_sounds/ump45_reload_empty_fast_charge.ogg)",
+      "sound=minecraft:ump45_reload_empty_maghit (assets/minecraft/tacz_sounds/ump45_reload_empty_maghit.ogg)",
+      "sound=minecraft:ump45_reload_empty_magin (assets/minecraft/tacz_sounds/ump45_reload_empty_magin.ogg)",
+      "sound=minecraft:ump45_reload_empty_raise (assets/minecraft/tacz_sounds/ump45_reload_empty_raise.ogg)",
+      "sound=minecraft:ump45_reload_end (assets/minecraft/tacz_sounds/ump45_reload_end.ogg)",
+      "sound=minecraft:ump45_reload_fast_end (assets/minecraft/tacz_sounds/ump45_reload_fast_end.ogg)",
+      "sound=minecraft:ump45_reload_fast_magout (assets/minecraft/tacz_sounds/ump45_reload_fast_magout.ogg)",
+      "sound=minecraft:ump45_reload_fast_xmaglrg_raise (assets/minecraft/tacz_sounds/ump45_reload_fast_xmaglrg_raise.ogg)",
+      "sound=minecraft:ump45_reload_magin (assets/minecraft/tacz_sounds/ump45_reload_magin.ogg)",
+      "sound=minecraft:ump45_reload_magout (assets/minecraft/tacz_sounds/ump45_reload_magout.ogg)",
+      "sound=minecraft:ump45_reload_raise (assets/minecraft/tacz_sounds/ump45_reload_raise.ogg)"
+    ],
+    "tacz:urgi": [
+      "sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg)",
+      "sound=minecraft:p01_ar_mike4_raise (assets/minecraft/tacz_sounds/p01_ar_mike4_raise.ogg)"
+    ],
+    "tacz:uzi": [
+      "sound=minecraft:iw8_phys_mag_drop_smg_metal_dirt_04 (assets/minecraft/tacz_sounds/iw8_phys_mag_drop_smg_metal_dirt_04.ogg)",
+      "sound=minecraft:weap_sm_uzulu_ads_down (assets/minecraft/tacz_sounds/weap_sm_uzulu_ads_down.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_drop_quick_down (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_drop_quick_down.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_raise_first_start (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_raise_first_start.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_raise_quick_up (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_raise_quick_up.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_raise_up (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_raise_up.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_arm (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_arm.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_end (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_end.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_fast_charge_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_fast_charge_01.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_fast_tilt (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_fast_tilt.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_magout_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_magout_01.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_rattle (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_rattle.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_tilt (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_tilt.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_end (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_end.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_fast_magin_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_fast_magin_01.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_fast_magout_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_fast_magout_01.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_magin_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_magin_01.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_magout_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_magout_01.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_rattle (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_rattle.ogg)",
+      "sound=minecraft:wfoly_plr_sm_uzulu_reload_shake (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_shake.ogg)"
+    ]
+  },
+  "guns": [
+    {
+      "display_loaded": true,
+      "id": "tacz:aa12"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:ai_awp"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:ak12"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:ak47"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:ak74m"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:aug"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:b93r"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:cz75"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:db_long"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:db_short"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:deagle"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:deagle_golden"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:fn_evolys"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:fn_fal"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:g36k"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:glock_17"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:hcar"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:hk416d"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:hk_g3"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:hk_mk23"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:hk_mp5a5"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:hk_mp7a1"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:hm50b"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:kar98"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:lonetrail"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m1014"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m107"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m16a1"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m16a4"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m1866"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m1897"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m1911"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m249"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m320"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m4a1"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m700"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m870"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m95"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:m9a4"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:mcx_spear_lt"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:minigun"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:mk14"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:mk18"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:mrad"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:p320"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:p90"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:pkm"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:qbz_191"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:qbz_95"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:qr_24"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:rhino357"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:rpg7"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:rpk"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:scar_h"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:scar_l"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:scar_mk20"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:sks_tactical"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:spas_12"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:spr15hb"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:springfield1873"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:svd"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:taurus500"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:taurus943"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:tec_9"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:timeless50"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:type_81"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:ump45"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:urgi"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:uzi"
+    },
+    {
+      "display_loaded": true,
+      "id": "tacz:vector45"
+    }
+  ],
+  "info": [
+    "- tacz_default_gun, Main namespace: tacz",
+    "Found 1 possible gunpack(s)",
+    "[gun-assets] tacz:aa12 missing: sound=minecraft:aa12_drop (assets/minecraft/tacz_sounds/aa12_drop.ogg); sound=minecraft:aa12_inspect_end (assets/minecraft/tacz_sounds/aa12_inspect_end.ogg); sound=minecraft:aa12_inspect_magin (assets/minecraft/tacz_sounds/aa12_inspect_magin.ogg); sound=minecraft:aa12_inspect_magout (assets/minecraft/tacz_sounds/aa12_inspect_magout.ogg); sound=minecraft:aa12_inspect_mvmnt (assets/minecraft/tacz_sounds/aa12_inspect_mvmnt.ogg); sound=minecraft:aa12_raise (assets/minecraft/tacz_sounds/aa12_raise.ogg); sound=minecraft:aa12_reload_drum_mvmnt (assets/minecraft/tacz_sounds/aa12_reload_drum_mvmnt.ogg); sound=minecraft:aa12_reload_empty_boltpull (assets/minecraft/tacz_sounds/aa12_reload_empty_boltpull.ogg); sound=minecraft:aa12_reload_empty_end (assets/minecraft/tacz_sounds/aa12_reload_empty_end.ogg); sound=minecraft:aa12_reload_empty_fast_drum_boltforward (assets/minecraft/tacz_sounds/aa12_reload_empty_fast_drum_boltforward.ogg); sound=minecraft:aa12_reload_empty_magin (assets/minecraft/tacz_sounds/aa12_reload_empty_magin.ogg); sound=minecraft:aa12_reload_empty_magout (assets/minecraft/tacz_sounds/aa12_reload_empty_magout.ogg); sound=minecraft:aa12_reload_end (assets/minecraft/tacz_sounds/aa12_reload_end.ogg); sound=minecraft:aa12_reload_fast_magout (assets/minecraft/tacz_sounds/aa12_reload_fast_magout.ogg); sound=minecraft:aa12_reload_maghits (assets/minecraft/tacz_sounds/aa12_reload_maghits.ogg); sound=minecraft:aa12_reload_magin (assets/minecraft/tacz_sounds/aa12_reload_magin.ogg); sound=minecraft:aa12_reload_mvmnt (assets/minecraft/tacz_sounds/aa12_reload_mvmnt.ogg); sound=minecraft:aa12_reload_raise (assets/minecraft/tacz_sounds/aa12_reload_raise.ogg); sound=minecraft:iw8_phys_mag_drop_br_poly_dirt_03 (assets/minecraft/tacz_sounds/iw8_phys_mag_drop_br_poly_dirt_03.ogg); sound=minecraft:weap_mike4_deadtrigger_plr_ads_05 (assets/minecraft/tacz_sounds/weap_mike4_deadtrigger_plr_ads_05.ogg); sound=minecraft:weap_mike4_fire_dryfire_plr_ads_01 (assets/minecraft/tacz_sounds/weap_mike4_fire_dryfire_plr_ads_01.ogg); sound=minecraft:wfoly_sh_jak12_raise (assets/minecraft/tacz_sounds/wfoly_sh_jak12_raise.ogg); sound=minecraft:wfoly_sh_jak12_reload_empty_boltpull (assets/minecraft/tacz_sounds/wfoly_sh_jak12_reload_empty_boltpull.ogg); sound=minecraft:wfoly_sh_jak12_reload_raise (assets/minecraft/tacz_sounds/wfoly_sh_jak12_reload_raise.ogg)",
+    "[gun-assets] tacz:ai_awp missing: sound=minecraft:p23_sn_alpha50_drop_rattle (assets/minecraft/tacz_sounds/p23_sn_alpha50_drop_rattle.ogg); sound=minecraft:p23_sn_alpha50_raise_quick_rattle (assets/minecraft/tacz_sounds/p23_sn_alpha50_raise_quick_rattle.ogg); sound=tacz:ai_awp/awp_bolt (assets/tacz/tacz_sounds/ai_awp/awp_bolt.ogg); sound=tacz:ai_awp/awp_inspect (assets/tacz/tacz_sounds/ai_awp/awp_inspect.ogg); sound=tacz:ai_awp/awp_inspect_empty (assets/tacz/tacz_sounds/ai_awp/awp_inspect_empty.ogg); sound=tacz:ai_awp/awp_reload_empty (assets/tacz/tacz_sounds/ai_awp/awp_reload_empty.ogg); sound=tacz:ai_awp/awp_reload_tactical (assets/tacz/tacz_sounds/ai_awp/awp_reload_tactical.ogg)",
+    "[gun-assets] tacz:ak47 missing: sound=minecraft:ar_akilo_drop (assets/minecraft/tacz_sounds/ar_akilo_drop.ogg); sound=minecraft:ar_akilo_raise_shoulder (assets/minecraft/tacz_sounds/ar_akilo_raise_shoulder.ogg); sound=tacz:ak47/ak47_inspect (assets/tacz/tacz_sounds/ak47/ak47_inspect.ogg); sound=tacz:ak47/ak47_inspect_empty (assets/tacz/tacz_sounds/ak47/ak47_inspect_empty.ogg); sound=tacz:ak47/ak47_reload_empty (assets/tacz/tacz_sounds/ak47/ak47_reload_empty.ogg); sound=tacz:ak47/ak47_reload_tactical (assets/tacz/tacz_sounds/ak47/ak47_reload_tactical.ogg)",
+    "[gun-assets] tacz:aug missing: sound=tacz:aug/aug_inspect (assets/tacz/tacz_sounds/aug/aug_inspect.ogg); sound=tacz:aug/aug_inspect_empty (assets/tacz/tacz_sounds/aug/aug_inspect_empty.ogg); sound=tacz:aug/aug_reload_empty (assets/tacz/tacz_sounds/aug/aug_reload_empty.ogg); sound=tacz:aug/aug_reload_tactical (assets/tacz/tacz_sounds/aug/aug_reload_tactical.ogg)",
+    "[gun-assets] tacz:db_long missing: sound=minecraft:blt_case_bounce_shotgun_dirt_close_lrg_03 (assets/minecraft/tacz_sounds/blt_case_bounce_shotgun_dirt_close_lrg_03.ogg); sound=minecraft:p14_sh_charlie725_drop_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_drop_rattle.ogg); sound=minecraft:p14_sh_charlie725_inspect_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_breechclose.ogg); sound=minecraft:p14_sh_charlie725_inspect_breechopen (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_breechopen.ogg); sound=minecraft:p14_sh_charlie725_inspect_end (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_end.ogg); sound=minecraft:p14_sh_charlie725_inspect_grab (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_grab.ogg); sound=minecraft:p14_sh_charlie725_inspect_raise (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_raise.ogg); sound=minecraft:p14_sh_charlie725_inspect_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rattle.ogg); sound=minecraft:p14_sh_charlie725_inspect_rattle2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rattle2.ogg); sound=minecraft:p14_sh_charlie725_inspect_rotate (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rotate.ogg); sound=minecraft:p14_sh_charlie725_reload_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_breechclose.ogg); sound=minecraft:p14_sh_charlie725_reload_breechopen (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_breechopen.ogg); sound=minecraft:p14_sh_charlie725_reload_empty_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_breechclose.ogg); sound=minecraft:p14_sh_charlie725_reload_empty_fast_end (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_fast_end.ogg); sound=minecraft:p14_sh_charlie725_reload_empty_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_rattle.ogg); sound=minecraft:p14_sh_charlie725_reload_empty_shellin1 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_shellin1.ogg); sound=minecraft:p14_sh_charlie725_reload_empty_shellin2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_shellin2.ogg); sound=minecraft:p14_sh_charlie725_reload_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_rattle.ogg); sound=minecraft:p14_sh_charlie725_reload_rattle2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_rattle2.ogg); sound=minecraft:p14_sh_charlie725_reload_shellin (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_shellin.ogg); sound=minecraft:weap_charlie725_fire_first_plr_02 (assets/minecraft/tacz_sounds/weap_charlie725_fire_first_plr_02.ogg); sound=minecraft:weap_charlie725_fire_first_plr_04 (assets/minecraft/tacz_sounds/weap_charlie725_fire_first_plr_04.ogg)",
+    "[gun-assets] tacz:db_short missing: sound=minecraft:blt_case_bounce_shotgun_dirt_close_lrg_03 (assets/minecraft/tacz_sounds/blt_case_bounce_shotgun_dirt_close_lrg_03.ogg); sound=minecraft:p14_sh_charlie725_drop_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_drop_rattle.ogg); sound=minecraft:p14_sh_charlie725_inspect_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_breechclose.ogg); sound=minecraft:p14_sh_charlie725_inspect_breechopen (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_breechopen.ogg); sound=minecraft:p14_sh_charlie725_inspect_end (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_end.ogg); sound=minecraft:p14_sh_charlie725_inspect_grab (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_grab.ogg); sound=minecraft:p14_sh_charlie725_inspect_raise (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_raise.ogg); sound=minecraft:p14_sh_charlie725_inspect_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rattle.ogg); sound=minecraft:p14_sh_charlie725_inspect_rattle2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rattle2.ogg); sound=minecraft:p14_sh_charlie725_inspect_rotate (assets/minecraft/tacz_sounds/p14_sh_charlie725_inspect_rotate.ogg); sound=minecraft:p14_sh_charlie725_reload_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_breechclose.ogg); sound=minecraft:p14_sh_charlie725_reload_breechopen (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_breechopen.ogg); sound=minecraft:p14_sh_charlie725_reload_empty_breechclose (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_breechclose.ogg); sound=minecraft:p14_sh_charlie725_reload_empty_fast_end (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_fast_end.ogg); sound=minecraft:p14_sh_charlie725_reload_empty_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_rattle.ogg); sound=minecraft:p14_sh_charlie725_reload_empty_shellin1 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_shellin1.ogg); sound=minecraft:p14_sh_charlie725_reload_empty_shellin2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_empty_shellin2.ogg); sound=minecraft:p14_sh_charlie725_reload_rattle (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_rattle.ogg); sound=minecraft:p14_sh_charlie725_reload_rattle2 (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_rattle2.ogg); sound=minecraft:p14_sh_charlie725_reload_shellin (assets/minecraft/tacz_sounds/p14_sh_charlie725_reload_shellin.ogg); sound=minecraft:weap_charlie725_fire_first_plr_02 (assets/minecraft/tacz_sounds/weap_charlie725_fire_first_plr_02.ogg); sound=minecraft:weap_charlie725_fire_first_plr_04 (assets/minecraft/tacz_sounds/weap_charlie725_fire_first_plr_04.ogg)",
+    "[gun-assets] tacz:deagle missing: sound=minecraft:p25_pi_decho_raise_grab (assets/minecraft/tacz_sounds/p25_pi_decho_raise_grab.ogg); sound=minecraft:sks_tactical_draw (assets/minecraft/tacz_sounds/sks_tactical_draw.ogg); sound=minecraft:weap_deagle_fire_npc_mech_02 (assets/minecraft/tacz_sounds/weap_deagle_fire_npc_mech_02.ogg); sound=minecraft:weap_decho_fire_first_plr_03 (assets/minecraft/tacz_sounds/weap_decho_fire_first_plr_03.ogg)",
+    "[gun-assets] tacz:deagle_golden missing: sound=minecraft:p25_pi_decho_raise_grab (assets/minecraft/tacz_sounds/p25_pi_decho_raise_grab.ogg); sound=minecraft:sks_tactical_draw (assets/minecraft/tacz_sounds/sks_tactical_draw.ogg); sound=minecraft:weap_deagle_fire_npc_mech_02 (assets/minecraft/tacz_sounds/weap_deagle_fire_npc_mech_02.ogg); sound=minecraft:weap_decho_fire_first_plr_03 (assets/minecraft/tacz_sounds/weap_decho_fire_first_plr_03.ogg)",
+    "[gun-assets] tacz:fn_evolys missing: sound=minecraft:m249_reload_empty_load_belt (assets/minecraft/tacz_sounds/m249_reload_empty_load_belt.ogg)",
+    "[gun-assets] tacz:fn_fal missing: sound=tacz:fn_fal/reload_empty (assets/tacz/tacz_sounds/fn_fal/reload_empty.ogg); sound=tacz:fn_fal/reload_tactical (assets/tacz/tacz_sounds/fn_fal/reload_tactical.ogg)",
+    "[gun-assets] tacz:glock_17 missing: sound=minecraft:p24_pi_golf17_stockskel_raise (assets/minecraft/tacz_sounds/p24_pi_golf17_stockskel_raise.ogg)",
+    "[gun-assets] tacz:hk416d missing: sound=minecraft:m4a1_raise_v2 (assets/minecraft/tacz_sounds/m4a1_raise_v2.ogg); sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg)",
+    "[gun-assets] tacz:hk_g3 missing: sound=minecraft:vm_p02_ar_golf3_ubgl_drop_mvt (assets/minecraft/tacz_sounds/vm_p02_ar_golf3_ubgl_drop_mvt.ogg); sound=minecraft:vm_p02_ar_kilo53_raise (assets/minecraft/tacz_sounds/vm_p02_ar_kilo53_raise.ogg); sound=tacz:hk_g3/hk_g3_inspect (assets/tacz/tacz_sounds/hk_g3/hk_g3_inspect.ogg); sound=tacz:hk_g3/hk_g3_inspect_empty (assets/tacz/tacz_sounds/hk_g3/hk_g3_inspect_empty.ogg); sound=tacz:hk_g3/hk_g3_reload_empty (assets/tacz/tacz_sounds/hk_g3/hk_g3_reload_empty.ogg); sound=tacz:hk_g3/hk_g3_reload_tactical (assets/tacz/tacz_sounds/hk_g3/hk_g3_reload_tactical.ogg)",
+    "[gun-assets] tacz:hk_mp5a5 missing: sound=minecraft:p02_sm_mpapa5_raise (assets/minecraft/tacz_sounds/p02_sm_mpapa5_raise.ogg); sound=minecraft:weap_mpapa5_fire_first_plr_01 (assets/minecraft/tacz_sounds/weap_mpapa5_fire_first_plr_01.ogg); sound=minecraft:wfoly_sm_mpapa5_drop (assets/minecraft/tacz_sounds/wfoly_sm_mpapa5_drop.ogg); sound=tacz:hk_mp5a5/hk_mp5a5_inspect (assets/tacz/tacz_sounds/hk_mp5a5/hk_mp5a5_inspect.ogg); sound=tacz:hk_mp5a5/hk_mp5a5_inspect_empty (assets/tacz/tacz_sounds/hk_mp5a5/hk_mp5a5_inspect_empty.ogg); sound=tacz:hk_mp5a5/hk_mp5a5_reload_empty (assets/tacz/tacz_sounds/hk_mp5a5/hk_mp5a5_reload_empty.ogg); sound=tacz:hk_mp5a5/hk_mp5a5_reload_tactical (assets/tacz/tacz_sounds/hk_mp5a5/hk_mp5a5_reload_tactical.ogg)",
+    "[gun-assets] tacz:m1014 missing: sound=tacz:m1014/cloth_move_3 (assets/tacz/tacz_sounds/m1014/cloth_move_3.ogg)",
+    "[gun-assets] tacz:m16a1 missing: sound=minecraft:iw8_phys_mag_drop_ar_poly_dirt_02 (assets/minecraft/tacz_sounds/iw8_phys_mag_drop_ar_poly_dirt_02.ogg); sound=minecraft:m4a1_raise_v2 (assets/minecraft/tacz_sounds/m4a1_raise_v2.ogg); sound=minecraft:p01_ar_mike16_inspect_boltclose (assets/minecraft/tacz_sounds/p01_ar_mike16_inspect_boltclose.ogg); sound=minecraft:p01_ar_mike16_reload_empty_fast_end (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_empty_fast_end.ogg); sound=minecraft:p01_ar_mike16_reload_empty_fast_rattle (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_empty_fast_rattle.ogg); sound=minecraft:p01_ar_mike16_reload_fast_magout (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_fast_magout.ogg); sound=minecraft:p01_ar_mike16_reload_magin (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_magin.ogg); sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg); sound=minecraft:p01_ar_mike4_hybrid01_off_arm (assets/minecraft/tacz_sounds/p01_ar_mike4_hybrid01_off_arm.ogg); sound=minecraft:p01_ar_mike4_inspect_boltclose (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_boltclose.ogg); sound=minecraft:p01_ar_mike4_inspect_boltpull (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_boltpull.ogg); sound=minecraft:p01_ar_mike4_inspect_empty_charge (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_charge.ogg); sound=minecraft:p01_ar_mike4_inspect_empty_handle (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_handle.ogg); sound=minecraft:p01_ar_mike4_inspect_empty_rack (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_rack.ogg); sound=minecraft:p01_ar_mike4_inspect_end (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_end.ogg); sound=minecraft:p01_ar_mike4_inspect_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_lift.ogg); sound=minecraft:p01_ar_mike4_inspect_maghit (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_maghit.ogg); sound=minecraft:p01_ar_mike4_inspect_magin (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_magin.ogg); sound=minecraft:p01_ar_mike4_reload_empty_end (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_end.ogg); sound=minecraft:p01_ar_mike4_reload_empty_fast_xmag_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_fast_xmag_lift.ogg); sound=minecraft:p01_ar_mike4_reload_empty_fast_xmag_rattle (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_fast_xmag_rattle.ogg); sound=minecraft:p01_ar_mike4_reload_empty_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_lift.ogg); sound=minecraft:p01_ar_mike4_reload_empty_rattle (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_rattle.ogg); sound=minecraft:p01_ar_mike4_reload_magout (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_magout.ogg); sound=minecraft:p06_ar_falpha_inspect_maghit1 (assets/minecraft/tacz_sounds/p06_ar_falpha_inspect_maghit1.ogg); sound=minecraft:p06_ar_falpha_inspect_maghit2 (assets/minecraft/tacz_sounds/p06_ar_falpha_inspect_maghit2.ogg)",
+    "[gun-assets] tacz:m16a4 missing: sound=minecraft:iw8_phys_mag_drop_ar_poly_dirt_02 (assets/minecraft/tacz_sounds/iw8_phys_mag_drop_ar_poly_dirt_02.ogg); sound=minecraft:m4a1_raise_v2 (assets/minecraft/tacz_sounds/m4a1_raise_v2.ogg); sound=minecraft:p01_ar_mike16_inspect_boltclose (assets/minecraft/tacz_sounds/p01_ar_mike16_inspect_boltclose.ogg); sound=minecraft:p01_ar_mike16_reload_empty_fast_end (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_empty_fast_end.ogg); sound=minecraft:p01_ar_mike16_reload_empty_fast_rattle (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_empty_fast_rattle.ogg); sound=minecraft:p01_ar_mike16_reload_fast_magout (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_fast_magout.ogg); sound=minecraft:p01_ar_mike16_reload_magin (assets/minecraft/tacz_sounds/p01_ar_mike16_reload_magin.ogg); sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg); sound=minecraft:p01_ar_mike4_hybrid01_off_arm (assets/minecraft/tacz_sounds/p01_ar_mike4_hybrid01_off_arm.ogg); sound=minecraft:p01_ar_mike4_inspect_boltclose (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_boltclose.ogg); sound=minecraft:p01_ar_mike4_inspect_boltpull (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_boltpull.ogg); sound=minecraft:p01_ar_mike4_inspect_empty_charge (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_charge.ogg); sound=minecraft:p01_ar_mike4_inspect_empty_handle (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_handle.ogg); sound=minecraft:p01_ar_mike4_inspect_empty_rack (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_empty_rack.ogg); sound=minecraft:p01_ar_mike4_inspect_end (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_end.ogg); sound=minecraft:p01_ar_mike4_inspect_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_lift.ogg); sound=minecraft:p01_ar_mike4_inspect_maghit (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_maghit.ogg); sound=minecraft:p01_ar_mike4_inspect_magin (assets/minecraft/tacz_sounds/p01_ar_mike4_inspect_magin.ogg); sound=minecraft:p01_ar_mike4_reload_empty_end (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_end.ogg); sound=minecraft:p01_ar_mike4_reload_empty_fast_xmag_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_fast_xmag_lift.ogg); sound=minecraft:p01_ar_mike4_reload_empty_fast_xmag_rattle (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_fast_xmag_rattle.ogg); sound=minecraft:p01_ar_mike4_reload_empty_lift (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_lift.ogg); sound=minecraft:p01_ar_mike4_reload_empty_rattle (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_empty_rattle.ogg); sound=minecraft:p01_ar_mike4_reload_magout (assets/minecraft/tacz_sounds/p01_ar_mike4_reload_magout.ogg); sound=minecraft:p06_ar_falpha_inspect_maghit1 (assets/minecraft/tacz_sounds/p06_ar_falpha_inspect_maghit1.ogg); sound=minecraft:p06_ar_falpha_inspect_maghit2 (assets/minecraft/tacz_sounds/p06_ar_falpha_inspect_maghit2.ogg)",
+    "[gun-assets] tacz:m1866 missing: sound=minecraft:m1866_reload_loop_arm (assets/minecraft/tacz_sounds/m1866_reload_loop_arm.ogg); sound=tacz:m1866/m1866_silence (assets/tacz/tacz_sounds/m1866/m1866_silence.ogg); sound=tacz:m1866/m1866_silence_3p (assets/tacz/tacz_sounds/m1866/m1866_silence_3p.ogg)",
+    "[gun-assets] tacz:m249 missing: sound=minecraft:bruenmk9_fire_plr_03 (assets/minecraft/tacz_sounds/bruenmk9_fire_plr_03.ogg); sound=minecraft:bruenmk9_raise (assets/minecraft/tacz_sounds/bruenmk9_raise.ogg); sound=tacz:m249/m249_inspect (assets/tacz/tacz_sounds/m249/m249_inspect.ogg); sound=tacz:m249/m249_inspect_empty (assets/tacz/tacz_sounds/m249/m249_inspect_empty.ogg); sound=tacz:m249/m249_reload_empty (assets/tacz/tacz_sounds/m249/m249_reload_empty.ogg); sound=tacz:m249/m249_reload_tactical (assets/tacz/tacz_sounds/m249/m249_reload_tactical.ogg)",
+    "[gun-assets] tacz:m4a1 missing: sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg); sound=minecraft:p01_ar_mike4_raise (assets/minecraft/tacz_sounds/p01_ar_mike4_raise.ogg); sound=minecraft:weap_iw9_mike4_fire_plr_02 (assets/minecraft/tacz_sounds/weap_iw9_mike4_fire_plr_02.ogg)",
+    "[gun-assets] tacz:m700 missing: sound=minecraft:spr208_inspect_xmags_up (assets/minecraft/tacz_sounds/spr208_inspect_xmags_up.ogg); sound=minecraft:spr208_raise (assets/minecraft/tacz_sounds/spr208_raise.ogg)",
+    "[gun-assets] tacz:m95 missing: sound=tacz:m95/mag_drup_large_drum_dirt (assets/tacz/tacz_sounds/m95/mag_drup_large_drum_dirt.ogg)",
+    "[gun-assets] tacz:mcx_spear_lt missing: sound=minecraft:m4a1_raise_v2 (assets/minecraft/tacz_sounds/m4a1_raise_v2.ogg); sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg)",
+    "[gun-assets] tacz:minigun missing: sound=tacz:minigun/minigun_silence (assets/tacz/tacz_sounds/minigun/minigun_silence.ogg); sound=tacz:minigun/minigun_silence_3p (assets/tacz/tacz_sounds/minigun/minigun_silence_3p.ogg)",
+    "[gun-assets] tacz:mk14 missing: sound=minecraft:p18_dm_mike14_reload_empty_end (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_end.ogg); sound=minecraft:p18_dm_mike14_reload_empty_maghit (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_maghit.ogg); sound=minecraft:p18_dm_mike14_reload_empty_magin (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_magin.ogg); sound=minecraft:p18_dm_mike14_reload_empty_quick_charge (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_quick_charge.ogg); sound=minecraft:p18_dm_mike14_reload_empty_quick_magout (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_quick_magout.ogg); sound=minecraft:p18_dm_mike14_reload_empty_raise (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_empty_raise.ogg); sound=minecraft:p18_dm_mike14_reload_end (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_end.ogg); sound=minecraft:p18_dm_mike14_reload_maghit (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_maghit.ogg); sound=minecraft:p18_dm_mike14_reload_magin (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_magin.ogg); sound=minecraft:p18_dm_mike14_reload_magout (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_magout.ogg); sound=minecraft:p18_dm_mike14_reload_movemnt (assets/minecraft/tacz_sounds/p18_dm_mike14_reload_movemnt.ogg)",
+    "[gun-assets] tacz:mk18 missing: sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg); sound=minecraft:p01_ar_mike4_raise (assets/minecraft/tacz_sounds/p01_ar_mike4_raise.ogg); sound=minecraft:weap_iw9_mike4_fire_plr_02 (assets/minecraft/tacz_sounds/weap_iw9_mike4_fire_plr_02.ogg)",
+    "[gun-assets] tacz:mrad missing: sound=classicr:mrad/mrad_raise_first_rattle (assets/classicr/tacz_sounds/mrad/mrad_raise_first_rattle.ogg); sound=classicr:mrad/mrad_raise_quick_rattle (assets/classicr/tacz_sounds/mrad/mrad_raise_quick_rattle.ogg)",
+    "[gun-assets] tacz:p90 missing: sound=minecraft:p07_sm_papa90_inspect_tilt (assets/minecraft/tacz_sounds/p07_sm_papa90_inspect_tilt.ogg); sound=minecraft:p07_sm_papa90_retracted_out (assets/minecraft/tacz_sounds/p07_sm_papa90_retracted_out.ogg); sound=tacz:p90/p90_inspect (assets/tacz/tacz_sounds/p90/p90_inspect.ogg); sound=tacz:p90/p90_inspect_empty (assets/tacz/tacz_sounds/p90/p90_inspect_empty.ogg); sound=tacz:p90/p90_reload_empty (assets/tacz/tacz_sounds/p90/p90_reload_empty.ogg); sound=tacz:p90/p90_reload_tactical (assets/tacz/tacz_sounds/p90/p90_reload_tactical.ogg)",
+    "[gun-assets] tacz:qbz_191 missing: sound=tacz:qbz_191/qbz_95_reload_empty_fast_rotate (assets/tacz/tacz_sounds/qbz_191/qbz_95_reload_empty_fast_rotate.ogg)",
+    "[gun-assets] tacz:rpg7 missing: sound=minecraft:p30_la_rpapa7_drop_hip_rattle (assets/minecraft/tacz_sounds/p30_la_rpapa7_drop_hip_rattle.ogg); sound=minecraft:p30_la_rpapa7_inspect_hip_end (assets/minecraft/tacz_sounds/p30_la_rpapa7_inspect_hip_end.ogg); sound=minecraft:p30_la_rpapa7_inspect_hip_raise (assets/minecraft/tacz_sounds/p30_la_rpapa7_inspect_hip_raise.ogg); sound=minecraft:p30_la_rpapa7_inspect_hip_rotate (assets/minecraft/tacz_sounds/p30_la_rpapa7_inspect_hip_rotate.ogg); sound=minecraft:p30_la_rpapa7_reload_hip_end (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_end.ogg); sound=minecraft:p30_la_rpapa7_reload_hip_magin (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_magin.ogg); sound=minecraft:p30_la_rpapa7_reload_hip_magin2 (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_magin2.ogg); sound=minecraft:p30_la_rpapa7_reload_hip_magin3 (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_magin3.ogg); sound=minecraft:p30_la_rpapa7_reload_hip_raise (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_raise.ogg); sound=minecraft:p30_la_rpapa7_reload_hip_safetyclick (assets/minecraft/tacz_sounds/p30_la_rpapa7_reload_hip_safetyclick.ogg); sound=minecraft:rpg7_reload_lower (assets/minecraft/tacz_sounds/rpg7_reload_lower.ogg); sound=minecraft:weap_rpapa7_fire_plr_mech_01 (assets/minecraft/tacz_sounds/weap_rpapa7_fire_plr_mech_01.ogg)",
+    "[gun-assets] tacz:rpk missing: sound=minecraft:ak47_drum_reload_end (assets/minecraft/tacz_sounds/ak47_drum_reload_end.ogg); sound=minecraft:ak47_drum_reload_twist (assets/minecraft/tacz_sounds/ak47_drum_reload_twist.ogg); sound=minecraft:p04_lm_rkilo_drop_rattle (assets/minecraft/tacz_sounds/p04_lm_rkilo_drop_rattle.ogg); sound=minecraft:p04_lm_rkilo_raise_first_end (assets/minecraft/tacz_sounds/p04_lm_rkilo_raise_first_end.ogg)",
+    "[gun-assets] tacz:spas_12 missing: sound=minecraft:p38_sh_spapa12_pump_back_04 (assets/minecraft/tacz_sounds/p38_sh_spapa12_pump_back_04.ogg); sound=minecraft:p38_sh_spapa12_pump_forward_04 (assets/minecraft/tacz_sounds/p38_sh_spapa12_pump_forward_04.ogg); sound=minecraft:spas_12/spas12_silence_3p (assets/minecraft/tacz_sounds/spas_12/spas12_silence_3p.ogg)",
+    "[gun-assets] tacz:spr15hb missing: sound=minecraft:spr15hb_reload_empty_maghit (assets/minecraft/tacz_sounds/spr15hb_reload_empty_maghit.ogg)",
+    "[gun-assets] tacz:timeless50 missing: sound=minecraft:iw8_phys_mag_drop_smg_poly_concrete_01 (assets/minecraft/tacz_sounds/iw8_phys_mag_drop_smg_poly_concrete_01.ogg); sound=tacz:timeless50/timeless50_inspect (assets/tacz/tacz_sounds/timeless50/timeless50_inspect.ogg); sound=tacz:timeless50/timeless50_inspect_empty (assets/tacz/tacz_sounds/timeless50/timeless50_inspect_empty.ogg); sound=tacz:timeless50/timeless50_reload_empty (assets/tacz/tacz_sounds/timeless50/timeless50_reload_empty.ogg); sound=tacz:timeless50/timeless50_reload_tactical (assets/tacz/tacz_sounds/timeless50/timeless50_reload_tactical.ogg)",
+    "[gun-assets] tacz:type_81 missing: sound=tacz:type_81/type_81_inspect (assets/tacz/tacz_sounds/type_81/type_81_inspect.ogg); sound=tacz:type_81/type_81_inspect_empty (assets/tacz/tacz_sounds/type_81/type_81_inspect_empty.ogg); sound=tacz:type_81/type_81_reload_empty (assets/tacz/tacz_sounds/type_81/type_81_reload_empty.ogg); sound=tacz:type_81/type_81_reload_tactical (assets/tacz/tacz_sounds/type_81/type_81_reload_tactical.ogg)",
+    "[gun-assets] tacz:ump45 missing: sound=minecraft:ump45_drop (assets/minecraft/tacz_sounds/ump45_drop.ogg); sound=minecraft:ump45_drop_quick (assets/minecraft/tacz_sounds/ump45_drop_quick.ogg); sound=minecraft:ump45_raise_quick (assets/minecraft/tacz_sounds/ump45_raise_quick.ogg); sound=minecraft:ump45_reload_empty_bolt_release (assets/minecraft/tacz_sounds/ump45_reload_empty_bolt_release.ogg); sound=minecraft:ump45_reload_empty_end (assets/minecraft/tacz_sounds/ump45_reload_empty_end.ogg); sound=minecraft:ump45_reload_empty_fast_charge (assets/minecraft/tacz_sounds/ump45_reload_empty_fast_charge.ogg); sound=minecraft:ump45_reload_empty_maghit (assets/minecraft/tacz_sounds/ump45_reload_empty_maghit.ogg); sound=minecraft:ump45_reload_empty_magin (assets/minecraft/tacz_sounds/ump45_reload_empty_magin.ogg); sound=minecraft:ump45_reload_empty_raise (assets/minecraft/tacz_sounds/ump45_reload_empty_raise.ogg); sound=minecraft:ump45_reload_end (assets/minecraft/tacz_sounds/ump45_reload_end.ogg); sound=minecraft:ump45_reload_fast_end (assets/minecraft/tacz_sounds/ump45_reload_fast_end.ogg); sound=minecraft:ump45_reload_fast_magout (assets/minecraft/tacz_sounds/ump45_reload_fast_magout.ogg); sound=minecraft:ump45_reload_fast_xmaglrg_raise (assets/minecraft/tacz_sounds/ump45_reload_fast_xmaglrg_raise.ogg); sound=minecraft:ump45_reload_magin (assets/minecraft/tacz_sounds/ump45_reload_magin.ogg); sound=minecraft:ump45_reload_magout (assets/minecraft/tacz_sounds/ump45_reload_magout.ogg); sound=minecraft:ump45_reload_raise (assets/minecraft/tacz_sounds/ump45_reload_raise.ogg)",
+    "[gun-assets] tacz:urgi missing: sound=minecraft:p01_ar_mike4_drop (assets/minecraft/tacz_sounds/p01_ar_mike4_drop.ogg); sound=minecraft:p01_ar_mike4_raise (assets/minecraft/tacz_sounds/p01_ar_mike4_raise.ogg)",
+    "[gun-assets] tacz:uzi missing: sound=minecraft:iw8_phys_mag_drop_smg_metal_dirt_04 (assets/minecraft/tacz_sounds/iw8_phys_mag_drop_smg_metal_dirt_04.ogg); sound=minecraft:weap_sm_uzulu_ads_down (assets/minecraft/tacz_sounds/weap_sm_uzulu_ads_down.ogg); sound=minecraft:wfoly_plr_sm_uzulu_drop_quick_down (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_drop_quick_down.ogg); sound=minecraft:wfoly_plr_sm_uzulu_raise_first_start (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_raise_first_start.ogg); sound=minecraft:wfoly_plr_sm_uzulu_raise_quick_up (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_raise_quick_up.ogg); sound=minecraft:wfoly_plr_sm_uzulu_raise_up (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_raise_up.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_arm (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_arm.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_end (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_end.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_fast_charge_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_fast_charge_01.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_fast_tilt (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_fast_tilt.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_magout_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_magout_01.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_rattle (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_rattle.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_empty_tilt (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_empty_tilt.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_end (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_end.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_fast_magin_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_fast_magin_01.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_fast_magout_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_fast_magout_01.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_magin_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_magin_01.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_magout_01 (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_magout_01.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_rattle (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_rattle.ogg); sound=minecraft:wfoly_plr_sm_uzulu_reload_shake (assets/minecraft/tacz_sounds/wfoly_plr_sm_uzulu_reload_shake.ogg)",
+    "Loaded 70 gun(s), 25 ammo type(s), 13 gun logic script(s)"
+  ],
+  "json_errors": {},
+  "model_errors": {},
+  "warnings": [],
+  "provenance": {
+    "reference_head": "618c927fe4b1a41ddbbfd11dfcb8af638ac570f0",
+    "production_inputs_sha256": {
+      "src/pack/AmmoVisualAssets.cpp": "de8c3687653eab926b57cd9714192bb2e8137b379d2f79dbf504415587b47708",
+      "src/pack/AnimationSounds.cpp": "f7a4bf463185a22ec661374853903ecd12eefa8133f8895437a59c85d8e49263",
+      "src/pack/BuiltinAssets.cpp": "139c390ee04ccbab31284da55ca140ea47e1507dff4dd7de7e540a5c56a57470",
+      "src/pack/DescriptorProbe.cpp": "8b0b007ab8157053cf90cdf92a926588c50ad59c01b68baf0a0ebb147a1f8c1c",
+      "src/pack/GunAnimations.cpp": "d5879cef757d2f0b6b3a79ff12ba2c7a2b9623115fc0b665ea65c066f285345e",
+      "src/pack/GunPackLoader.cpp": "2f187a60d711a9c0ead30eb53103c230a69be9d2c1e1c79addc303af972409c1",
+      "src/pack/GunPackParser.cpp": "087f995d2cfaf5d12781deda928974e84497aedaf00c6ed9f1790fef92d2d832",
+      "src/pack/HoleAssets.cpp": "2db910a9303b74d39e9b02eeceac9217a830b5f91c35f10c2e6787852f81da76",
+      "src/pack/ItemTooltip.cpp": "7f4f83c92d98a18efcf9b04a60f3f5c17a1ca8aacd5c19e2006bb3838dcb40da",
+      "src/pack/LenientJson.cpp": "07985442b5fa61a47c99b222596d362ddf61a220cee2a904f568ef2effc80ecb",
+      "src/pack/MuzzleAssets.cpp": "2e69707a6b160a5d7b70696c921e139dc5cb427b1e2b55a319626b06e914c146",
+      "src/pack/PackItems.cpp": "2399690b5a74ab20cf85cc9ad45e5823ceabf94feede5cf33e2c2e73ca433907",
+      "src/pack/ShellAssets.cpp": "79c70b6cf175225b8c0aee5841f02cdf92fa93a5457106f49ff1ff51a969bf44",
+      "src/model/Aiming.cpp": "0ceeefdcef97a70401e97f1842e5ca3a8f3bdcf65db7ed7662eee36ed6b4e50d",
+      "src/model/Animation.cpp": "21659c09c72080ff83ec18ff832a8d270580bc4e74885b42a0a44c341bb6b2f0",
+      "src/model/AnimationController.cpp": "0290ecef47bf701934abd2fc893210480d528dc520dccbc2d27fd848beb20f51",
+      "src/model/CameraRecoil.cpp": "51706b991393d9ecbc855bc751817a90c15fa58384a45f29c8c295f5c205fe0a",
+      "src/model/FunctionalBones.cpp": "7c641a1ccbb1267116e86f04b42cb27e2fdd94fbbaef427a24fe14a94877fe59",
+      "src/model/GeoModel.cpp": "f0bf940c115d16c2d8c141506877b400f4a9663f02979f27830b4a7b4aff3738",
+      "src/model/LocalMeshFrame.cpp": "3021b0cba2db11f032c48daefc6d27188202e021cff839140e81372cba73dbaa",
+      "src/model/PackedUV.cpp": "9d896bd25db0c468553dcbd26cd8c994125c6f0db89582dada136d5ade2c8a1c",
+      "src/model/PlayerArms.cpp": "e084467f46bbf596ed2fc383580071740675acc28923e31475aff582d778788b",
+      "src/model/RigidGunModel.cpp": "7b4100bf96b3ff5a819130909ca388d818064b56694c7311cae723d20d908f4c",
+      "src/model/ShellEjection.cpp": "484909db707650eb7595dd786c10132de3ae0f5173e7d35e070f373dad8edae9",
+      "src/model/ViewTurnInertia.cpp": "b16bcc67dc02c92411fb47460dc40497d853fed1db3369a0ca63d69e76cebf81",
+      "src/pack/AmmoVisualAssets.h": "1040a6d12553cb4691bceaee757449b214440d936b8c1e93e025be459210ea82",
+      "src/pack/AnimationSounds.h": "d9195d0503acdd3f041f234df9248926e84d8e908af2664f6e6f59f2ab0edc56",
+      "src/pack/BuiltinAssets.h": "8ad162a87a477abcc1a02dd9e7678a62c56f667ade22400bf0fede7fc48b198f",
+      "src/pack/ChargeData.h": "f696fcb5d0e7999e9637e6fccaff8db453331728393470a1636b0b8bf524fe6d",
+      "src/pack/DescriptorProbe.h": "061d0d1f11ad24d984a0d68475d799a4676af7ab00944acf073cb39a15687291",
+      "src/pack/GunAnimations.h": "ff2c338be0be54111d1686eecdcd35605918d23b9f92534c3c59229ebd8016bf",
+      "src/pack/GunData.h": "69bcec62b982a956e15750835d737bb54d2bb5b0aef9a655eaeabfb7e4869464",
+      "src/pack/GunDisplay.h": "44e90b22f104199749517cec196476a6fe36d69ac8a296c1f3665a2fd3c097b9",
+      "src/pack/GunPackLoader.h": "ea61a85dd60b2de1542e476d58d473596bec7a54458d777df7b05c47bc287801",
+      "src/pack/GunPackParser.h": "c81be7c0c7d6972387c6309da1dcbfb15f1661444f73d466d5e91024efb050f4",
+      "src/pack/HoleAssets.h": "d9ed577563c9032dcefaa0353f3ea4c6ce45f0bbc2fdf0635ab7d6186b2b8268",
+      "src/pack/ItemTooltip.h": "1872de64a68eea208663fc8e8456d27038b8eaa2d7201f59535c7b90a7d379ce",
+      "src/pack/LenientJson.h": "f9547152250ce1318be161591595e829693f90001ed101f364b6129ddeb9cfae",
+      "src/pack/MuzzleAssets.h": "84b7120fff4af75730a1b24b9e3f1a4b65d900c2b16bbb771a6ea3e8e28b7e4f",
+      "src/pack/PackItems.h": "7355559964ffc7db6c9d6909f41f6bac99d4565b8165096fda35cf08631ba348",
+      "src/pack/ResourceId.h": "eddd37019ba3e78124efa2e54a7ea103fa7c28967c13fe27af58933a1e04d91a",
+      "src/pack/ShellAssets.h": "6d1c5480d5af2f958dab899f154d28ddab2ebe38f4619052d705cb84fe9dceed",
+      "src/model/Aiming.h": "de33b330c8bc54ea71c4ef951dc849ee26617dac19ae7a0c7ba56175080d3bad",
+      "src/model/AmmoDiagnostic.h": "37fb9bd45ccf3764ead40af8b68bb830e443d184ff630df85a106c293def7066",
+      "src/model/AmmoVisual.h": "74d4621ac988d8129974ce779e3a86274c73933c1ac47d2041609af4a238c902",
+      "src/model/Animation.h": "3608bac0640e344be491e7aef6d7756f4f7ae491f17f01e8a963fb6aaa7dc418",
+      "src/model/AnimationController.h": "d2e6796107a00511cb10a932a86c3b3fd2e15b73de2e18173b09897855e3b41f",
+      "src/model/ArmSkinRules.h": "0fde657a544f663716ca5f6a6a462cc4103dcd8b0f567ca6c4589c4f98c3ded2",
+      "src/model/BulletHole.h": "d71c927f177446ca1003aa701e174edb58f861cce953dcd0fc851dfdb01bac70",
+      "src/model/CameraRecoil.h": "942ea599cce61b5f1453011e51afcf10de5b1f0f3c1578dcca5babf364863bb1",
+      "src/model/CampfireTrail.h": "d02f662c00480158d8f761e2f316a1adeb734e492605593a646e955c774eb409",
+      "src/model/CursorIconDiagnostics.h": "4d83ac51f271c18d35b4cb55a705b82d004d6c8953889198a0d6366010b12f1c",
+      "src/model/FirstSegment.h": "5fe1376e313b7214256a4342530bf99037c4abf3edb72b998c582745d5999934",
+      "src/model/FunctionalBones.h": "c3ad18b28abe68fc937c4f73ba6c1ade7cfbfddb6e082ed47d9784f1ea193d2b",
+      "src/model/GeoModel.h": "b284a1451e99176f9d9c29946a365d9b4ab0bcbeacde7be218bb30225d2c7e4a",
+      "src/model/GunAlpha.h": "c22c4ded3fb4b422be27194b6737cdf6e3acc67c4eb7020d1cc6417a8c1faca4",
+      "src/model/GunHud.h": "62c3df1bebd160d44ab0bcad2cc04bf72a05ecb875614a23fe8523df5e24f8bc",
+      "src/model/GunHudLayout.h": "f30a305682ab71efef1a753ea3cd7290fab00a6a72fc45a6cae7dd0e076000fa",
+      "src/model/GunModelRules.h": "daeecefd0d19f9b2d8fb2a10b541cb892d3b95ef2f1890fb357ac89be10067c1",
+      "src/model/HeatHud.h": "ff90a88d59a531802e1a6eb13c4ea0b17a58422642c212e0efcaaa00e45f69ff",
+      "src/model/HeldLighting.h": "1b9f58255734ca7b42c477562d7ad9bfe2a0bac798d1271b622382b7ef1ac5f8",
+      "src/model/InventorySlotSync.h": "47a13062e8f94a467ce1c77df303fd4da1c0407f99c38dfe23c0798e3b3f2bf6",
+      "src/model/ItemIcon.h": "7158719d53aa29632956285347eac0d99c3c8deeac2faffc8f85f15883e91445",
+      "src/model/LocalMeshFrame.h": "2e668de134281b75d9fc1bddf59b91f16735e0668011609652c57f1cde8b982f",
+      "src/model/MeshDiagnostics.h": "88c0048dc55e35c1deaffc4001469e42b6ca259aa9c978304488d5a9fbf2655b",
+      "src/model/MuzzleFlash.h": "7de92b2b3e98515eb8a8e7b1e9530ff0d50794b6e852ba1a4a871de4a6d971ad",
+      "src/model/MuzzleMaterialDiagnostics.h": "54be37d60d02c87a4c7f2bc0b71895cf9a338fe316f543c444c732f97bc70d51",
+      "src/model/PackedUV.h": "2dbc7b01c864090e1977a19916a36d13f321b5e8fc1872670eec5faff24e4e11",
+      "src/model/ParticleProbe.h": "c1fa3b5c8367a0073b7a86e6d16b00be5ae6588a617ac47bb06efff430598109",
+      "src/model/ParticleTickObserver.h": "f9bd97b461885aa0e976f30932413e00b24dcd0736f2a6c2ec2898105ba5a994",
+      "src/model/PlayerArms.h": "eb2a913d14f1e6fa20f534083f9f36e34c835f752a0287a0922fe601fadb18f6",
+      "src/model/RenderResourceKey.h": "35afed67ac78de2d80a81dbb6399b35aeff0f1c54481680463989ff837c1f100",
+      "src/model/RigidGunModel.h": "2005341368ccd3eaf92507d593f022bcf63e91cb73e20f0e51bdccb0957abb62",
+      "src/model/ShellEjection.h": "32d76e87317ce52024ef76d6c07a7cb9a25881b7562e4965526cf148c4112f33",
+      "src/model/SprintInput.h": "9bf5ff38fe9dce1ecb04c50b7d33f9bb8b6dc98e3d47dd6756d1728635458439",
+      "src/model/TrailBreadcrumb.h": "0c85d4eb4d7b012b6e16de672245eb9d508548f1c6faf37eb40ceb9f61b2b6a5",
+      "src/model/TrailParticle.h": "a6425cf09b2f564c44c604d48ace97772b7f6282cdc1b3200a6b13eae7e9917f",
+      "src/model/ViewTurnInertia.h": "aadaed94431e5e2dcfbf69a500754d3cfbfe43caf73deccfd9294901c1c8aa44",
+      "src/model/WalkDistance.h": "2fe4d9d98e0ccd6cee5d59832d168f8878393b8e4acb1d7b211f85ce331efdc9",
+      "src/gun/AttachmentRules.h": "fb3ef29eaa1c80fa6573c3328a109c8b4d709c8b63ff3aa0693d13720eba4a9c",
+      "src/gun/BoltRules.h": "da770756bc2c162a4469c6a29c066412f7b0f200f3d5a892aa15175b3bc977a1",
+      "src/gun/BulletExperiment.h": "cdfddf2eba3fe05e6757f84722824509a4fcd4fc404b68ebf9f6cf883d609f5a",
+      "src/gun/BulletHit.h": "e9324429a02738843ef286a9321c323c786c4b05c5649ae4dd5c647df1ced36f",
+      "src/gun/BulletPhysics.h": "a11df98f873432d2b56de1a6c3082aafd1c05b145b62aba9ae63efd9678b9e60",
+      "src/gun/ChargeRules.h": "c8519ba6b751fa6688a3c8578eaf6f3fb83b726710b9497c3aee472a1722cc77",
+      "src/gun/ClientStateLock.h": "555b8a7b9feb8424dc4f4f80b5eaee231a021bbdde0bcf17b22565a0e1d2ad3b",
+      "src/gun/ClientTickGate.h": "3c622aa543f23af89b4ce0ab5e3c477084afd9c8b53970416e807496a2fad80e",
+      "src/gun/ClientWorldSession.h": "7dc6818394b3a0e1cd5b40d1626044b7bcc501dea3277ec1df8e475b9d9e74d9",
+      "src/gun/CycleTasks.h": "72711b4ece442ab4fd0db79bb2e95c478444440e396212adf75dd0028bfbb892",
+      "src/gun/DrawRules.h": "cd04fe3503f9132ebbbceca8f60f59760511d1c8823878c9382c5da9e7101c7e",
+      "src/gun/Explosion.h": "e1e3903d9e56c98686918d36019c5b1cc9dfd2b8d78f5de205b46bc645f13d9a",
+      "src/gun/GunStats.h": "79658dd609a16b4a4a5b46a17e12c4cf5ca31e3def038287145f3531da941905",
+      "src/gun/HeatRules.h": "e3d85f0737b3ea0028773372349c94a7f6f2b9fc2cb1b70fd9effe305a3163ea",
+      "src/gun/HeatSync.h": "4417c8f0aa357324e0ae80e7ad293df5f22d6aea818e064d6cecde8cf5ce8501",
+      "src/gun/HitCandidates.h": "a0d0105e7bc139fbad91d2223a6b279b842d831ce9a17c69b7f3c3d8c7ae6d29",
+      "src/gun/HitInput.h": "3c1167fe3a03249753cee9b71301ddb3fe051115e174ec31db587d23a4a11399",
+      "src/gun/InventoryAmmoRules.h": "a15f04b839d07cf41470f083c0c6a5044dae4a20d58b1bf80287eee303400d29",
+      "src/gun/Reload.h": "83aff3ee8b1959b4d4623deb990dfb725d865991a29df5aab5244c21c3ee0599",
+      "src/gun/ShooterCooldowns.h": "3d6dd7ab260ee76032400725293fecc3248842ce9b25c7a27155483cedc6dc3b",
+      "src/gun/ShooterInaccuracy.h": "e13280b2b490b811f3000395eb56bbcb91a2f9e4b856e9834b959e400c54f37c",
+      "src/gun/ShootRules.h": "1edd27dedc281a91954a957292f5681901ae63dfc2f8a08faea9b7a722769e5d",
+      "src/gun/ShootTiming.h": "1e8826c40f9546179a95a7e55eabde4fac2e374d11a39b6eb4ff0fe326cc639a",
+      "src/gun/Sprint.h": "18abc0a60e97250891df240ea802a6a448ebbc157c5f2fb58ea3425da2efbf4f",
+      "src/gun/SyncedShooterData.h": "f3f165363408e60e2a426ee24b923519726219fde171ca6fa8b252fcb2c9abd0",
+      "scripts/audit-tacz-parser.cpp": "4202876528877980e0b0405d379b49b344ae34bcbed86dffbc7260109e2c9276",
+      "scripts/audit-tacz-parser.py": "e53af6fdd7b1d84e63688fd453d5cd9d75d26c3d69bf67ff9ae23b4676d4e52e",
+      "resources/tacz/default_state_machine.lua": "b452232dfcc211c523dcbff1322f3e9a9738c6e5312929c3b110b5de91ef7dd3",
+      "resources/tacz/lang/en_us.json": "9f1d987dae738fc0e6017b13a4db814c92015fce30ad06fe1d4f26c114871f9a",
+      "resources/tacz/lang/zh_cn.json": "33ef4771f24c9a147812ad63b555bc5ae5d6c6b4e2589454bb935e2e6ba03a68",
+      "resources/tacz/pistol_default.animation.json": "815d0b79b899cc93b929006341767b3bf2224661285424db06d6d9c3493666e6",
+      "resources/tacz/README.md": "5912b5c0810d7af523b21280571085695986e3cfa7445874f16894aeabb5db97",
+      "resources/tacz/rifle_default.animation.json": "007a0e4078da000659701dcd31bf8d2d725b084b55df527ddbe5976e1e6490d3",
+      "resources/tacz/textures/crosshair/hit/hit_marker.png": "1f544912c2a2de7c98cd0ed7c6c998c2968e426579b4e31ba1700fc0e7a351c8",
+      "resources/tacz/textures/crosshair/normal/circle_1.png": "f97d8e7c687f8bc5f90cdc5094b389a3c263f7f4deecf120ee4f3290c720632a",
+      "resources/tacz/textures/crosshair/normal/circle_2.png": "aeaf2581cdd402221e2c6cbd339776e41be37094f312df98971c533df0ebe83a",
+      "resources/tacz/textures/crosshair/normal/circle_3.png": "60f1c95d10b028c5afdb9bd3a8463c3fbba59bf887d39cca6585daeb4afcf61a",
+      "resources/tacz/textures/crosshair/normal/cross_1.png": "7395a6a43878730b8e85d3a2636ff6c2a4b11cb1116f2db488dc07568bd2e7ef",
+      "resources/tacz/textures/crosshair/normal/cross_2.png": "36832f802a73aa2dc5904bdc1ba9153547c6f9f6ae03fb73e3b0feab7c9b1922",
+      "resources/tacz/textures/crosshair/normal/cross_3.png": "ddb6591bcda7d2ccb8eccd46ba705818ff367e9429403ecc93cc4349a4ce1add",
+      "resources/tacz/textures/crosshair/normal/cross_4.png": "120c3862d8692360ac1dbef5f457db77ee848309029ff9c183a8204c0fe7d399",
+      "resources/tacz/textures/crosshair/normal/cross_5.png": "35fae190702eafca0ae97763c295b0b7174e53ef52a4c1e2d88b094ab0699470",
+      "resources/tacz/textures/crosshair/normal/cross_6.png": "01d23306bcee46b225cb1d9eae3e64bcb5512a107cc9930659610c6cdfb84ce8",
+      "resources/tacz/textures/crosshair/normal/dot_1.png": "5c329ae42bef9e88c648b33176a23182333c33b08d7bd6aa72ff1e5ec56425ff",
+      "resources/tacz/textures/crosshair/normal/empty.png": "417c50998c1d151937ab4722ac7660c27cf5116ed49b32a9e16321dcb251da2e",
+      "resources/tacz/textures/crosshair/normal/line_1.png": "066b9255184dfb39e576f021ffd58af50d71f00d236d0d2b719de50602e38137",
+      "resources/tacz/textures/crosshair/normal/line_2.png": "514c5a71fd07b0bde3e6b0ffda607e7c9e8db02178de0fa55bdf504ef668856c",
+      "resources/tacz/textures/crosshair/normal/line_3.png": "2f49f5377bbde15068bc42b22fc879cb1a3d1bbec43f9c4d5d6eb4c6154d2c45",
+      "resources/tacz/textures/crosshair/normal/square_1.png": "38915c3a55f9a9055f0c047acf26c3dbc4e752055c62857984f85dba735b6455",
+      "resources/tacz/textures/crosshair/normal/square_2.png": "f14bc31a131b5b89fb9b18c4e8c112f3ec3114aca4e385d02e73d79a4712f11b",
+      "resources/tacz/textures/crosshair/normal/square_3.png": "91e2543a17351dac161c7771c8bca53d25c6c0c09d357b0f4228dcaf857aacbe",
+      "resources/tacz/textures/crosshair/normal/square_4.png": "6b99b07f21ec4237eac16f9560f08f8bfc592714fb3a009b7e0386db14ae4daf",
+      "resources/tacz/textures/crosshair/normal/square_5.png": "eae452ab63209c3837e3aec5183099a2150c537df67fde3d67f8498a4e2c8b6b",
+      "resources/tacz/textures/crosshair/normal/square_6.png": "81cc71c85ae7b24bb81b902f36051e529fa0cc3ae16751f92b7f75b0bf36ec95",
+      "resources/tacz/textures/crosshair/normal/trident_1.png": "7b5fa9f93455e430a07290072f03fa1d08269cfae3e5396daa93af2b34d778d0",
+      "resources/tacz/textures/crosshair/normal/trident_2.png": "54b03915be49a62c41d3b7b2a88638bf63e35eb42d8f555dc56ab92245b4dbb8",
+      "resources/tacz/textures/hud/fire_mode_auto.png": "af94c3ccc7d52f30dbcf324024c2c05c58e8d585c6e11bc5540cfb265d61a374",
+      "resources/tacz/textures/hud/fire_mode_burst.png": "ed8e482501375cdee0f48217f5a2b9662925053201f179001fabf8abb526ac40",
+      "resources/tacz/textures/hud/fire_mode_semi.png": "3078f3990e39c67905f098d72f8066644bd6bab268e0e65cba2e6819974e65b1",
+      "resources/tacz/textures/hud/heat_base.png": "3dec620d18ae734e5388f5995e1a60d6963670f1b1c3194d3ba011732fe70d1c"
+    },
+    "compiler": "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)"
+  },
+  "json_parsed": 1454,
+  "models_parsed": 327,
+  "animations_parsed": 71
+}

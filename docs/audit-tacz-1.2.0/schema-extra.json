@@ -1,0 +1,740 @@
+{
+  "src/main/java/com/tacz/guns/client/resource/pojo/PackInfo.java": {
+    "old": {
+      "instance_declarations": [
+        "private String version = \"1.0.0\";",
+        "private String name = \"custom.tacz.error.no_name\";",
+        "private String description = \"\";",
+        "private String license = \"All Rights Reserved\";",
+        "private List<String> authors = Lists.newArrayList();",
+        "private String date = \"1919-08-10\";",
+        "private String url;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private String version = \"1.0.0\";",
+        "private String name = \"custom.tacz.error.no_name\";",
+        "private String description = \"\";",
+        "private String license = \"All Rights Reserved\";",
+        "private List<String> authors = Lists.newArrayList();",
+        "private String date = \"1919-08-10\";",
+        "private String url;",
+        "private String logo;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/animation/bedrock/BedrockAnimation.java": {
+    "old": {
+      "instance_declarations": [
+        "private boolean loop;",
+        "private double animationLength;",
+        "private Map<String, AnimationBone> bones;",
+        "private SoundEffectKeyframes soundEffects;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private boolean loop;",
+        "private double animationLength;",
+        "private Map<String, AnimationBone> bones;",
+        "private SoundEffectKeyframes soundEffects;",
+        "private ParticleEffectKeyframes particleEffects;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/animation/bedrock/ParticleEffectKeyframes.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private final Double2ObjectRBTreeMap<ParticleEffectData> keyframes;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/SoundData.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private final ResourceLocation sound;",
+        "private final Float volume;",
+        "private final Float pitch;",
+        "private final float volumeRandomRange;",
+        "private final float pitchRandomRange;"
+      ],
+      "handwritten_json_keys": [
+        "id",
+        "pitch",
+        "pitch_random_range",
+        "volume",
+        "volume_random_range"
+      ]
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/ammo/AmmoDisplay.java": {
+    "old": {
+      "instance_declarations": [
+        "private ResourceLocation modelLocation;",
+        "private ResourceLocation modelTexture;",
+        "private ResourceLocation slotTextureLocation;",
+        "private AmmoEntityDisplay ammoEntity;",
+        "private ShellDisplay shellDisplay;",
+        "private AmmoParticle particle;",
+        "private String tracerColor = \"0xFFFFFF\";",
+        "private AmmoTransform transform;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private ResourceLocation modelLocation;",
+        "private ResourceLocation modelTexture;",
+        "private ResourceLocation slotTextureLocation;",
+        "private AmmoEntityDisplay ammoEntity;",
+        "private ShellDisplay shellDisplay;",
+        "private AmmoParticle particle;",
+        "private List<HitSurfaceParticle> hitSurfaceParticles;",
+        "private Integer hitBlockParticleCount;",
+        "private boolean bulletHoleEnabled = true;",
+        "private String tracerColor = \"0xFFFFFF\";",
+        "private AmmoTransform transform;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/ammo/HitSurfaceParticle.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private String name;",
+        "private int count = 1;",
+        "private Integer countMin;",
+        "private Integer countMax;",
+        "private List<Integer> countRange;",
+        "private int lifeTime = 20;",
+        "private String color;",
+        "private Float alpha;",
+        "private Float scale;",
+        "private float surfaceOffset = 0.03f;",
+        "private float randomOffset = 0.0f;",
+        "private float normalSpeed = 0.08f;",
+        "private float randomSpeed = 0.02f;",
+        "private float spreadAngle = 30.0f;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/attachment/AttachmentDisplay.java": {
+    "old": {
+      "instance_declarations": [
+        "private LaserConfig laserConfig;",
+        "private ResourceLocation slotTextureLocation;",
+        "private ResourceLocation model;",
+        "private ResourceLocation texture;",
+        "private AttachmentLod attachmentLod;",
+        "private String adapterNodeName;",
+        "private boolean showMuzzle = false;",
+        "private boolean showMount = true;",
+        "private Map<String, TextShow> textShows = Maps.newHashMap();",
+        "private float[] zoom;",
+        "private int[] views;",
+        "private boolean isScope = false;",
+        "private boolean isSight = false;",
+        "private float fov = 70;",
+        "private float[] viewsFov;",
+        "private Map<String, ResourceLocation> sounds = Maps.newHashMap();"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private LaserConfig laserConfig;",
+        "private ResourceLocation slotTextureLocation;",
+        "private ResourceLocation model;",
+        "private ResourceLocation texture;",
+        "private AttachmentLod attachmentLod;",
+        "private String adapterNodeName;",
+        "private boolean showMuzzle = false;",
+        "private boolean showMount = true;",
+        "private float muzzleFlashOffset = 0.0f;",
+        "private Map<String, TextShow> textShows = Maps.newHashMap();",
+        "private float[] zoom;",
+        "private int[] views;",
+        "private boolean isScope = false;",
+        "private ScopeLensConfig scopeLens = new ScopeLensConfig();",
+        "private boolean isSight = false;",
+        "private float fov = 70;",
+        "private float[] viewsFov;",
+        "private float idleScopeHeightAdjust = 0;",
+        "private Map<String, SoundData> sounds = Maps.newHashMap();",
+        "private String variantMode = \"replace\";",
+        "private Vector3f mountOffset;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/attachment/ScopeLensConfig.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private float distortion = 0.05f;",
+        "private float aberration = 0.007f;",
+        "private float edgeWidth = 0.35f;",
+        "private float vignetteStrength = 1.0f;",
+        "private float vignetteWidth = 0.35f;",
+        "private String tint = \"#70AEE8\";",
+        "private float tintStrength = 0.2f;",
+        "private ScopeVisionMode visionMode = ScopeVisionMode.NORMAL;",
+        "private float visionGain = 3.0f;",
+        "private float visionNoise = 0.025f;",
+        "private transient int tintColor = 0x70AEE8;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsCurve.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private float start = 0;",
+        "private float end = 1;",
+        "private Ease ease = Ease.LINEAR;",
+        "private boolean clamp = true;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsFov.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private @Nullable Channel model;",
+        "private @Nullable Channel world;",
+        "private boolean smooth = true;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsPath.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private AdsCurve x = new AdsCurve();",
+        "private AdsCurve y = new AdsCurve();",
+        "private AdsCurve z = new AdsCurve();",
+        "private AdsCurve rotation = new AdsCurve();"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/AdsPreset.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private @Nullable AdsPath path;",
+        "private @Nullable AdsFov fov;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/GunAmmo.java": {
+    "old": {
+      "instance_declarations": [
+        "private String tracerColor = null;",
+        "private AmmoParticle particle = null;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private String tracerColor = null;",
+        "private AmmoParticle particle = null;",
+        "private List<HitSurfaceParticle> hitSurfaceParticles = null;",
+        "private Boolean bulletHoleEnabled = null;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/GunDisplay.java": {
+    "old": {
+      "instance_declarations": [
+        "private String modelType = \"default\";",
+        "private ResourceLocation modelLocation;",
+        "private ResourceLocation modelTexture;",
+        "private float ironZoom = 1.2f;",
+        "private float zoomModelFov = 70f;",
+        "private GunLod gunLod;",
+        "private ResourceLocation hudTextureLocation;",
+        "private ResourceLocation hudEmptyTextureLocation;",
+        "private ResourceLocation slotTextureLocation;",
+        "private AmmoCountStyle ammoCountStyle = AmmoCountStyle.NORMAL;",
+        "private DamageStyle damageStyle = DamageStyle.PER_PROJECTILE;",
+        "private String thirdPersonAnimation;",
+        "private ResourceLocation animationLocation;",
+        "private ResourceLocation stateMachineLocation;",
+        "private Map<String, Object> stateMachineParam = null;",
+        "private DefaultAnimationType defaultAnimationType;",
+        "private ResourceLocation defaultAnimation = null;",
+        "private ResourceLocation playerAnimator3rd;",
+        "private boolean playerAnimator3rdFixedHand = false;",
+        "private Map<String, ResourceLocation> sounds;",
+        "private List<String> preloadSounds;",
+        "private GunTransform transform;",
+        "private ShellEjection shellEjection;",
+        "private GunAmmo gunAmmo;",
+        "private MuzzleFlash muzzleFlash;",
+        "private LayerGunShow offhandShow = new LayerGunShow();",
+        "private Map<String, LayerGunShow> hotbarShow = null;",
+        "private Map<String, TextShow> textShows = Maps.newHashMap();",
+        "private boolean showCrosshair = false;",
+        "private EnumMap<FireMode, ControllableData> controllableData = Maps.newEnumMap(FireMode.class);",
+        "private LaserConfig laserConfig;",
+        "private boolean enableTransparency;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private String modelType = \"default\";",
+        "private ResourceLocation modelLocation;",
+        "private ResourceLocation modelTexture;",
+        "private float ironZoom = 1.2f;",
+        "private float modelFov = 70f;",
+        "private float zoomModelFov = 70f;",
+        "private AdsPath adsPath;",
+        "private AdsFov adsFov;",
+        "private ResourceLocation adsPreset;",
+        "private GunLod gunLod;",
+        "private ResourceLocation hudTextureLocation;",
+        "private ResourceLocation hudEmptyTextureLocation;",
+        "private ResourceLocation slotTextureLocation;",
+        "private AmmoCountStyle ammoCountStyle = AmmoCountStyle.NORMAL;",
+        "private DamageStyle damageStyle = DamageStyle.PER_PROJECTILE;",
+        "private String thirdPersonAnimation;",
+        "private ResourceLocation animationLocation;",
+        "private ResourceLocation stateMachineLocation;",
+        "private Map<String, Object> stateMachineParam = null;",
+        "private DefaultAnimationType defaultAnimationType;",
+        "private ResourceLocation defaultAnimation = null;",
+        "private ResourceLocation playerAnimator3rd;",
+        "private boolean playerAnimator3rdFixedHand = false;",
+        "private Map<String, SoundData> sounds;",
+        "private List<String> preloadSounds;",
+        "private GunTransform transform;",
+        "private ShellEjection shellEjection;",
+        "private GunAmmo gunAmmo;",
+        "private MuzzleFlash muzzleFlash;",
+        "private LayerGunShow offhandShow = new LayerGunShow();",
+        "private Map<String, LayerGunShow> hotbarShow = null;",
+        "private Map<String, TextShow> textShows = Maps.newHashMap();",
+        "private boolean showCrosshair = false;",
+        "private EnumMap<FireMode, ControllableData> controllableData = Maps.newEnumMap(FireMode.class);",
+        "private LaserConfig laserConfig;",
+        "private boolean enableTransparency;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/MuzzleFlash.java": {
+    "old": {
+      "instance_declarations": [
+        "protected ResourceLocation texture = null;",
+        "private float scale = 1;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private Type type = Type.DEFAULT;",
+        "protected ResourceLocation texture = null;",
+        "private float scale = 1;",
+        "private int flashLightLevel = 15;",
+        "private ResourceLocation firstPersonFlash = DEFAULT_FIRST_PERSON_FLASH;",
+        "private ResourceLocation firstPersonSmoke = DEFAULT_FIRST_PERSON_SMOKE;",
+        "private ResourceLocation thirdPersonFlash = DEFAULT_THIRD_PERSON_FLASH;",
+        "private ResourceLocation thirdPersonSmoke = DEFAULT_THIRD_PERSON_SMOKE;",
+        "private float initialSpeedScale = 1.0f;",
+        "private float smokeParticleCount = 0f;",
+        "private float smokeScale = 0f;",
+        "private JsonElement smokeDirection = null;",
+        "private JsonElement smokeDirections = null;",
+        "private Float smokeSpreadAngle = null;",
+        "private Float smokeSpread = null;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/Rangefinder.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private float maxDistance = 512.0f;",
+        "private int refreshTick = 2;",
+        "private boolean showImpactPrediction = false;",
+        "private String impactPredictionColor = \"#FFFFFF\";",
+        "private float impactPredictionScale = 1.0f;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/RangefinderManager.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/ShellEjection.java": {
+    "old": {
+      "instance_declarations": [
+        "private Vector3f initialVelocity = new Vector3f(8.0f, 5.0f, -0.5f);",
+        "private Vector3f randomVelocity = new Vector3f(2.5f, 1.5f, 0.25f);",
+        "private Vector3f acceleration = new Vector3f(0, -20f, 0);",
+        "private Vector3f angularVelocity = new Vector3f(-720, -720, 90);",
+        "private float livingTime = 1.0f;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private ResourceLocation modelLocation;",
+        "private ResourceLocation modelTexture;",
+        "private Vector3f initialVelocity = new Vector3f(8.0f, 5.0f, -0.5f);",
+        "private Vector3f randomVelocity = new Vector3f(2.5f, 1.5f, 0.25f);",
+        "private Vector3f acceleration = new Vector3f(0, -20f, 0);",
+        "private Vector3f angularVelocity = new Vector3f(-720, -720, 90);",
+        "private float livingTime = 1.0f;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/pojo/display/gun/TextShow.java": {
+    "old": {
+      "instance_declarations": [
+        "private float scale = 1.0f;",
+        "private Align align = Align.CENTER;",
+        "private boolean shadow = false;",
+        "private String colorText = \"#FFFFFF\";",
+        "private int textLight = 15;",
+        "private String textKey = StringUtils.EMPTY;",
+        "private volatile int colorInt = 0xFFFFFF;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private float scale = 1.0f;",
+        "private Align align = Align.CENTER;",
+        "private boolean shadow = false;",
+        "private String colorText = \"#FFFFFF\";",
+        "private int textLight = 15;",
+        "private String textKey = StringUtils.EMPTY;",
+        "private Rangefinder rangefinder;",
+        "private volatile int colorInt = 0xFFFFFF;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/client/resource/serialize/ParticleEffectKeyframesSerializer.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [],
+      "handwritten_json_keys": [
+        "locator",
+        "pre_effect_script"
+      ]
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/AttachmentIndexPOJO.java": {
+    "old": {
+      "instance_declarations": [
+        "private String name;",
+        "private String tooltip;",
+        "private ResourceLocation display;",
+        "private ResourceLocation data;",
+        "private AttachmentType type;",
+        "private int sort;",
+        "private boolean hidden = false;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private String name;",
+        "private String tooltip;",
+        "private boolean builtinAttachment = false;",
+        "private ResourceLocation display;",
+        "private ResourceLocation data;",
+        "private AttachmentType type;",
+        "private int sort;",
+        "private boolean hidden = false;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/AttachmentVariantIndexPOJO.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private String name;",
+        "private String tooltip;",
+        "private ResourceLocation display;",
+        "private ResourceLocation data;",
+        "private List<ResourceLocation> targets = new ArrayList<>();",
+        "private List<ResourceLocation> targetTags = new ArrayList<>();",
+        "private int sort;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/GunIndexPOJO.java": {
+    "old": {
+      "instance_declarations": [
+        "private String name;",
+        "private String tooltip;",
+        "private ResourceLocation display;",
+        "private ResourceLocation data;",
+        "private String type;",
+        "private String itemType = \"modern_kinetic\";",
+        "private int sort;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private String name;",
+        "private String tooltip;",
+        "private ResourceLocation display;",
+        "private ResourceLocation data;",
+        "private String type;",
+        "private String itemType = \"modern_kinetic\";",
+        "private int sort;",
+        "private boolean hasUnloadAmmoScript;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/SlotAdapterIndexPOJO.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private String name;",
+        "private String tooltip;",
+        "private ResourceLocation display;",
+        "private ResourceLocation data;",
+        "private AttachmentType slot;",
+        "private List<String> allowedAttachments = new ArrayList<>();",
+        "private int sort;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/data/SmokeDirectionData.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [],
+      "handwritten_json_keys": [
+        "out_angle",
+        "plane_angle"
+      ]
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/data/attachment/AttachmentData.java": {
+    "old": {
+      "instance_declarations": [
+        "private Map<String, JsonProperty<?>> modifier = Maps.newHashMap();",
+        "private float weight = 0;",
+        "private int extendedMagLevel = 0;",
+        "private MeleeData meleeData = null;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private Map<String, JsonProperty<?>> modifier = Maps.newHashMap();",
+        "private float weight = 0;",
+        "private int extendedMagLevel = 0;",
+        "private Float flashHider = null;",
+        "private Float smokeHider = null;",
+        "private Float smokeSpeedScale = null;",
+        "private Float smokeCountScale = null;",
+        "private JsonElement smokeDirection = null;",
+        "private JsonElement smokeDirections = null;",
+        "private Float smokeSpreadAngle = null;",
+        "private Float smokeSpread = null;",
+        "private MeleeData meleeData = null;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/data/attachment/SlotAdapterData.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/data/attachment/VariantData.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/data/gun/BuiltInAttachment.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private final List<ResourceLocation> attachments = Lists.newArrayList();",
+        "private ResourceLocation defaultAttachment = null;",
+        "private ResourceLocation displayAttachment = null;",
+        "private boolean showIcon = true;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/data/gun/GunData.java": {
+    "old": {
+      "instance_declarations": [
+        "private ResourceLocation ammoId = null;",
+        "private int ammoAmount = 30;",
+        "private int @Nullable [] extendedMagAmmoAmount = null;",
+        "private boolean canCrawl = true;",
+        "private boolean canSlide = true;",
+        "private Bolt bolt = Bolt.OPEN_BOLT;",
+        "private int roundsPerMinute = 300;",
+        "private BulletData bulletData = new BulletData();",
+        "private float drawTime = 0.4f;",
+        "private float putAwayTime = 0.4f;",
+        "private float sprintTime = 0.2f;",
+        "private float aimTime = 0.2f;",
+        "private float boltActionTime = 0;",
+        "private float boltFeedTime = -1;",
+        "private FireSound fireSound = new FireSound();",
+        "private GunReloadData reloadData = new GunReloadData();",
+        "private List<FireMode> fireModeSet = Collections.singletonList(FireMode.UNKNOWN);",
+        "private EnumMap<FireMode, GunFireModeAdjustData> fireModeAdjust = Maps.newEnumMap(FireMode.class);",
+        "private BurstData burstData = new BurstData();",
+        "private float crawlRecoilMultiplier = 0.5f;",
+        "private GunRecoil recoil = new GunRecoil();",
+        "private float hurtBobTweakMultiplier = 0.05f;",
+        "private Map<InaccuracyType, Float> inaccuracy = null;",
+        "private MoveSpeed moveSpeed = new MoveSpeed();",
+        "private GunMeleeData gunMeleeData = new GunMeleeData();",
+        "private GunHeatData gunHeatData = null;",
+        "private List<AttachmentType> allowAttachments = Lists.newArrayList();",
+        "private Map<ResourceLocation, AttachmentData> exclusiveAttachments = Maps.newHashMap();",
+        "private float weight = 0f;",
+        "private Map<AttachmentType, ResourceLocation> builtInAttachments = Maps.newHashMap();",
+        "private ResourceLocation script = null;",
+        "private Map<String, Object> scriptParam = null;",
+        "private EnumMap<FireMode, ChargeData> chargeData = null;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private ResourceLocation ammoId = null;",
+        "private int ammoAmount = 30;",
+        "private int @Nullable [] extendedMagAmmoAmount = null;",
+        "private boolean canCrawl = true;",
+        "private boolean canSlide = true;",
+        "private Bolt bolt = Bolt.OPEN_BOLT;",
+        "private int roundsPerMinute = 300;",
+        "private GunRecoilPushData recoilPushData = null;",
+        "private BulletData bulletData = new BulletData();",
+        "private float drawTime = 0.4f;",
+        "private float putAwayTime = 0.4f;",
+        "private float sprintTime = 0.2f;",
+        "private float aimTime = 0.2f;",
+        "private boolean forceAimExitOnReload = false;",
+        "private boolean forceAimExitOnBolt = false;",
+        "private float boltActionTime = 0;",
+        "private float boltFeedTime = -1;",
+        "private FireSound fireSound = new FireSound();",
+        "private GunReloadData reloadData = new GunReloadData();",
+        "private List<FireMode> fireModeSet = Collections.singletonList(FireMode.UNKNOWN);",
+        "private EnumMap<FireMode, GunFireModeAdjustData> fireModeAdjust = Maps.newEnumMap(FireMode.class);",
+        "private BurstData burstData = new BurstData();",
+        "private float crawlRecoilMultiplier = 0.5f;",
+        "private GunRecoil recoil = new GunRecoil();",
+        "private float hurtBobTweakMultiplier = 0.05f;",
+        "private Map<InaccuracyType, Float> inaccuracy = null;",
+        "private MoveSpeed moveSpeed = new MoveSpeed();",
+        "private GunMeleeData gunMeleeData = new GunMeleeData();",
+        "private GunHeatData gunHeatData = null;",
+        "private List<AttachmentType> allowAttachments = Lists.newArrayList();",
+        "private Map<ResourceLocation, AttachmentData> exclusiveAttachments = Maps.newHashMap();",
+        "private float weight = 0f;",
+        "private Map<AttachmentType, BuiltInAttachment> builtInAttachments = Maps.newHashMap();",
+        "private ResourceLocation script = null;",
+        "private boolean allowAmmoUnload = false;",
+        "private Map<String, Object> scriptParam = null;",
+        "private EnumMap<FireMode, ChargeData> chargeData = null;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/data/gun/GunHeatData.java": {
+    "old": {
+      "instance_declarations": [
+        "private float heatMax = 100f;",
+        "private float heatPerShot = 3f;",
+        "private float coolingMultiplier = 1f;",
+        "private long coolingDelay = 1000L; //ms",
+        "private long overHeatTime = 3000L; //ms",
+        "private float minInaccuracy = 1f;",
+        "private float maxInaccuracy = 1f;",
+        "private float minRpmMod = 1f;",
+        "private float maxRpmMod = 1f;"
+      ],
+      "handwritten_json_keys": []
+    },
+    "new": {
+      "instance_declarations": [
+        "private float heatMax = 100f;",
+        "private float heatPerShot = 3f;",
+        "private float coolingMultiplier = 1f;",
+        "private long coolingDelay = 1000L; //ms",
+        "private long overHeatTime = 3000L; //ms",
+        "private float inventoryCoolingPerTick = 0f;",
+        "private float minInaccuracy = 1f;",
+        "private float maxInaccuracy = 1f;",
+        "private float minRpmMod = 1f;",
+        "private float maxRpmMod = 1f;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/pojo/data/gun/GunRecoilPushData.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [
+        "private double groundStrength = 0.0D;",
+        "private double airStrength = 0.0D;",
+        "private Double sneakStrength = null;",
+        "private Double crawlStrength = null;",
+        "private boolean perProjectile = false;",
+        "private double projectileMultiplier = 1.0D;"
+      ],
+      "handwritten_json_keys": []
+    }
+  },
+  "src/main/java/com/tacz/guns/resource/serialize/BuiltInAttachmentSerializer.java": {
+    "old": null,
+    "new": {
+      "instance_declarations": [],
+      "handwritten_json_keys": [
+        "attachments",
+        "default",
+        "default_attached",
+        "display_attachment",
+        "show_icon"
+      ]
+    }
+  }
+}

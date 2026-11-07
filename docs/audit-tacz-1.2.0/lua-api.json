@@ -1,0 +1,1727 @@
+{
+  "old": {
+    "files": {
+      "assets/tacz/scripts/ak47_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/b93r_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/db_short_state_machine.lua": [
+        "findIdleTrack",
+        "getFireMode",
+        "runAnimation"
+      ],
+      "assets/tacz/scripts/deagle_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/default_state_machine.lua": [
+        "adjustAnimationProgress",
+        "anchorWalkDist",
+        "ensureTrackLineSize",
+        "ensureTracksAmount",
+        "findIdleTrack",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getPutAwayTime",
+        "getShootCoolDown",
+        "getTrack",
+        "getWalkDist",
+        "hasBulletInBarrel",
+        "isAiming",
+        "isCharging",
+        "isHolding",
+        "isInputDown",
+        "isInputLeft",
+        "isInputRight",
+        "isInputUp",
+        "isOnGround",
+        "isOverHeat",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "setShouldHideCrossHair",
+        "shouldSlide",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/devotion_lmg_state_machine.lua": [
+        "adjustClientShootInterval",
+        "findIdleTrack",
+        "getCurrentTimestamp",
+        "getLastShootTimestamp",
+        "getShootInterval",
+        "runAnimation"
+      ],
+      "assets/tacz/scripts/fn_evolys_state_machine.lua": [
+        "adjustAnimationProgress",
+        "findIdleTrack",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getAttachment",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/fn_fal_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/g36k_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/glock_17_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/hk416d_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/hk_g3_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/hk_mk23_state_machine.lua": [
+        "adjustAnimationProgress",
+        "anchorWalkDist",
+        "ensureTrackLineSize",
+        "ensureTracksAmount",
+        "findIdleTrack",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getShootCoolDown",
+        "getTrack",
+        "getWalkDist",
+        "hasBulletInBarrel",
+        "isAiming",
+        "isHolding",
+        "isInputDown",
+        "isInputLeft",
+        "isInputRight",
+        "isInputUp",
+        "isOnGround",
+        "isOverHeat",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "setShouldHideCrossHair",
+        "shouldSlide",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/hk_mp5a5_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/kar98_state_machine.lua": [
+        "findIdleTrack",
+        "getAmmoCount",
+        "getAttachment",
+        "getCurrentTimestamp",
+        "getMaxAmmoCount",
+        "getStateMachineParams",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "popShellFrom",
+        "runAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m1014_state_machine.lua": [
+        "findIdleTrack",
+        "getAmmoCount",
+        "getMaxAmmoCount",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m107_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/m16a4_state_machine.lua": [
+        "findIdleTrack",
+        "getAttachment",
+        "runAnimation"
+      ],
+      "assets/tacz/scripts/m249_state_machine.lua": [
+        "getAmmoCount",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m4a1_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m870_state_machine.lua": [
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getMaxAmmoCount",
+        "getStateMachineParams",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "popShellFrom",
+        "runAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/manual_action_state_machine.lua": [
+        "getCurrentTimestamp",
+        "getStateMachineParams",
+        "getTrack",
+        "popShellFrom",
+        "runAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/minigun_state_machine.lua": [
+        "adjustAnimationProgress",
+        "anchorWalkDist",
+        "ensureTrackLineSize",
+        "ensureTracksAmount",
+        "findIdleTrack",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getLastShootTimestamp",
+        "getPutAwayTime",
+        "getShootCoolDown",
+        "getShootInterval",
+        "getTrack",
+        "getWalkDist",
+        "hasBulletInBarrel",
+        "isHolding",
+        "isInputDown",
+        "isInputLeft",
+        "isInputRight",
+        "isInputUp",
+        "isOnGround",
+        "isOverHeat",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "setShouldHideCrossHair",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/qbz_191_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/scar_h_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/scar_l_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/sks_tactical_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/spas_12_state_machine.lua": [
+        "adjustAnimationProgress",
+        "findIdleTrack",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getAttachment",
+        "getCurrentTimestamp",
+        "getFireMode",
+        "getMaxAmmoCount",
+        "getPutAwayTime",
+        "getStateMachineParams",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "setShouldHideCrossHair",
+        "shouldHideCrossHair",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/spr15hb_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/taurus500_state_machine.lua": [
+        "getTrack",
+        "isCharging",
+        "runAnimation",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/timeless50_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/vector45_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "data/tacz/scripts/db_short_gun_logic.lua": [
+        "getFireMode",
+        "isShootingNeedConsumeAmmo",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/devotion_lmg_logic.lua": [
+        "adjustShootInterval",
+        "cacheScriptData",
+        "getCachedScriptData",
+        "getCurrentTimestamp",
+        "getLastShootTimestamp",
+        "getShootInterval",
+        "isShootingNeedConsumeAmmo",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/hk_mk23_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getAmmoAmount",
+        "getCachedScriptData",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getNeededAmmoAmount",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoInBarrel",
+        "isReloadingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "setAmmoInBarrel"
+      ],
+      "data/tacz/scripts/kar98_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getAttachment",
+        "getBoltTime",
+        "getCachedScriptData",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoInBarrel",
+        "hasAmmoToConsume",
+        "isReloadingNeedConsumeAmmo",
+        "isShootingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "removeAmmoFromMagazine",
+        "setAmmoInBarrel",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/m1014_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getCachedScriptData",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoToConsume",
+        "isReloadingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "setAmmoInBarrel"
+      ],
+      "data/tacz/scripts/m870_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getBoltTime",
+        "getCachedScriptData",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoInBarrel",
+        "hasAmmoToConsume",
+        "isShootingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "removeAmmoFromMagazine",
+        "setAmmoInBarrel",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/sp_heat.lua": [
+        "calcHeatReduction",
+        "getCoolingDelay",
+        "getCurrentTimestamp",
+        "getHeatAmount",
+        "getHeatMax",
+        "getHeatPerShot",
+        "getOverheatTime",
+        "hasHeatData",
+        "isOverheatLocked",
+        "setHeatAmount",
+        "setOverheatLocked"
+      ],
+      "data/tacz/scripts/spas_12_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getBoltTime",
+        "getCachedScriptData",
+        "getFireMode",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoInBarrel",
+        "hasAmmoToConsume",
+        "isShootingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "removeAmmoFromMagazine",
+        "setAmmoInBarrel",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/xmag_reload_logic.lua": [
+        "consumeAmmoFromPlayer",
+        "getMagExtentLevel",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "isReloadingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "removeAmmoFromMagazine",
+        "setAmmoInBarrel"
+      ]
+    },
+    "missing_literal_bridge_names": {},
+    "guns_referencing_missing_names": {},
+    "requires_v2": []
+  },
+  "new": {
+    "files": {
+      "assets/tacz/scripts/ai_awp_state_machine.lua": [
+        "adjustAnimationProgress",
+        "findIdleTrack",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getStateMachineParams",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/ak12_state_machine.lua": [
+        "adjustAnimationProgress",
+        "findIdleTrack",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/ak47_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/b93r_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/db_short_state_machine.lua": [
+        "findIdleTrack",
+        "getAmmoCount",
+        "getFireMode",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation"
+      ],
+      "assets/tacz/scripts/deagle_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/default_state_machine.lua": [
+        "adjustAnimationProgress",
+        "anchorWalkDist",
+        "ensureTrackLineSize",
+        "ensureTracksAmount",
+        "findIdleTrack",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getPutAwayTime",
+        "getShootCoolDown",
+        "getTrack",
+        "getWalkDist",
+        "hasBulletInBarrel",
+        "isAiming",
+        "isCharging",
+        "isHolding",
+        "isInputDown",
+        "isInputLeft",
+        "isInputRight",
+        "isInputUp",
+        "isOnGround",
+        "isOverHeat",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "setShouldHideCrossHair",
+        "shouldSlide",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/default_state_machine_v2.lua": [
+        "adjustAnimationProgress",
+        "anchorWalkDist",
+        "ensureTrackLineSize",
+        "ensureTracksAmount",
+        "findIdleTrack",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getPutAwayTime",
+        "getShootCoolDown",
+        "getTrack",
+        "getWalkDist",
+        "hasBulletInBarrel",
+        "isAiming",
+        "isCharging",
+        "isHolding",
+        "isInputDown",
+        "isInputLeft",
+        "isInputRight",
+        "isInputUp",
+        "isOnGround",
+        "isOverHeat",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "setShouldHideCrossHair",
+        "shouldSlide",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/devotion_lmg_state_machine.lua": [
+        "adjustClientShootInterval",
+        "getCurrentTimestamp",
+        "getLastShootTimestamp",
+        "getShootInterval"
+      ],
+      "assets/tacz/scripts/fn_evolys_state_machine.lua": [
+        "adjustAnimationProgress",
+        "findIdleTrack",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getAttachment",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/fn_fal_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/g36k_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/glock_17_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/hcar_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/hk416d_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/hk_g3_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/hk_mk23_state_machine.lua": [
+        "findIdleTrack",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "popShellFrom",
+        "runAnimation",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/hk_mp5a5_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/hk_mp7a1_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/hm50b_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/kar98_state_machine.lua": [
+        "findIdleTrack",
+        "getAmmoCount",
+        "getAttachment",
+        "getCurrentTimestamp",
+        "getMaxAmmoCount",
+        "getStateMachineParams",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m1014_state_machine.lua": [
+        "findIdleTrack",
+        "getAmmoCount",
+        "getMaxAmmoCount",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m107_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/m16a4_state_machine.lua": [
+        "findIdleTrack",
+        "getAttachment",
+        "runAnimation"
+      ],
+      "assets/tacz/scripts/m1866_state_machine.lua": [
+        "getAimingProgress",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getMaxAmmoCount",
+        "getStateMachineParams",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m1897_state_machine.lua": [
+        "findIdleTrack",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getMaxAmmoCount",
+        "getStateMachineParams",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "popShellFrom",
+        "runAnimation",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m249_state_machine.lua": [
+        "getAmmoCount",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m4a1_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m870_state_machine.lua": [
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getMaxAmmoCount",
+        "getStateMachineParams",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "popShellFrom",
+        "runAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m870_unload_state_machine.lua": [
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getMaxAmmoCount",
+        "getReloadStateType",
+        "getStateMachineParams",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "popShellFrom",
+        "runAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/m95_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getPutAwayTime",
+        "getStateMachineParams",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/manual_action_state_machine.lua": [
+        "getCurrentTimestamp",
+        "getStateMachineParams",
+        "getTrack",
+        "popShellFrom",
+        "runAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/mcx_spear_lt_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/minigun_state_machine.lua": [
+        "getCurrentTimestamp",
+        "getLastShootTimestamp",
+        "getShootInterval",
+        "getTrack",
+        "isHolding",
+        "isOverHeat",
+        "isStopped",
+        "runAnimation",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/mk14_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/mk18_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/mrad_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getStateMachineParams",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/pkm_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getCurrentTimestamp",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/qbz_191_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/qr_24_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/rpk_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/scar_h_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/scar_l_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/scar_mk20_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/sks_tactical_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/spas_12_state_machine.lua": [
+        "adjustAnimationProgress",
+        "findIdleTrack",
+        "getAimingProgress",
+        "getAmmoCount",
+        "getAttachment",
+        "getCurrentTimestamp",
+        "getFireMode",
+        "getMaxAmmoCount",
+        "getPutAwayTime",
+        "getStateMachineParams",
+        "getTrack",
+        "hasAmmoToConsume",
+        "hasBulletInBarrel",
+        "isHolding",
+        "popShellFrom",
+        "runAnimation",
+        "setAnimationProgress",
+        "setShouldHideCrossHair",
+        "shouldHideCrossHair",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/spr15hb_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isCrawl",
+        "isHolding",
+        "isStopped",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/svd_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/taurus500_state_machine.lua": [
+        "getTrack",
+        "isCharging",
+        "runAnimation",
+        "stopAnimation",
+        "trigger"
+      ],
+      "assets/tacz/scripts/taurus943_state_machine.lua": [
+        "getAmmoCount",
+        "getMaxAmmoCount",
+        "getTrack",
+        "hasAmmoToConsume",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "trigger"
+      ],
+      "assets/tacz/scripts/tec_9_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/timeless50_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation"
+      ],
+      "assets/tacz/scripts/vector45_state_machine.lua": [
+        "adjustAnimationProgress",
+        "getAmmoCount",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getPutAwayTime",
+        "getTrack",
+        "hasBulletInBarrel",
+        "isHolding",
+        "runAnimation",
+        "setAnimationProgress",
+        "stopAnimation",
+        "trigger"
+      ],
+      "data/tacz/scripts/db_short_gun_logic.lua": [
+        "getFireMode",
+        "isShootingNeedConsumeAmmo",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/devotion_lmg_logic.lua": [
+        "adjustShootInterval",
+        "cacheScriptData",
+        "getCachedScriptData",
+        "getCurrentTimestamp",
+        "getLastShootTimestamp",
+        "getShootInterval",
+        "isShootingNeedConsumeAmmo",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/hk_mk23_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getAmmoAmount",
+        "getCachedScriptData",
+        "getFireMode",
+        "getMagExtentLevel",
+        "getNeededAmmoAmount",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoInBarrel",
+        "isReloadingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "setAmmoInBarrel"
+      ],
+      "data/tacz/scripts/kar98_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getAttachment",
+        "getBoltTime",
+        "getCachedScriptData",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoInBarrel",
+        "hasAmmoToConsume",
+        "isReloadingNeedConsumeAmmo",
+        "isShootingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "removeAmmoFromMagazine",
+        "setAmmoInBarrel",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/m1014_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getCachedScriptData",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoToConsume",
+        "isReloadingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "setAmmoInBarrel"
+      ],
+      "data/tacz/scripts/m1866_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getAimingProgress",
+        "getBoltTime",
+        "getCachedScriptData",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoInBarrel",
+        "hasAmmoToConsume",
+        "isShootingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "removeAmmoFromMagazine",
+        "setAmmoInBarrel",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/m870_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getBoltTime",
+        "getCachedScriptData",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoInBarrel",
+        "hasAmmoToConsume",
+        "isShootingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "removeAmmoFromMagazine",
+        "setAmmoInBarrel",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/m870_unload_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getAmmoCountInMagazine",
+        "getBoltTime",
+        "getCachedScriptData",
+        "getMaxAmmoCount",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoInBarrel",
+        "hasAmmoToConsume",
+        "isReloadingNeedConsumeAmmo",
+        "isShootingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "removeAmmoFromMagazine",
+        "setAmmoInBarrel",
+        "shootOnce",
+        "unloadAmmo"
+      ],
+      "data/tacz/scripts/sp_heat.lua": [
+        "calcHeatReduction",
+        "getCoolingDelay",
+        "getCurrentTimestamp",
+        "getHeatAmount",
+        "getHeatMax",
+        "getHeatPerShot",
+        "getOverheatTime",
+        "hasHeatData",
+        "isOverheatLocked",
+        "setHeatAmount",
+        "setOverheatLocked"
+      ],
+      "data/tacz/scripts/spas_12_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getBoltTime",
+        "getCachedScriptData",
+        "getFireMode",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoInBarrel",
+        "hasAmmoToConsume",
+        "isShootingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "removeAmmoFromMagazine",
+        "setAmmoInBarrel",
+        "shootOnce"
+      ],
+      "data/tacz/scripts/taurus943_gun_logic.lua": [
+        "cacheScriptData",
+        "consumeAmmoFromPlayer",
+        "getAmmoCountInMagazine",
+        "getCachedScriptData",
+        "getMaxAmmoCount",
+        "getNeededAmmoAmount",
+        "getReloadTime",
+        "getScriptParams",
+        "hasAmmoToConsume",
+        "isReloadingNeedConsumeAmmo",
+        "isShootingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "shootOnce",
+        "unloadAmmo"
+      ],
+      "data/tacz/scripts/xmag_reload_logic.lua": [
+        "consumeAmmoFromPlayer",
+        "getBoltByInt",
+        "getMagExtentLevel",
+        "getNeededAmmoAmount",
+        "getReloadStateType",
+        "getReloadTime",
+        "getScriptParams",
+        "isReloadingNeedConsumeAmmo",
+        "putAmmoInMagazine",
+        "removeAmmoFromMagazine",
+        "setAmmoInBarrel"
+      ]
+    },
+    "missing_literal_bridge_names": {
+      "data/tacz/scripts/m870_unload_gun_logic.lua": [
+        "unloadAmmo"
+      ],
+      "data/tacz/scripts/taurus943_gun_logic.lua": [
+        "unloadAmmo"
+      ],
+      "data/tacz/scripts/xmag_reload_logic.lua": [
+        "getBoltByInt"
+      ]
+    },
+    "guns_referencing_missing_names": {
+      "data/tacz/data/guns/ak12_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/ak47_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/ak74m_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/b93r_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/deagle_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/deagle_golden_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/fn_fal_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/g36k_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/glock_17_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/hcar_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/hk416d_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/hk_g3_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/hk_mp5a5_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/hk_mp7a1_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/m1897_data.json": {
+        "data/tacz/scripts/m870_unload_gun_logic.lua": [
+          "unloadAmmo"
+        ]
+      },
+      "data/tacz/data/guns/m4a1_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/m870_data.json": {
+        "data/tacz/scripts/m870_unload_gun_logic.lua": [
+          "unloadAmmo"
+        ]
+      },
+      "data/tacz/data/guns/mcx_spear_lt_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/mk18_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/qbz_191_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/rpk_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/scar_h_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/scar_l_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/scar_mk20_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/sks_tactical_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/spr15hb_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/taurus943_data.json": {
+        "data/tacz/scripts/taurus943_gun_logic.lua": [
+          "unloadAmmo"
+        ]
+      },
+      "data/tacz/data/guns/tec_9_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/timeless50_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/urgi_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      },
+      "data/tacz/data/guns/vector45_data.json": {
+        "data/tacz/scripts/xmag_reload_logic.lua": [
+          "getBoltByInt"
+        ]
+      }
+    },
+    "requires_v2": [
+      "assets/tacz/scripts/ak12_state_machine.lua",
+      "assets/tacz/scripts/ak47_state_machine.lua",
+      "assets/tacz/scripts/b93r_state_machine.lua",
+      "assets/tacz/scripts/db_short_state_machine.lua",
+      "assets/tacz/scripts/deagle_state_machine.lua",
+      "assets/tacz/scripts/devotion_lmg_state_machine.lua",
+      "assets/tacz/scripts/fn_evolys_state_machine.lua",
+      "assets/tacz/scripts/fn_fal_state_machine.lua",
+      "assets/tacz/scripts/g36k_state_machine.lua",
+      "assets/tacz/scripts/glock_17_state_machine.lua",
+      "assets/tacz/scripts/hcar_state_machine.lua",
+      "assets/tacz/scripts/hk416d_state_machine.lua",
+      "assets/tacz/scripts/hk_g3_state_machine.lua",
+      "assets/tacz/scripts/hk_mk23_state_machine.lua",
+      "assets/tacz/scripts/hk_mp5a5_state_machine.lua",
+      "assets/tacz/scripts/hk_mp7a1_state_machine.lua",
+      "assets/tacz/scripts/m1014_state_machine.lua",
+      "assets/tacz/scripts/m107_state_machine.lua",
+      "assets/tacz/scripts/m16a4_state_machine.lua",
+      "assets/tacz/scripts/m1866_state_machine.lua",
+      "assets/tacz/scripts/m1897_state_machine.lua",
+      "assets/tacz/scripts/m249_state_machine.lua",
+      "assets/tacz/scripts/m4a1_state_machine.lua",
+      "assets/tacz/scripts/manual_action_state_machine.lua",
+      "assets/tacz/scripts/mcx_spear_lt_state_machine.lua",
+      "assets/tacz/scripts/minigun_state_machine.lua",
+      "assets/tacz/scripts/mk14_state_machine.lua",
+      "assets/tacz/scripts/mk18_state_machine.lua",
+      "assets/tacz/scripts/pkm_state_machine.lua",
+      "assets/tacz/scripts/qbz_191_state_machine.lua",
+      "assets/tacz/scripts/qr_24_state_machine.lua",
+      "assets/tacz/scripts/rpk_state_machine.lua",
+      "assets/tacz/scripts/scar_h_state_machine.lua",
+      "assets/tacz/scripts/scar_l_state_machine.lua",
+      "assets/tacz/scripts/scar_mk20_state_machine.lua",
+      "assets/tacz/scripts/sks_tactical_state_machine.lua",
+      "assets/tacz/scripts/spr15hb_state_machine.lua",
+      "assets/tacz/scripts/svd_state_machine.lua",
+      "assets/tacz/scripts/taurus500_state_machine.lua",
+      "assets/tacz/scripts/tec_9_state_machine.lua",
+      "assets/tacz/scripts/timeless50_state_machine.lua",
+      "assets/tacz/scripts/vector45_state_machine.lua"
+    ]
+  }
+}
