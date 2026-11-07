@@ -39,7 +39,9 @@
 ## 2. 已完成的安全前置
 
 `UnloadProtocol.h` 是游戏无关的小端定宽 codec；包 wrapper 分别为
-`UnloadRequestPacket`（C→S）、`UnloadResultPacket`（S→C），**均未注册**。
+`UnloadRequestPacket`（C→S）、`UnloadResultPacket`（S→C），均由 `PacketBase` **自动注册**，
+但无处理器或主动发送入口。此前“均未注册”描述错误，导致 0.4.42/0.4.43 的必需包握手拒绝；
+0.4.44 将两包设为可选，见 [修复与排查](UNLOAD-PACKET-OPTIONAL-0.4.44.md)。
 
 | 方向 | 字段/宽度 |
 |---|---|
