@@ -95,6 +95,8 @@
 
 同槽同 ID 替换是上线门槛：`observeSelection:357–375` 当前仅比较 slot/gunId，不会为这类替换递增 generation；死亡/维度变化也不能只借该 generation 识别。实施时需给卸弹持枪 scope 加独立的生命/维度失效，并证明服务器库存替换事务能使 scope 失效。首选复用已有库存观察能力；若只能拿到 slot/ID，无法证明替换身份，就停止主动入口交付、另列观察接口需求，不能将客户端计数、NBT 内容相同或槽对象地址相同当作已解决。本文未证明存在可覆盖所有替换事务的事件，也不因此预批准新库存 hook。
 
+0.4.42 实施结论：现有 slot/ID 观察不足；SDK ContainerContentChangeListener/原生 PlayerInventoryItemChangeEvent 仅声明不能证明等值替换完整覆盖，按门槛**未接主动入口**。仅前置 codec/未注册包类型、幂等与门禁纯逻辑；候选取证及待决策见 [UNLOAD-ACTIVE-0.4.42](UNLOAD-ACTIVE-0.4.42.md)。没有新增 hook/RVA/LL 符号。
+
 已批准：Dummy 按 Java `addDummyAmmoAmount` 截断；例如 reserve=99/max=100、枪内5，全卸后 reserve=100、枪内0，不做余量留枪，不宣称该分支守恒。普通 give 部分失败仍保留余弹（这是不同规则）。异常后仍提交已发生的 accepted 数量，防止返物成功而枪未减；保留失败标记，不重跑整个回调。对原生写回中途失败不许承诺事务回滚，实施须验证同步边界。Bedrock 没有弹药盒，跳过 Java 的先填盒步骤，明确为已知差异。
 
 拟议协议：`UnloadRequest` C→S（版本、服务端下发的持枪/生命 scope、请求序号、slot、gunId），`UnloadResult` S→C（相同 scope/序号、状态、gunId、displayId）；字段均有长度/范围上限，不带客户端弹量/返还量。服务端以实际状态为准，scope 由服务端生成，不能仅相信客户端 generation。每 scope 只执行递增新请求，重复请求返回既有结果而不再次执行；换枪/死亡/换维度/离世作废。客户端网络 handler 仅入带世界代际的 inbox，在主线程按身份丢弃旧结果；NBT/库存仍走已有同步，结果不写枪。成功声仅 removed>0 时播放一次。

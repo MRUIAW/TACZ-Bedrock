@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.42] - 2026-11-08
+
+### Added
+
+- Preparatory bounded unload request/result codecs and distinct, unregistered
+  C-to-S / S-to-C packet types; pure idempotency ledger, stale-result matcher and
+  Java local/server eligibility gates with offline regression coverage.
+- **Active entry intentionally NOT connected:** existing selection observation
+  cannot prove same-slot same-ID stack replacement invalidation. No unload input,
+  execution handler, result inbox or sound is enabled; awaiting identity-observer
+  decision. See `docs/UNLOAD-ACTIVE-0.4.42.md` for evidence, candidates and deferred
+  acceptance plan. No new native hooks, RVAs or LL symbols.
+
 ## [0.4.41] - 2026-11-08
 
 ### Added

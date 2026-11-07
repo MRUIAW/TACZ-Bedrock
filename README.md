@@ -18,11 +18,16 @@ For detailed instructions, see the [LeviLamina Documentation](https://docs.levim
 
 After a successful build, you will find mod in `bin/`
 
-The current 0.4.41 compatibility branch targets LeviLamina **26.60.3** /
+The current 0.4.42 compatibility branch targets LeviLamina **26.60.3** /
 Minecraft **1.26.60**. Both client and server install under `mods/tacz/`.
 Both Release variants link; server temporarily identifies target blocks by ID
 until LL fixes its vftable export. The upgrade is not released or runtime-validated;
 see [the port report](docs/PORT-26.60.md) before packaging or deployment.
+
+Ammo unload rules/capability support is present, but **active Alt+R unload is not
+connected**: same-slot same-ID item replacement invalidation is not yet proven.
+0.4.42 contains preparatory codecs/pure rules only; see
+[the unload gate report](docs/UNLOAD-ACTIVE-0.4.42.md).
 
 ## Contributing
 

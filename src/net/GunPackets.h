@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "gun/SyncedShooterData.h"
+#include "net/UnloadPackets.h"
 
 #include "ll/api/network/packet/Packet.h"
 
