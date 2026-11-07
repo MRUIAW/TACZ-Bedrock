@@ -117,6 +117,38 @@ TEST_CASE("Animation VM: tick movement classification follows TickAnimationEvent
     CHECK(lua::movementInput(ctx) == "idle"); // opposed keys are not movement
 }
 
+TEST_CASE("Animation VM: owned crawl snapshot drives Lua branch and slow movement without slide") {
+    // A real state update calls the true/false branch; no game engine required.
+    auto packs=registryWith(R"(
+        local s={}
+        function s.update(self,c)
+          if c:isCrawl() then c:setShouldHideCrossHair(true)
+          else c:setShouldHideCrossHair(false) end
+          assert(c:shouldSlide()==c:isCrouching())
+        end
+        return {initialize=function(self,c) end,states=function(self) return {s} end}
+    )");
+    auto clips=testClips();
+    lua::AnimationContext live;
+    live.inputAvailable=live.sprinting=true; live.moveMagnitude=1;
+    auto ctx=live;
+    lua::AnimationStateMachine m(packs,clips,{"test","machine"},ctx);
+    REQUIRE(m.initialize(0));
+    m.update(.1); CHECK_FALSE(ctx.hideCrossHair); CHECK(m.healthy());
+    ctx.crawling=true;
+    m.update(.2); CHECK(ctx.hideCrossHair); CHECK(m.healthy());
+    CHECK(lua::movementInput(ctx)=="idle");
+    CHECK_FALSE(ctx.crouching); // crawl alone never enables shouldSlide
+    live.crawling=false; // changing the producer cannot mutate the owned snapshot
+    m.update(.3); CHECK(ctx.hideCrossHair); CHECK(m.healthy());
+    ctx=live;
+    m.update(.4); CHECK_FALSE(ctx.hideCrossHair); CHECK(m.healthy());
+    CHECK(lua::movementInput(ctx)=="run");
+    ctx.crouching=ctx.movingSlowly=true;
+    m.update(.5); CHECK(m.healthy());
+    CHECK(lua::movementInput(ctx)=="idle");
+}
+
 TEST_CASE("Animation VM: stopping native sprint leaves run before the recovered shot") {
     // Built-in Java state machine, synthetic clips/context only; no external pack.
     pack::GunPackRegistry packs;

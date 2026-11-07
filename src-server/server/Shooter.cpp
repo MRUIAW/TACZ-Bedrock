@@ -310,7 +310,8 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         // ModernKineticGunScriptAPI:128-151: select before creating the cycle,
         // retain its result through burst callbacks; a later shootOnce prepares again.
         auto inaccuracy = gun::authInputInaccuracy(hitinput::snapshot(*p), *a.data, a.fireMode,
-            model::fullyAimed(a.aimingProgress), p->isSneaking(), a.heat.amount);
+            model::fullyAimed(a.aimingProgress), p->isSneaking(), a.heat.amount,
+            gun::nativeCrawl(p->isCrawling(), p->isSwimming()));
         // Shared immutable registry object, as in Java (not a per-shot copy).
         // reloadGunPacks is called only by mod load, before shooter enable;
         // all tasks are destroyed on world end/disable. Runtime pack reload is
