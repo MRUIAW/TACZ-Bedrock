@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.44] - 2026-11-08
+
+### Fixed
+
+- Fix the BDS connection rejection in **0.4.42 and 0.4.43** reporting
+  `This server needs mods on the client that handle: ["tacz::net::UnloadResultPacket"]`.
+  Inheriting LL `PacketBase` automatically registered the preparatory unload packets;
+  `Optional` defaulted to false despite neither packet having a receiving handler.
+  Mark both unload packets optional until the active entry and both handlers are
+  connected; do not add placeholder handlers or change protocol fields/revision.
+- Add SDK-backed compile-time packet contracts and a build-independent handler audit:
+  `python scripts/check-packet-handlers.py`. All 22 packet types reviewed; no other
+  required packet lacks a receiving handler. Evidence and runtime acceptance:
+  `docs/UNLOAD-PACKET-OPTIONAL-0.4.44.md`.
+
 ## [0.4.43] - 2026-11-08
 
 ### Added
@@ -23,8 +38,9 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ### Added
 
-- Preparatory bounded unload request/result codecs and distinct, unregistered
-  C-to-S / S-to-C packet types; pure idempotency ledger, stale-result matcher and
+- Preparatory bounded unload request/result codecs and distinct, automatically registered
+  C-to-S / S-to-C packet types (incorrectly described as unregistered before 0.4.44);
+  pure idempotency ledger, stale-result matcher and
   Java local/server eligibility gates with offline regression coverage.
 - **Active entry intentionally NOT connected:** existing selection observation
   cannot prove same-slot same-ID stack replacement invalidation. No unload input,

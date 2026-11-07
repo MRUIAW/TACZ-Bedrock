@@ -1,5 +1,10 @@
 #pragma once
 
+// PacketBase automatically registers these protocol types, even without handlers.
+// They are not sent until the active unload entry is connected. Keep them optional
+// so peers without handlers are not rejected during the handshake. Connecting the
+// entry requires handlers on both ends and a fresh review of Optional.
+
 #include "gun/UnloadProtocol.h"
 #include "ll/api/network/packet/Packet.h"
 #include "mc/deps/core/utility/BinaryStream.h"
@@ -18,11 +23,12 @@ inline std::optional<std::string_view> bounded(ReadOnlyBinaryStream& stream, siz
 }
 }
 // Distinct C->S/S->C types for the integrated server's shared handler table.
-// Deliberately UNREGISTERED: no live scope/identity proof, no active entry.
+// Auto-registered, optional request; no live scope/identity proof or active sender yet.
 class UnloadRequestPacket final : public ll::network::PacketBase<UnloadRequestPacket> {
 public:
     static constexpr uint PacketVersion{gun::unload::Revision};
     static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
+    static constexpr bool Optional{true};
     std::optional<gun::unload::Request> request;
     UnloadRequestPacket() = default;
     explicit UnloadRequestPacket(gun::unload::Request value) : request(std::move(value)) {}
@@ -35,10 +41,12 @@ public:
         return {};
     }
 };
+// Auto-registered, optional result; the client handler must accompany the active entry.
 class UnloadResultPacket final : public ll::network::PacketBase<UnloadResultPacket> {
 public:
     static constexpr uint PacketVersion{gun::unload::Revision};
     static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
+    static constexpr bool Optional{true};
     std::optional<gun::unload::Result> result;
     UnloadResultPacket() = default;
     explicit UnloadResultPacket(gun::unload::Result value) : result(std::move(value)) {}

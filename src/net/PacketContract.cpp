@@ -7,6 +7,7 @@
 #include "net/GunPackets.h"
 #include "net/ChargeInputPacket.h"
 #include "net/HitFeedbackPacket.h"
+#include "net/UnloadPackets.h"
 
 namespace tacz::net {
 using ll::network::PacketSide;
@@ -32,4 +33,6 @@ static_assert(HoleDiagnosticPacket::Side == PacketSide::Server && HoleDiagnostic
 static_assert(DebugAckPacket::Side == PacketSide::Client && DebugAckPacket::Optional);
 static_assert(HitDiagnosticPacket::Side == PacketSide::Client && HitDiagnosticPacket::Optional);
 static_assert(AnimationDebugPacket::Side == PacketSide::Client && AnimationDebugPacket::Optional);
+static_assert(UnloadRequestPacket::Side == PacketSide::Server && UnloadRequestPacket::Optional);
+static_assert(UnloadResultPacket::Side == PacketSide::Client && UnloadResultPacket::Optional);
 } // namespace tacz::net
