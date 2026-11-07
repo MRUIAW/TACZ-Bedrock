@@ -85,6 +85,38 @@ glm::mat4 firstPersonAimTransform(glm::mat4 const& idle, glm::mat4 const& iron, 
     m *= blendAimViews(idle, iron, progress);
     return glm::translate(m, {0, -1.5f, 0});
 }
+glm::mat4 firstPersonAimTransform(glm::mat4 const& idle,glm::mat4 const& iron,float progress,
+    std::optional<pack::AdsPath> const& path) {
+    // Preserve the old port's operation order in-domain; Java legacy also permits overshoot.
+    auto fallback=pack::legacyAdsPreset().path;
+    auto const& selected=path && path->valid() ? *path : *fallback;
+    auto linear=[](pack::AdsCurve const& c) {
+        return c.start==0 && c.end==1 && c.ease==pack::AdsEase::Linear && !c.clamp;
+    };
+    if (progress>=0 && progress<=1 && linear(selected.x) && linear(selected.y) && linear(selected.z) && linear(selected.rotation))
+        return firstPersonAimTransform(idle,iron,progress);
+    // Java FirstPersonRenderGunEvent:226-235: slerp rotation, independently mix XYZ.
+    // Do not clamp the output: Back deliberately overshoots even with clamp=true.
+    float rotationProgress=selected.rotation.evaluate(progress);
+    auto from=glm::normalize(glm::quat_cast(glm::mat3(idle)));
+    auto to=glm::normalize(glm::quat_cast(glm::mat3(iron)));
+    auto blended=glm::mat4_cast(glm::normalize(glm::slerp(from,to,rotationProgress)));
+    auto delta=glm::vec3(iron[3]-idle[3]);
+    blended[3]=glm::vec4(glm::vec3(idle[3])+delta*glm::vec3(
+        selected.x.evaluate(progress),selected.y.evaluate(progress),selected.z.evaluate(progress)),1);
+    auto m=glm::translate(glm::mat4(1),{0,1.5f,0});
+    m=glm::rotate(m,std::numbers::pi_v<float>,{0,0,1});
+    m=glm::translate(m,{0,1.5f,0});
+    return glm::translate(m*blended,{0,-1.5f,0});
+}
+float modelAimFov(float idleFov,float zoomFov,float progress,std::optional<pack::AdsCurve> const& curve) {
+    auto target=std::lerp(idleFov,zoomFov,pack::adsFovProgress(curve,progress));
+    return std::isfinite(target) ? target : idleFov;
+}
+float worldAimFov(float baseFov,float zoom,float progress,std::optional<pack::AdsCurve> const& curve) {
+    // Preserve Back output overshoot here; aimingFov also serves sensitivity and clamps progress.
+    return magnificationToFov(baseFov,1+(zoom-1)*pack::adsFovProgress(curve,progress));
+}
 float projectionFov(glm::mat4 const& p) {
     if (!std::isfinite(p[1][1]) || p[1][1] <= 0 || std::abs(p[2][3] + 1.f) > .001f
         || std::abs(p[3][3]) > .001f) return 0;

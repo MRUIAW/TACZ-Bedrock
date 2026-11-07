@@ -15,6 +15,9 @@ struct Snapshot {
     std::optional<pack::ResourceId> gun;
     bool aiming = false;
     float progress = 0, viewProgress = 0, ironZoom = 1, zoomModelFov = 70;
+    pack::AdsPreset ads=pack::legacyAdsPreset();
+    uint64_t resources=0;
+    uint64_t resetSerial=0;
 };
 void enable();
 void disable();

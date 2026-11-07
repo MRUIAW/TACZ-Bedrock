@@ -452,6 +452,45 @@ GunIndexData parseGunIndex(nlohmann::json const& j) {
     return index;
 }
 
+AdsPreset parseAdsPreset(nlohmann::json const& j) {
+    requireObject(j,"ADS preset");
+    auto curve=[](json const& value) {
+        requireObject(value,"ADS curve");
+        AdsCurve result;
+        read(value,"start",result.start);
+        read(value,"end",result.end);
+        read(value,"clamp",result.clamp);
+        if (auto i=value.find("smooth");i!=value.end() && !i->is_null()) {
+            bool smooth=true; read(value,"smooth",smooth); result.smooth=smooth;
+        }
+        if (value.contains("ease")) {
+            std::string ease;
+            read(value,"ease",ease);
+            result.ease=parseAdsEase(ease);
+        }
+        return result;
+    };
+    AdsPreset result;
+    if (auto* path=object(j,"ads_path")) {
+        AdsPath p;
+        auto axis=[&](char const* key,AdsCurve& out) {
+            auto i=path->find(key);
+            if (i==path->end()) return;
+            if (i->is_null()) { out.ease.reset(); return; }
+            out=curve(*i);
+        };
+        axis("x",p.x); axis("y",p.y); axis("z",p.z); axis("rotation",p.rotation);
+        result.path=p;
+    }
+    if (auto* fov=object(j,"ads_fov")) {
+        AdsFov f;
+        if (auto* model=object(*fov,"model")) f.model=curve(*model);
+        if (auto* world=object(*fov,"world")) f.world=curve(*world);
+        result.fov=f;
+    }
+    return result;
+}
+
 GunDisplay parseGunDisplay(nlohmann::json const& j) {
     requireObject(j, "gun display");
     GunDisplay display;
@@ -489,6 +528,14 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
     read(j, "use_default_animation", display.useDefaultAnimation);
     read(j, "iron_zoom", display.ironZoom);
     read(j, "zoom_model_fov", display.zoomModelFov);
+    read(j, "model_fov", display.modelFov);
+    // Java rejects <=0; also reject non-perspective values to keep matrices finite.
+    auto safeFov=[](float f) { return std::isfinite(f) && f>0 && f<180 ? f : 70.f; };
+    display.modelFov=safeFov(display.modelFov);
+    display.zoomModelFov=safeFov(display.zoomModelFov);
+    read(j,"ads_preset",display.adsPreset);
+    display.adsOverrides=parseAdsPreset(j);
+    display.ads=resolveAdsPreset(legacyAdsPreset(),display.adsOverrides);
     read(j, "show_crosshair", display.showCrosshair);
     read(j, "enable_transparency", display.enableTransparency);
     read(j,"hud",display.hud);

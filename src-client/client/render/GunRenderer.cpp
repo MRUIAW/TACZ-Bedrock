@@ -144,6 +144,10 @@ struct GunVisual {
     glm::mat4                         modelView{1.0f};
     glm::mat4                         idleView{1}, ironView{1};
     model::AimDynamics                modelFov{.5f, 1.2f, .5f};
+    float                            idleModelFov=70,zoomModelFov=70;
+    pack::AdsPreset                  ads=pack::legacyAdsPreset();
+    bool                             lastAimGun=false;
+    uint64_t                         aimResetSerial=0;
     std::optional<std::chrono::steady_clock::time_point> modelFovAt;
     bool frozen = false;
     int capturedDepthMode = 0;
@@ -234,6 +238,7 @@ auto& materials = *new std::array<std::optional<mce::MaterialPtr>, MaterialCount
 int   loggedRevision = -1;
 std::optional<model::RenderResourceKey> resourceKey;
 uint64_t resourceSerial = 0;
+std::optional<pack::ResourceId> lastFovGun;
 uint64_t textureSerial = 0;
 int boundSampler=-1;
 struct RenderCounters {
@@ -487,6 +492,9 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId) {
         visual.muzzleSettings=display->muzzleFlash;
         visual.muzzleBone=visual.model.find("muzzle_flash");
         visual.enableTransparency=display->enableTransparency;
+        visual.idleModelFov=display->modelFov;
+        visual.zoomModelFov=display->zoomModelFov;
+        visual.ads=display->ads;
         auto const& geo  = visual.model;
         visual.armPaths = {geo.path(geo.find("lefthand_pos")), geo.path(geo.find("righthand_pos"))};
         visual.transform = model::firstPersonIdleTransform(geo);
@@ -869,6 +877,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         ++counters.invalidMeshes;
         return pose.puttingAway;
     }
+    if (lastFovGun!=gunId) visual->modelFovAt.reset();
+    lastFovGun=gunId;
     auto turnSample=turn::sample(client,*player,context.mFrameAlpha);
     auto const& inertia=turnSample.frame;
     auto effectivePose=model::effectiveViewTurnPose(visual->model,pose.pose,inertia);
@@ -1000,25 +1010,36 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     // gun in view space. push() copies the top. Bind the ref directly: a temporary
     // MatrixStackRef would pop in its destructor, and the manual pop below would then underflow.
     auto aiming = aim::snapshot();
-    bool sameAimGun = !pose.puttingAway && aiming.world == session && aiming.gun == gunId;
+    bool sameAimGun = !pose.puttingAway && aiming.world == session && aiming.gun == gunId
+        && aiming.resources==packGeneration;
     auto progress = sameAimGun ? aiming.progress : 0.f;
     auto viewProgress = sameAimGun ? aiming.viewProgress : 0.f;
-    auto placement = model::firstPersonAimTransform(visual->idleView, visual->ironView, viewProgress);
+    auto placement = model::firstPersonAimTransform(visual->idleView, visual->ironView, viewProgress,visual->ads.path);
     placement = model::applyConstraint(placement,model::constraintTransform(visual->model,effectivePose),viewProgress);
     glm::quat cameraRotation{1,0,0,0};
     if (auto it = pose.pose.find("camera"); cameraBonesEnabled(client) && it != pose.pose.end() && it->second.rotation)
         cameraRotation = model::scaledCameraRotation(model::cameraBoneRotation(*it->second.rotation),progress,sameAimGun ? aiming.ironZoom : 1.f);
     auto nativeProjection = camera.projectionMatrixStack->top()._m.get();
-    auto baseModelFov = model::projectionFov(nativeProjection);
-    float fov = baseModelFov;
-    if (baseModelFov > 0) {
+    auto nativeFov = model::projectionFov(nativeProjection);
+    auto curve=visual->ads.fov ? visual->ads.fov->model : std::nullopt;
+    // Attachment variant / built-in scope viewsFov selection belongs here in stage 7.
+    auto zoomFov=visual->zoomModelFov;
+    auto desired=model::modelAimFov(visual->idleModelFov,zoomFov,progress,curve);
+    float fov = visual->idleModelFov;
+    if (nativeFov > 0) {
         auto now = std::chrono::steady_clock::now();
-        if (!visual->modelFovAt || now - *visual->modelFovAt > std::chrono::seconds(1)) visual->modelFov.reset(baseModelFov);
+        if (!visual->modelFovAt || now - *visual->modelFovAt > std::chrono::seconds(1)
+            || sameAimGun!=visual->lastAimGun || (sameAimGun && aiming.resetSerial!=visual->aimResetSerial))
+            visual->modelFov.reset(visual->idleModelFov);
         double dt = visual->modelFovAt ? std::chrono::duration<double>(now - *visual->modelFovAt).count() : 0;
-        auto desired = std::lerp(baseModelFov, sameAimGun ? aiming.zoomModelFov : baseModelFov, progress);
-        fov = visual->modelFov.update(desired, dt);
+        auto smoothed = visual->modelFov.update(desired, dt);
+        fov = std::clamp(pack::adsFovSmooth(curve) ? smoothed : desired,1.f,179.f);
         visual->modelFovAt = now;
+    } else {
+        visual->modelFovAt.reset(); // invalid native projection is left untouched by correction
     }
+    visual->lastAimGun=sameAimGun;
+    visual->aimResetSerial=sameAimGun ? aiming.resetSerial : 0;
     // RenderDragon may already have captured the projection for this pass. A temporary
     // Camera stack edit need not reach renderMesh. P_native * correction == P_model;
     // place the correction in the consumed per-draw transform (also honored by RTX).
@@ -1031,7 +1052,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         visual->capturedDepthMode = debug::gunDepthMode;
     }
     visual->frozen = debug::freezePose;
-    if (!pose.puttingAway && pose.dimension==static_cast<int>(player->getDimensionId())
+    if (nativeFov>0 && !pose.puttingAway && pose.dimension==static_cast<int>(player->getDimensionId())
         && anim::effectScopeCurrent(pose.world,pose.shellEpoch) && visual->muzzleBone>=0) {
         if (auto worldFov=aim::worldRenderFov()) muzzleOffsetCache.publish(
             {pose.world,pose.shellEpoch,resourceSerial,pose.dimension},pose.frame,*gunId,
@@ -1090,7 +1111,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         }
         auto clip = nativeProjection*mv*sight*glm::vec4(0,0,0,1);
         logger().info("[ads-projection] world={} nativeFov={:.3f} targetFov={:.3f} modelFov={:.3f} viewProgress={:.4f} ironOriginClip=({:.6f},{:.6f},{:.6f},{:.6f}) sightAxisNDC=({:.6f},{:.6f}) depthMode={} capturedDepthMode={} freeze={} nativeP22={:.9g} nativeP32={:.9g} projectionViaModel=true",
-            session,baseModelFov,sameAimGun ? aiming.zoomModelFov : baseModelFov,fov,viewProgress,clip.x,clip.y,clip.z,clip.w,ndc.x,ndc.y,debug::gunDepthMode.load(),visual->capturedDepthMode,debug::freezePose.load(),nativeProjection[2][2],nativeProjection[3][2]);
+            session,nativeFov,desired,fov,viewProgress,clip.x,clip.y,clip.z,clip.w,ndc.x,ndc.y,debug::gunDepthMode.load(),visual->capturedDepthMode,debug::freezePose.load(),nativeProjection[2][2],nativeProjection[3][2]);
         visual->loggedAimProjection = true;
     }
     auto world            = camera.worldMatrixStack->push(false);

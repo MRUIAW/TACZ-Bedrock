@@ -55,6 +55,8 @@ std::atomic<uint64_t> nativeResumeOffered{0};
 bool sprintHooked = false, inputHooked = false, rawHooked=false, packetHooked=false;
 bool toggled = false, target = false, tickValid = false;
 bool loggedFull = false;
+uint64_t aimResources=0;
+uint64_t aimResetSerial=0;
 gun::ShootSprintIntent shootSprintIntent;
 float previous = 0, current = 0, adsSeconds = .2f;
 std::optional<Clock::time_point> lastTick, lastFrame;
@@ -64,6 +66,8 @@ Snapshot published;
 
 std::mutex cameraMutex;
 uint64_t cameraWorld = 0;
+uint64_t cameraResources=0;
+uint64_t cameraResetSerial=0;
 model::AimDynamics worldFov(.5f, 1.2f, .5f);
 std::optional<Clock::time_point> fovAt;
 float lastBaseFov = 70;
@@ -92,15 +96,20 @@ LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendere
     if (!std::isfinite(base) || base <= 0 || base >= 180) return base;
     std::lock_guard lock(cameraMutex);
     auto now = Clock::now();
-    if (cameraWorld != state.world || !fovAt || now - *fovAt > std::chrono::seconds(1)) {
+    if (cameraWorld != state.world || cameraResources!=state.resources || cameraResetSerial!=state.resetSerial || fovGun!=state.gun
+        || !fovAt || now - *fovAt > std::chrono::seconds(1)) {
         worldFov.reset(base);
         cameraWorld = state.world;
+        cameraResources=state.resources;
+        cameraResetSerial=state.resetSerial;
         fovAt = now;
         loggedFov = false;
     }
     lastBaseFov = base;
-    auto desired = model::aimingFov(base, state.ironZoom, state.progress);
-    auto value = worldFov.update(desired, std::chrono::duration<double>(now - *fovAt).count());
+    auto curve=state.ads.fov ? state.ads.fov->world : std::nullopt;
+    auto desired = model::worldAimFov(base,state.ironZoom,state.progress,curve);
+    auto smoothed = worldFov.update(desired, std::chrono::duration<double>(now - *fovAt).count());
+    auto value=pack::adsFovSmooth(curve) ? smoothed : desired;
     fovAt = now;
     if (state.progress <= 0) loggedFov = false;
     if (state.progress >= 1 && !loggedFov) {
@@ -248,7 +257,11 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     // LocalPlayer::setSprinting(false) plus filtered auth requests does not guarantee
     // Java's vanilla STOP_SPRINTING transport. Publish intent to the SAME server gate as ADS.
     publishStop(shootSprintIntent.update(stopSprint));
-    if (selectionChanged || reset) {
+    auto resources=TaczMod::getInstance().gunPacks().generation();
+    bool resourcesChanged=resources!=aimResources;
+    aimResources=resources;
+    if (selectionChanged || reset || resourcesChanged) {
+        ++aimResetSerial;
         setTarget(false);
         previous = current = 0;
         view.reset();
@@ -306,6 +319,9 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     if (gameplay && gun && data && display && allowed) {
         next = {shooter::worldToken(), reinterpret_cast<uintptr_t>(&client), reinterpret_cast<uintptr_t>(&player),
             gun, target, progress, visual, display->ironZoom, display->zoomModelFov};
+        next.ads=display->ads;
+        next.resources=resources;
+        next.resetSerial=aimResetSerial;
     }
     std::lock_guard lock(publishMutex);
     published = std::move(next);
@@ -327,7 +343,8 @@ Snapshot snapshot() {
 std::optional<float> worldRenderFov() {
     auto state=snapshot();
     std::lock_guard lock(cameraMutex);
-    if (!state.world || state.world!=cameraWorld || state.client!=fovClient || state.gun!=fovGun || !fovAt) return {};
+    if (!state.world || state.world!=cameraWorld || state.client!=fovClient || state.gun!=fovGun
+        || state.resources!=cameraResources || state.resetSerial!=cameraResetSerial || !fovAt) return {};
     return lastRenderedFov;
 }
 void clear() {

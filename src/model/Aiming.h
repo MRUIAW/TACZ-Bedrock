@@ -3,6 +3,7 @@
 #include <optional>
 #include <glm/glm.hpp>
 #include "pack/GunData.h"
+#include "pack/AdsPreset.h"
 
 namespace tacz::model {
 
@@ -32,6 +33,10 @@ private:
 // Rigid translation interpolation + relative-quaternion slerp, not matrix element lerp.
 glm::mat4 blendAimViews(glm::mat4 const& idleInverse, glm::mat4 const& ironInverse, float progress);
 glm::mat4 firstPersonAimTransform(glm::mat4 const& idleInverse, glm::mat4 const& ironInverse, float progress);
+glm::mat4 firstPersonAimTransform(glm::mat4 const& idleInverse, glm::mat4 const& ironInverse, float progress,
+    std::optional<pack::AdsPath> const& path);
+float modelAimFov(float idleFov,float zoomFov,float progress,std::optional<pack::AdsCurve> const& curve);
+float worldAimFov(float baseFov,float zoom,float progress,std::optional<pack::AdsCurve> const& curve);
 // Only edits a valid perspective projection, retaining aspect, depth and off-centre terms.
 float projectionFov(glm::mat4 const& projection);
 glm::mat4 withModelFov(glm::mat4 projection, float degrees);

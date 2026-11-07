@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.37] - 2026-11-07
+
+### Added / Fixed
+
+- Apply author `model_fov` to hip-fire projection (default 70°, non-positive values
+  fall back to 70°). PKM's 60° model projection no longer follows the native hand FOV.
+- Load JSONC ADS presets from `assets/<ns>/ads_presets/*.json`, with built-in
+  `tacz:legacy` fallback, per-gun `ads_path` / `ads_fov`, all 26 Java easing curves
+  and camelCase aliases. Position uses smoothed aim progress; model and world FOV
+  use raw progress, independently smoothed unless `smooth: false`.
+- Legacy position matches 0.4.36 at 0, .1, …, 1. Legacy FOV deliberately follows
+  Java 1.2.0 Expo instead of the old port's linear target; hip/ADS endpoints stay
+  unchanged for old default-pack guns at native 70°. Inline model-only FOV keeps
+  preset world by task-specific policy (different from the Java reference).
+- Preserve local precision rebasing, common gun/arms/effects projection and actual
+  smoothed muzzle FOV publication. No new hooks, symbols, depth-state changes,
+  network changes or gun-pack edits. Runtime acceptance remains pending;
+  see `docs/ADS-PRESET-0.4.37.md`.
+
 ## [0.4.36] - 2026-11-07
 
 ### Fixed

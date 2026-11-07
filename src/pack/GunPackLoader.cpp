@@ -279,7 +279,19 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
         origins[key]=std::move(value.origin);
     }
     // Client-side display definitions. Small, so both sides load them; only the client uses them.
-    for (auto& [id, entry] : parseAll("assets/", "display/guns", parseGunDisplay)) mGunDisplays.emplace(id, std::move(entry.first));
+    auto presets=parseAll("assets/","ads_presets",parseAdsPreset);
+    ResourceId legacyId{"tacz","legacy"};
+    AdsPreset legacy=presets.contains(legacyId) ? presets.at(legacyId).first : legacyAdsPreset();
+    std::set<ResourceId> warnedPresets;
+    for (auto& [id, entry] : parseAll("assets/", "display/guns", parseGunDisplay)) {
+        auto& display=entry.first;
+        auto preset=display.adsPreset.value_or(legacyId);
+        auto selected=presets.find(preset);
+        if (selected==presets.end() && preset!=legacyId && warnedPresets.insert(preset).second)
+            warn("Missing ADS preset "+preset.toString()+" referenced by gun display "+id.toString()+"; falling back to tacz:legacy");
+        display.ads=resolveAdsPreset(selected==presets.end() ? legacy : selected->second.first,display.adsOverrides);
+        mGunDisplays.emplace(id,std::move(display));
+    }
 
     for (auto& [id, entry] : ammo) {
         if (entry.first.display) try {

@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "pack/ResourceId.h"
+#include "pack/AdsPreset.h"
 
 // assets/<ns>/display/guns/*.json (TACZ client/resource/pojo/display/gun/GunDisplay).
 // Only the fields the renderer uses so far; the rest stays in `raw`.
@@ -51,6 +52,10 @@ struct GunDisplay {
     std::string               useDefaultAnimation;
     float                     ironZoom           = 1.2f;
     float                     zoomModelFov       = 70.0f;
+    float                     modelFov           = 70.0f;
+    std::optional<ResourceId> adsPreset;
+    AdsPreset                 adsOverrides;
+    AdsPreset                 ads=legacyAdsPreset(); // resolved once per registry generation
     bool                      enableTransparency = false;
     bool                      showCrosshair      = false;
     std::optional<ResourceId> hud, hudEmpty;
