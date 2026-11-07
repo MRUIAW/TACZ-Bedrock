@@ -70,9 +70,8 @@ std::mutex cameraMutex;
 uint64_t cameraWorld = 0;
 uint64_t cameraResources=0;
 uint64_t cameraResetSerial=0;
-model::AimDynamics worldFov(.5f, 1.2f, .5f);
+model::WorldAimFov worldFov;
 std::optional<Clock::time_point> fovAt;
-float lastBaseFov = 70;
 std::optional<float> lastRenderedFov;
 uintptr_t fovClient=0;
 std::optional<pack::ResourceId> fovGun;
@@ -92,6 +91,7 @@ void setTarget(bool value) {
 LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendererPlayer,
     &LevelRendererPlayer::getFov, float, float alpha, bool variable) {
     auto base = origin(alpha, variable);
+    float frozenBase=base;
     // Preserve every existing early return and release cameraMutex before observation.
     auto returned = [&]() -> float {
     if (!shooter::worldToken() || !variable) return base;
@@ -100,33 +100,33 @@ LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendere
     if (!std::isfinite(base) || base <= 0 || base >= 180) return base;
     std::lock_guard lock(cameraMutex);
     auto now = Clock::now();
-    if (cameraWorld != state.world || cameraResources!=state.resources || cameraResetSerial!=state.resetSerial || fovGun!=state.gun
+    if (cameraWorld != state.world || fovClient!=state.client || cameraResources!=state.resources || cameraResetSerial!=state.resetSerial || fovGun!=state.gun
         || !fovAt || now - *fovAt > std::chrono::seconds(1)) {
-        worldFov.reset(base);
+        worldFov.reset();
         cameraWorld = state.world;
         cameraResources=state.resources;
         cameraResetSerial=state.resetSerial;
         fovAt = now;
         loggedFov = false;
     }
-    lastBaseFov = base;
     auto curve=state.ads.fov ? state.ads.fov->world : std::nullopt;
-    auto desired = model::worldAimFov(base,state.ironZoom,state.progress,curve);
-    auto smoothed = worldFov.update(desired, std::chrono::duration<double>(now - *fovAt).count());
-    auto value=pack::adsFovSmooth(curve) ? smoothed : desired;
+    auto value=worldFov.update(base,state.ironZoom,state.progress,state.aiming,curve,
+        std::chrono::duration<double>(now - *fovAt).count());
+    frozenBase=worldFov.base();
+    auto desired = model::worldAimFov(frozenBase,state.ironZoom,state.progress,curve);
     fovAt = now;
     if (state.progress <= 0) loggedFov = false;
     if (state.progress >= 1 && !loggedFov) {
         TaczMod::getInstance().getSelf().getLogger().info(
-            "[ads-fov] world={} base={:.2f} ironZoom={:.3f} target={:.2f} smoothed={:.2f} variable={}",
-            state.world, base, state.ironZoom, desired, value, variable);
+            "[ads-fov] world={} base={:.2f} frozenBase={:.2f} ironZoom={:.3f} target={:.2f} smoothed={:.2f} variable={}",
+            state.world, base, frozenBase, state.ironZoom, desired, value, variable);
         loggedFov = true;
     }
     lastRenderedFov=std::clamp(value,1.f,179.f);
     fovClient=state.client; fovGun=state.gun;
     return *lastRenderedFov;
     }();
-    if (debug::adsFovDiagnostics) fovdiag::result(mClientInstance, snapshot(), variable, base, returned);
+    if (debug::adsFovDiagnostics) fovdiag::result(mClientInstance, snapshot(), variable, base, returned, frozenBase);
     return returned;
 }
 LL_TYPE_INSTANCE_HOOK(AimSensitivityHook, ll::memory::HookPriority::Normal, LocalPlayer,
@@ -137,11 +137,16 @@ LL_TYPE_INSTANCE_HOOK(AimSensitivityHook, ll::memory::HookPriority::Normal, Loca
     if (!shooter::worldToken()) { origin(delta); return; }
     auto state = snapshot();
     if (!state.world || !state.gun || state.player != reinterpret_cast<uintptr_t>(this)) { origin(delta); return; }
-    float base;
-    { std::lock_guard lock(cameraMutex); base = lastBaseFov; }
-    // MouseHandlerMixin.java:57: synced progress for sensitivity ONLY. FOV,
+    std::optional<float> base;
+    { std::lock_guard lock(cameraMutex);
+        if (cameraWorld==state.world && fovClient==state.client && fovGun==state.gun
+            && cameraResources==state.resources && cameraResetSerial==state.resetSerial
+            && fovAt && Clock::now()-*fovAt<=std::chrono::seconds(1)) base=worldFov.base();
+    }
+    if (!base) { origin(delta); return; }
+    // MouseHandlerMixin.java:60-70: synced progress for sensitivity ONLY. FOV,
     // model pose, recoil and crosshair still use the locally predicted snapshot.
-    auto scale = model::aimingSensitivity(base, state.ironZoom, shooter::syncedAimingProgress(), screenDistance, sensitivityMultiplier);
+    auto scale = model::aimingSensitivity(*base, state.ironZoom, shooter::syncedAimingProgress(), screenDistance, sensitivityMultiplier);
     Vec2 applied{delta.x * scale, delta.z * scale};
     origin(applied);
 }
@@ -289,6 +294,7 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
         view.reset();
         std::lock_guard lock(cameraMutex);
         cameraWorld = 0;
+        worldFov.reset();
         fovAt.reset(); // UI/put-away must not resurrect a previous zoom on re-entry
     }
     // Suppress both the extracted request AND attempts to re-enter sprint between frames.
@@ -373,7 +379,7 @@ void clear() {
     lastTick.reset(); lastFrame.reset();
     view.reset();
     { std::lock_guard lock(publishMutex); published = {}; }
-    { std::lock_guard lock(cameraMutex); cameraWorld = 0; fovAt.reset(); lastBaseFov = 70;
+    { std::lock_guard lock(cameraMutex); cameraWorld = 0; fovAt.reset(); worldFov.reset();
         lastRenderedFov.reset(); fovClient=0; fovGun.reset(); }
 }
 void enable() {

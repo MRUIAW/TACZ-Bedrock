@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.39] - 2026-11-07
+
+### Fixed
+
+- Freeze the native hip world FOV during ADS so movement slowdown no longer
+  compounds `iron_zoom` (measured PKM: 1.8186× becomes 1.33×). Preserve native
+  hip FOV and hand back smoothly after release, with a bounded recovery timeout.
+- Use the same corrected base for mouse sensitivity and Java 1.2.0's Expo
+  synced magnification progress; keep the extra sensitivity multiplier linear.
+- Retain 0.4.38 diagnostics with `frozenBase` in ADS samples. Synthetic regression
+  coverage and acceptance steps: `docs/ADS-WORLD-BASE-0.4.39.md`.
+
 ## [0.4.38] - 2026-11-07
 
 ### Added

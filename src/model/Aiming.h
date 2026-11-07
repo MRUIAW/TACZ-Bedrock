@@ -30,6 +30,24 @@ private:
     double accumulated = 0;
 };
 
+// Native hip FOV is authoritative. Freeze it only for ADS, then hand it back
+// after native movement FOV recovers (or a timeout, e.g. settings changed in ADS).
+class WorldAimFov {
+public:
+    enum class Phase { Hip, Aiming, Recovering, Handoff };
+    void reset();
+    float update(float nativeBase, float zoom, float progress, bool aiming,
+        std::optional<pack::AdsCurve> const& curve, double elapsedSeconds);
+    float base() const { return effectiveBase; }
+    Phase phase() const { return stage; }
+private:
+    AimDynamics dynamics{.5f, 1.2f, .5f};
+    bool initialized=false;
+    Phase stage=Phase::Hip;
+    float frozen=70, effectiveBase=70, rendered=70;
+    double recoverySeconds=0, handoffSeconds=0;
+};
+
 // Rigid translation interpolation + relative-quaternion slerp, not matrix element lerp.
 glm::mat4 blendAimViews(glm::mat4 const& idleInverse, glm::mat4 const& ironInverse, float progress);
 glm::mat4 firstPersonAimTransform(glm::mat4 const& idleInverse, glm::mat4 const& ironInverse, float progress);

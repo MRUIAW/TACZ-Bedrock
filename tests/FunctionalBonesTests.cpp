@@ -54,8 +54,10 @@ TEST_CASE("Native recoil mapping: TACZ positive curve pitch is UP; positive yaw 
 
 TEST_CASE("ADS MDV options: coefficient, base multiplier and clamping") {
     for (float c : {.5f,1.f,1.33f,2.f}) {
-        float fov = model::aimingFov(70,1.33f,.7f);
-        auto expected = std::atan(c*std::tan(glm::radians(fov)*.5f))/std::atan(c*std::tan(glm::radians(70.f)*.5f));
+        // Java 1.2.0 uses Expo for zoom, but .7 raw synced p for the 1.35 multiplier.
+        auto tanBase=std::tan(glm::radians(70.f)*.5f);
+        auto zoom=1+(.33f)*std::pow(2.f,10*.7f-10);
+        auto expected=std::atan(c*tanBase/zoom)/std::atan(c*tanBase);
         CHECK(model::aimingSensitivity(70,1.33f,.7f,c,1.5f) == doctest::Approx(expected*1.35));
     }
     CHECK(model::aimingSensitivity(70,1.33f,0,1.33f,2) == 1);

@@ -132,7 +132,7 @@
 | 本地第一人称真实弹壳模型 | ✅ | 0.4.16 | Lua popShellFrom 与已发布骨骼姿态；Java 视图帧解析运动、旋转及墙钟寿命，每窗口上限 129，切枪/换维度/退出/资源变化清理；见 [SHELL-0.4.16](SHELL-0.4.16.md) |
 | 抛壳三后端与玩法回归 | ✅ | 0.4.16 | 2026-11-01 普通/deferred/RTX 验收：Kar98/霰弹枪各一壳，ADS/快转、切枪/重进及射击/命中/声音无回归；切 RTX 曾崩溃一次，栈仅 D3D12Core/game、无 tacz.dll，判为游戏 RTX 问题，见 logs/crash/trace_2026-11-01_17-47-07.log |
 | 第三人称/其他玩家抛壳 | → | — | 自己的第三人称抛壳留阶段 7，其他玩家留阶段 8 |
-| 第一人称持枪离屏幕的距离 | 🟨 已实现待验收 | 0.4.37 | 已应用腰射 `model_fov`（PKM 60°，原生常态 70°），复用公共投影校正，不移动模型、不改深度状态。根因见 [GUNDIST-DIAG.md](GUNDIST-DIAG.md)，实现与实机清单见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md)；ADS 背景放大与 RPG FOV 时序诊断见 [ADS-ZOOM-DIAG](ADS-ZOOM-DIAG.md) |
+| 第一人称持枪离屏幕的距离 | 🟨 已实现待验收 | 0.4.37 | 已应用腰射 `model_fov`（PKM 60°，原生常态 70°），复用公共投影校正，不移动模型、不改深度状态。根因见 [GUNDIST-DIAG.md](GUNDIST-DIAG.md)，实现与实机清单见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md)；ADS 背景放大与 RPG FOV 时序诊断见 [ADS-ZOOM-DIAG](ADS-ZOOM-DIAG.md)；0.4.39 世界基准与灵敏度修复见 [ADS-WORLD-BASE-0.4.39](ADS-WORLD-BASE-0.4.39.md)。 |
 | ADS 预设（ads_preset/ads_path/ads_fov） | 🟨 已实现待验收 | 0.4.37 | JSONC 资源、26 种 easing、分轴位置、独立模型/世界 FOV、legacy 内置回落；位置保持旧版 0～1 数值，FOV 改为 Java 1.2.0 曲线节奏，见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md) |
 | world-physics shells（可选） | 🔘 ⬜ | — | 世界空间弹壳碰撞、反弹、留在地上；不属于当前 Java 视图帧抛壳，未在 0.4.16 实现 |
 | 本地第一人称枪口火焰 | 🟡 | 0.4.17 | 实际每发呈现触发，首帧捕获 muzzle_flash 姿态后固定；Java 双层全亮、随机旋转、25 ms 放大曲线、50 ms 仍显示/51 ms 消失；普通/deferred 外观已验收，RTX 按用户决定固定双层 alpha cutout（Java 0.1 遮罩），接受硬边和无加法发光；见 [MUZZLE-0.4.17](MUZZLE-0.4.17.md) |
@@ -286,6 +286,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| 0.4.39 | 11-07 | 冻结腰射世界基准，去除 ADS 减速叠加放大；松镜平滑交还原生 FOV，灵敏度对齐 Java 1.2.0 Expo，保留真实 base/returned 诊断，见 [ADS-WORLD-BASE-0.4.39](ADS-WORLD-BASE-0.4.39.md) |
 | 0.4.38 | 11-07 | **仅诊断**：默认关闭的世界 FOV 双 variable/base/返回值、稳态腰射/ADS、现有世界 effects pass 投影读取；不改行为、不新增 hook/网络包，见 [ADS-FOV-DIAG-0.4.38](ADS-FOV-DIAG-0.4.38.md) |
 | 0.4.37 | 11-07 | 腰射 model_fov；ADS 预设/分轴位置/模型与世界 FOV 曲线、26 easing、legacy 回归。**已实现待验收**，见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md) |
 | 0.4.36 | 11-07 | AK-12 / PKM z-fighting：收益驱动等价重基、同骨连续精度域拆分，54 / 70 把枪生产 loader 回归；**实机验收通过**（z-fighting 消失、回归通过、性能几乎无下降）；实际位置格式未取证，见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md) |

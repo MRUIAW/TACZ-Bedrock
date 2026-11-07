@@ -34,7 +34,11 @@ float aimingFov(float baseDegrees, float zoom, float progress) {
 }
 float aimingSensitivity(float baseDegrees, float zoom, float progress, float screenDistance, float multiplier) {
     if (!validFov(baseDegrees)) return 1;
-    auto current = aimingFov(baseDegrees, zoom, progress);
+    // MouseHandlerMixin 1.2.0: Expo only for magnification, raw synced p for
+    // the user's extra multiplier. Independent of the display's ADS preset.
+    auto p = progressValue(progress);
+    auto expo = p <= 0 ? 0.f : p >= 1 ? 1.f : static_cast<float>(std::pow(2.0, 10.0 * p - 10.0));
+    auto current = aimingFov(baseDegrees, zoom, expo);
     if (!std::isfinite(screenDistance) || screenDistance <= 0) screenDistance = 1.33f;
     multiplier = std::isfinite(multiplier) ? std::clamp(multiplier, 0.f, 2.f) : 1.f;
     return std::atan(std::tan(glm::radians(current) / 2.f) * screenDistance)
@@ -68,6 +72,60 @@ float AimDynamics::update(float target, double elapsedSeconds) {
     }
     if (!std::isfinite(y) || !std::isfinite(velocity)) reset(target);
     return y + .05f * velocity;
+}
+void WorldAimFov::reset() { *this=WorldAimFov{}; }
+float WorldAimFov::update(float nativeBase, float zoom, float progress, bool aiming,
+    std::optional<pack::AdsCurve> const& curve, double elapsedSeconds) {
+    if (!validFov(nativeBase)) return nativeBase;
+    auto dt=std::isfinite(elapsedSeconds) ? std::clamp(elapsedSeconds,0.0,.25) : 0.0;
+    bool active=aiming || progressValue(progress)>0;
+    if (!initialized) {
+        initialized=true;
+        frozen=effectiveBase=rendered=nativeBase;
+        dynamics.reset(nativeBase);
+    }
+    if (active) {
+        if (stage==Phase::Handoff) {
+            // Reversing during handoff starts from the base/output actually shown.
+            frozen=effectiveBase;
+            dynamics.reset(rendered);
+        }
+        stage=Phase::Aiming;
+        recoverySeconds=handoffSeconds=0;
+    } else if (stage==Phase::Aiming) {
+        stage=Phase::Recovering;
+        recoverySeconds=0;
+    }
+    if (stage==Phase::Hip) {
+        frozen=effectiveBase=rendered=nativeBase;
+        dynamics.reset(nativeBase);
+        return nativeBase; // exact native hip behaviour, including sprint/options
+    }
+    if (stage==Phase::Recovering) {
+        recoverySeconds+=dt;
+        if (std::abs(nativeBase-frozen)<=.1f || recoverySeconds>=1.0) {
+            stage=Phase::Handoff;
+            handoffSeconds=0;
+        }
+    } else if (stage==Phase::Handoff) handoffSeconds+=dt;
+    effectiveBase=frozen;
+    auto desired=worldAimFov(frozen,zoom,progress,curve);
+    auto smoothed=dynamics.update(desired,dt);
+    rendered=pack::adsFovSmooth(curve) ? smoothed : desired;
+    if (stage==Phase::Handoff) {
+        float t=static_cast<float>(std::min(handoffSeconds/.5,1.0));
+        t=t*t*(3-2*t);
+        effectiveBase=std::lerp(frozen,nativeBase,t);
+        // Blend the returned output too: the second-order ADS tail cannot cause
+        // a jump when we resume exact native passthrough at the endpoint.
+        rendered=std::lerp(rendered,nativeBase,t);
+        if (handoffSeconds>=.5) {
+            stage=Phase::Hip;
+            frozen=effectiveBase=rendered=nativeBase;
+            dynamics.reset(nativeBase);
+        }
+    }
+    return std::clamp(rendered,1.f,179.f);
 }
 glm::mat4 blendAimViews(glm::mat4 const& idle, glm::mat4 const& iron, float progress) {
     float alpha = progressValue(progress);

@@ -48,7 +48,7 @@ void modelFov(aim::Snapshot const& state, float value) {
     if (!prepare(state)) return;
     session.model=value; session.modelAt=seconds();
 }
-void result(IClientInstance& client, aim::Snapshot const& state, bool variable, float base, float returned) {
+void result(IClientInstance& client, aim::Snapshot const& state, bool variable, float base, float returned, float frozenBase) {
     if (!debug::adsFovDiagnostics || !shooter::ownsClient(&client)) return;
     std::lock_guard lock(mutex);
     if (!prepare(state) || state.client!=reinterpret_cast<uintptr_t>(&client)) return;
@@ -72,10 +72,10 @@ void result(IClientInstance& client, aim::Snapshot const& state, bool variable, 
                 base,returned,modelFresh ? *session.model : -1,modelFresh,state.gun->toString());
         } else {
             auto curve=state.ads.fov ? state.ads.fov->world : std::nullopt;
-            auto target=model::worldAimFov(base,state.ironZoom,state.progress,curve);
+            auto target=model::worldAimFov(frozenBase,state.ironZoom,state.progress,curve);
             auto ratio=session.hip ? debug::fov::magnification(*session.hip,returned) : std::nullopt;
-            logger().info("[ads-fov-steady] base={:.5f} world={:.5f} target={:.5f} smoothed={:.5f} gun={:.5f} gunValid={} ironZoom={:.5f} hipWorld={:.5f} magnification={:.6f} ratioValid={} progress=1 heldSeconds>0.5 gunId={}",
-                base,returned,target,returned,modelFresh ? *session.model : -1,modelFresh,state.ironZoom,session.hip.value_or(-1),ratio.value_or(-1),ratio.has_value(),state.gun->toString());
+            logger().info("[ads-fov-steady] base={:.5f} frozenBase={:.5f} world={:.5f} target={:.5f} smoothed={:.5f} gun={:.5f} gunValid={} ironZoom={:.5f} hipWorld={:.5f} magnification={:.6f} ratioValid={} progress=1 heldSeconds>0.5 gunId={}",
+                base,frozenBase,returned,target,returned,modelFresh ? *session.model : -1,modelFresh,state.ironZoom,session.hip.value_or(-1),ratio.value_or(-1),ratio.has_value(),state.gun->toString());
         }
     }
 }
