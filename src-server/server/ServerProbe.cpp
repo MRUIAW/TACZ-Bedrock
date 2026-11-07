@@ -179,6 +179,13 @@ void registerCommands() {
             ++debug::renderRevision;
             output.success("Gun render path changed (integrated client only)");
         });
+    command.overload<RenderToggleParams>().text("rdebug").text("adsfov").required("value")
+        .execute([](CommandOrigin const&, CommandOutput& output, RenderToggleParams const& params) {
+            if (params.value < 0 || params.value > 1) return output.error("adsfov: 0 or 1 (default off)");
+            debug::adsFovDiagnostics = params.value != 0;
+            ++debug::adsFovRevision;
+            output.success("Read-only world FOV diagnostics changed (integrated client only; see client log)");
+        });
     command.overload<RenderToggleParams>().text("rdebug").text("mesh").required("value")
         .execute([](CommandOrigin const&, CommandOutput& output, RenderToggleParams const& params) {
             if (params.value < 0 || params.value > 1) return output.error("mesh: 0 or 1");

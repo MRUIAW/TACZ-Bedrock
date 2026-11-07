@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.37**（2026-11-07，目标 Minecraft Bedrock 1.26.60 + LeviLamina 26.60.3；实现按 TACZ 1.1.8，并已加入 1.2.0 的第一批兼容修复）。腰射 model_fov 与 ADS 预设已实现待验收，见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md)。爆炸、过热、蓄力、背包直接供弹已实机验收（爆炸粒子有两个已知问题）。server 临时按 ID 判断靶方块，待 LL 修复导出后恢复 vftable。
+> 当前开发版本 **0.4.38**（2026-11-07，目标 Minecraft Bedrock 1.26.60 + LeviLamina 26.60.3；实现按 TACZ 1.1.8，并已加入 1.2.0 的第一批兼容修复）。新增默认关闭的世界 FOV 只读诊断，见 [ADS-FOV-DIAG-0.4.38](ADS-FOV-DIAG-0.4.38.md)；腰射 model_fov 与 ADS 预设已实现待验收，见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md)。爆炸、过热、蓄力、背包直接供弹已实机验收（爆炸粒子有两个已知问题）。server 临时按 ID 判断靶方块，待 LL 修复导出后恢复 vftable。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -286,6 +286,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| 0.4.38 | 11-07 | **仅诊断**：默认关闭的世界 FOV 双 variable/base/返回值、稳态腰射/ADS、现有世界 effects pass 投影读取；不改行为、不新增 hook/网络包，见 [ADS-FOV-DIAG-0.4.38](ADS-FOV-DIAG-0.4.38.md) |
 | 0.4.37 | 11-07 | 腰射 model_fov；ADS 预设/分轴位置/模型与世界 FOV 曲线、26 easing、legacy 回归。**已实现待验收**，见 [ADS-PRESET-0.4.37](ADS-PRESET-0.4.37.md) |
 | 0.4.36 | 11-07 | AK-12 / PKM z-fighting：收益驱动等价重基、同骨连续精度域拆分，54 / 70 把枪生产 loader 回归；**实机验收通过**（z-fighting 消失、回归通过、性能几乎无下降）；实际位置格式未取证，见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md) |
 | 0.4.35 | 11-07 | TACZ 1.2.0 兼容第三批：保留帧间松开事件以重新启用半自动蓄力取消；疾跑原始输入复用取消包与逐 tick 门；Lua 无限换弹条件对齐；**实机验收通过**（1.2.0 默认包下 Taurus 943 可打断；M1014 疾跑两种顺序正常），见 [COMPAT-120-C-0.4.35](COMPAT-120-C-0.4.35.md) |

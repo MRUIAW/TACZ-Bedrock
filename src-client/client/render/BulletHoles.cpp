@@ -1,4 +1,5 @@
 #include "client/render/BulletHoles.h"
+#include "client/render/WorldFovDiagnostics.h"
 #include "client/render/AmmoEffects.h"
 #include "client/render/ParticleProbe.h"
 #include "client/render/CampfireTrail.h"
@@ -313,6 +314,7 @@ LL_TYPE_INSTANCE_HOOK(HoleEffects,ll::memory::HookPriority::Normal,LevelRenderer
     auto boundary=particleboundary::Scope::render(context);
     origin(context);
     if (!shooter::worldToken() || !shooter::ownsClient(&context.mClientInstance)) return;
+    fovdiag::projection(context.mClientInstance, context.mScreenContext.camera, context.mScreenContext.isDrawingFirstPersonObjects);
     ammo::draw(*this,context);
     std::lock_guard lock(mutex);
     if (!state.enabled) return;

@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.38] - 2026-11-07
+
+### Added
+
+- 仅诊断：opt-in `/tacz rdebug adsfov 1` records hip/ADS native and returned
+  world FOV for both `variable` values, bounded call counts, stable endpoint
+  samples and world effects-pass projection scales/vertical/horizontal FOV.
+  Reuse the existing typed hooks; no gameplay, FOV values, hooks, symbols or
+  packets changed. Instructions and interpretation limits:
+  `docs/ADS-FOV-DIAG-0.4.38.md`.
+
 ## [0.4.37] - 2026-11-07
 
 ### Added / Fixed

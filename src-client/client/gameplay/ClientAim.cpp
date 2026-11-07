@@ -30,6 +30,8 @@
 #include "gun/Sprint.h"
 #include "mod/TaczMod.h"
 #include "net/GunPackets.h"
+#include "debug/RenderDebug.h"
+#include "client/render/WorldFovDiagnostics.h"
 
 namespace tacz::client::aim {
 namespace {
@@ -90,6 +92,8 @@ void setTarget(bool value) {
 LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendererPlayer,
     &LevelRendererPlayer::getFov, float, float alpha, bool variable) {
     auto base = origin(alpha, variable);
+    // Preserve every existing early return and release cameraMutex before observation.
+    auto returned = [&]() -> float {
     if (!shooter::worldToken() || !variable) return base;
     auto state = snapshot();
     if (!state.world || !state.gun || state.client != reinterpret_cast<uintptr_t>(&mClientInstance)) return base;
@@ -121,6 +125,9 @@ LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendere
     lastRenderedFov=std::clamp(value,1.f,179.f);
     fovClient=state.client; fovGun=state.gun;
     return *lastRenderedFov;
+    }();
+    if (debug::adsFovDiagnostics) fovdiag::result(mClientInstance, snapshot(), variable, base, returned);
+    return returned;
 }
 LL_TYPE_INSTANCE_HOOK(AimSensitivityHook, ll::memory::HookPriority::Normal, LocalPlayer,
     &LocalPlayer::_applyTurnDelta, void, Vec2 const& delta) {
@@ -244,6 +251,7 @@ bool nativeSprintIntent(LocalPlayer& player) {
 }
 void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::ResourceId> gun,
     pack::GunData const* data, pack::GunDisplay const* display, bool selectionChanged, bool allowed, bool stopSprint) {
+    fovdiag::frame();
     auto now = Clock::now();
     double elapsed = lastFrame ? std::chrono::duration<double>(now - *lastFrame).count() : 0;
     lastFrame = now;
