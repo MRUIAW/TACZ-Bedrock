@@ -105,8 +105,8 @@ ConstraintTransform constraintTransform(GeoModel const& model, animation::Pose c
     result.rest = rest[3]; result.animated = animated[3];
     result.rotation = matrixAngles(animated)-matrixAngles(rest);
     if (auto it = pose.find("constraint"); it != pose.end()) {
-        if (it->second.translation) result.translationCoefficient = *it->second.translation*16.f;
-        if (it->second.rotation) for (int i=0;i<3;++i) result.rotationCoefficient[i] = positiveDegrees((*it->second.rotation)[i]);
+        if (it->second.translation) result.translationCoefficient = glm::abs(*it->second.translation*16.f);
+        if (it->second.rotation) result.rotationCoefficient = glm::abs(glm::degrees(*it->second.rotation));
     }
     return result;
 }

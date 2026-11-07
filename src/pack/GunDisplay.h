@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <string>
@@ -28,6 +29,18 @@ struct MuzzleFlash {
     float scale=1.f;
 };
 
+struct SoundData {
+    std::optional<float> volume, pitch;
+    float volumeRandomRange = 0, pitchRandomRange = 0;
+    // Unit samples in [0,1); caller supplies independent uniform draws.
+    float resolveVolume(float fallback, float unit) const {
+        return std::max(0.f, volume.value_or(fallback) + (unit * 2 - 1) * volumeRandomRange);
+    }
+    float resolvePitch(float fallback, float unit) const {
+        return std::max(.0001f, pitch.value_or(fallback) + (unit * 2 - 1) * pitchRandomRange);
+    }
+};
+
 struct GunDisplay {
     std::optional<ResourceId> model;      // geo_models/<path>.json
     std::optional<ResourceId> texture;    // textures/<path>.png
@@ -44,6 +57,8 @@ struct GunDisplay {
     bool                      ammoPercent = false;
     // "shoot", "reload_tactical", ... -> sound id; the file is tacz_sounds/<path>.ogg
     std::map<std::string, ResourceId> sounds;
+    // Present only for object syntax; string entries retain the exact legacy path.
+    std::map<std::string, SoundData> soundData;
     std::optional<ShellEjection>      shell;
     std::optional<MuzzleFlash>        muzzleFlash;
     nlohmann::json                    raw;

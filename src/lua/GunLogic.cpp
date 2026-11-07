@@ -204,6 +204,14 @@ struct GunLogic::Impl {
             live(&ScriptApi::getMaxAmmoCount),
             "getMagExtentLevel",
             live(&ScriptApi::getMagExtentLevel),
+            "getBoltByInt", live(&ScriptApi::getBoltByInt),
+            "unloadAmmo",
+            [](ScriptApi& a, sol::object barrel, sol::object amount) {
+                a.refreshView();
+                int result = a.unloadAmmo(luaJInt(barrel), luaJInt(amount));
+                a.commitView();
+                return result;
+            },
             "hasAmmoInBarrel",
             live(&ScriptApi::hasAmmoInBarrel),
             "setAmmoInBarrel",

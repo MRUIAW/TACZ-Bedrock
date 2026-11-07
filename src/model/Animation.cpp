@@ -190,11 +190,9 @@ void compose(Pose const& source, Pose& pose, bool blend) {
             auto value = *src;
             auto& target = type == ChannelType::Translation ? bone.translation : type == ChannelType::Rotation ? bone.rotation : bone.scale;
             if (name == "constraint" && type != ChannelType::Scale) {
-                // Listener values are coefficients. Rotation uses positive DEGREES before
-                // max blending; retain radians in Pose so transitions keep their ABI.
-                if (type == ChannelType::Rotation) {
-                    for (int i=0;i<3;++i) value[i] = glm::radians(model::positiveDegrees(value[i]));
-                }
+                // 1.2 constraint listeners take abs before component-max blending.
+                // Pose retains radians / model units; abs commutes with conversion.
+                value = glm::abs(value);
                 if (blend) value = glm::max(value, target.value_or(glm::vec3(0)));
             } else if (name == "camera" && type == ChannelType::Rotation && blend) {
                 auto q = model::blendCameraRotation(model::cameraBoneRotation(target.value_or(glm::vec3(0))), model::cameraBoneRotation(value));

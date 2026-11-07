@@ -40,6 +40,7 @@
 #include "mc/world/attribute/SharedAttributes.h"
 
 #include "gun/Reload.h"
+#include "gun/UnloadAmmo.h"
 #include "gun/ChargeRules.h"
 #include "net/ChargeInputPacket.h"
 #include "gun/DrawRules.h"
@@ -231,6 +232,21 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         if (before != item->dummyAmmo) nbt::writeSelectedGun(*p, *item);
         context->item = *item;
         return taken;
+    };
+    api.unload = [key, context, data = &entry.data](lua::ScriptApi& a, int barrel, int amount) {
+        auto p = taskPlayer(key); if (!p || !sameHold(key, *context)) return 0;
+        bool valid = false;
+        if (data->ammoId) {
+            auto ammo = TaczMod::getInstance().gunPacks().ammo(*data->ammoId);
+            valid = ammo && ammo->index.stackSize > 0;
+        }
+        int removed = gun::unloadAmmo(a.ammo, a.bolt(), barrel, amount, a.useInventoryAmmo(),
+            !p->isCreative() && !data->reload.infinite && data->reload.type != pack::FeedType::Fuel,
+            valid, a.dummyAmmo, [&](int count) { return nbt::giveAmmo(*p, *data->ammoId, count); }, context->item.maxDummyAmmo);
+        // Only unload owns this mutation. Ordinary extractAmmo already commits
+        // its reserve; a general commit of a stale read-only API view would undo it.
+        if (removed) context->item.dummyAmmo = a.dummyAmmo;
+        return removed;
     };
     api.inventoryHasAmmo = [key, context, data = &entry.data] {
         auto p = taskPlayer(key); if (!p || !sameHold(key, *context)) return false;

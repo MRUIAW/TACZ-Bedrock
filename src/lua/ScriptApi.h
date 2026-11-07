@@ -49,6 +49,8 @@ struct ScriptApi {
 
     // Removes up to n rounds of the gun's ammo from the shooter's inventory; returns how many.
     std::function<int(int)> extractAmmo;
+    // Only the authoritative adapter installs this. Client calls are no-ops.
+    std::function<int(ScriptApi&, int, int)> unload;
     // Whether the shooter carries any of the gun's ammo.
     std::function<bool()> inventoryHasAmmo;
 
@@ -97,6 +99,19 @@ struct ScriptApi {
     int64_t   shooterKey = 0;
 
     [[nodiscard]] pack::Bolt bolt() const { return data->bolt.value_or(pack::Bolt::OpenBolt); }
+    [[nodiscard]] int getBoltByInt() const {
+        if (!data || !data->bolt) return 0;
+        switch (*data->bolt) {
+        case pack::Bolt::ManualAction: return 1;
+        case pack::Bolt::ClosedBolt: return 2;
+        case pack::Bolt::OpenBolt: return 3;
+        }
+        return 0;
+    }
+    int unloadAmmo(int barrel, int amount) {
+        if ((barrel != 0 && barrel != 1) || amount < -1 || !data || useInventoryAmmo() || !unload) return 0;
+        return unload(*this, barrel, amount);
+    }
     [[nodiscard]] bool useInventoryAmmo() const { return data->reload.type == pack::FeedType::Inventory; }
     [[nodiscard]] bool useDummyAmmo() const { return dummyAmmo.has_value(); }
     [[nodiscard]] int getDummyAmmoAmount() const { return std::max(0, dummyAmmo.value_or(0)); }

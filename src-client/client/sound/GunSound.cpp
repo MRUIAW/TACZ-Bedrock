@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <type_traits>
 #include <vector>
 
@@ -135,6 +136,12 @@ bool playGunSound(pack::ResourceId const& gunId, std::string const& key, float v
     if (!display) return missing();
     auto it = display->sounds.find(key);
     if (it == display->sounds.end()) return missing();
+    if (auto data = display->soundData.find(key); data != display->soundData.end()) {
+        thread_local std::mt19937 random{std::random_device{}()};
+        std::uniform_real_distribution<float> unit(0.f, 1.f);
+        volume = data->second.resolveVolume(volume, unit(random));
+        pitch = data->second.resolvePitch(pitch, unit(random));
+    }
     return play(it->second, volume, pitch, tacz::sound::gunSoundCategory(key), temporaryBase);
 }
 

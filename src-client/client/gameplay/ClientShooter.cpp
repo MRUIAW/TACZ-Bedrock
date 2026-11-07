@@ -338,7 +338,7 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     }
     if (rounds < 1) {
         if (dryFireArmed) {
-            if (auto id = displaySound(gun, "dry_fire")) sound::play(*id, 1.0f, soundPitch(), sound::Category::Default);
+            if (displaySound(gun, "dry_fire")) sound::playGunSound(gun.state.gunId, "dry_fire", 1.0f, soundPitch());
             dryFireArmed = false;
         }
         return false;
@@ -369,7 +369,7 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     // presentation (animation, sound and camera recoil), not damage/ammo consumption.
     auto shootSound = displaySound(gun, "shoot");
     if (auto inspect = displaySound(gun, "inspect")) sound::stopTemporary(*inspect); // Java:302 (not inspect_empty)
-    if (shootSound) sound::play(*shootSound, 0.8f, soundPitch(), sound::Category::HighFrequency);
+    if (shootSound) sound::playGunSound(gun.state.gunId, "shoot", 0.8f, soundPitch());
     int  burst  = mode == pack::FireMode::Burst ? std::min(std::max(data.burst.count, 1), rounds) : 1;
     auto period = std::chrono::milliseconds(gun::burstShootIntervalMs(data));
     for (int i = 1; i < burst; ++i) pendingShots.push_back({Clock::now() + period * i, shootSound, soundPitch(), shotAt,muzzleEpoch});
@@ -517,7 +517,10 @@ void frame() {
             continue;
         }
         if (gun) if (auto inspect = displaySound(*gun, "inspect")) sound::stopTemporary(*inspect);
-        if (pendingShots[i].sound) sound::play(*pendingShots[i].sound, 0.8f, pendingShots[i].pitch, sound::Category::HighFrequency);
+        if (pendingShots[i].sound) {
+            if (gun) sound::playGunSound(gun->state.gunId, "shoot", 0.8f, pendingShots[i].pitch);
+            else sound::play(*pendingShots[i].sound, 0.8f, pendingShots[i].pitch, sound::Category::HighFrequency);
+        }
         if (gun) recoil::shot(gun->entry->data.recoil, gun->state.gunId, pendingShots[i].triggerTimestamp, true);
         anim::shoot();
         if (gun && pendingShots[i].muzzleEpoch) anim::presentedShot(gun->state.gunId,pendingShots[i].muzzleEpoch);
@@ -538,7 +541,7 @@ void frame() {
         return;
     }
     if (wantsFireSelect && !stateLocked()) {
-        if (auto id = displaySound(*gun, "fire_select")) sound::play(*id, 1.0f, 1.0f, sound::Category::Default);
+        if (displaySound(*gun, "fire_select")) sound::playGunSound(gun->state.gunId, "fire_select", 1.0f, 1.0f);
         net::FireSelectPacket{}.sendToServer();
         gun->state.fireMode = gun::nextFireMode(gun->entry->data.fireModes, gun->state.fireMode);
         clearChargeView();
@@ -559,7 +562,7 @@ void frame() {
     bool chargeGun = gun->entry->data.chargeDataFor(gun->state.fireMode) != nullptr;
     if (chargeGun && triggerDown && dryFireArmed
         && gun::availableRounds(*gun->entry->data.bolt, {gun->state.ammo, gun->state.barrel}) < 1) {
-        if (auto id = displaySound(*gun, "dry_fire")) sound::play(*id, 1.f, soundPitch(), sound::Category::Default);
+        if (displaySound(*gun, "dry_fire")) sound::playGunSound(gun->state.gunId, "dry_fire", 1.f, soundPitch());
         dryFireArmed = false;
     }
     if (!triggerDown) {

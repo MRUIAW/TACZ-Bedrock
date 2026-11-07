@@ -8,6 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.33] - 2026-11-07
+
+### Added
+
+- TACZ 1.2.0 Lua `getBoltByInt` and server-only `unloadAmmo(barrel, amount)`;
+  preserve chamber/open-bolt, inventory-feed, virtual reserve and creative rules.
+  Physical returns reuse balanced `giveAmmo` insertion then overflow drops, with
+  failed native returns left loaded. No unload keybind, packet or new hook.
+- Gun-display sound objects with optional volume/pitch overrides and bounded
+  uniform random ranges. Legacy sound strings retain their exact playback path;
+  Minecraft sound-event IDs parse but are not mapped to Bedrock events.
+
+### Fixed
+
+- Constraint rotation/translation coefficients now take absolute values before
+  max blending (Blockbench 5 / TACZ 1.2.0). Nonnegative legacy data is unchanged;
+  negative legacy coefficients intentionally adopt the new semantics.
+- Add actual 1.2 default Lua fixtures, unload conservation, sound-object and
+  constraint regressions; retain the frozen legacy state-machine fallback.
+  Scope, Java evidence and pending runtime acceptance: `docs/COMPAT-120-A-0.4.33.md`.
+
 ## [0.4.32] - 2026-11-07
 
 ### Added

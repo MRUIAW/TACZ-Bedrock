@@ -501,7 +501,25 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
             // An empty id is a valid (path-less) ResourceLocation in Java and simply plays
             // nothing; several default-pack displays use it to silence a sound.
             if (value.is_null() || (value.is_string() && value.get<std::string>().empty())) continue;
-            display.sounds.emplace(key, toResourceId(value, "sounds." + key));
+            if (!value.is_object()) {
+                display.sounds.emplace(key, toResourceId(value, "sounds." + key));
+                continue;
+            }
+            auto id = value.find("id");
+            if (id == value.end() || !id->is_string()) throw ParseError("sounds." + key + ": string id required");
+            auto soundId = toResourceId(*id, "sounds." + key + ".id");
+            SoundData sound;
+            // SoundData's hand-written Gson deserializer rejects explicit null,
+            // unlike the usual POJO readers; numeric strings use getAsFloat too.
+            if (value.contains("volume")) sound.volume = numeric<float>(value.at("volume"), "volume");
+            if (value.contains("pitch")) sound.pitch = numeric<float>(value.at("pitch"), "pitch");
+            if (value.contains("volume_random_range")) sound.volumeRandomRange = numeric<float>(value.at("volume_random_range"), "volume_random_range");
+            if (value.contains("pitch_random_range")) sound.pitchRandomRange = numeric<float>(value.at("pitch_random_range"), "pitch_random_range");
+            if ((sound.volume && *sound.volume < 0) || (sound.pitch && *sound.pitch <= 0)
+                || sound.volumeRandomRange < 0 || sound.pitchRandomRange < 0)
+                throw ParseError("sounds." + key + ": invalid volume, pitch or random range");
+            display.sounds.emplace(key, std::move(soundId));
+            display.soundData.emplace(key, sound);
         }
     }
     // GunDisplayInstance: sounds every gun gets unless the display names its own.
