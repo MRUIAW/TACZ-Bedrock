@@ -205,6 +205,51 @@
 - Arcana 扩展字段与 Lua 接口
 - Arcana 扩展兼容
 
+#### TACZ 1.2.0：基岩版无对应 / 需其它 mod 的功能（暂不实现）
+
+A 为 Java 平台/格式无直接对应，B 为第三方 mod 联动或已核对候选；共 A 20 项、B 14 项核对记录，含明确标注的不适用/未找到项，不代表 34 个新增功能或实现承诺；`→` 仅链接既有条目，不改变其状态。
+
+| 项目 | 类别 A/B | 说明 | 状态 | 详见文档 |
+| --- | :---: | --- | --- | --- |
+| A01 进度路线树 | A | 23 个 Java advancement，未来可做独立模组挑战系统。 | ⬜ 暂不实现 | [A 表 A01](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A02 标靶命中挑战及触发器 | A | 默认要求至少 128 格命中，与第四节原版标靶红石回调不同。 | ⬜ 暂不实现 | [A 表 A02](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A03 改装进度触发器 | A | 依赖阶段 7 改装及独立挑战系统，按改装前后物品变化触发。 | ⬜ 暂不实现 | [A 表 A03](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A04 Forge 配置契约 | A | 用本项目配置替代，相关命令已有阶段 7 入口。 | → 已被[阶段 7 config](#阶段-7后续里程碑-)条目覆盖 | [A 表 A04](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A05 Forge 事件总线与 Java API | A | 保留机制语义，跨 mod 扩展另定义原生接口。 | ⬜ 暂不实现 | [A 表 A05](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A06 版本 overlay / convert universal | A | NeoForge 1.21.1 日志项，本次 Forge 源码未找到，不适用。 | → 已被[阶段 7 convert](#阶段-7后续里程碑-)条目覆盖 | [A 表 A06](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A07 创造筛选侧栏与 pack logo | A | Java UI 不能直搬，随原生创造目录评估。 | → 已被[阶段 7 创造页签](#阶段-7后续里程碑-)条目覆盖 | [A 表 A07](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A08 镜片畸变/色差/染色/暗角 | A | OpenGL FBO、stencil 与 shader 需原生捕获/后处理等价入口。 | ⬜ 暂不实现 | [A 表 A08](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A09 镜片夜视 | A | 镜片限定后处理与全屏原生夜视不是同一契约。 | ⬜ 暂不实现 | [A 表 A09](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A10 镜片热成像 | A | 白热/黑热/铁红依赖实体热源 mask、深度与镜片合成。 | ⬜ 暂不实现 | [A 表 A10](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A11 Java VBO/静态与世界网格 | A | 复用已有原生网格基础，世界外观按阶段 7 推进。 | → 已被[阶段 1](#阶段-1里程碑-1ak47-单枪可玩)/[阶段 7](#阶段-7后续里程碑-)条目覆盖 | [A 表 A11](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A12 Java PBR 材质路径 | A | 枪身材质等原生通道映射，局部弹孔/枪口 PBR 已有阶段 5 入口。 | ⬜ 暂不实现 | [A 表 A12](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A13 Java LOD 路径 | A | 低细节资源与选择策略随世界模型评估，不复制 Java renderer。 | → 已被[阶段 7 世界外观](#阶段-7后续里程碑-)条目覆盖 | [A 表 A13](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A14 Java/Forge registry tags | A | Bedrock 有自身标签，但 Forge 标签格式/合并与注册语义无直接桥接。 | ⬜ 暂不实现 | [A 表 A14](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A15 Java/Forge recipes | A | 用原生配方或自定义工作台替代 Java serializer 与 NBT 产物契约。 | → 已被[阶段 7 工作台](#阶段-7后续里程碑-)条目覆盖 | [A 表 A15](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A16 loot table 与全局掉落注入 | A | Bedrock 有战利品表，Forge 追加奖励箱与 set_nbt 需独立适配。 | ⬜ 暂不实现 | [A 表 A16](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A17 多语言/Crowdin | A | 已有语言对应，Crowdin 是协作流程，非玩家运行时依赖。 | → 已被[阶段 3 语言](#阶段-3物品系统-)条目覆盖 | [A 表 A17](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A18 SnowStorm 扩展与 Java 粒子 | A | SBM 已嵌入，扩展组件、动态注册与 Java 粒子名继续等 API。 | → 已被[第四节粒子后续](#四搁置中的工作)条目覆盖 | [A 表 A18](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A19 队伍禁友伤穿透 | A | Java Team 联盟/friendlyFire 需原生规则或独立队伍提供方。 | ⬜ 暂不实现 | [A 表 A19](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| A20 枪声仇恨 AI | A | Java 生物分类/目标与关系规则需原生 AI 接口取证。 | ⬜ 暂不实现 | [A 表 A20](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#2-a-类平台边界与原生替代20-项) |
+| B01 JEI 适配与配方查询 | B | 独立目录可满足枪—配件—弹药查询，Java JEI API 不移植。 | ⬜ 暂不实现 | [B 表 B01](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B02 JEI 配方转移 | B | 实际请求工作台选择配方，未搬运材料。 | → 已被[阶段 7 工作台](#阶段-7后续里程碑-)条目覆盖 | [B 表 B02](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B03 Cloth Config GUI | B | 未装仅提示，未来可用原生设置界面替代。 | ⬜ 暂不实现 | [B 表 B03](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B04 Controllable/Framework | B | Java 手柄输入和震动联动可由 Bedrock 原生能力另适配。 | ⬜ 暂不实现 | [B 表 B04](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B05 Shoulder Surfing | B | 越肩准星与自适应持枪属于独立相机扩展。 | ⬜ 暂不实现 | [B 表 B05](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B06 Carry On | B | 联动只把 TACZ 方块加入搬运黑名单。 | ⬜ 暂不实现 | [B 表 B06](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B07 Accelerated Rendering | B | 可选 Java 加速管线/光照/激光适配，不是本体 VBO 必需外挂。 | → 已被[阶段 7 世界外观](#阶段-7后续里程碑-)原生实现条目覆盖 | [B 表 B07](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B08 Oculus/Iris | B | Forge 实际检测 Oculus，直接 Iris 对接是 NeoForge 日志项。 | ⬜ 暂不实现 | [B 表 B08](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B09 OptiFine | B | 只有类探测且调用者未找到，未证明完整光影兼容。 | ⬜ 暂不实现 | [B 表 B09](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B10 Player Animator | B | Forge 使用 1.x 分层玩家动画，2.x 不属于本次基线。 | → 已被[阶段 7 第三人称](#阶段-7后续里程碑-)条目覆盖 | [B 表 B10](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B11 KubeJS/Rhino/Architectury | B | 自定义枪/配方与事件桥不等于现有枪包 Lua。 | ⬜ 暂不实现 | [B 表 B11](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B12 其他 mod 订阅 API/事件 | B | 与 A05 同一机制的使用方，需独立原生扩展协议。 | ⬜ 暂不实现 | [B 表 B12](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B13 Embeddium/Sodium/Rubidium Extra | B | Gradle 有前者和 Rubidium Extra，TACZ 专用联动未找到。 | ⬜ 暂不实现 | [B 表 B13](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+| B14 Create | B | 仅新增开发 runtimeOnly，专用功能/配方联动未找到。 | ⬜ 暂不实现 | [B 表 B14](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md#31-逐项功能与安装门槛) |
+
+NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次 Forge 基线；不安排 Bedrock 数据迁移。
+
+完整依据、必需/可选/嵌入及开发依赖、已有阶段关系与未核实项见 [STAGE9-NO-BEDROCK-EQUIV-1.2.0](STAGE9-NO-BEDROCK-EQUIV-1.2.0.md)。
+
 ---
 
 ## 三、已知问题
