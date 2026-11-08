@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.46] - 2026-11-08
+
+### Added
+
+- Default-off, read-only server Inventory content watcher (`/tacz rdebug invwatch 1|0`,
+  `dump`), per-slot shadow revisions, bounded server logs and nested thread-local
+  mod-write labels. Built into BDS and integrated-server variants; active unload
+  remains blocked pending runtime identity and lifetime evidence. See `docs/INVWATCH-0.4.46.md`.
+
 ## [0.4.45] - 2026-11-08
 
 ### Added

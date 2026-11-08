@@ -1,4 +1,5 @@
 #include "nbt/AmmoItem.h"
+#include "debug/InventoryWatch.h"
 
 #include <algorithm>
 #include <memory>
@@ -84,7 +85,8 @@ int insertAmmo(Player& player,ItemStack& source,int limit) {
         bool empty=target.isNull();
         auto copy=empty ? ItemStack(incoming) : canonicalAmmo(target);
         int old=empty ? 0 : target.mCount;
-        copy.set(old+amount); inventory.setItemWithForceBalance(slot,copy,true);
+        { debug::invwatch::ModWriteScope modWrite{"give-ammo",slot,&inventory};
+          copy.set(old+amount); inventory.setItemWithForceBalance(slot,copy,true); }
         sendTrackedInventorySlot(player,slot,old,"give-ammo");
     }
     int inserted=int(source.mCount)-plan.remaining;
@@ -142,7 +144,8 @@ int extractAmmo(Player& player, pack::ResourceId const& ammoId, int needed) {
         // unbalanced inventory action that can coalesce with the next pickup.
         ItemStack remaining(item);
         remaining.remove(amount);
-        inventory.setItemWithForceBalance(slot,remaining,true);
+        { debug::invwatch::ModWriteScope modWrite{"ammo-extract",slot,&inventory};
+          inventory.setItemWithForceBalance(slot,remaining,true); }
         sendTrackedInventorySlot(player,slot,before,"extract");
     });
 }

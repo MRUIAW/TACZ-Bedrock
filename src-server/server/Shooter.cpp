@@ -1,4 +1,6 @@
 #include "server/Shooter.h"
+#include "server/InventoryWatch.h"
+#include "debug/InventoryWatch.h"
 #include "server/HitInput.h"
 
 #include <array>
@@ -400,6 +402,7 @@ void observeSelection(Player& player, ShooterState& s) {
     }
     s.shootSprintIntent.observe({reinterpret_cast<uintptr_t>(&player), static_cast<int>(player.getDimensionId()),
         player.isAlive() && !player.isDead() && !player.isSpectator() && item.has_value()}, next != s.selection);
+    invwatch::observeHold(player,s.selectionGeneration+(next!=s.selection));
     if (next == s.selection) return;
     ++s.selectionGeneration;
     s.charge.clear();
@@ -794,6 +797,7 @@ void tickInventoryHeat(Player& player) {
         if (auto heat = cool(offhand)) {
             ItemStack item(offhand);
             nbt::writeGunHeat(item, *heat);
+            debug::invwatch::ModWriteScope modWrite{"offhand-heat",1};
             player.setOffhandSlot(item); // native ServerPlayer virtual setter owns offhand sync
         }
     }

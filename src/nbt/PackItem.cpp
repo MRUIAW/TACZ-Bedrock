@@ -1,4 +1,5 @@
 #include "nbt/PackItem.h"
+#include "debug/InventoryWatch.h"
 #include "nbt/AmmoItem.h"
 #include "nbt/InventorySync.h"
 #include "ll/api/memory/Hook.h"
@@ -66,7 +67,9 @@ bool giveGun(Player& player,pack::ResourceId const& id) {
     std::vector<ItemStack> before;
     for (int slot=0;slot<inventory.getContainerSize();++slot) before.emplace_back(inventory.getItem(slot));
     // Native insertion, without addAndRefresh's unrelated full-container resend.
-    bool added=inventory.add(stack);
+    bool added;
+    { debug::invwatch::ModWriteScope modWrite{"give-gun/new-instance",-1,&inventory};
+      added=inventory.add(stack); }
     for (int slot=0;slot<int(before.size());++slot) if (before[slot].isNull() && !inventory.getItem(slot).isNull())
         sendTrackedInventorySlot(player,slot,0,"give-gun/native-add");
     return added || stack.isNull() || player.drop(stack,false); // one gun: no partial insertion
