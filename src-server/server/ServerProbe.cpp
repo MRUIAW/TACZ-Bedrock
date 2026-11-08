@@ -26,6 +26,7 @@
 #include "debug/RenderDebug.h"
 #include "debug/AmmoSyncDebug.h"
 #include "debug/RecoilPushDebug.h"
+#include "debug/ScriptTaskDiagnostic.h"
 #include "gun/ShootRules.h"
 #include "gun/BulletKnockback.h"
 #include "mod/TaczMod.h"
@@ -236,6 +237,14 @@ void registerCommands() {
             gun::bulletknockback::diagnostic.store(params.value!=0,std::memory_order_relaxed);
             gun::bulletknockback::diagnosticBudget.store(params.value ? 512u : 0u,std::memory_order_relaxed);
             output.success("Bullet knockback velocity diagnostics changed (512 damage parts; 1 re-arms)");
+        });
+    command.overload<RenderToggleParams>().text("rdebug").text("scripttaskdiag").required("value")
+        .execute([](CommandOrigin const& origin, CommandOutput& output, RenderToggleParams const& params) {
+            if (params.value<0 || params.value>1) return output.error("scripttaskdiag: 0 or 1 (default off)");
+            debug::scripttaskdiag::setEnabled(params.value!=0);
+            auto message="[TACZ] scripttaskdiag="+std::to_string(params.value)+" (read-only; 64 lines/chain)";
+            if (auto* player=originPlayer(origin)) player->sendMessage(message);
+            output.success(message);
         });
     command.overload<RenderToggleParams>().text("rdebug").text("recoilmotionpacket").required("value")
         .execute([](CommandOrigin const& origin,CommandOutput& output,RenderToggleParams const& params) {

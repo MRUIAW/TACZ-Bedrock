@@ -28,7 +28,7 @@ class GunLogic {
 public:
     using LogFn = std::function<void(std::string const&)>;
 
-    GunLogic(pack::GunPackRegistry const& packs, LogFn warn, gun::CycleTasks::Clock clock = {});
+    GunLogic(pack::GunPackRegistry const& packs, LogFn warn, gun::CycleTasks::Clock clock = {}, LogFn diagnostic = {});
     ~GunLogic();
 
     GunLogic(GunLogic const&)            = delete;
@@ -46,7 +46,10 @@ public:
     bool startBolt(ScriptApi& api);
     bool tickBolt(ScriptApi& api);
 
-    void shoot(ScriptApi& api);
+    void shoot(ScriptApi& api, int64_t triggerTimestamp = -1, uint64_t serverTick = 0);
+    // Existing server tick and projectile emission call sites; no native hooks.
+    void diagnosticPump(uint64_t tick);
+    void diagnosticShot(int64_t shooterKey);
     // Java doBulletSpread: same VM/cache, called once per actual cycle's pellet.
     gun::SpreadResult calcSpread(ScriptApi& api, int pellet, float inaccuracy, gun::SpreadBudget& budget);
     [[nodiscard]] bool hasUnloadAmmoScript(pack::GunData const& data);

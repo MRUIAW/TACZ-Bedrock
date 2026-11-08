@@ -1,4 +1,5 @@
 #include "server/BulletSystem.h"
+#include "server/Shooter.h"
 
 #include <algorithm>
 #include <array>
@@ -630,6 +631,8 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         Bullet b;
         b.entity        = actor->getOrCreateUniqueID();
         b.shooter       = shooter.getOrCreateUniqueID();
+        // One observation per cycle after its first projectile exists; reuse UID.
+        if (i == 0) tacz::server::shooter::diagnosticShot(b.shooter.rawID);
         b.motion        = motion;
         b.origin        = origin;
         b.damage        = damage;

@@ -8,6 +8,7 @@
 #include "lua/NumericCoercion.h"
 #include "pack/GunPackParser.h"
 #include "gun/RecoilPush.h"
+#include "debug/ScriptTaskDiagnostic.h"
 
 using namespace tacz;
 namespace {
@@ -32,6 +33,7 @@ struct Fixture {
     pack::GunData data;
     pack::GunPackRegistry registry;
     std::vector<std::string> warnings;
+    std::vector<std::string> diagnostics;
     std::vector<std::tuple<std::optional<pack::FireMode>, int, bool>> shots;
     std::vector<gun::RecoilPushMotion> pushes;
     glm::dvec3 velocity{1,2,3};
@@ -40,7 +42,8 @@ struct Fixture {
         auto source = std::make_unique<Source>(); source->script = std::move(script);
         std::vector<std::unique_ptr<pack::PackSource>> sources; sources.push_back(std::move(source));
         registry.load(std::move(sources), [](auto const&) {}, [](auto const&) {});
-        logic = std::make_unique<lua::GunLogic>(registry, [&](auto const& w) { warnings.push_back(w); }, [&] { return now; });
+        logic = std::make_unique<lua::GunLogic>(registry, [&](auto const& w) { warnings.push_back(w); }, [&] { return now; },
+            [&](auto const& line) { diagnostics.push_back(line); });
         data.script = pack::ResourceId{"fixture", "shoot"};
         data.bolt = pack::Bolt::OpenBolt;
         data.burst.count = 3; data.burst.bpm = 600; data.burst.minInterval = .5;
@@ -75,6 +78,7 @@ struct Fixture {
                     pushes.push_back(*push); velocity=push->velocity;
                 }
                 shots.emplace_back(mode, bullets, consume);
+                logic->diagnosticShot(1); // synthetic projectile creation after all gates
                 return true;
             };
         };
@@ -86,6 +90,92 @@ struct Fixture {
     void shoot(std::optional<pack::FireMode> mode = pack::FireMode::Semi) { auto a = api(mode); logic->shoot(a); }
     void tick(int64_t ms) { now = ms; logic->tickTasks(1); }
 };
+}
+
+TEST_CASE("Script task diagnostic is opt in and preserves nested context through captured API") {
+    struct Reset { ~Reset() { debug::scripttaskdiag::enabled.store(false); } } reset;
+    CHECK_FALSE(debug::scripttaskdiag::enabled.load());
+    auto source=R"(return {shoot=function(a)
+        a:cacheScriptData({spread=100})
+        a:safeAsyncTask(function()
+            a:shootOnce(false)
+            a:safeAsyncTask(function() a:shootOnce(false); return false end,100,0,1)
+            return false
+        end,100,0,1)
+    end})";
+    Fixture off(source); off.shoot(); off.tick(1150); off.tick(1300);
+    CHECK(off.shots.size()==2); CHECK(off.diagnostics.empty());
+    debug::scripttaskdiag::enabled.store(true);
+    Fixture on(source); on.logic->diagnosticPump(42); on.shoot(); on.tick(1150); on.tick(1300);
+    CHECK(on.shots.size()==off.shots.size()); REQUIRE(on.diagnostics.size()==7);
+    CHECK(on.diagnostics[0].find("[taskdiag] shoot shooter=1 gun=fixture:gun chain=")==0);
+    CHECK(on.diagnostics[0].find("tick=42")!=std::string::npos);
+    CHECK(on.diagnostics[1].find("task=1 parent=0 delay_ms=100 period_ms=0 cycles=1")!=std::string::npos);
+    CHECK(on.diagnostics[2].find("task_fire")!=std::string::npos);
+    CHECK(on.diagnostics[2].find("ticks=1")!=std::string::npos);
+    CHECK(on.diagnostics[3].find("shoot_once")!=std::string::npos);
+    CHECK(on.diagnostics[3].find("task=1")!=std::string::npos);
+    CHECK(on.diagnostics[3].find("spread_idx=100")!=std::string::npos);
+    CHECK(on.diagnostics[4].find("task=2 parent=1")!=std::string::npos);
+    CHECK(on.diagnostics[6].find("task=2")!=std::string::npos);
+    on.shoot(); auto size=on.diagnostics.size(); on.logic->clearTasks(1); on.tick(1500);
+    CHECK(on.diagnostics.size()==size); // cancellation adds no callbacks/logs
+    on.shoot(); size=on.diagnostics.size(); debug::scripttaskdiag::enabled.store(false); on.tick(1700);
+    CHECK(on.diagnostics.size()==size); // disabling an existing chain silences it
+    debug::scripttaskdiag::setEnabled(true); on.tick(1900);
+    CHECK(on.diagnostics.size()==size); // re-arm never resumes a partially sampled chain
+}
+
+TEST_CASE("Script task diagnostic budget is shared by concurrent tasks of one shoot") {
+    struct Reset { ~Reset() { debug::scripttaskdiag::enabled.store(false); } } reset;
+    debug::scripttaskdiag::enabled.store(true);
+    Fixture f(R"(return {shoot=function(a)
+        for i=1,100 do a:safeAsyncTask(function() a:shootOnce(false); return false end,10,0,1) end
+    end})");
+    f.shoot(); f.tick(1050);
+    CHECK(f.shots.size()==100); REQUIRE(f.diagnostics.size()==65);
+    CHECK(f.diagnostics.back().find("[taskdiag] budget exceeded chain=")==0);
+    // New shoot gets its own budget; old tasks never inherit the new chain.
+    f.shoot(); f.tick(1100); CHECK(f.shots.size()==200); CHECK(f.diagnostics.size()==130);
+}
+
+TEST_CASE("Script task diagnostic retains overlapping shoot chains and immediate task parents") {
+    struct Reset { ~Reset() { debug::scripttaskdiag::enabled.store(false); } } reset;
+    debug::scripttaskdiag::enabled.store(true);
+    Fixture f(R"(return {shoot=function(a)
+        a:safeAsyncTask(function()
+            a:safeAsyncTask(function() a:shootOnce(false); return false end,100,0,1)
+            return false
+        end,0,0,1)
+    end})");
+    f.shoot(); f.shoot();
+    REQUIRE(f.diagnostics.size()==8);
+    auto chainField=[](std::string const& line) {
+        auto begin=line.find("chain="); auto end=line.find(' ',begin);
+        return line.substr(begin,end-begin);
+    };
+    auto first=chainField(f.diagnostics[0]),second=chainField(f.diagnostics[4]);
+    CHECK(first!=second);
+    CHECK(f.diagnostics[1].find("task=1 parent=0 delay_ms=0")!=std::string::npos);
+    CHECK(f.diagnostics[3].find("task=2 parent=1 delay_ms=100")!=std::string::npos);
+    f.tick(1150); REQUIRE(f.diagnostics.size()==12); CHECK(f.shots.size()==2);
+    CHECK(chainField(f.diagnostics[8])==first); CHECK(chainField(f.diagnostics[9])==first);
+    CHECK(chainField(f.diagnostics[10])==second); CHECK(chainField(f.diagnostics[11])==second);
+}
+
+TEST_CASE("Script task diagnostic preserves the 256 task admission limit") {
+    struct Reset { ~Reset() { debug::scripttaskdiag::enabled.store(false); } } reset;
+    auto source=R"(return {shoot=function(a)
+        for i=1,257 do a:safeAsyncTask(function() a:shootOnce(false); return false end,100,0,1) end
+    end})";
+    Fixture off(source); off.shoot(); off.tick(1200); off.tick(1400);
+    debug::scripttaskdiag::enabled.store(true);
+    Fixture on(source); on.shoot(); on.tick(1200); on.tick(1400);
+    CHECK(on.shots.size()==off.shots.size()); CHECK(on.shots.empty());
+    // The full scheduler refuses immediate Shot tasks until the snapshot ends;
+    // pruning happens at the same original points, with diagnostics on or off.
+    CHECK(on.warnings==off.warnings); CHECK(on.warnings.size()==1);
+    CHECK(on.diagnostics.size()==65); CHECK(off.diagnostics.empty());
 }
 
 TEST_CASE("Recoil push follows actual cycles after heat and never dry refused or stale tasks") {

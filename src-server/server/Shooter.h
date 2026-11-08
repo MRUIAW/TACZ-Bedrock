@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 // Server-side gun operation for players, after TACZ's LivingEntityShoot / LivingEntityFireSelect
 // / LivingEntityReload and ModernKineticGunScriptAPI.shootOnce:
 // - trigger packets are checked against the fire-rate cooldown, the client clock, reloading and
@@ -15,5 +17,6 @@ namespace tacz::server::shooter {
 
 void enable();
 void disable();
+void diagnosticShot(int64_t shooterKey);
 
 } // namespace tacz::server::shooter

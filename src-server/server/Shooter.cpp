@@ -198,7 +198,7 @@ lua::GunLogic& gunLogic() {
     if (!logic) {
         logic = std::make_unique<lua::GunLogic>(TaczMod::getInstance().gunPacks(), [](std::string const& msg) {
             logger().warn("{}", msg);
-        });
+        }, gun::CycleTasks::Clock{}, [](std::string const& msg) { logger().info("{}", msg); });
     }
     return *logic;
 }
@@ -781,7 +781,7 @@ char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClient
     if (chargeData) s.charge.fired(*chargeData);
     else s.charge.firedProgress = 0;
     auto api = scriptApi(player, *item, *entry, s, hitdiag::trigger(player, timestamp, packetClientTick));
-    gunLogic().shoot(api);
+    gunLogic().shoot(api, timestamp, recoilPushTick);
     api.commitView();
     // Bounded trigger observation, not a client rotation override.
     if (s.recoilLookSamples++ < 8) {
@@ -1148,6 +1148,7 @@ void publishShooterData(Player& player, ShooterState& s) {
 void tick(Level& level) {
     std::lock_guard lock(mutex);
     ++recoilPushTick;
+    if (logic) logic->diagnosticPump(recoilPushTick);
     // Establish timing even for players who have not shot/reloaded yet.
     level.forEachPlayer([&](Player& player) {
         observeSelection(player, stateOf(player));
@@ -1321,6 +1322,8 @@ public:
 };
 
 } // namespace
+
+void diagnosticShot(int64_t key) { if (logic) logic->diagnosticShot(key); }
 
 void enable() {
     invwatch::enable();

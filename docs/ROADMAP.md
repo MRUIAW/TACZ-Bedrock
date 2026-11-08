@@ -291,6 +291,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
 | 0.4.54 | 11-08 | 统一子弹强度/抗性/Java 速度击退，玩家显式运动通知与 A/B；修正候选箱和 AABB 边界，基础射程一致不改；量化刀/三叉戟调度相位差异并保留既有约束。**实机**：击退、katana 射程通过；trident 末击延迟仍约 1 秒，见 [取证与修复](MELEE-BLADE-FIX-0.4.54.md) |
+| 0.4.55 | 11-08 | 默认关闭的服务端 `scripttaskdiag` 只读链路时序、trident 全连段 B/J 相位推算与日志汇总；保留每 tick 一泵与脚本语义。实机采样待验，见 [诊断](SCRIPT-TASK-DIAG-0.4.55.md) |
 | 0.4.53 | 11-08 | 卸弹 no_ammo / unsupported / cannot 提示改为 action bar，缺客户端或有效 GUI 时回退聊天；文案保持，**实机通过**，见 [提示位置](UNLOAD-ENTRY-0.4.50.md#0453-提示位置) |
 | 0.4.52 | 11-08 | 服务端同 VM calcSpread 逐 cycle/pellet、Java 局部向量散布与预算；6 个真近战物品待实机，A 路径未接 |
 | 0.4.51 | 11-08 | typed melee 与来源、5ms 冷却、prep tick、Java 几何纯规则；离线完成，不接输入/包/原生伤害 |

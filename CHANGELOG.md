@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.55] - 2026-11-08
+
+### Added
+
+- Opt-in read-only server `rdebug scripttaskdiag 1|0` timing diagnostics (64 lines
+  per shoot chain), nested trident scheduler phase models and a Python log summary.
+  Scheduler behavior and the accepted one-pump-per-tick contract are unchanged.
+  See `docs/SCRIPT-TASK-DIAG-0.4.55.md`; in-game timing capture remains pending.
+
 ## [0.4.54] - 2026-11-08
 
 ### Fixed

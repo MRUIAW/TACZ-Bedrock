@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <map>
 #include <optional>
 #include <set>
@@ -16,6 +17,7 @@
 #include "lua/BooleanCoercion.h"
 #include "lua/NumericCoercion.h"
 #include "gun/UnloadEligibility.h"
+#include "debug/ScriptTaskDiagnostic.h"
 
 namespace tacz::lua {
 
@@ -106,8 +108,101 @@ struct GunLogic::Impl {
     gun::CycleTasks::Clock clock;
     std::unordered_map<int64_t, std::unique_ptr<gun::CycleTasks>> tasks;
 
-    Impl(pack::GunPackRegistry const& p, LogFn w, gun::CycleTasks::Clock c)
-    : packs(p), warn(std::move(w)), clock(std::move(c)) {
+    // Numeric timing only; these objects never own actors or Lua callbacks.
+    struct DiagnosticOwner { uint64_t pumps = 0; };
+    struct DiagnosticChain {
+        uint64_t id = 0, nextTask = 0, revision = 0;
+        int64_t shootMs = 0, shooter = 0;
+        unsigned lines = 0;
+        std::weak_ptr<DiagnosticOwner> owner;
+    };
+    struct DiagnosticContext { std::shared_ptr<DiagnosticChain> chain; uint64_t task = 0; };
+    struct DiagnosticScope {
+        DiagnosticContext& current;
+        DiagnosticContext previous;
+        DiagnosticScope(DiagnosticContext& c, DiagnosticContext next) : current(c), previous(c) { current = std::move(next); }
+        ~DiagnosticScope() { current = std::move(previous); }
+    };
+    LogFn diagnostic;
+    DiagnosticContext diagnosticContext;
+    std::unordered_map<int64_t, std::shared_ptr<DiagnosticOwner>> diagnosticOwners;
+    uint64_t diagnosticTick = 0;
+    uint64_t diagnosticRevision = 0;
+    int64_t lastDiagnosticPump = -1;
+    inline static uint64_t nextChain = 0; // all GunLogic access is on the existing server thread
+
+    static int64_t monoMs() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    bool diagnosticLine(DiagnosticChain& chain) {
+        if (chain.owner.expired()) return false;
+        if (chain.lines < 64) { ++chain.lines; return true; }
+        if (chain.lines == 64) { ++chain.lines; diagnostic("[taskdiag] budget exceeded chain=" + std::to_string(chain.id)); }
+        return false;
+    }
+    DiagnosticContext beginDiagnostic(ScriptApi const& a, int64_t triggerTimestamp) {
+        auto& owner = diagnosticOwners[a.shooterKey];
+        if (!owner) owner = std::make_shared<DiagnosticOwner>();
+        auto chain = std::make_shared<DiagnosticChain>();
+        chain->id = ++nextChain;
+        chain->revision = debug::scripttaskdiag::revision.load(std::memory_order_relaxed);
+        chain->shootMs = monoMs();
+        chain->shooter = a.shooterKey;
+        chain->owner = owner;
+        if (diagnosticLine(*chain)) {
+            auto wall = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            diagnostic(std::format("[taskdiag] shoot shooter={} gun={} chain={} wall_ms={} mono_ms={} tick={} triggerTs={}",
+                a.shooterKey, a.gunId.toString(), chain->id, wall, chain->shootMs, diagnosticTick, triggerTimestamp));
+        }
+        return {std::move(chain), 0};
+    }
+    gun::CycleTasks::Task diagnosticTask(ScriptApi const& a, gun::CycleTasks::Task body,
+        int64_t delay, int64_t period, int cycles, gun::CycleTasks::Kind kind) {
+        auto context = diagnosticContext;
+        if (!context.chain || context.chain->shooter != a.shooterKey) return body;
+        auto owner = context.chain->owner.lock();
+        if (!owner) return body;
+        auto created = monoMs();
+        auto pump = owner->pumps;
+        if (kind == gun::CycleTasks::Kind::Async) {
+            auto parent = context.task;
+            context.task = ++context.chain->nextTask;
+            if (diagnosticLine(*context.chain)) diagnostic(std::format(
+                "[taskdiag] task_create chain={} task={} parent={} delay_ms={} period_ms={} cycles={} mono_ms={} since_shoot_ms={}",
+                context.chain->id, context.task, parent, delay, period, cycles, created, created-context.chain->shootMs));
+        }
+        return [this, context = std::move(context), body = std::move(body), created, pump, delay, kind]() mutable {
+            if (!debug::scripttaskdiag::enabled.load(std::memory_order_relaxed)) return body();
+            if (context.chain->revision != debug::scripttaskdiag::revision.load(std::memory_order_relaxed)) return body();
+            if (auto owner = context.chain->owner.lock()) {
+                DiagnosticScope scope(diagnosticContext, context);
+                auto now = monoMs();
+                if (kind == gun::CycleTasks::Kind::Async && diagnosticLine(*context.chain)) diagnostic(std::format(
+                    "[taskdiag] task_fire chain={} task={} elapsed_ms={} req_delay_ms={} over_ms={} ticks={} since_shoot_ms={}",
+                    context.chain->id, context.task, now-created, delay, now-created-delay, owner->pumps-pump, now-context.chain->shootMs));
+                return body();
+            }
+            return body();
+        };
+    }
+    void diagnosticShot(int64_t key) {
+        auto const& context = diagnosticContext;
+        if (!context.chain || context.chain->shooter != key || !diagnosticLine(*context.chain)) return;
+        std::string spread;
+        // Raw numeric cache read only: never invoke pack __index or calcSpread.
+        auto found = scriptData.find(key);
+        if (found != scriptData.end() && found->second.get_type() == sol::type::table) {
+            auto value = found->second.as<sol::table>().raw_get<sol::object>("spread");
+            if (value.get_type() == sol::type::number) spread = " spread_idx=" + std::to_string(value.as<double>());
+        }
+        diagnostic(std::format("[taskdiag] shoot_once chain={} task={} since_shoot_ms={}{}",
+            context.chain->id, context.task, monoMs()-context.chain->shootMs, spread));
+    }
+
+    Impl(pack::GunPackRegistry const& p, LogFn w, gun::CycleTasks::Clock c, LogFn d)
+    : packs(p), warn(std::move(w)), clock(std::move(c)), diagnostic(std::move(d)) {
         if (!clock) clock = [] { return std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count(); };
         initGlobals();
@@ -424,6 +519,8 @@ struct GunLogic::Impl {
         return *ptr;
     }
     void schedule(ScriptApi& a, gun::CycleTasks::Task task, int64_t delay, int64_t period, int cycles, gun::CycleTasks::Kind kind) {
+        if (debug::scripttaskdiag::enabled.load(std::memory_order_relaxed) && diagnostic)
+            task = diagnosticTask(a, std::move(task), delay, period, cycles, kind);
         if (!scheduler(a.shooterKey).add(std::move(task), delay, period, cycles, kind))
             report(a, "task_limit", "256 scheduled tasks per player exceeded");
     }
@@ -459,8 +556,8 @@ struct GunLogic::Impl {
     }
 };
 
-GunLogic::GunLogic(pack::GunPackRegistry const& packs, LogFn warn, gun::CycleTasks::Clock clock)
-: mImpl(std::make_unique<Impl>(packs, std::move(warn), std::move(clock))) {}
+GunLogic::GunLogic(pack::GunPackRegistry const& packs, LogFn warn, gun::CycleTasks::Clock clock, LogFn diagnostic)
+: mImpl(std::make_unique<Impl>(packs, std::move(warn), std::move(clock), std::move(diagnostic))) {}
 
 GunLogic::~GunLogic() = default;
 
@@ -510,7 +607,28 @@ bool GunLogic::tickBolt(ScriptApi& api) {
     return mImpl->bolt(api, "tick_bolt", false);
 }
 
-void GunLogic::shoot(ScriptApi& api) { api.logic = this; mImpl->dispatchVoid(api, "shoot", 0, true); }
+void GunLogic::shoot(ScriptApi& api, int64_t triggerTimestamp, uint64_t serverTick) {
+    api.logic = this;
+    if (debug::scripttaskdiag::enabled.load(std::memory_order_relaxed) && mImpl->diagnostic) {
+        if (serverTick) mImpl->diagnosticTick = serverTick;
+        Impl::DiagnosticScope scope(mImpl->diagnosticContext, mImpl->beginDiagnostic(api, triggerTimestamp));
+        mImpl->dispatchVoid(api, "shoot", 0, true);
+    } else mImpl->dispatchVoid(api, "shoot", 0, true);
+}
+void GunLogic::diagnosticPump(uint64_t tick) {
+    if (!debug::scripttaskdiag::enabled.load(std::memory_order_relaxed)) return;
+    auto& m = *mImpl;
+    auto revision = debug::scripttaskdiag::revision.load(std::memory_order_relaxed);
+    if (m.diagnosticRevision != revision) { m.lastDiagnosticPump = -1; m.diagnosticRevision = revision; }
+    m.diagnosticTick = tick;
+    auto now = Impl::monoMs();
+    if (m.diagnostic && m.lastDiagnosticPump >= 0 && now-m.lastDiagnosticPump > 75)
+        m.diagnostic(std::format("[taskdiag] tick_gap gap_ms={}", now-m.lastDiagnosticPump));
+    m.lastDiagnosticPump = now;
+}
+void GunLogic::diagnosticShot(int64_t key) {
+    if (debug::scripttaskdiag::enabled.load(std::memory_order_relaxed) && mImpl->diagnostic) mImpl->diagnosticShot(key);
+}
 gun::SpreadResult GunLogic::calcSpread(ScriptApi& api, int pellet, float inaccuracy, gun::SpreadBudget& budget) {
     using gun::SpreadStatus;
     auto& m = *mImpl;
@@ -579,14 +697,20 @@ bool GunLogic::unloadAmmo(ScriptApi& api) {
 void GunLogic::tickHeat(ScriptApi& api, int64_t timestamp) { api.logic = this; mImpl->dispatchHeat(api, "tick_heat", timestamp, false); }
 bool GunLogic::handleShootHeat(ScriptApi& api) { api.logic = this; return mImpl->dispatchHeat(api, "handle_shoot_heat", 0, true); }
 void GunLogic::tickTasks(int64_t key) {
+    if (debug::scripttaskdiag::enabled.load(std::memory_order_relaxed)) {
+        auto owner = mImpl->diagnosticOwners.find(key);
+        if (owner != mImpl->diagnosticOwners.end()) ++owner->second->pumps;
+    }
     auto found = mImpl->tasks.find(key);
     if (found != mImpl->tasks.end()) found->second->tick();
 }
 void GunLogic::clearTasks(int64_t key) {
+    mImpl->diagnosticOwners.erase(key);
     auto found = mImpl->tasks.find(key);
     if (found != mImpl->tasks.end()) found->second->clear();
 }
 void GunLogic::removeShooter(int64_t key) {
+    mImpl->diagnosticOwners.erase(key);
     mImpl->tasks.erase(key);
     mImpl->scriptData.erase(key);
 }
