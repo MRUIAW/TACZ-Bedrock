@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.45] - 2026-11-08
+
+### Added
+
+- Parse Java 1.2.0 gun-body `recoil_push`, select air/crawl/sneak/ground strength,
+  apply projectile scaling and both [0,4] clamps; reject non-finite data once per file.
+- Push players once per successful cycle after ammo/heat, before pellets, sharing
+  the same unspread round aim/input snapshot with ballistics. Add to native total
+  velocity via `lerpMotion` and `sendMotionPacketIfNeeded`; skip passengers.
+- Default-off `/tacz rdebug recoilpush 1` records push and three following server
+  ticks with motion and authoritative position displacement. Integrated client
+  records local position changes in the existing frame callback; no client impulse.
+- Synthetic rules/VM regressions and read-only M107/M95 data checks. **Motion
+  application awaits in-game prediction validation**; no new hooks, symbols or packets.
+  Attachment recoil-push replacement is deferred to stage 7, including default-pack
+  `ammo_mod_overpressure_recoil_data` / `db_short`. See `docs/RECOIL-PUSH-0.4.45.md`.
+
 ## [0.4.44] - 2026-11-08
 
 ### Fixed

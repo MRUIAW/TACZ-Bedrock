@@ -126,6 +126,16 @@ struct FireSound {
     float silenceMultiplier = 1;
 };
 
+// Java GunRecoilPushData: absent/null recoil_push leaves the feature disabled.
+struct GunRecoilPushData {
+    double groundStrength = 0;
+    double airStrength = 0;
+    std::optional<double> sneakStrength;
+    std::optional<double> crawlStrength;
+    bool perProjectile = false;
+    double projectileMultiplier = 1;
+};
+
 // data/<ns>/data/guns/*.json
 struct GunData {
     std::optional<ResourceId>                ammoId;
@@ -150,6 +160,7 @@ struct GunData {
     BurstData                                burst;
     float                                    crawlRecoilMultiplier = 0.5f;
     GunRecoil                                recoil;
+    std::optional<GunRecoilPushData>         recoilPush;
     float                                    hurtBobTweakMultiplier = 0.05f;
     std::optional<std::map<InaccuracyType, float>> inaccuracy;
     MoveSpeed                                movementSpeed;

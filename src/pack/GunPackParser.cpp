@@ -10,6 +10,7 @@
 #include <charconv>
 #include <regex>
 #include "pack/LenientJson.h"
+#include "gun/RecoilPush.h"
 
 namespace tacz::pack {
 namespace {
@@ -383,6 +384,21 @@ GunData parseGunData(nlohmann::json const& j) {
         read(*burst, "min_interval", data.burst.minInterval);
     }
     read(j, "crawl_recoil_multiplier", data.crawlRecoilMultiplier);
+    if (auto* push = object(j, "recoil_push")) {
+        GunRecoilPushData value;
+        read(*push, "ground_strength", value.groundStrength);
+        read(*push, "air_strength", value.airStrength);
+        for (auto pair : {std::pair{"sneak_strength", &value.sneakStrength},
+                          std::pair{"crawl_strength", &value.crawlStrength}}) {
+            auto it = push->find(pair.first);
+            if (it != push->end() && !it->is_null()) *pair.second = numeric<double>(*it, pair.first);
+        }
+        read(*push, "per_projectile", value.perProjectile);
+        read(*push, "projectile_multiplier", value.projectileMultiplier);
+        // One ParseError/loader diagnostic per data file, never a warning per shot.
+        if (!gun::finiteRecoilPush(value)) fail("recoil_push", "finite numeric data");
+        data.recoilPush = value;
+    }
     if (auto* recoil = object(j, "recoil")) {
         data.recoil.pitch = parseRecoilFrames(*recoil, "pitch");
         data.recoil.yaw   = parseRecoilFrames(*recoil, "yaw");

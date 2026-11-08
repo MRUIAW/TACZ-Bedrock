@@ -542,18 +542,21 @@ void armDiagnostic(Player& player, unsigned count) {
     experimentArms[player.getOrCreateUniqueID().rawID].budget.arm(count, experimentTick);
 }
 
-void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gun, std::optional<pack::FireMode> mode,
-    gun::RoundInaccuracy const& inaccuracy, debug::hit::Tag diagnostic) {
-    static std::mt19937 rng{std::random_device{}()};
-
+RoundAim roundAim(Player& shooter) {
     // Resolve afresh per round, not once per trigger/task. Raw auth input has
     // already arrived but Bedrock has not necessarily applied its queued motion.
     auto input = hitinput::snapshot(shooter);
     auto rotation = shooter.getRotation();
     double eyeHeight = gun::javaEyeHeight(shooter.isSneaking(), shooter.isSwimming(), shooter.isGliding(), shooter.isCrawling());
-    auto aim = gun::roundAim(input, toGlm(shooter.getFeetPos()), {rotation.x, rotation.z}, eyeHeight);
-    auto   origin    = aim.origin;
-    auto   direction = aim.direction;
+    return {input, gun::roundAim(input, toGlm(shooter.getFeetPos()), {rotation.x, rotation.z}, eyeHeight)};
+}
+
+void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gun, std::optional<pack::FireMode> mode,
+    gun::RoundInaccuracy const& inaccuracy, RoundAim const& round, debug::hit::Tag diagnostic) {
+    static std::mt19937 rng{std::random_device{}()};
+    auto const& input = round.input;
+    auto   origin    = round.aim.origin;
+    auto   direction = round.aim.direction;
     double speed     = gun::bulletSpeedPerTick(gun, mode) * debug::bulletSpeedScale.load();
     auto   damage    = gun::BulletDamage::from(gun, mode);
     int    pellets   = std::max(gun.bullet.bulletAmount, 1);

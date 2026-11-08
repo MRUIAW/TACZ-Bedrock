@@ -56,6 +56,7 @@
 #include "gun/ChargeRules.h"
 #include "gun/BoltRules.h"
 #include "gun/HeatSync.h"
+#include "debug/RecoilPushDebug.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
 #include "nbt/InventoryAmmo.h"
@@ -465,6 +466,28 @@ void frame() {
     if (!player) return;
     gun::SprintIntentScope life{reinterpret_cast<uintptr_t>(player), static_cast<int>(player->getDimensionId()),
         player->isAlive() && !player->isDead() && !player->isSpectator()};
+    // Read-only sampling in the existing frame callback; never adds client motion.
+    // Remote BDS commands cannot toggle a separate client process without a packet.
+    struct MotionTrace {
+        uint64_t world = 0, revision = 0;
+        gun::SprintIntentScope life{};
+        glm::dvec3 position{0};
+    };
+    static MotionTrace motionTrace;
+    if (debug::recoilPush && life.usable) {
+        auto p = player->getPosition();
+        glm::dvec3 position{p.x,p.y,p.z};
+        auto revision = debug::recoilPushRevision.load();
+        if (motionTrace.world == worldSession.current() && motionTrace.life == life && motionTrace.revision == revision) {
+            auto delta = position-motionTrace.position;
+            if (glm::length(delta)>0) {
+                auto v = player->getPosDelta();
+                logger().info("[recoil-push-client] tick={} pos=({:.6f},{:.6f},{:.6f}) displacement=({:.6f},{:.6f},{:.6f}) posDelta=({:.6f},{:.6f},{:.6f})",
+                    clientTickCount.load(),p.x,p.y,p.z,delta.x,delta.y,delta.z,v.x,v.y,v.z);
+            }
+        }
+        motionTrace = {worldSession.current(),revision,life,position};
+    } else motionTrace = {};
     bool alive = player->isAlive() && !player->isDead();
     // LocalPlayerMixin.java:125-128: reset after respawn, not on death or an
     // ordinary dimension/spectator change. Observe actual life, not usability.

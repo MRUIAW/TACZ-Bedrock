@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <type_traits>
 #include <cmath>
+#include <vector>
 
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/ListenerBase.h"
@@ -51,6 +52,8 @@
 #include "gun/ShooterCooldowns.h"
 #include "gun/ShooterInaccuracy.h"
 #include "gun/HeatSync.h"
+#include "gun/RecoilPush.h"
+#include "debug/RecoilPushDebug.h"
 #include "gun/Sprint.h"
 #include "model/Aiming.h"
 #include "lua/GunLogic.h"
@@ -67,6 +70,13 @@ namespace tacz::server::shooter {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+uint64_t recoilPushTick = 0; // existing server tick callback, not a new engine hook
+
+struct RecoilPushTrace {
+    uint64_t tick, revision;
+    glm::dvec3 position;
+    pack::ResourceId gunId;
+};
 
 ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 
@@ -124,6 +134,7 @@ struct ShooterState {
     gun::sync::Baseline  syncBaseline;
     std::optional<uint64_t> publishedRuntimeId;
     std::optional<int> observedDimension;
+    std::vector<RecoilPushTrace> recoilPushTraces; // values only; at most 3 ticks, diagnostics only
 };
 
 std::mutex                                 mutex;
@@ -187,12 +198,16 @@ struct HeldContext {
     std::shared_ptr<CompoundTag> tag;
     gun::HoldIdentity identity;
     debug::hit::Tag diagnostic;
+    uintptr_t actor = 0;
+    int dimension = 0;
 };
 
 bool sameHold(int64_t key, HeldContext const& context) {
     auto found = states.find(key);
     auto player = taskPlayer(key);
     if (!player || found == states.end()) return false;
+    if (context.actor != reinterpret_cast<uintptr_t>(player)
+        || context.dimension != static_cast<int>(player->getDimensionId())) return false;
     auto item = nbt::readGun(player->getSelectedItem());
     return item && context.identity == gun::HoldIdentity{found->second.selectionGeneration, player->getSelectedItemSlot(), item->gunId};
 }
@@ -206,6 +221,8 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     lua::ScriptApi api;
     auto key = keyOf(player);
     auto context = std::make_shared<HeldContext>(HeldContext{item, {}, {s.selectionGeneration, player.getSelectedItemSlot(), item.gunId}, diagnostic});
+    context->actor = reinterpret_cast<uintptr_t>(&player);
+    context->dimension = static_cast<int>(player.getDimensionId());
     if (auto tag = player.getSelectedItem().mUserData.get()) context->tag = tag->clone();
     api.gunId          = item.gunId;
     api.data           = &entry.data;
@@ -349,6 +366,10 @@ void observeSelection(Player& player, ShooterState& s) {
     // LL 26.51.9 has no typed player dimension-change event. Observation is also
     // used by actions, but publication always waits for the next shooter tick.
     if (s.observedDimension && *s.observedDimension != dimension) {
+        s.recoilPushTraces.clear();
+        // Retire delayed cycles as well as charge/input on a dimension change.
+        ++s.selectionGeneration;
+        if (logic) logic->cancelShots(keyOf(player));
         s.charge.clear();
         s.chargeActive = false;
         // Scope bind discards old-dimension input, but preserves any fresh input
@@ -363,6 +384,8 @@ void observeSelection(Player& player, ShooterState& s) {
     {
         std::lock_guard lock(sprintMutex);
         if (sprintLifeResets.erase(keyOf(player))) {
+            s.recoilPushTraces.clear();
+            ++s.selectionGeneration;
             s.charge.clear();
             s.chargeActive = false;
             s.shootSprintIntent = {};
@@ -370,6 +393,7 @@ void observeSelection(Player& player, ShooterState& s) {
             if (logic) logic->clearTasks(keyOf(player));
         }
         if (s.sprintOwner != static_cast<Mob*>(&player)) {
+            s.recoilPushTraces.clear();
             sprintBlockedOwners.erase(s.sprintOwner);
             s.sprintOwner = static_cast<Mob*>(&player);
         }
@@ -402,6 +426,47 @@ void observeSelection(Player& player, ShooterState& s) {
 
 bool drawing(ShooterState const& s, pack::GunEntry const& entry) {
     return s.draw.remaining(serverNowMs(), gun::animationMillis(entry.data.drawTime)) > 0;
+}
+
+void applyRecoilPush(Player& player, pack::ResourceId const& gunId, pack::GunData const& data,
+    gun::RoundAim const& aim) {
+    if (!data.recoilPush) return;
+    auto before = player.getPosDelta();
+    bool passenger = player.getVehicle() != nullptr;
+    auto push = gun::recoilPushMotion(data.recoilPush,
+        {player.isPlayer(), passenger, player.isOnGround(), player.isSneaking(), player.isCrawling(), player.isSwimming()},
+        data.bullet.bulletAmount, aim.direction, {before.x, before.y, before.z});
+    if (!push) return;
+    auto const& after = push->velocity;
+    player.lerpMotion(Vec3{static_cast<float>(after.x), static_cast<float>(after.y), static_cast<float>(after.z)});
+    player.sendMotionPacketIfNeeded(); // ordinary virtual calls, same path as AmmoExplosion
+    if (!debug::recoilPush) return;
+    logger().info("[recoil-push] gun={} type={} strength={:.6f} dir=({:.6f},{:.6f},{:.6f}) vBefore=({:.6f},{:.6f},{:.6f}) vAfter=({:.6f},{:.6f},{:.6f}) tick={} passenger={} player={}",
+        gunId.toString(), gun::recoilPushTypeName(push->type), push->strength,
+        aim.direction.x, aim.direction.y, aim.direction.z, before.x, before.y, before.z,
+        after.x, after.y, after.z, recoilPushTick, passenger, player.getRealName());
+    auto position = player.getPosition();
+    stateOf(player).recoilPushTraces.push_back({recoilPushTick, debug::recoilPushRevision.load(),
+        {position.x, position.y, position.z}, gunId});
+}
+
+void traceRecoilPush(Player& player, ShooterState& state) {
+    auto& traces = state.recoilPushTraces;
+    std::erase_if(traces, [&](auto const& trace) {
+        return !debug::recoilPush || trace.revision != debug::recoilPushRevision.load()
+            || recoilPushTick > trace.tick + 3 || !player.isAlive() || player.isDead();
+    });
+    for (auto& trace : traces) {
+        if (recoilPushTick <= trace.tick) continue;
+        auto velocity = player.getPosDelta();
+        auto position = player.getPosition();
+        auto delta = glm::dvec3{position.x, position.y, position.z} - trace.position;
+        logger().info("[recoil-push-follow] gun={} tick={} shotTick={} age={} posDelta=({:.6f},{:.6f},{:.6f}) pos=({:.6f},{:.6f},{:.6f}) displacement=({:.6f},{:.6f},{:.6f}) player={}",
+            trace.gunId.toString(), recoilPushTick, trace.tick, recoilPushTick-trace.tick,
+            velocity.x, velocity.y, velocity.z, position.x, position.y, position.z,
+            delta.x, delta.y, delta.z, player.getRealName());
+        trace.position = {position.x, position.y, position.z};
+    }
 }
 
 // One round of the trigger pull: ammo, then the bullets. False ends the pull (TACZ's cycle
@@ -441,7 +506,9 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
         if (!refreshed) return false;
         context->item = *refreshed;
     }
-    bullet::fire(player,item->gunId, data, mode, inaccuracy, context->diagnostic);
+    auto round = bullet::roundAim(player); // exactly one unspread aim/input snapshot per cycle
+    applyRecoilPush(player, item->gunId, data, round.aim);
+    bullet::fire(player,item->gunId, data, mode, inaccuracy, round, context->diagnostic);
     return true;
 }
 
@@ -868,9 +935,11 @@ void publishShooterData(Player& player, ShooterState& s) {
 
 void tick(Level& level) {
     std::lock_guard lock(mutex);
+    ++recoilPushTick;
     // Establish timing even for players who have not shot/reloaded yet.
     level.forEachPlayer([&](Player& player) {
         observeSelection(player, stateOf(player));
+        traceRecoilPush(player, stateOf(player));
         return true;
     });
     for (auto& [id, s] : states) {

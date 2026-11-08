@@ -25,6 +25,7 @@
 
 #include "debug/RenderDebug.h"
 #include "debug/AmmoSyncDebug.h"
+#include "debug/RecoilPushDebug.h"
 #include "gun/ShootRules.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
@@ -206,6 +207,13 @@ void registerCommands() {
             if (params.value<0 || params.value>1) return output.error("ammosync: 0 or 1 (default off; 1 re-arms capped logs)");
             debug::setAmmoSync(params.value!=0);
             output.success("Ammo sync diagnostics changed (256 samples/path; integrated client shares switch)");
+        });
+    command.overload<RenderToggleParams>().text("rdebug").text("recoilpush").required("value")
+        .execute([](CommandOrigin const& origin,CommandOutput& output,RenderToggleParams const& params) {
+            if (params.value<0 || params.value>1) return output.error("recoilpush: 0 or 1 (default off)");
+            debug::setRecoilPush(params.value!=0);
+            if (auto* player=originPlayer(origin)) player->sendMessage("[TACZ] recoilpush="+std::to_string(params.value)+" (see server log; integrated client also traces position)");
+            output.success("Read-only recoil push diagnostics changed");
         });
     command.overload<RenderToggleParams>().text("rdebug").text("depth").required("value")
         .execute([](CommandOrigin const& origin, CommandOutput& output, RenderToggleParams const& params) {

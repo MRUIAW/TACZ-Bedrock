@@ -7,6 +7,7 @@
 #include "lua/GunLogic.h"
 #include "lua/NumericCoercion.h"
 #include "pack/GunPackParser.h"
+#include "gun/RecoilPush.h"
 
 using namespace tacz;
 namespace {
@@ -32,6 +33,8 @@ struct Fixture {
     pack::GunPackRegistry registry;
     std::vector<std::string> warnings;
     std::vector<std::tuple<std::optional<pack::FireMode>, int, bool>> shots;
+    std::vector<gun::RecoilPushMotion> pushes;
+    glm::dvec3 velocity{1,2,3};
     std::unique_ptr<lua::GunLogic> logic;
     Fixture(std::string script = "return {}") {
         auto source = std::make_unique<Source>(); source->script = std::move(script);
@@ -68,6 +71,9 @@ struct Fixture {
                 if (!alive || hold != identity) return false;
                 if (consume && !gun::reduceAmmoOnce(bolt, ammo)) return false;
                 if (data.heat) { auto heatApi=api(mode); if (!logic->handleShootHeat(heatApi)) return false; heatApi.commitView(); }
+                if (auto push=gun::recoilPushMotion(data.recoilPush,{true,false,true},bullets,{0,0,1},velocity)) {
+                    pushes.push_back(*push); velocity=push->velocity;
+                }
                 shots.emplace_back(mode, bullets, consume);
                 return true;
             };
@@ -80,6 +86,26 @@ struct Fixture {
     void shoot(std::optional<pack::FireMode> mode = pack::FireMode::Semi) { auto a = api(mode); logic->shoot(a); }
     void tick(int64_t ms) { now = ms; logic->tickTasks(1); }
 };
+}
+
+TEST_CASE("Recoil push follows actual cycles after heat and never dry refused or stale tasks") {
+    auto enable=[](Fixture& f) { f.data.recoilPush=pack::GunRecoilPushData{.05,.25}; f.data.bullet.bulletAmount=8; };
+    Fixture burst; enable(burst); burst.shoot(pack::FireMode::Burst); burst.tick(1251);
+    CHECK(burst.shots.size()==3); CHECK(burst.pushes.size()==3);
+    CHECK(burst.velocity.z==doctest::Approx(2.85));
+    Fixture dry; enable(dry); dry.ammo={0,false}; dry.shoot(); CHECK(dry.pushes.empty());
+    Fixture refused("return {shoot=function(a) return end}"); enable(refused); refused.shoot(); CHECK(refused.pushes.empty());
+    Fixture failed("return {handle_shoot_heat=function(a) error('failed heat') end}");
+    enable(failed); failed.data.heat=pack::GunHeatData{}; failed.shoot();
+    CHECK(failed.ammo.magazine==19); CHECK(failed.shots.empty()); CHECK(failed.pushes.empty());
+    Fixture old; enable(old); old.shoot(pack::FireMode::Burst); REQUIRE(old.pushes.size()==1);
+    ++old.hold.generation; old.tick(1251); CHECK(old.pushes.size()==1);
+    Fixture stale; enable(stale); auto api=stale.api(); ++stale.hold.generation;
+    stale.logic->shoot(api); CHECK(stale.pushes.empty());
+    Fixture dead; enable(dead); dead.alive=false; dead.shoot(); CHECK(dead.pushes.empty());
+    Fixture free("return {shoot=function(a) a:shootOnce(false) end}"); enable(free); free.ammo={0,false};
+    free.shoot(); CHECK(free.pushes.size()==1); CHECK(free.ammo.magazine==0);
+    Fixture legacy; legacy.shoot(); CHECK(legacy.shots.size()==1); CHECK(legacy.pushes.empty());
 }
 
 TEST_CASE("Heat Lua API defaults getter values and nil hook cooling") {

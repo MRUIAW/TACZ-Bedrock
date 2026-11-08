@@ -6,6 +6,7 @@
 #include "pack/GunData.h"
 #include "debug/HitDiagnostic.h"
 #include "gun/ShooterInaccuracy.h"
+#include "gun/HitInput.h"
 
 class Player;
 
@@ -22,11 +23,18 @@ void disable();
 std::string experimentStatus();
 void armDiagnostic(Player& player, unsigned bullets);
 
+struct RoundAim {
+    gun::AuthInputRing input;
+    gun::RoundAim aim;
+};
+// Resolve once after heat, shared by recoil push, all pellets and diagnostics.
+RoundAim roundAim(Player& shooter);
+
 // Fires one round (bullet_amount pellets) from the shooter's eyes along their view direction,
 // each pellet with TACZ's spread for `inaccuracy.value`.
 // inaccuracy retains its preparation-time input/type/count for diagnostics; its
 // movement is not resampled here or added to projectile velocity.
 void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gun, std::optional<pack::FireMode> mode,
-    gun::RoundInaccuracy const& inaccuracy, debug::hit::Tag diagnostic = {});
+    gun::RoundInaccuracy const& inaccuracy, RoundAim const& round, debug::hit::Tag diagnostic = {});
 
 } // namespace tacz::server::bullet
