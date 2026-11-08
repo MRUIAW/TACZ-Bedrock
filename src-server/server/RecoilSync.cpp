@@ -92,12 +92,16 @@ std::optional<uint64_t> arm(Player& p) {
     if (auto w=state.arm(key,scope(p),tick)) return w->shot;
     return {};
 }
-void call(Player& p,uint64_t shot,Vec3 const& requested,Vec3 const& lerp,Vec3 const& send) {
+void call(Player& p,uint64_t shot,Vec3 const& requested,Vec3 const& lerp,Vec3 const& send,
+    char const* explicitPacket,std::optional<gun::recoilmotion::TickSelection> const& packetTick) {
     if (!diag::enabled.load(std::memory_order_relaxed)) return;
     std::lock_guard lock(mutex); auto tick=tickOf(p); auto w=window(p,tick);
     if (!w || w->shot!=shot || !state.take(*w,diag::Kind::Call,tick,now())) return;
-    logger().info("[recoil-sync-call] player={} shot={} requested=({:.6f},{:.6f},{:.6f}) afterLerpReadback=({:.6f},{:.6f},{:.6f}) afterSendReadback=({:.6f},{:.6f},{:.6f}) tick={} revision={} thread={}",
-        p.getOrCreateUniqueID().rawID,shot,requested.x,requested.y,requested.z,lerp.x,lerp.y,lerp.z,send.x,send.y,send.z,tick,w->revision,thread());
+    logger().info("[recoil-sync-call] player={} shot={} requested=({:.6f},{:.6f},{:.6f}) afterLerpReadback=({:.6f},{:.6f},{:.6f}) afterSendReadback=({:.6f},{:.6f},{:.6f}) explicitPacket={} packetTick={} tickSource={} nativeInputTick={} replayCurrentTick={} tick={} revision={} thread={}",
+        p.getOrCreateUniqueID().rawID,shot,requested.x,requested.y,requested.z,lerp.x,lerp.y,lerp.z,send.x,send.y,send.z,
+        explicitPacket,packetTick ? std::to_string(packetTick->value) : "absent",packetTick ? packetTick->source : "absent",
+        packetTick ? std::to_string(packetTick->native) : "absent",
+        packetTick && packetTick->replay ? std::to_string(*packetTick->replay) : "absent",tick,w->revision,thread());
 }
 void sent(Player const& p,Packet const& packet) {
     if (!diag::enabled.load(std::memory_order_relaxed)) return;

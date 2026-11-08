@@ -33,6 +33,11 @@
 #include "mc/legacy/ActorUniqueID.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/network/ServerNetworkHandler.h"
+#include "mc/network/MinecraftPackets.h"
+#include "mc/network/packet/SetActorMotionPacket.h"
+#include "mc/deps/ecs/gamerefs_entity/EntityContext.h"
+#include "mc/entity/components/ReplayStateComponent.h"
+#include "mc/entity/components/PlayerChangeDimensionRequestComponent.h"
 #include "mc/server/ServerPlayer.h"
 #include "mc/world/actor/Actor.h"
 #include "mc/world/actor/Mob.h"
@@ -57,6 +62,7 @@
 #include "gun/ShooterInaccuracy.h"
 #include "gun/HeatSync.h"
 #include "gun/RecoilPush.h"
+#include "gun/RecoilMotionPacket.h"
 #include "debug/RecoilPushDebug.h"
 #include "gun/Sprint.h"
 #include "model/Aiming.h"
@@ -433,6 +439,26 @@ bool drawing(ShooterState const& s, pack::GunEntry const& entry) {
     return s.draw.remaining(serverNowMs(), gun::animationMillis(entry.data.drawTime)) > 0;
 }
 
+gun::recoilmotion::TickSelection recoilMotionTick(Player const& player) {
+    auto const& entity = player.getEntityContext();
+    PlayerInputTick native{entity};
+    auto replay = entity.tryGetComponent<ReplayStateComponent>();
+    return gun::recoilmotion::selectTick(native.mValue,
+        replay ? std::optional<uint64_t>{replay->mCurrentTick} : std::nullopt);
+}
+
+bool recoilOwnerReady(Player& player) {
+    // Only server-side players reach applyRecoilPush (Level::fetchEntity).
+    // Read existing typed state; no new LL accessor or native hook is needed.
+    return !player.isClientSide() && !player.mRemoved
+        && !static_cast<ServerPlayer&>(player).mIsPendingDisconnect;
+}
+
+bool recoilSameDimension(Player& player, int dimension) {
+    return static_cast<int>(player.getDimensionId()) == dimension
+        && !player.getEntityContext().tryGetComponent<PlayerChangeDimensionRequestComponent>();
+}
+
 void applyRecoilPush(Player& player, pack::ResourceId const& gunId, pack::GunData const& data,
     gun::RoundAim const& aim) {
     if (!data.recoilPush) return;
@@ -443,13 +469,42 @@ void applyRecoilPush(Player& player, pack::ResourceId const& gunId, pack::GunDat
         data.bullet.bulletAmount, aim.direction, {before.x, before.y, before.z});
     if (!push) return;
     auto const& after = push->velocity;
+    auto dimension = static_cast<int>(player.getDimensionId());
+    bool explicitEnabled = gun::recoilmotion::enabled.load(std::memory_order_relaxed);
     auto syncShot = recoilsync::arm(player);
     player.lerpMotion(Vec3{static_cast<float>(after.x), static_cast<float>(after.y), static_cast<float>(after.z)});
     Vec3 afterLerp;
     if (syncShot) afterLerp = player.getPosDelta();
-    player.sendMotionPacketIfNeeded(); // ordinary virtual calls, same path as AmmoExplosion
+    char const* explicitPacket = "skipped";
+    std::optional<gun::recoilmotion::TickSelection> packetTick;
+    if (!explicitEnabled) {
+        player.sendMotionPacketIfNeeded(); // exact 0.4.48 A/B path
+    } else if (gun::recoilmotion::notification(push->strength, player.isPlayer(), passenger,
+        player.isAlive(), player.isDead(), recoilOwnerReady(player), recoilSameDimension(player, dimension), explicitEnabled)
+        == gun::recoilmotion::Notification::Explicit) {
+        auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::SetActorMotion);
+        if (!packet || packet->getId() != MinecraftPacketIds::SetActorMotion) {
+            explicitPacket = "failed";
+            logger().error("[recoil-motion-packet] factory failed player={}", keyOf(player));
+        } else {
+            packetTick = recoilMotionTick(player);
+            auto& motion = static_cast<SetActorMotionPacket&>(*packet);
+            motion.mRuntimeId = player.getRuntimeID();
+            motion.mMotion = Vec3{static_cast<float>(after.x), static_cast<float>(after.y), static_cast<float>(after.z)};
+            motion.mTick->mValue = packetTick->value;
+            auto readback = player.getPosDelta(); // immediately before sending, even with diagnostics off
+            if (!gun::recoilmotion::readbackMatches(after, {readback.x, readback.y, readback.z}))
+                logger().warn("[recoil-motion-packet] readback mismatch player={} requested=({},{},{}) readback=({},{},{})",
+                    keyOf(player), after.x, after.y, after.z, readback.x, readback.y, readback.z);
+            if (player.isAlive() && !player.isDead() && recoilOwnerReady(player) && recoilSameDimension(player, dimension)) {
+                player.sendNetworkPacket(*packet); // owner only; observed by existing AmmoSyncSend
+                explicitPacket = "sent"; // send call completed, not a delivery acknowledgement
+            }
+        }
+    }
     if (syncShot) recoilsync::call(player,*syncShot,
-        Vec3{static_cast<float>(after.x),static_cast<float>(after.y),static_cast<float>(after.z)},afterLerp,player.getPosDelta());
+        Vec3{static_cast<float>(after.x),static_cast<float>(after.y),static_cast<float>(after.z)},afterLerp,player.getPosDelta(),
+        explicitPacket, packetTick);
     if (!debug::recoilPush) return;
     logger().info("[recoil-push] gun={} type={} strength={:.6f} dir=({:.6f},{:.6f},{:.6f}) vBefore=({:.6f},{:.6f},{:.6f}) vAfter=({:.6f},{:.6f},{:.6f}) tick={} passenger={} player={}",
         gunId.toString(), gun::recoilPushTypeName(push->type), push->strength,

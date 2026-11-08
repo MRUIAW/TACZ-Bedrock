@@ -221,6 +221,14 @@ void registerCommands() {
             if (!nbt::setAmmoSyncDiagnostics(params.value!=0)) return output.error("Ammo sync send hook installation failed");
             output.success("Ammo sync diagnostics changed (256 samples/path; integrated client shares switch)");
         });
+    command.overload<RenderToggleParams>().text("rdebug").text("recoilmotionpacket").required("value")
+        .execute([](CommandOrigin const& origin,CommandOutput& output,RenderToggleParams const& params) {
+            if (params.value<0 || params.value>1) return output.error("recoilmotionpacket: 0 or 1 (default on)");
+            gun::recoilmotion::enabled.store(params.value!=0, std::memory_order_relaxed);
+            auto message="[TACZ] recoilmotionpacket="+std::to_string(params.value)+" (server behavior; 0 restores 0.4.48)";
+            if (auto* player=originPlayer(origin)) player->sendMessage(message);
+            output.success(message);
+        });
     command.overload<RenderToggleParams>().text("rdebug").text("recoilsync").required("value")
         .execute([](CommandOrigin const& origin,CommandOutput& output,RenderToggleParams const& params) {
             if (params.value<0 || params.value>1) return output.error("recoilsync: 0 or 1 (default off)");

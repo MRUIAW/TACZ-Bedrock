@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.49] - 2026-11-08
+
+### Fixed
+
+- Recoil push being swallowed on Bedrock clients: 0.4.48 diagnostics confirmed
+  server velocity changed while the owner send observer saw no motion packet.
+  Keep the same total velocity and explicitly send vanilla SetActorMotion to its
+  owner, using the engine packet factory and input/replay tick. Skip IfNeeded on
+  this path; `/tacz rdebug recoilmotionpacket 0` restores 0.4.48 for A/B testing.
+  Client prediction and delayed native duplicates still require in-game acceptance.
+  See `docs/RECOIL-MOTION-PACKET-0.4.49.md`.
+
 ## [0.4.48] - 2026-11-08
 
 ### Added
