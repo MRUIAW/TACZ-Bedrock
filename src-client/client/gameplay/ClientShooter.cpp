@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include <type_traits>
+#include <Windows.h>
 
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/ListenerBase.h"
@@ -37,6 +38,10 @@
 #include "mc/deps/input/MouseAction.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/world/level/Level.h"
+#include "mc/world/actor/player/Inventory.h"
+#include "mc/network/packet/MobEquipmentPacket.h"
+#include "mc/locale/I18n.h"
+#include "mc/locale/Localization.h"
 
 #include "client/sound/GunSound.h"
 #include "client/HitDiagnostic.h"
@@ -57,6 +62,9 @@
 #include "gun/ChargeRules.h"
 #include "gun/BoltRules.h"
 #include "gun/HeatSync.h"
+#include "gun/UnloadActions.h"
+#include "gun/UnloadKey.h"
+#include "gun/UnloadProtocol.h"
 #include "debug/RecoilPushDebug.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
@@ -85,6 +93,13 @@ std::atomic<bool> resetPending{false};
 std::atomic<bool> reloadKeyPressed{false};
 std::atomic<bool> fireSelectPressed{false};
 std::atomic<bool> inspectPressed{false};
+std::atomic<bool> unloadPressed{false}, unloadKeyDown{false}, appFocused{true};
+gun::unload::KeyBinding unloadKey;
+std::atomic<uint64_t> localInventorySerial{0};
+std::atomic<Player const*> inventoryOwner{nullptr};
+uint64_t observedInventorySerial=0, unloadSequence=0;
+gun::unload::ResultCursor unloadCursor;
+bool autoReloadSuppressed=false; // intent for future auto-reload; explicit actions/draw/reset clear
 std::array<std::atomic<bool>, 3> actionKeyDown{}; // rising edges, not OS key repeat
 gun::ClientWorldSession worldSession;
 std::atomic<IClientInstance const*> joinedClient{nullptr}; // identity only; input callbacks also read it
@@ -102,6 +117,8 @@ struct SyncedReply {
     uint64_t world;
 };
 std::vector<SyncedReply> serverDataInbox;
+struct UnloadReply { uint64_t world; gun::unload::Result result; };
+std::vector<UnloadReply> unloadInbox;
 gun::sync::EntityStore syncedEntities;
 uint64_t localRuntimeId = 0; // frame-owned local-player view, not a cached actor pointer
 gun::sync::Snapshot const& localSyncedState() { return syncedEntities.local(worldSession.current(), localRuntimeId); }
@@ -296,6 +313,7 @@ void tickAutoBolt(std::optional<nbt::GunItemState> const& mainHand) {
 
 // LocalPlayerReload.reload.
 void reload(HeldGun const& gun) {
+    autoReloadSuppressed = false; // explicit reload releases unload suppression intent
     auto const& data = gun.entry->data;
     if (data.reload.type == pack::FeedType::Inventory) return;
     if (stateLocked()) return; // LocalPlayerReload.java:70-80, not local cooldown/presentation
@@ -322,6 +340,7 @@ void reload(HeldGun const& gun) {
 // frame that comes late is made up by the next one (TACZ gets the same effect by scheduling
 // the shot `coolDown` ms after its tick on a timer thread).
 bool shoot(HeldGun const& gun, int64_t now, bool chained) {
+    autoReloadSuppressed = false; // explicit trigger intent, matching Java
     auto const& data = gun.entry->data;
     auto        mode = gun.state.fireMode;
     auto heat = gun.state.heat.value_or(gun::HeatState{});
@@ -417,6 +436,78 @@ void applyServerData(LocalPlayer& player) {
         if (lockWorld == world) lockSyncedState = localSyncedState();
     }
 }
+bool timedUnloadLock() {
+    std::lock_guard lock(stateLockMutex);
+    return lockWorld == worldSession.current() && stateLock.clientStateLock
+        && stateLock.lockedCondition == gun::LockCondition::Unload;
+}
+
+void unloadMessage(LocalPlayer& player, gun::unload::Status status) {
+    auto suffix = status == gun::unload::Status::NoAmmo ? "no_ammo"
+        : status == gun::unload::Status::Unsupported ? "unsupported" : "cannot";
+    auto locale = getI18n().getCurrentLanguage()->getFullLanguageCode();
+    player.displayClientMessage(TaczMod::getInstance().gunPacks().localize(std::string("message.tacz.unload.")+suffix,locale),std::nullopt);
+}
+void unload(HeldGun const& gun, LocalPlayer& player) {
+    using namespace gun::unload;
+    auto const& synced=localSyncedState();
+    auto ads=aim::snapshot();
+    LocalGate gate;
+    gate.gameplay=inGameplay(); gate.focused=appFocused.load();
+    gate.alive=player.isAlive() && !player.isDead(); gate.spectator=player.isSpectator();
+    gate.heldGun=gate.index=true; gate.stateLock=stateLocked();
+    gate.charging=synced.isCharging() || synced.chargeReady();
+    gate.bolting=boltLatch.isBolting; gate.reloadStarting=pendingNonShootLock();
+    gate.pendingBurst=!pendingShots.empty(); gate.shootRecorded=!triggerDown.load();
+    gate.aiming=ads.aiming || synced.isAiming();
+    gate.aimingProgress=std::max(ads.progress,synced.aimingProgress());
+    gate.sprinting=aim::nativeSprintIntent(player);
+    gate.shootCooldown=gun::clientCooldownMs(gun.entry->data,gun.state.fireMode,nowMs(),lastShot,gun.state.heat.value_or(gun::HeatState{}).amount);
+    if (!localIdle(gate,synced) || synced.unloadScope()<=0
+        || synced.unloadIdentity()!=gun::heatIdentity(gun.state.gunId,player.getSelectedItemSlot())) {
+        unloadMessage(player,Status::Cannot); return;
+    }
+    if (!synced.canUnloadAmmo()) { unloadMessage(player,Status::Unsupported); return; }
+    if (gun::availableRounds(gun.entry->data.bolt.value_or(pack::Bolt::OpenBolt),{gun.state.ammo,gun.state.barrel})<=0) {
+        unloadMessage(player,Status::NoAmmo); return;
+    }
+    // Native has already sent the selected slot, or wait for its normal equipment
+    // transport on a subsequent frame. Never fabricate a carried-item packet.
+    if (player.mSentSelectedSlot!=player.getSelectedItemSlot()) { unloadMessage(player,Status::Cannot); return; }
+    if (unloadSequence==UINT64_MAX) { unloadMessage(player,Status::Cannot); return; }
+    Request request{static_cast<uint64_t>(synced.unloadScope()),++unloadSequence,player.getSelectedItemSlot(),gun.state.gunId.toString()};
+    acquireStateLock(gun::LockCondition::Unload);
+    autoReloadSuppressed=true;
+    clearChargeView();
+    sound::stopAllTracked();
+    anim::interruptInspect();
+    unloadCursor.expect(worldSession.current(),request);
+    net::UnloadRequestPacket{request}.sendToServer();
+}
+void applyUnloadResults(LocalPlayer& player) {
+    std::vector<UnloadReply> replies;
+    { std::lock_guard lock(serverStateMutex); replies.swap(unloadInbox); }
+    for (auto const& reply:replies) {
+        if (localInventorySerial.load()!=observedInventorySerial || !inGameplay() || !appFocused.load()) { unloadCursor.reset(); continue; }
+        if (!worldSession.accepts(reply.world) || !unloadCursor.accept(reply.world,reply.result)) continue;
+        auto const& result=reply.result;
+        if (result.status!=gun::unload::Status::Success) { unloadMessage(player,result.status); continue; }
+        if (!result.removed) continue;
+        auto displayId=pack::ResourceId::parse(result.displayId);
+        auto display=displayId ? TaczMod::getInstance().gunPacks().gunDisplay(*displayId) : nullptr;
+        auto fallback=pack::ResourceId{"tacz","attachments/attachment_general_uninstall"};
+        auto soundId=fallback;
+        float volume=1, pitch=1;
+        if (display) {
+            if (auto it=display->sounds.find("unload"); it!=display->sounds.end()) soundId=it->second;
+            if (auto it=display->soundData.find("unload"); it!=display->soundData.end()) {
+                std::uniform_real_distribution<float> unit(0,1);
+                volume=it->second.resolveVolume(1,unit(rng())); pitch=it->second.resolvePitch(1,unit(rng()));
+            }
+        }
+        sound::play(soundId,volume,pitch,sound::Category::Default);
+    }
+}
 
 // ShootKey.autoShoot and the reload / fire-select keys. Runs every rendered frame on the main thread.
 void frame() {
@@ -424,6 +515,8 @@ void frame() {
         triggerDown = false;
         triggerReleased = false;
         reloadKeyPressed = fireSelectPressed = inspectPressed = false;
+        unloadPressed=unloadKeyDown=false;
+        unloadCursor.reset(); autoReloadSuppressed=false;
         for (auto& down : actionKeyDown) down = false;
         {
             std::lock_guard lock(serverStateMutex);
@@ -465,6 +558,15 @@ void frame() {
     if (!client || &*client != joinedClient.load()) return;
     auto* player = client->getLocalPlayer();
     if (!player) return;
+    inventoryOwner=player;
+    DWORD foregroundProcess=0;
+    auto foreground=GetForegroundWindow();
+    if (foreground) GetWindowThreadProcessId(foreground,&foregroundProcess);
+    appFocused=foreground && foregroundProcess==GetCurrentProcessId();
+    auto serial=localInventorySerial.load();
+    if (serial!=observedInventorySerial || !inGameplay() || !appFocused.load()) {
+        observedInventorySerial=serial; unloadCursor.reset(); unloadPressed=false;
+    }
     gun::SprintIntentScope life{reinterpret_cast<uintptr_t>(player), static_cast<int>(player->getDimensionId()),
         player->isAlive() && !player->isDead() && !player->isSpectator()};
     // Read-only sampling in the existing frame callback; never adds client motion.
@@ -498,6 +600,7 @@ void frame() {
     if (sprintLife && *sprintLife != life) {
         triggerDown = false; // no stale press across death/respawn or dimension/player replacement
         clearChargeView();
+        unloadCursor.reset(); resetStateLock(); autoReloadSuppressed=false;
     }
     sprintLife = life;
     auto mainHand = nbt::readGun(player->getSelectedItem());
@@ -507,6 +610,7 @@ void frame() {
     auto gun = heldGun(true);
     bool selectionChanged = anim::held(gun ? std::optional{gun->state.gunId} : std::nullopt, player->getSelectedItemSlot());
     if (selectionChanged) {
+        unloadCursor.reset(); autoReloadSuppressed=false;
         clearChargeView();
         recoil::clear();
         boltLatch.reset(); // LocalPlayerDraw.java:115-116
@@ -522,6 +626,11 @@ void frame() {
     auto const* display = gun && gun->entry->index.display
         ? TaczMod::getInstance().gunPacks().gunDisplay(*gun->entry->index.display) : nullptr;
     applyServerData(*player);
+    if (!life.usable) unloadCursor.reset();
+    // A superseding server scope invalidates pending before any result is consumed.
+    static int64_t resultScope=0;
+    if (resultScope!=localSyncedState().unloadScope()) { resultScope=localSyncedState().unloadScope(); unloadCursor.reset(); }
+    applyUnloadResults(*player);
     if (gun::clientSprintCancelsReload(inGameplay() && life.usable, mainHand.has_value() && display,
         aim::nativeSprintIntent(*player), reloadType(), reloadCancelTickGate,
         clientTickCount.load(std::memory_order_relaxed))) {
@@ -544,8 +653,12 @@ void frame() {
     if (inGameplay()) measureFrameRate();
     anim::movementTick();
 
+    // Consume unload before pending-cycle presentation and charge forwarding.
+    bool wantsUnload=unloadPressed.exchange(false);
+    if (wantsUnload && gun) unload(*gun,*player);
     auto clockNow = Clock::now();
     for (size_t i = 0; i < pendingShots.size();) {
+        if (timedUnloadLock()) break;
         if (pendingShots[i].due > clockNow) {
             ++i;
             continue;
@@ -566,8 +679,8 @@ void frame() {
     bool wantsInspect = inspectPressed.exchange(false);
     bool releasedSinceFrame = triggerReleased.exchange(false);
     lastShotSucceeded = gun::clientShotSucceededAfterInput(lastShotSucceeded, triggerDown.load(), releasedSinceFrame);
-    if (gun && gun->entry->data.chargeDataFor(gun->state.fireMode)) {
-        bool active = inGameplay() && life.usable;
+    if (gun && gun->entry->data.chargeDataFor(gun->state.fireMode) && !timedUnloadLock()) {
+        bool active = inGameplay() && appFocused.load() && life.usable;
         if (!active && chargeInputActive) { clearChargeView(); triggerDown = false; }
         // Forward a retained release before a fast repress, so the existing server
         // semi-auto latch observes both edges too. No progress/grant is invented.
@@ -637,6 +750,15 @@ public:
         if (worldSession.accepts(world)) serverDataInbox.push_back({std::move(decoded.message), world});
     }
 };
+class UnloadResultHandler final : public ll::network::PacketHandlerBase<UnloadResultHandler,net::UnloadResultPacket> {
+public:
+    void handlePacket(NetworkIdentifier const&, NetEventCallback&, ll::network::PacketSide, net::UnloadResultPacket const& packet) const {
+        auto world=worldSession.current();
+        if (!world || !packet.result) return;
+        std::lock_guard lock(serverStateMutex);
+        if (worldSession.accepts(world) && unloadInbox.size()<256) unloadInbox.push_back({world,*packet.result});
+    }
+};
 
 void updateCameraRecoil() {
     if (!worldSession.current()) { recoil::clear(); return; }
@@ -667,6 +789,7 @@ void clearSyncedData() {
     {
         std::lock_guard lock(serverStateMutex);
         serverDataInbox.clear();
+        unloadInbox.clear();
     }
     syncedEntities.clear();
     localRuntimeId = 0;
@@ -675,6 +798,7 @@ void clearSyncedData() {
     autoBoltTickGate.reset();
     boltLatch.reset();
     clearChargeView();
+    unloadCursor.reset(); autoReloadSuppressed=false; inventoryOwner=nullptr;
     reloadTypePublished = 0;
     aimingProgressPublished = 0;
     isAimingPublished = false;
@@ -738,6 +862,19 @@ gun::HeatState syncedHeat(pack::ResourceId const& gunId, int slot, gun::HeatStat
 }
 uint64_t worldToken() { return worldSession.current(); }
 bool ownsClient(IClientInstance const* client) { return worldSession.current() && client && joinedClient.load()==client; }
+void configureUnloadKey(std::string const& text) { unloadKey=gun::unload::parseKey(text).value_or(gun::unload::KeyBinding{}); }
+void inputFocusLost() {
+    appFocused=false; triggerDown=false; unloadPressed=unloadKeyDown=false;
+    reloadKeyPressed=fireSelectPressed=inspectPressed=false;
+    for (auto& down:actionKeyDown) down=false;
+    localInventorySerial.fetch_add(1);
+}
+void inventoryAction(Player const& player,int slot) {
+    if (inventoryOwner.load()==&player && slot>=0) localInventorySerial.fetch_add(1);
+}
+void carriedItemSent(IClientInstance const* client) {
+    if (ownsClient(client)) localInventorySerial.fetch_add(1);
+}
 
 AnimationTiming animationTiming() {
     AnimationTiming result;
@@ -789,6 +926,41 @@ void enable() {
     // TACZ's default keys: G fire select, R reload, H inspect.
     listeners[1] = bus.emplaceListener<ll::event::input::KeyInputEvent>([](ll::event::input::KeyInputEvent& event) {
         int key = event.keyCode();
+        if (!event.isDown()) {
+            if (key=='G') actionKeyDown[0]=false;
+            if (key=='R') actionKeyDown[1]=false;
+            if (key=='H') actionKeyDown[2]=false;
+        }
+        auto held=[](int code) { return (GetKeyState(code)&0x8000)!=0; };
+        unsigned modifiers=(held(VK_LMENU)||held(VK_RMENU) ? gun::unload::Alt : 0)
+            | (held(VK_LCONTROL)||held(VK_RCONTROL) ? gun::unload::Ctrl : 0)
+            | (held(VK_LSHIFT)||held(VK_RSHIFT) ? gun::unload::Shift : 0);
+        if (key==unloadKey.key) {
+            bool was=unloadKeyDown.exchange(event.isDown());
+            if (!event.isDown()) {
+                if (key=='R') actionKeyDown[1]=false;
+                if (key=='G') actionKeyDown[0]=false;
+                if (key=='H') actionKeyDown[2]=false;
+                return;
+            }
+            DWORD process=0;
+            auto foreground=GetForegroundWindow();
+            if (foreground) GetWindowThreadProcessId(foreground,&process);
+            appFocused=foreground && process==GetCurrentProcessId();
+            if (unloadKey.matches(key,modifiers)) {
+                if (key=='R') actionKeyDown[1]=true;
+                if (key=='G') actionKeyDown[0]=true;
+                if (key=='H') actionKeyDown[2]=true;
+                if (!event.controller().mTextboxIsFocused && inGameplay() && appFocused && heldGun()) {
+                    event.cancel(); if (!was) unloadPressed=true;
+                }
+                return; // never fall through to R/G/H for the same chord
+            }
+        }
+        if (key=='R' && !gun::unload::ordinaryReload(key,modifiers,unloadKey)) {
+            actionKeyDown[1]=event.isDown();
+            return;
+        }
         if (key != 'G' && key != 'R' && key != 'H') return;
         bool wasDown = actionKeyDown[key == 'G' ? 0 : key == 'R' ? 1 : 2].exchange(event.isDown());
         if (!event.isDown() || event.controller().mTextboxIsFocused) return;

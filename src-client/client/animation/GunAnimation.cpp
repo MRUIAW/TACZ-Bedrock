@@ -408,6 +408,7 @@ bool hasStateMachine() { return session && session->machine; }
 void reload() { trigger("reload"); }
 void cancelReload() { trigger("cancel_reload"); }
 void inspect() { trigger("inspect"); }
+void interruptInspect() { trigger("inspect_break_out"); }
 void fireSelect() { trigger("fire_select"); }
 void movementTick() {
     std::vector<MovementSample> samples;

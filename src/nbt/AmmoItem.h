@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <functional>
 
 #include "pack/ResourceId.h"
 
@@ -19,10 +20,10 @@ int countAmmo(Player const& player, pack::ResourceId const& ammoId);
 
 // AbstractGunItem.findAndExtractInventoryAmmo: takes up to `needed` rounds from the inventory,
 // slot by slot. Returns how many were taken and syncs the inventory if any were.
-int extractAmmo(Player& player, pack::ResourceId const& ammoId, int needed);
+int extractAmmo(Player& player, pack::ResourceId const& ammoId, int needed, std::function<bool()> const& valid = {});
 
 // Gives per-ammo-sized stacks; drops overflow like /give. Returns inserted+dropped.
-int giveAmmo(Player& player, pack::ResourceId const& ammoId, int count);
+int giveAmmo(Player& player, pack::ResourceId const& ammoId, int count, std::function<bool()> const& valid = {});
 void enableAmmoInventory();
 void disableAmmoInventory();
 

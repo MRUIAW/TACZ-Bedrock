@@ -7,6 +7,7 @@
 #include "pack/ResourceId.h"
 
 class IClientInstance;
+class Player;
 
 // Client side of gun operation, after TACZ's ShootKey / LocalPlayerShoot / LocalPlayerFireSelect
 // / LocalPlayerReload: while a gun is held, the left mouse button is the trigger (vanilla attack
@@ -20,6 +21,10 @@ namespace tacz::client::shooter {
 // Zero outside ClientJoinLevelEvent..ClientExitLevelEvent; changes on every rejoin.
 uint64_t worldToken();
 bool ownsClient(IClientInstance const* client); // cached identity only, no native service access
+void configureUnloadKey(std::string const& text);
+void inputFocusLost();
+void inventoryAction(Player const& player,int slot);
+void carriedItemSent(IClientInstance const* client);
 
 void enable();
 void disable();

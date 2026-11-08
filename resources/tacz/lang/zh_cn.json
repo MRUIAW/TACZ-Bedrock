@@ -8,5 +8,8 @@
   "tooltip.tacz.gun.head_shot_multiplier": "%s 爆头伤害",
   "tooltip.tacz.gun.movement_speed": "移动速度：%s",
   "tooltip.tacz.gun.tips": "<<< 在游戏内按下 %s 打开改装界面 >>>",
-  "itemGroup.tab.tacz.ammo": "TAC | 弹药"
+  "itemGroup.tab.tacz.ammo": "TAC | 弹药",
+  "message.tacz.unload.no_ammo": "枪内没有可卸出的弹药。",
+  "message.tacz.unload.unsupported": "这把枪不支持主动卸弹。",
+  "message.tacz.unload.cannot": "当前无法卸弹。"
 }

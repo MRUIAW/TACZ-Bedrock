@@ -10,7 +10,9 @@
 
 #include "ll/api/io/Logger.h"
 #include "ll/api/memory/Hook.h"
+#include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/IClientInstance.h"
+#include "mc/client/game/ClientInstance.h"
 #include "mc/client/game/MinecraftGame.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
@@ -20,6 +22,7 @@
 #include "mc/network/LoopbackPacketSender.h"
 #include "mc/network/packet/PlayerAuthInputPacket.h"
 #include "mc/network/packet/PlayerActionPacket.h"
+#include "mc/network/packet/MobEquipmentPacket.h"
 #include "mc/deps/ecs/gamerefs_entity/EntityContext.h"
 #include "mc/deps/core/math/Vec2.h"
 #include "client/gameplay/ClientShooter.h"
@@ -30,6 +33,7 @@
 #include "model/CrawlPitch.h"
 #include "model/SprintInput.h"
 #include "gun/Sprint.h"
+#include "gun/UnloadKey.h"
 #include "mod/TaczMod.h"
 #include "net/GunPackets.h"
 #include "debug/RenderDebug.h"
@@ -226,6 +230,11 @@ LL_TYPE_INSTANCE_HOOK(AimSprintPacket,ll::memory::HookPriority::Normal,LoopbackP
         }
     }
     origin(packet); // mutable, fully constructed native packet; no copy/const-cast
+    if (packet.getId()==MinecraftPacketIds::PlayerEquipment) {
+        // Existing transport hook observes even rapid A->B->A hotbar changes.
+        auto client=ll::service::getClientInstance();
+        if (client && &client->getPacketSender()==static_cast<PacketSender*>(this)) shooter::carriedItemSent(&*client);
+    }
     hitinput::sent(*this, packet); // observe existing send hook; no new native hook
 }
 LL_TYPE_INSTANCE_HOOK(AimSprintState, ll::memory::HookPriority::Normal, LocalPlayer,
@@ -238,6 +247,7 @@ LL_TYPE_INSTANCE_HOOK(AimFocusHook, ll::memory::HookPriority::Normal, MinecraftG
     rightDown = false;
     togglePresses = 0;
     focusReset = true; // do not send gameplay packets or mutate frame-owned state here
+    shooter::inputFocusLost();
     origin();
 }
 }
@@ -391,6 +401,7 @@ void clear() {
 }
 void enable() {
     clear();
+    shooter::configureUnloadKey("Alt+R");
     holdToAim = true;
     screenDistance = 1.33f; sensitivityMultiplier = 1.f;
     crawlPitch = {};
@@ -407,6 +418,11 @@ void enable() {
         if (!std::isfinite(screenDistance) || screenDistance <= 0) screenDistance = 1.33f;
         sensitivityMultiplier = std::isfinite(sensitivityMultiplier) ? std::clamp(sensitivityMultiplier,0.f,2.f) : 1.f;
         crawlPitch = model::crawlPitchLimits(config);
+        auto binding = config.contains("unloadKey") && config["unloadKey"].is_string()
+            ? gun::unload::parseKey(config["unloadKey"].get<std::string>()).value_or(gun::unload::KeyBinding{})
+            : gun::unload::KeyBinding{};
+        config["unloadKey"] = binding.text();
+        shooter::configureUnloadKey(binding.text());
         config["hold_to_aim"] = holdToAim;
         config.erase("camera_bone_animation"); // 0.3.17: one switch, the live game Camera Shake option
         config["screen_distance_coefficient"] = screenDistance;

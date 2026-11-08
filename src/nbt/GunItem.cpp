@@ -111,7 +111,7 @@ nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& p
     }
 }
 
-bool writeSelectedGun(Player& player, GunItemState const& state) {
+bool writeSelectedGun(Player& player, GunItemState const& state, char const* reason) {
     ItemStack item(player.getSelectedItem());
     if (item.isNull()) return false;
     int before=item.mCount;
@@ -129,7 +129,7 @@ bool writeSelectedGun(Player& player, GunItemState const& state) {
     // setSelectedItem -> Inventory::setItem leaves old-gun -1 / new-gun +1
     // pending even though both counts are 1, blocking the next pickup's otherwise
     // balanced actions. Finish this server-side rewrite through the native API.
-    { debug::invwatch::ModWriteScope modWrite{"selected-commit",player.getSelectedItemSlot(),&player.getInventory()};
+    { debug::invwatch::ModWriteScope modWrite{reason,player.getSelectedItemSlot(),&player.getInventory()};
       model::writeServerInventorySlot(player.getInventory(),player.getSelectedItemSlot(),item); }
     // Keep the user-verified immediate NBT-only single-slot update. Commit only
     // its corresponding native baseline, never other slots' intermediate counts.

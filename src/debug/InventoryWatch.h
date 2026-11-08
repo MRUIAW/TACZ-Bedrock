@@ -18,15 +18,16 @@ inline uint64_t stableHash(std::string_view bytes) noexcept {
     return hash;
 }
 
-struct WriteMark { char const* reason="none"; int slot=-1; void const* container=nullptr; unsigned depth=0; };
+struct WriteMark { char const* reason="none"; int slot=-1; void const* container=nullptr; unsigned depth=0; unsigned* notifications=nullptr; };
 inline thread_local WriteMark writeMark;
 using WriteObserver=void(*)(WriteMark const&,bool) noexcept;
 inline std::atomic<WriteObserver> writeObserver=nullptr;
 class ModWriteScope {
     WriteMark previous;
+    unsigned notifications=0;
 public:
     ModWriteScope(char const* reason,int slot,void const* container=nullptr) noexcept : previous(writeMark) {
-        writeMark={reason,slot,container,previous.depth+1};
+        writeMark={reason,slot,container,previous.depth+1,&notifications};
         if (auto observer=writeObserver.load(std::memory_order_relaxed)) observer(writeMark,true);
     }
     ~ModWriteScope() noexcept {

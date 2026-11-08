@@ -8,5 +8,8 @@
   "tooltip.tacz.gun.head_shot_multiplier": "%s Headshot Damage",
   "tooltip.tacz.gun.movement_speed": "Movement speed: %s",
   "tooltip.tacz.gun.tips": "<<< Press %s in-game for Attachments >>>",
-  "itemGroup.tab.tacz.ammo": "TAC | Ammo"
+  "itemGroup.tab.tacz.ammo": "TAC | Ammo",
+  "message.tacz.unload.no_ammo": "The gun has no ammunition to unload.",
+  "message.tacz.unload.unsupported": "This gun does not support active unloading.",
+  "message.tacz.unload.cannot": "Cannot unload ammunition right now."
 }

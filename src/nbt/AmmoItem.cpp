@@ -73,24 +73,26 @@ pack::AmmoInsertion insertionPlan(Inventory const& inventory,ItemStack const& so
     }
     return pack::planAmmoInsertion(slots,source.mCount,limit);
 }
-int insertAmmo(Player& player,ItemStack& source,int limit) {
+int insertAmmo(Player& player,ItemStack& source,int limit,std::function<bool()> const& valid) {
     auto& inventory=player.getInventory();
     auto incoming=canonicalAmmo(source);
     auto plan=insertionPlan(inventory,source,limit);
     // Merge all compatible stacks first, then use empty slots. Do not replace
     // unrelated NBT/custom names, and do not silently transform legacy base items.
+    int inserted=0;
     for (int slot=0;slot<static_cast<int>(plan.additions.size());++slot) {
         int amount=plan.additions[slot]; if (!amount) continue;
+        if (valid && !valid()) break;
         auto const& target=inventory.getItem(slot);
         bool empty=target.isNull();
         auto copy=empty ? ItemStack(incoming) : canonicalAmmo(target);
         int old=empty ? 0 : target.mCount;
         { debug::invwatch::ModWriteScope modWrite{"give-ammo",slot,&inventory};
           copy.set(old+amount); inventory.setItemWithForceBalance(slot,copy,true); }
+        inserted+=amount; // count completed native effects even if the next validation fails
         sendTrackedInventorySlot(player,slot,old,"give-ammo");
     }
-    int inserted=int(source.mCount)-plan.remaining;
-    source.set(plan.remaining); // leave uninserted rounds in the ground/caller stack
+    source.set(int(source.mCount)-inserted); // leave uninserted rounds in the caller stack
     return inserted;
 }
 static_assert(std::is_same_v<decltype(&ItemStackBase::hasSameUserData),bool (ItemStackBase::*)(ItemStackBase const&) const>);
@@ -131,36 +133,43 @@ int countAmmo(Player const& player, pack::ResourceId const& ammoId) {
     });
 }
 
-int extractAmmo(Player& player, pack::ResourceId const& ammoId, int needed) {
+int extractAmmo(Player& player, pack::ResourceId const& ammoId, int needed, std::function<bool()> const& valid) {
     if (needed <= 0) return 0;
     auto& inventory = player.getInventory();
-    return gun::extractInventoryAmmo(inventory.getContainerSize(), needed, [&](int slot) {
+    int taken=0;
+    for (int slot=0;slot<inventory.getContainerSize() && taken<needed;++slot) {
+        if (valid && !valid()) break;
         auto const& item = inventory.getItem(slot);
-        return readAmmoId(item) == ammoId ? int(item.mCount) : 0;
-    }, [&](int slot, int amount) {
-        auto const& item = inventory.getItem(slot);
+        if (readAmmoId(item)!=ammoId) continue;
+        int amount=std::min(int(item.mCount),needed-taken);
+        if (amount<=0) continue;
         int before=item.mCount;
         // External server-authoritative consumption must not remain an ordinary
         // unbalanced inventory action that can coalesce with the next pickup.
         ItemStack remaining(item);
         remaining.remove(amount);
+        if (valid && !valid()) break;
         { debug::invwatch::ModWriteScope modWrite{"ammo-extract",slot,&inventory};
           inventory.setItemWithForceBalance(slot,remaining,true); }
+        taken+=amount;
         sendTrackedInventorySlot(player,slot,before,"extract");
-    });
+    }
+    return taken;
 }
 
-int giveAmmo(Player& player, pack::ResourceId const& ammoId, int count) {
+int giveAmmo(Player& player, pack::ResourceId const& ammoId, int count, std::function<bool()> const& valid) {
     auto const& packs=TaczMod::getInstance().gunPacks();
     auto ammo=packs.ammo(ammoId); if (!ammo || count<=0) return 0;
     int limit=pack::ammoStackLimit(ammo->index.stackSize),given=0,dropped=0;
     for (int chunk:pack::splitAmmo(count,limit)) {
+        if (valid && !valid()) break;
         ItemStack stack; stack.reinit("tacz:ammo",chunk,0);
         if (stack.isNull()) break;
         auto tag=std::make_unique<CompoundTag>(); (*tag)[AmmoId]=StringTag{ammoId.toString()};
         stack.setUserData(std::move(tag));
-        int inserted=insertAmmo(player,stack,limit); given+=inserted;
+        int inserted=insertAmmo(player,stack,limit,valid); given+=inserted;
         if (!stack.isNull()) {
+            if (valid && !valid()) break;
             int remaining=stack.mCount;
             if (!player.drop(stack,false)) break;
             dropped+=remaining;

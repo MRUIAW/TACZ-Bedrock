@@ -30,10 +30,12 @@ namespace {
 namespace pure=debug::invwatch;
 using Clock=std::chrono::steady_clock;
 std::atomic<bool> enabled=false;
+std::atomic<bool> running=false;
 std::atomic<uint64_t> ticks=0;
 std::atomic<DWORD> serverThread=0;
 DWORD threadId() noexcept { return GetCurrentThreadId(); }
 uint64_t nextBinding=0;
+uint64_t bindingGeneration() noexcept { return nextBinding==UINT64_MAX ? 0 : ++nextBinding; }
 std::vector<ll::event::ListenerPtr> listeners;
 std::mutex recordsMutex;
 std::deque<std::string> records;
@@ -43,6 +45,7 @@ pure::RateLimit rate;
 auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 uint64_t second() { return std::chrono::duration_cast<std::chrono::seconds>(Clock::now().time_since_epoch()).count(); }
 void record(std::string line) {
+    if (!enabled) return;
     std::lock_guard lock(recordsMutex);
     if (records.size()<256) records.push_back(std::move(line)+" seq="+std::to_string(++sequence));
     else ++queueDropped;
@@ -78,16 +81,20 @@ struct Binding final : ContainerContentChangeListener {
     Player* player;
     Inventory* inventory;
     int64_t playerKey;
-    uint64_t id=++nextBinding;
+    uint64_t id=bindingGeneration();
     int dimension;
+    int slotCount;
     std::string name;
     std::shared_ptr<pure::Lifetime> lifetime=std::make_shared<pure::Lifetime>();
     std::unique_ptr<Bedrock::PubSub::Subscription> removed;
     pure::Revisions revisions;
+    gun::unload::SlotIdentity identity{id};
     std::mutex revisionMutex;
     std::atomic<uint64_t> holdGeneration=0;
     explicit Binding(Player& owner):player(&owner),inventory(&owner.getInventory()),
-        playerKey(owner.getOrCreateUniqueID().rawID),dimension(static_cast<int>(owner.getDimensionId())),name(owner.getRealName()) {
+        playerKey(owner.getOrCreateUniqueID().rawID),dimension(static_cast<int>(owner.getDimensionId())),
+        slotCount(inventory->getContainerSize()),name(owner.getRealName()) {
+        if (!id) { inventory=nullptr; lifetime->live=false; return; }
         // Direct initialization deliberately avoids Subscription's MCNAPI move assignment.
         auto* connector=inventory->getContainerRemovedConnector();
         if (!connector) {
@@ -116,9 +123,15 @@ struct Binding final : ContainerContentChangeListener {
     void containerContentChanged(int slot) noexcept override {
         try {
             uint64_t revision;
-            { std::lock_guard lock(revisionMutex); revision=revisions.next(slot); }
             bool main=threadId()==serverThread.load();
             auto mark=pure::writeMark;
+            unsigned unknown=0;
+            { std::lock_guard lock(revisionMutex);
+              identity.notify(slot,main,mark.container==inventory,mark.slot,mark.depth,mark.reason,
+                  mark.notifications ? *mark.notifications : unknown);
+              if (slot<0 || slot>=slotCount) identity.revoked=true;
+              if (!enabled) return;
+              revision=revisions.next(slot); }
             std::string line=prefix()+" event=callback slot="+std::to_string(slot)
                 +" selected="+std::to_string(main && lifetime->live && inventory && player ? player->getSelectedItemSlot() : -1)
                 +" thread="+(main ? "server" : "other")
@@ -137,6 +150,7 @@ struct Binding final : ContainerContentChangeListener {
 };
 pure::Registry<int64_t,Binding> bindings;
 void writeObservation(pure::WriteMark const& mark,bool enter) noexcept {
+    if (!enabled) return;
     if (threadId()!=serverThread.load()) return;
     try {
         bindings.each([&](int64_t,Binding& binding) {
@@ -151,11 +165,13 @@ void writeObservation(pure::WriteMark const& mark,bool enter) noexcept {
     } catch (...) { std::lock_guard lock(recordsMutex); ++queueDropped; }
 }
 void attach(Player& player) {
-    if (!enabled || !player.isAlive() || player.isDead()) return;
+    if (!running || !player.isAlive() || player.isDead()) return;
     auto key=player.getOrCreateUniqueID().rawID;
     auto* old=bindings.find(key);
+    bool revoked=false;
+    if (old) { std::lock_guard lock(old->revisionMutex); revoked=old->identity.revoked; }
     if (old && (old->player!=&player || old->inventory!=&player.getInventory() || !old->lifetime->live
-        || old->dimension!=static_cast<int>(player.getDimensionId()))) {
+        || old->dimension!=static_cast<int>(player.getDimensionId()) || revoked)) {
         // An expired publisher has already disabled dereferencing of its container.
         bindings.detach(key); old=nullptr;
     }
@@ -168,29 +184,47 @@ void detach(Player& player,char const* reason) {
 }
 }
 void observeHold(Player& player,uint64_t generation) {
-    if (!enabled) return;
+    if (!running) return;
     if (auto* binding=bindings.find(player.getOrCreateUniqueID().rawID)) binding->holdGeneration=generation;
 }
 void setEnabled(bool value) {
     if (value==enabled) return;
-    if (!value) { disable(); return; }
+    if (!running) enable();
+    enabled=value;
+    pure::writeObserver=value ? writeObservation : nullptr;
+    if (value) { record("[invwatch] event=enabled sharedProductionBinding=1 linesPerSecond=64"); flush(); }
+}
+gun::unload::SlotStamp stamp(Player& player) {
+    if (!running || threadId()!=serverThread.load() || !player.isAlive() || player.isDead()) return {};
+    auto* binding=bindings.find(player.getOrCreateUniqueID().rawID);
+    int slot=player.getSelectedItemSlot();
+    if (!binding || !binding->lifetime->live || slot<0 || slot>8 || binding->player!=&player
+        || binding->inventory!=&player.getInventory() || binding->dimension!=static_cast<int>(player.getDimensionId())) return {};
+    std::lock_guard lock(binding->revisionMutex);
+    if (binding->identity.revoked) return {};
+    return {binding->id,binding->identity.replacement[slot],slot};
+}
+bool matches(Player& player,gun::unload::SlotStamp const& value) {
+    return value && stamp(player)==value;
+}
+void enable() {
+    if (running.exchange(true)) return;
     serverThread=threadId();
-    enabled=true;
     auto& bus=ll::event::EventBus::getInstance();
     listeners.push_back(bus.emplaceListener<ll::event::PlayerJoinEvent>([](auto& event) { attach(event.self()); }));
     listeners.push_back(bus.emplaceListener<ll::event::PlayerDisconnectEvent>([](auto& event) { detach(event.self(),"disconnect"); }));
     listeners.push_back(bus.emplaceListener<ll::event::PlayerDieEvent>([](auto& event) { detach(event.self(),"die"); }));
     listeners.push_back(bus.emplaceListener<ll::event::PlayerRespawnEvent>([](auto& event) { detach(event.self(),"respawn-before"); }));
-    listeners.push_back(bus.emplaceListener<ll::event::ServerStoppingEvent>([](auto&) { disable(); }));
+    listeners.push_back(bus.emplaceListener<ll::event::ServerStoppingEvent>([](auto&) {
+        bindings.clear(); // keep lifecycle listeners for the next integrated world
+        enabled=false; pure::writeObserver=nullptr;
+    }));
     listeners.push_back(bus.emplaceListener<ll::event::ServerLevelTickEvent>([](auto& event) {
         serverThread=threadId(); ++ticks;
         event.level().forEachPlayer([](Player& player) { attach(player); return true; });
-        flush();
+        if (enabled) flush();
     }));
     if (auto level=ll::service::getLevel()) level->forEachPlayer([](Player& player) { attach(player); return true; });
-    pure::writeObserver=writeObservation;
-    record("[invwatch] event=enabled allOnlinePlayers=1 linesPerSecond=64 inventoryOnly=1");
-    flush();
 }
 void dump() {
     if (!enabled) return;
@@ -204,6 +238,7 @@ void dump() {
     flush();
 }
 void disable() {
+    running=false;
     enabled=false;
     pure::writeObserver=nullptr;
     bindings.clear();

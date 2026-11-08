@@ -12,7 +12,7 @@ constexpr std::array allKeys{sync::Key::ShootCoolDown, sync::Key::MeleeCoolDown,
     sync::Key::AimingProgress, sync::Key::DrawCoolDown, sync::Key::IsAiming, sync::Key::SprintTime, sync::Key::IsBolting,
     sync::Key::HeatAmount, sync::Key::IsOverheatLocked, sync::Key::HeatIdentity,
     sync::Key::ChargeProgress, sync::Key::IsCharging, sync::Key::ChargeReady, sync::Key::ChargeSequence, sync::Key::ChargeScope,
-    sync::Key::HasUnloadAmmoScript, sync::Key::CanUnloadAmmo, sync::Key::UnloadIdentity};
+    sync::Key::HasUnloadAmmoScript, sync::Key::CanUnloadAmmo, sync::Key::UnloadIdentity, sync::Key::UnloadScope};
 constexpr uint64_t actorId = 0xfedcba9876543210ull;
 constexpr std::array reloadSprintKeys{sync::Key::ReloadState, sync::Key::SprintTime};
 sync::Snapshot active() {
@@ -32,7 +32,7 @@ void checkRejected(std::string const& bytes, sync::DecodeError expected) {
 
 TEST_CASE("Shooter sync schema follows Java declaration order types defaults and ALL") {
     sync::Snapshot state;
-    REQUIRE(sync::KeyCount == 19);
+    REQUIRE(sync::KeyCount == 20);
     for (size_t i = 0; i < allKeys.size(); ++i) {
         CHECK(static_cast<size_t>(allKeys[i]) == i);
         CHECK(sync::mode(allKeys[i]) == sync::SyncMode::All);
@@ -46,7 +46,7 @@ TEST_CASE("Shooter sync schema follows Java declaration order types defaults and
         sync::Key::ReloadState, sync::Key::AimingProgress, sync::Key::DrawCoolDown, sync::Key::IsAiming, sync::Key::SprintTime, sync::Key::IsBolting,
         sync::Key::HeatAmount, sync::Key::IsOverheatLocked, sync::Key::HeatIdentity,
         sync::Key::ChargeProgress, sync::Key::IsCharging, sync::Key::ChargeReady, sync::Key::ChargeSequence, sync::Key::ChargeScope,
-        sync::Key::HasUnloadAmmoScript, sync::Key::CanUnloadAmmo, sync::Key::UnloadIdentity});
+        sync::Key::HasUnloadAmmoScript, sync::Key::CanUnloadAmmo, sync::Key::UnloadIdentity, sync::Key::UnloadScope});
     CHECK(sync::full(actorId, state).entries.size() == sync::KeyCount);
 }
 
@@ -161,7 +161,7 @@ TEST_CASE("Shooter sync each key changes and returns to its Java default indepen
     std::array<sync::Value, sync::KeyCount> values{int64_t{120}, int64_t{22},
         gun::ReloadState{gun::ReloadStateType::EmptyFinishing, 55}, .6f, int64_t{12}, true, .3f, true,
         25.f, true, int64_t{123},
-        .7f, true, true, int64_t{4}, int64_t{8}, true, true, int64_t{42}};
+        .7f, true, true, int64_t{4}, int64_t{8}, true, true, int64_t{42}, int64_t{99}};
     for (size_t i = 0; i < allKeys.size(); ++i) {
         sync::Snapshot state;
         sync::Baseline baseline;
