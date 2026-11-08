@@ -35,6 +35,8 @@
 #include "server/HitDiagnostic.h"
 #include "server/BulletSystem.h"
 #include "server/InventoryWatch.h"
+#include "server/RecoilSync.h"
+#include "nbt/InventorySync.h"
 
 namespace tacz::server::probe {
 namespace {
@@ -216,8 +218,15 @@ void registerCommands() {
     command.overload<RenderToggleParams>().text("rdebug").text("ammosync").required("value")
         .execute([](CommandOrigin const&,CommandOutput& output,RenderToggleParams const& params) {
             if (params.value<0 || params.value>1) return output.error("ammosync: 0 or 1 (default off; 1 re-arms capped logs)");
-            debug::setAmmoSync(params.value!=0);
+            if (!nbt::setAmmoSyncDiagnostics(params.value!=0)) return output.error("Ammo sync send hook installation failed");
             output.success("Ammo sync diagnostics changed (256 samples/path; integrated client shares switch)");
+        });
+    command.overload<RenderToggleParams>().text("rdebug").text("recoilsync").required("value")
+        .execute([](CommandOrigin const& origin,CommandOutput& output,RenderToggleParams const& params) {
+            if (params.value<0 || params.value>1) return output.error("recoilsync: 0 or 1 (default off)");
+            if (!recoilsync::setEnabled(params.value!=0)) return output.error("Recoil sync send hook installation failed");
+            if (auto* player=originPlayer(origin)) player->sendMessage("[TACZ] recoilsync="+std::to_string(params.value)+" (server only; client: /taczrecoil diag 1)");
+            output.success("Read-only recoil sync diagnostics changed (16 pushes/player/revision; 400 ticks/window)");
         });
     command.overload<RenderToggleParams>().text("rdebug").text("recoilpush").required("value")
         .execute([](CommandOrigin const& origin,CommandOutput& output,RenderToggleParams const& params) {

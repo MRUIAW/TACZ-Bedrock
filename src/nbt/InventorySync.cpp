@@ -3,6 +3,8 @@
 #include <type_traits>
 #include <vector>
 #include "debug/AmmoSyncDebug.h"
+#include "debug/RecoilSync.h"
+#include "server/RecoilSync.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/service/Bedrock.h"
 #include "mc/world/item/ItemStack.h"
@@ -66,6 +68,7 @@ PendingGroups pendingGroups(InventoryTransactionManager const& manager) {
 using SendPacket=void (ServerPlayer::*)(Packet&) const;
 static_assert(std::is_same_v<decltype(&ServerPlayer::$sendNetworkPacket),SendPacket>);
 LL_TYPE_INSTANCE_HOOK(AmmoSyncSend,ll::memory::HookPriority::Normal,ServerPlayer,&ServerPlayer::$sendNetworkPacket,void,Packet& packet) {
+    if (debug::recoilsync::enabled.load(std::memory_order_relaxed)) server::recoilsync::sent(*this,packet);
     if (debug::ammoSync && ll::service::getLevel() && !isClientSide()) {
         if (packet.getId()==MinecraftPacketIds::InventorySlot) {
             auto const& p=static_cast<InventorySlotPacket const&>(packet);
@@ -221,7 +224,14 @@ LL_TYPE_INSTANCE_HOOK(AmmoSyncReceiveTransaction,ll::memory::HookPriority::Norma
 }
 bool contentHook=false,transactionHook=false;
 #endif
-bool slotHook=false,pickupHook=false,rangedHook=false,sendHook=false,actionHook=false;
+bool slotHook=false,pickupHook=false,rangedHook=false,actionHook=false;
+debug::recoilsync::SendOwners sendOwners;
+bool retainSend(bool ammo,bool value) {
+    auto result=sendOwners.set(ammo,value,[] { return AmmoSyncSend::hook()==0; },[] { AmmoSyncSend::unhook(); });
+    if (!ammo) logger().info("[recoil-sync-hook] ammo={} recoil={} references={} installed={} operationOk={} revision={}",
+        sendOwners.ammo,sendOwners.recoil,sendOwners.references(),sendOwners.installed,result,debug::recoilsync::revision.load());
+    return result;
+}
 }
 void sendTrackedInventorySlot(Player& player,int slot,int before,char const* reason) {
     if (!inventoryMenu(player) || slot<0 || slot>=player.getInventory().getContainerSize()) return;
@@ -252,7 +262,6 @@ void enableInventorySyncDiagnostics() {
     slotHook=AmmoSyncSlotChanged::hook()==0;
     pickupHook=AmmoSyncPickup::hook()==0;
     rangedHook=AmmoSyncRanged::hook()==0;
-    sendHook=AmmoSyncSend::hook()==0;
     actionHook=AmmoSyncAction::hook()==0;
 #ifdef TACZ_CLIENT
     receiveHook=AmmoSyncReceive::hook()==0;
@@ -260,14 +269,19 @@ void enableInventorySyncDiagnostics() {
     transactionHook=AmmoSyncReceiveTransaction::hook()==0;
     logger().info("[ammo-sync] client install slot={} content={} transaction={}",receiveHook,contentHook,transactionHook);
 #endif
-    logger().info("[ammo-sync] install slotChanged={} pickup={} vanillaRanged={} packetSend={} action={} default=off cap=256/path",slotHook,pickupHook,rangedHook,sendHook,actionHook);
+    logger().info("[ammo-sync] install slotChanged={} pickup={} vanillaRanged={} packetSend={} action={} default=off cap=256/path",slotHook,pickupHook,rangedHook,sendOwners.installed,actionHook);
 }
+bool setAmmoSyncDiagnostics(bool enabled) {
+    if (!retainSend(true,enabled)) return false;
+    debug::setAmmoSync(enabled); return true;
+}
+bool retainRecoilSyncSend(bool enabled) { return retainSend(false,enabled); }
 void disableInventorySyncDiagnostics() {
-    debug::setAmmoSync(false);
+    server::recoilsync::setEnabled(false);
+    setAmmoSyncDiagnostics(false);
     if (slotHook) AmmoSyncSlotChanged::unhook(); slotHook=false;
     if (pickupHook) AmmoSyncPickup::unhook(); pickupHook=false;
     if (rangedHook) AmmoSyncRanged::unhook(); rangedHook=false;
-    if (sendHook) AmmoSyncSend::unhook(); sendHook=false;
     if (actionHook) AmmoSyncAction::unhook(); actionHook=false;
 #ifdef TACZ_CLIENT
     if (receiveHook) AmmoSyncReceive::unhook(); receiveHook=false;

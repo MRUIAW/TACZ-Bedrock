@@ -1,5 +1,6 @@
 #include "server/HitInput.h"
 #include "server/HitDiagnostic.h"
+#include "server/RecoilSync.h"
 
 #include <array>
 #include <mutex>
@@ -68,6 +69,7 @@ LL_TYPE_INSTANCE_HOOK(ReceivedAuthInput, ll::memory::HookPriority::Normal, Serve
         }
         if (transition) hitdiag::teleportEvent(level, key, *transition);
         hitdiag::receivedInput(*player); // no input/shooter lock held
+        recoilsync::received(*player,packet.mClientTick->mValue);
     }
     origin(source, packet);
 }

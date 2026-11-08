@@ -2,6 +2,8 @@
 #include "server/InventoryWatch.h"
 #include "debug/InventoryWatch.h"
 #include "server/HitInput.h"
+#include "server/RecoilSync.h"
+#include "debug/RecoilSync.h"
 
 #include <array>
 #include <chrono>
@@ -441,8 +443,13 @@ void applyRecoilPush(Player& player, pack::ResourceId const& gunId, pack::GunDat
         data.bullet.bulletAmount, aim.direction, {before.x, before.y, before.z});
     if (!push) return;
     auto const& after = push->velocity;
+    auto syncShot = recoilsync::arm(player);
     player.lerpMotion(Vec3{static_cast<float>(after.x), static_cast<float>(after.y), static_cast<float>(after.z)});
+    Vec3 afterLerp;
+    if (syncShot) afterLerp = player.getPosDelta();
     player.sendMotionPacketIfNeeded(); // ordinary virtual calls, same path as AmmoExplosion
+    if (syncShot) recoilsync::call(player,*syncShot,
+        Vec3{static_cast<float>(after.x),static_cast<float>(after.y),static_cast<float>(after.z)},afterLerp,player.getPosDelta());
     if (!debug::recoilPush) return;
     logger().info("[recoil-push] gun={} type={} strength={:.6f} dir=({:.6f},{:.6f},{:.6f}) vBefore=({:.6f},{:.6f},{:.6f}) vAfter=({:.6f},{:.6f},{:.6f}) tick={} passenger={} player={}",
         gunId.toString(), gun::recoilPushTypeName(push->type), push->strength,
@@ -944,6 +951,7 @@ void tick(Level& level) {
     level.forEachPlayer([&](Player& player) {
         observeSelection(player, stateOf(player));
         traceRecoilPush(player, stateOf(player));
+        recoilsync::tick(player);
         return true;
     });
     for (auto& [id, s] : states) {
@@ -1113,6 +1121,7 @@ void enable() {
         tick(event.level());
     });
     listeners[1] = bus.emplaceListener<ll::event::PlayerDisconnectEvent>([](ll::event::PlayerDisconnectEvent& event) {
+        recoilsync::erase(event.self());
         std::lock_guard lock(mutex);
         auto            key = keyOf(event.self());
         sprintPolicy(event.self(),false);
@@ -1126,6 +1135,7 @@ void enable() {
         if (logic) logic->removeShooter(key);
     });
     listeners[2] = bus.emplaceListener<ll::event::ServerStoppingEvent>([](ll::event::ServerStoppingEvent&) {
+        recoilsync::clear();
         std::lock_guard lock(mutex);
         states.clear();
         { std::lock_guard syncLock(syncQueueMutex); pendingFullSync.clear(); }
@@ -1133,12 +1143,14 @@ void enable() {
         logic.reset(); // a fresh Lua state per world, as TACZ reloads scripts with the data packs
     });
     listeners[3] = bus.emplaceListener<ll::event::PlayerDieEvent>([](ll::event::PlayerDieEvent& event) {
+        recoilsync::erase(event.self());
         queueShootSprintReset(event.self());
     });
     listeners[5] = bus.emplaceListener<ll::event::PlayerJoinEvent>([](ll::event::PlayerJoinEvent& event) {
         queueFullSync(event.self(), "join");
     });
     listeners[4] = bus.emplaceListener<ll::event::PlayerRespawnEvent>([](ll::event::PlayerRespawnEvent& event) {
+        recoilsync::erase(event.self());
         queueShootSprintReset(event.self());
         queueFullSync(event.self(), "respawn");
     });

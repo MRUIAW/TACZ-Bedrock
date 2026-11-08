@@ -1,4 +1,5 @@
 #include "client/HitInput.h"
+#include "client/RecoilSync.h"
 
 #include <mutex>
 #include "ll/api/service/TargetedBedrock.h"
@@ -19,6 +20,7 @@ void sent(LoopbackPacketSender& sender, Packet const& packet) {
     if (!client || !shooter::ownsClient(&*client) || &client->getPacketSender() != static_cast<PacketSender*>(&sender)
         || client->getClientSubId() != packet.mSenderSubId) return;
     auto const& auth = static_cast<PlayerAuthInputPacket const&>(packet);
+    recoilsync::sentInput(token,auth.mClientTick->mValue);
     std::lock_guard lock(mutex);
     world = token; tick = auth.mClientTick->mValue;
 }

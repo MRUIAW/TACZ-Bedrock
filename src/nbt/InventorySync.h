@@ -9,4 +9,6 @@ void sendTrackedInventorySlot(Player& player,int slot,int before,char const* rea
 void recordSentInventorySlot(Player& player,int slot,int before,char const* reason);
 void enableInventorySyncDiagnostics();
 void disableInventorySyncDiagnostics();
+bool setAmmoSyncDiagnostics(bool enabled);
+bool retainRecoilSyncSend(bool enabled);
 }

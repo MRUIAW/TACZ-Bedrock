@@ -41,6 +41,7 @@
 #include "client/sound/GunSound.h"
 #include "client/HitDiagnostic.h"
 #include "client/HitInput.h"
+#include "client/RecoilSync.h"
 #include "client/animation/GunAnimation.h"
 #include "client/animation/ViewTurnInertia.h"
 #include "client/gameplay/ClientAim.h"
@@ -474,6 +475,7 @@ void frame() {
         glm::dvec3 position{0};
     };
     static MotionTrace motionTrace;
+    recoilsync::frame(*player,worldSession.current(),clientTickCount.load());
     if (debug::recoilPush && life.usable) {
         auto p = player->getPosition();
         glm::dvec3 position{p.x,p.y,p.z};
@@ -693,6 +695,7 @@ void endWorld(IClientInstance const* client) {
     bullet::clear();
     holes::clear();
     hitinput::clear();
+    recoilsync::clear();
     worldSession.close();
     clearSyncedData();
     turn::clear();
@@ -765,6 +768,7 @@ void adjustShootInterval(int64_t delta) {
 }
 
 void enable() {
+    recoilsync::enable();
     auto& bus = ll::event::EventBus::getInstance();
 
     listeners[0] = bus.emplaceListener<ll::event::input::MouseInputEvent>([](ll::event::input::MouseInputEvent& event) {
@@ -835,6 +839,7 @@ void enable() {
 }
 
 void disable() {
+    recoilsync::disable();
     aim::disable();
     if (hooked) ShooterFrameHook::unhook();
     if (leaveHooked) LeaveWorldHook::unhook();

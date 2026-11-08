@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.48] - 2026-11-08
+
+### Added
+
+- Default-off read-only recoil motion synchronization diagnostics: server
+  `/tacz rdebug recoilsync 1|0` and local client `/taczrecoil diag 0|1|status`.
+  Reuse existing send/frame/input/tick observers with bounded windows, motion
+  readbacks, authority snapshots and zero-displacement heartbeats. No new hooks,
+  packets or changes to recoil application. See `docs/RECOIL-SYNC-DIAG-0.4.48.md`.
+
 ## [0.4.47] - 2026-11-08
 
 ### Added
