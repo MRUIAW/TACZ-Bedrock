@@ -24,6 +24,7 @@ nlohmann::json parseJsonText(std::string_view text);
 
 PackMeta      parsePackMeta(nlohmann::json const& json);
 GunData       parseGunData(nlohmann::json const& json);
+AttachmentMeleeData parseAttachmentMeleeData(nlohmann::json const& json);
 GunIndexData  parseGunIndex(nlohmann::json const& json);
 AmmoIndexData parseAmmoIndex(nlohmann::json const& json);
 GunDisplay    parseGunDisplay(nlohmann::json const& json);
