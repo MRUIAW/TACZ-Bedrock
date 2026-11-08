@@ -293,7 +293,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 0.4.49 | 11-08 | recoil push 显式向本人发送原版 SetActorMotion，总速度与原生 input/replay tick；默认开启、可 A/B 回退，扩展既有诊断；**实机通过**，见 [RECOIL-MOTION-PACKET-0.4.49](RECOIL-MOTION-PACKET-0.4.49.md) |
 | 0.4.48 | 11-08 | 默认关闭的 recoilsync 只读运动同步取证，双端独立命令、发送包/速度读回/权威状态与客户端零位移心跳；无新增 hook/包，不改变推力。已采样，定位根因（`sendMotionPacketIfNeeded` 未向所有者发包），见 [RECOIL-SYNC-DIAG-0.4.48](RECOIL-SYNC-DIAG-0.4.48.md) |
 | 0.4.47 | 11-08 | 持枪原生 crawl 鼠标 pitch 上45°/下30°限制，可配置；向内恢复不 snap，ADS 缩放后夹角且不依赖 FOV base；程序化后坐力绕过。**已实现待验收**，见 [CRAWL-PITCH-0.4.47](CRAWL-PITCH-0.4.47.md) |
-| 0.4.46 | 11-08 | 默认关闭的服务端 invwatch 只读库存监听诊断、影子 revision 与本模组写回标签；不接主动卸弹。初步实机数据（非隔离世界）：同槽同 ID 不同 NBT 换枪、同 ID 两枪互换都触发回调，回调在服务端主线程且为赋值之后，本模组写回可与外部改动区分，断线正确退订；等值 NBT 替换、重生/换维度重注册仍待测。见 [INVWATCH-0.4.46](INVWATCH-0.4.46.md) |
+| 0.4.46 | 11-08 | 默认关闭的服务端 invwatch 只读库存监听诊断、影子 revision 与本模组写回标签；不接主动卸弹。**实机取证通过**（2026-11-08，BDS 与本地单人存档，非隔离世界）：同槽同 ID 不同 NBT 换枪、同 ID 两枪互换（含 NBT 完全相同的两把）都触发回调且槽位 revision 递增；回调在服务端主线程且为赋值之后；本模组写回可与外部改动区分；断线、死亡重生、换维度均先 detach 再注册新 binding，不复用旧 revision。基岩版没有数字键互换，该项不适用。结论：listener + 槽位 revision 方案成立，主动卸弹入口可接通。见 [INVWATCH-0.4.46](INVWATCH-0.4.46.md) |
 | 0.4.45 | 11-08 | 枪本体 recoil push 与服务端原生运动、共享 round aim、3 tick 只读诊断；**实机未通过**：推力被客户端预测吞掉，单发推不动、连发才“瞬移”，运动同步待修，配件留阶段 7。见 [RECOIL-PUSH-0.4.45](RECOIL-PUSH-0.4.45.md) |
 | 0.4.44 | 11-08 | 修复 0.4.42/0.4.43 的 BDS 握手拒绝：自动注册的卸弹前置包设为可选；编译期契约 + 全局处理器静态检查，无新增 hook/符号/空处理器，主动入口仍未接。**实机通过**（客户端可正常连接 BDS）。见 [UNLOAD-PACKET-OPTIONAL-0.4.44](UNLOAD-PACKET-OPTIONAL-0.4.44.md) |
 | 0.4.43 | 11-08 | 原生 crawl 的动画、LIE 散布与镜头倍率；无新增 hook/符号/网络包，**实机通过**（该版本本身连接 BDS 会被拒绝，在 0.4.44 上验收），见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |

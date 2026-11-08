@@ -171,7 +171,7 @@
 | 用户操作 | 需要日志证明什么 / 失败条件 |
 |---|---|
 | 创造栏从同一枪条目重新拿枪覆盖所选热键槽 | 原 scope 后确有该 Inventory/slot 回调，影子 revision 变化；GunId/数量相同不被过滤。若 UI 不允许直接覆盖，记录具体替换操作，不虚报覆盖通过。 |
-| 物品栏/箱子 UI 把 A、B 交换到同一所选槽（含数字键、拖拽、shift 快捷） | 路径分类逐一记录；回调目标是玩家 Inventory 而不是只观察箱子；different-NBT 与完全等值分别结果。只看到 slotChanged/发包不能通过。 |
+| 物品栏/箱子 UI 把 A、B 交换到同一所选槽（含拖拽、shift 快捷；基岩版没有数字键互换） | 路径分类逐一记录；回调目标是玩家 Inventory 而不是只观察箱子；different-NBT 与完全等值分别结果。只看到 slotChanged/发包不能通过。 |
 | 先丢弃当前枪，再拾取 B；A 拾回；快速 A→空→B 或 A→B→A | 中间离开也提高 revision，最终 GunId/NBT 与 arm 时相同仍 would-reject；不可只检查最终快照。 |
 | `/replaceitem entity @s slot.hotbar 0 tacz:modern_kinetic_gun 1 0`（先选第1槽，语法由该版帮助核对） | 该命令通常不带 GunId，所以先验证清枪/基础 item 替换的回调；不能把它称“同 ID 枪 NBT 替换”通过。同 ID NBT 组需 UI 或已批准能携 NBT 的测试工具，**不为此在本任务新增 setter/hook 命令**。 |
 | /tacz give gun 同 ID、清空后再给、容器已有两把枪交换 | 新物品 insertion 不能被模组 own-write 标签豁免。若给到其它槽，应只改变那个槽 revision，不误作主手 replacement。 |

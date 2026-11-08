@@ -125,7 +125,7 @@ HeldContext commit、fireRound、fire-select、reload 完成；tickHeat 经脚�
 | 操作 | 该看什么 / 如何判断 |
 |---|---|
 | 1. 创造栏覆盖手持槽：不同NBT与完全相同NBT各一次 | 同 Inventory/binding/slot callback，slotRevision 必须增长；gunId 相同不能过滤；等值且无回调又无法确认 no-op 则失败 |
-| 2. 容器两把同ID枪互换（拖拽/数字键/shift分别） | 玩家 Inventory 目标槽回调，比较前后dump；只看到箱子/UI/发包日志不算覆盖 |
+| 2. 容器两把同ID枪互换（拖拽/shift分别；基岩版没有数字键互换） | 玩家 Inventory 目标槽回调，比较前后dump；只看到箱子/UI/发包日志不算覆盖 |
 | 3. 丢弃再拾取，快速 A→空→B / A→B→A | 每次相关槽变化提高revision；最终hash相同也保留中间通知证据 |
 | 4. `/replaceitem entity @s slot.hotbar 0 tacz:modern_kinetic_gun 1 0`、`/give @s tacz:modern_kinetic_gun` | 先核对本版命令帮助；原生命令通常不带GunId，不伪称同ID NBT替换组；外部命令回调预期none；/tacz give预期give-gun/new-instance，不豁免 |
 | 5. 持枪开火/换弹/切模式、Minigun过热、背包冷却 | selected-commit、ammo-extract、heat与write-enter/callback/write-exit相关；callback读值和前后hash判断pre/post；热量在背包非主手槽也有revision；offhand本轮未覆盖 |
