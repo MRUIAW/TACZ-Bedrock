@@ -25,36 +25,27 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
         auto selected=pack::parseJsonText(std::string(*embedded));
         std::ifstream input(std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.1.8/src/main/resources"/path);
         REQUIRE(input.good()); auto source=nlohmann::json::parse(input);
-        REQUIRE(selected.size()==13);
-        size_t tooltipCount=0;
+        REQUIRE(selected.size()==10);
         for (auto const& [key,value]:selected.items()) {
-            if (key.starts_with("message.tacz.unload.")) {
-                CHECK((key=="message.tacz.unload.no_ammo" || key=="message.tacz.unload.unsupported" || key=="message.tacz.unload.cannot"));
-                CHECK_FALSE(value.get<std::string>().empty());
-                CHECK(registry().localize(key,locale)==value.get<std::string>());
-                continue;
-            }
-            ++tooltipCount;
             REQUIRE(source.contains(key)); CHECK(value==source.at(key));
             CHECK(registry().localize(key,locale)==value.get<std::string>());
         }
-        CHECK(tooltipCount==10);
     }
     CHECK(registry().localize("tooltip.tacz.gun.damage","fr_FR")=="Damage: ");
     CHECK(registry().packDisplayName(ak.id,"zh_CN")=="TAC Zero 默认枪械包");
     CHECK(registry().packDisplayName({"missing","x"},"zh_CN").empty());
 }
-TEST_CASE("Release manifests agree on 0.4.50 and category identity stays language neutral") {
+TEST_CASE("Release manifests agree on 0.4.52 and category identity stays language neutral") {
     auto root=std::filesystem::path(TACZ_PROJECT_DIR);
     std::ifstream toothFile(root/"tooth.json"); auto tooth=nlohmann::json::parse(toothFile);
-    CHECK(tooth.at("version")=="0.4.50");
+    CHECK(tooth.at("version")=="0.4.52");
     CHECK(tooth.at("variants").at(0).at("dependencies").at("github.com/LiteLDev/LeviLamina")=="26.60.3");
     CHECK(tooth.at("variants").at(1).at("dependencies").at("github.com/LiteLDev/LeviLamina#client")=="26.60.3");
     for (auto const& variant:tooth.at("variants"))
         CHECK(variant.at("assets").at(0).at("placements").at(0).at("dest")=="mods/tacz/");
     for (auto relative:{"packs/behavior_packs/tacz_bp/manifest.json","packs/resource_packs/tacz_rp/manifest.json"}) {
         std::ifstream file(root/relative); auto manifest=nlohmann::json::parse(file);
-        CHECK(manifest.at("header").at("version")==nlohmann::json::array({0,4,50}));
+        CHECK(manifest.at("header").at("version")==nlohmann::json::array({0,4,52}));
         for (auto const& module:manifest.at("modules")) CHECK(module.at("version")==manifest.at("header").at("version"));
         if (manifest.contains("dependencies")) for (auto const& dependency:manifest.at("dependencies"))
             CHECK(dependency.at("version")==manifest.at("header").at("version"));

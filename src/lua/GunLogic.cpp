@@ -47,6 +47,12 @@ void countHook(lua_State* L, lua_Debug*) {
     budget -= HookInterval;
     if (budget <= 0) luaL_error(L, "script exceeded %d instructions", InstructionLimit);
 }
+constexpr int SpreadHookInterval = 1000;
+void spreadCountHook(lua_State* L, lua_Debug*) {
+    auto& budget = **static_cast<int**>(lua_getextraspace(L));
+    budget -= SpreadHookInterval;
+    if (budget <= 0) luaL_error(L, "calcSpread exceeded its instruction budget");
+}
 
 // ScriptManager.getModuleName: "<namespace>_<path>".
 std::string moduleName(pack::ResourceId const& id) { return id.ns + "_" + id.path; }
@@ -90,6 +96,8 @@ struct GunLogic::Impl {
     sol::protected_function      asyncDispatch;
     sol::protected_function      unloadDispatch;
     sol::protected_function      unloadCapability;
+    sol::protected_function      spreadDispatch;
+    bool                         spreading = false;
 
     std::unordered_map<std::string, std::optional<sol::table>> scripts;      // by module name
     std::map<pack::ResourceId, sol::table>                     scriptParams; // GunData.script_param
@@ -142,6 +150,24 @@ struct GunLogic::Impl {
         unloadCapability = lua.safe_script(R"(
             local type = type
             return function(module) return type(module.unload_ammo) == 'function' end
+        )", sol::script_pass_on_error).get<sol::protected_function>();
+        // Keep lookup, metatable indexing and numeric conversion inside pcall and
+        // the instruction hook. LuaJ checkdouble accepts numeric strings too.
+        spreadDispatch = lua.safe_script(R"(
+            local type, error, tonumber, huge = type, error, tonumber, math.huge
+            return function(api, module, pellet, inaccuracy)
+                local fn = module.calcSpread
+                if fn == nil then return nil end
+                if type(fn) ~= 'function' then error('calcSpread: function or nil expected') end
+                local result = fn(api, pellet, inaccuracy)
+                if type(result) ~= 'table' then return nil end
+                local x, y = tonumber(result[1]), tonumber(result[2])
+                if x == nil or y == nil then error('calcSpread: two numeric table entries expected') end
+                if x ~= x or y ~= y or x == huge or x == -huge or y == huge or y == -huge then
+                    error('calcSpread: finite offsets expected')
+                end
+                return x, y
+            end
         )", sol::script_pass_on_error).get<sol::protected_function>();
         unloadDispatch = lua.safe_script(R"(
             local type, error = type, error
@@ -275,6 +301,7 @@ struct GunLogic::Impl {
             [this](ScriptApi& a, sol::object consume) { shootOnce(a, luaJBoolean(consume)); },
             "safeAsyncTask",
             [this](ScriptApi& a, sol::object fn, sol::object delay, sol::object period, sol::object cycles) {
+                if (spreading) throw sol::error("calcSpread: scheduling tasks is not permitted");
                 if (fn.get_type() != sol::type::function) throw sol::error("safeAsyncTask: function expected");
                 auto callback = fn.as<sol::protected_function>();
                 auto owned = std::make_shared<ScriptApi>(a);
@@ -401,6 +428,7 @@ struct GunLogic::Impl {
             report(a, "task_limit", "256 scheduled tasks per player exceeded");
     }
     void shootOnce(ScriptApi& a, bool consume) {
+        if (spreading) throw sol::error("calcSpread: recursive shots are not permitted");
         a.refreshView();
         // Java checks life/hold inside the immediate first cycle, not here.
         auto mode = a.fireMode;
@@ -483,6 +511,45 @@ bool GunLogic::tickBolt(ScriptApi& api) {
 }
 
 void GunLogic::shoot(ScriptApi& api) { api.logic = this; mImpl->dispatchVoid(api, "shoot", 0, true); }
+gun::SpreadResult GunLogic::calcSpread(ScriptApi& api, int pellet, float inaccuracy, gun::SpreadBudget& budget) {
+    using gun::SpreadStatus;
+    auto& m = *mImpl;
+    api.logic = this;
+    if (!api.data || !api.data->script) return {};
+    if ((api.alive && !api.alive()) || (api.sameHold && !api.sameHold())) return {SpreadStatus::Error};
+    if (m.spreading || pellet < 0 || !std::isfinite(inaccuracy) || budget.remaining <= 0 || ++budget.calls > gun::SpreadBudget::MaxCalls) {
+        m.report(api, "calcSpread", "cycle spread budget or lifecycle rejected");
+        return {SpreadStatus::Error};
+    }
+    auto table = m.script(*api.data->script);
+    if (!table) return {};
+    int previous = m.instructionBudget;
+    // Nested in shoot/tick_heat/async: charge consumed instructions to the outer
+    // callback as well; never reset its remaining budget for each pellet.
+    int initial = std::min(budget.remaining, gun::SpreadBudget::PerPellet);
+    m.instructionBudget = initial;
+    m.spreading = true;
+    auto state = m.lua.lua_state();
+    auto hook = lua_gethook(state);
+    int hookMask = lua_gethookmask(state), hookCount = lua_gethookcount(state);
+    lua_sethook(state, spreadCountHook, LUA_MASKCOUNT, SpreadHookInterval);
+    auto owned = std::make_shared<ScriptApi>(api);
+    auto result = m.spreadDispatch(owned, *table, pellet, inaccuracy);
+    lua_sethook(state, hook, hookMask, hookCount);
+    m.spreading = false;
+    int used = std::max(SpreadHookInterval, initial - m.instructionBudget);
+    budget.remaining = std::max(0, budget.remaining - used);
+    m.instructionBudget = std::max(0, previous - used);
+    api = *owned;
+    if (!result.valid()) {
+        m.report(api, "calcSpread", sol::error(result).what());
+        return {SpreadStatus::Error};
+    }
+    if (result.get_type() == sol::type::nil) return {};
+    glm::dvec2 offset{result.get<double>(0), result.get<double>(1)};
+    if (!gun::validSpreadOffset(offset)) { m.report(api, "calcSpread", "non-finite offsets"); return {SpreadStatus::Error}; }
+    return {SpreadStatus::Override, offset};
+}
 bool GunLogic::hasUnloadAmmoScript(pack::GunData const& data) {
     auto table = data.script ? mImpl->script(*data.script) : std::nullopt;
     if (!table) return false;

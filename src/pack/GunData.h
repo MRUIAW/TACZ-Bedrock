@@ -10,6 +10,7 @@
 
 #include "pack/ResourceId.h"
 #include "pack/ChargeData.h"
+#include "pack/MeleeData.h"
 
 // Gun pack data model. Field names, defaults and JSON keys follow TACZ's POJOs
 // (com.tacz.guns.resource.pojo.*) so that the same pack files load identically.
@@ -170,7 +171,7 @@ struct GunData {
     std::optional<ResourceId>                script;
     // Kept as raw JSON until the systems that use them are ported.
     nlohmann::json                           scriptParam;          // passed to Lua as a table
-    nlohmann::json                           melee;
+    std::optional<GunMeleeData>              melee = GunMeleeData{};
     nlohmann::json                           exclusiveAttachments;
     nlohmann::json                           builtinAttachments;
     std::map<FireMode, ChargeData>           charging;

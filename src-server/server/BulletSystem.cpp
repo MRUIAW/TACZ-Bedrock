@@ -548,11 +548,13 @@ RoundAim roundAim(Player& shooter) {
     auto input = hitinput::snapshot(shooter);
     auto rotation = shooter.getRotation();
     double eyeHeight = gun::javaEyeHeight(shooter.isSneaking(), shooter.isSwimming(), shooter.isGliding(), shooter.isCrawling());
-    return {input, gun::roundAim(input, toGlm(shooter.getFeetPos()), {rotation.x, rotation.z}, eyeHeight)};
+    auto cycleRotation = input.awaitingTeleportAck || !input.latest ? glm::dvec2{rotation.x, rotation.z} : input.latest->rot;
+    return {input, gun::roundAim(input, toGlm(shooter.getFeetPos()), {rotation.x, rotation.z}, eyeHeight), cycleRotation};
 }
 
 void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gun, std::optional<pack::FireMode> mode,
-    gun::RoundInaccuracy const& inaccuracy, RoundAim const& round, debug::hit::Tag diagnostic) {
+    gun::RoundInaccuracy const& inaccuracy, RoundAim const& round, debug::hit::Tag diagnostic,
+    gun::CycleSpread const* scriptedSpread) {
     static std::mt19937 rng{std::random_device{}()};
     auto const& input = round.input;
     auto   origin    = round.aim.origin;
@@ -564,7 +566,12 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
     auto inherited = gun::pendingShooterInheritance();
 
     for (int i = 0; i < pellets; ++i) {
-        auto velocity = gun::spreadVelocity(direction, speed, inaccuracy.value, rng) + inherited;
+        if (scriptedSpread && i >= static_cast<int>(scriptedSpread->offsets.size())) break;
+        auto offset = scriptedSpread ? scriptedSpread->offsets[i] : std::nullopt;
+        auto custom = offset ? gun::scriptedSpreadDirection(round.rotation, *offset) : std::nullopt;
+        if (offset && !custom) break;
+        auto velocity = custom ? *custom * speed + inherited
+            : gun::spreadVelocity(direction, speed, inaccuracy.value, rng) + inherited;
         auto motion   = gun::BulletMotion::launchWithVelocity(gun.bullet, origin, velocity);
         ActorUniqueID id{};
         Actor*        actor = CommandUtils::spawnEntityAt(

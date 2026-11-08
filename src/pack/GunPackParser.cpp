@@ -11,6 +11,7 @@
 #include <regex>
 #include "pack/LenientJson.h"
 #include "gun/RecoilPush.h"
+#include "gun/Melee.h"
 
 namespace tacz::pack {
 namespace {
@@ -305,7 +306,59 @@ void requireObject(json const& j, std::string_view what) {
     if (!j.is_object()) throw ParseError(std::string(what) + " is not a JSON object");
 }
 
+void readMeleeSource(json const& j, MeleeSourceData& source) {
+    requireObject(j, "melee source");
+    read(j, "distance", source.distance);
+    read(j, "range_angle", source.rangeAngle);
+    read(j, "cooldown", source.cooldown);
+    read(j, "damage", source.damage);
+    read(j, "knockback", source.knockback);
+    read(j, "prep", source.prep);
+    if (!gun::melee::validSource(source)) fail("melee", "finite bounded melee data");
+}
+
+GunMeleeData parseGunMelee(json const& j) {
+    requireObject(j, "melee");
+    GunMeleeData data;
+    read(j, "distance", data.distance);
+    read(j, "cooldown", data.cooldown);
+    if (!gun::melee::validBase(data)) fail("melee", "finite bounded base melee data");
+    if (auto* value = object(j, "default")) {
+        GunDefaultMeleeData source;
+        readMeleeSource(*value, source);
+        if (auto it = value->find("animation_type"); it != value->end()) {
+            if (it->is_null()) source.animationType.reset();
+            else { std::string animation; read(*value, "animation_type", animation); source.animationType = animation; }
+        }
+        data.defaultMelee = source;
+        if (!gun::melee::resolve(data)) fail("melee.default", "positive bounded total distance/cooldown");
+    }
+    return data;
+}
+
 } // namespace
+
+AttachmentMeleeData parseAttachmentMeleeData(nlohmann::json const& j) {
+    AttachmentMeleeData data;
+    readMeleeSource(j, data);
+    if (auto it = j.find("effects"); it != j.end()) {
+        if (it->is_null()) data.effects.reset();
+        else {
+            if (!it->is_array()) fail("melee.effects", "an array");
+            for (auto const& entry : *it) {
+                if (entry.is_null()) { data.effects->push_back(std::nullopt); continue; }
+                requireObject(entry, "melee effect");
+                MeleeEffectData effect;
+                read(entry, "id", effect.id);
+                read(entry, "time", effect.time);
+                read(entry, "amplifier", effect.amplifier);
+                read(entry, "hide_particles", effect.hideParticles);
+                data.effects->push_back(effect);
+            }
+        }
+    }
+    return data;
+}
 
 nlohmann::json parseJsonText(std::string_view text) {
     // Strict/comments fast path, then Gson JsonReader LENIENT syntax. Do not remove
@@ -429,7 +482,8 @@ GunData parseGunData(nlohmann::json const& j) {
     read(j, "weight", data.weight);
     read(j, "script", data.script);
     data.scriptParam          = raw(j, "script_param");
-    data.melee                = raw(j, "melee");
+    if (auto it = j.find("melee"); it != j.end())
+        data.melee = it->is_null() ? std::nullopt : std::optional{parseGunMelee(*it)};
     data.exclusiveAttachments = raw(j, "exclusive_attachments");
     data.builtinAttachments   = raw(j, "builtin_attachments");
     if (auto* charges = object(j, "charging")) {

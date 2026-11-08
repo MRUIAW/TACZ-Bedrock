@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.50**：主动卸弹已接通，待实机验收；MC 1.26.60 / LL 26.60.3，其它状态见下表。
+> 当前开发版本 **0.4.52**（2026-11-08）。主动卸弹（0.4.50）已实机通过，提示位置待改为 action bar；近战 M1 规则完成 / M2 真近战待验收，V 键附带打击未接。MC 1.26.60 / LL 26.60.3，其它状态见下表。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -119,7 +119,7 @@
 | 背包直接供弹（Minigun、sfms:tb23） | ✅ | 0.4.32 | 服务端背包/虚拟备弹扣除、客户端检查及 HUD/动画供弹视图；用户实测 Minigun 背包供弹正常（2026-11-07）；未实现弹药盒（本项目没有该物品）；见 [INVENTORY-AMMO-0.4.32](INVENTORY-AMMO-0.4.32.md) |
 | 蓄力（Rhino 357、Taurus 等） | ✅ | 0.4.31 | AUTO/HOLD/DELAY、服务端权威 tick、输入/同步、Lua/动画；用户实测蓄力正常（2026-11-07）；HOLD/DELAY 模式没有用独立配置测试；见 [CHARGE-0.4.31](CHARGE-0.4.31.md) |
 | 爆炸（M320、RPG-7 等） | 🟡 | 0.4.29 | 服务端命中/空中引信、Java 自定义范围伤害/击退、单实体判定、按枪包破坏方块；用户实测伤害和方块破坏正常（2026-11-07）。**已知问题：爆炸粒子在约 32 格外不显示；RPG 与 M320 的爆炸粒子半透明**（原生爆炸表现，未查原因，随粒子后续处理）；见 [EXPLOSION-0.4.29](EXPLOSION-0.4.29.md) |
-| 近战（螳螂刀、武士刀等） | ⬜ | — | tick_heat 分发验收不代表近战机制完成 |
+| 近战（螳螂刀、武士刀等） | 🟡 | 0.4.51 / 0.4.52 | M1 规则完成 / M2 真近战待验收；逐 cycle/pellet calcSpread；V 键附带打击未接；见 [规则](MELEE-RULES-0.4.51.md)、[刀类](MELEE-BLADE-0.4.52.md) |
 | 原生 crawl 接入 | ✅ | 0.4.43 | 2026-11-08 实机验收（0.4.44 修复连接后在 BDS 上测）：趴下动画、LIE 散布、镜头后坐力倍率、游泳不误判、站立/蹲伏/ADS/换弹回归均正常。只读 `isCrawling && !isSwimming`；Lua/慢速动画、准备期 LIE 散布、每发镜头倍率；不含 C 键、pitch 限制或 recoil push。见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |
 | recoil push | ✅ | 0.4.49 | 2026-11-08 BDS 实机验收通过（蓝冰单发/连发、空中、蹲伏、普通方块、趴下、乘船，A/B 开关对照均符合预期；日志 16 次 push 全部 `explicitPacket=sent`，tick 取自 `PlayerInputTick` 且与 replay tick 一致，0 次读回不一致）。单人世界同测符合预期。0.4.48 BDS 取证：21 次推力后服务端读回正确，库存阳性 17 包，所有者观察点 motion/correct/move=0，客户端速度/位移为零。0.4.49 保持强度与总速度写入，每 cycle 用引擎工厂构造原版 SetActorMotion 并定向发本人，跳过 IfNeeded；默认开启，`rdebug recoilmotionpacket 0` 回退旧路径。tick 对齐与延迟双发待实机；见 [RECOIL-MOTION-PACKET-0.4.49](RECOIL-MOTION-PACKET-0.4.49.md)。配件整对象替换留阶段 7。 |
 | 持枪爬行 pitch 限制 | ✅ | 0.4.47 | 2026-11-08 实机验收：持枪爬行上/下限、空手与游泳不受限、后坐力过界后向内放行均正常。既有鼠标 turn hook 先 ADS 灵敏度再限角；上45°/下30°可配置，范围外可向内恢复；空手/游泳与程序化后坐力绕过。无新增 hook/符号/包，见 [CRAWL-PITCH-0.4.47](CRAWL-PITCH-0.4.47.md) |
@@ -290,7 +290,9 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
-| 0.4.50 | 11-08 | 主动卸弹入口、改键与 Alt+R/R 互斥；常驻 listener/槽位 revision/生命维度 scope、250ms 锁、双端处理器与操作者结果声；已实现待验收，见 [UNLOAD-ENTRY-0.4.50](UNLOAD-ENTRY-0.4.50.md) |
+| 0.4.52 | 11-08 | 服务端同 VM calcSpread 逐 cycle/pellet、Java 局部向量散布与预算；6 个真近战物品待实机，A 路径未接 |
+| 0.4.51 | 11-08 | typed melee 与来源、5ms 冷却、prep tick、Java 几何纯规则；离线完成，不接输入/包/原生伤害 |
+| 0.4.50 | 11-08 | 主动卸弹入口、改键与 Alt+R/R 互斥；常驻 listener/槽位 revision/生命维度 scope、250ms 锁、双端处理器与操作者结果声。**实机通过**（弹药守恒、拒绝条件、各枪种、连发性能正常；同槽换枪竞态窗口仅几十毫秒，人手无法复现，改由单元测试覆盖）；提示显示位置待改为 action bar，见 [UNLOAD-ENTRY-0.4.50](UNLOAD-ENTRY-0.4.50.md) |
 | 0.4.49 | 11-08 | recoil push 显式向本人发送原版 SetActorMotion，总速度与原生 input/replay tick；默认开启、可 A/B 回退，扩展既有诊断；**实机通过**，见 [RECOIL-MOTION-PACKET-0.4.49](RECOIL-MOTION-PACKET-0.4.49.md) |
 | 0.4.48 | 11-08 | 默认关闭的 recoilsync 只读运动同步取证，双端独立命令、发送包/速度读回/权威状态与客户端零位移心跳；无新增 hook/包，不改变推力。已采样，定位根因（`sendMotionPacketIfNeeded` 未向所有者发包），见 [RECOIL-SYNC-DIAG-0.4.48](RECOIL-SYNC-DIAG-0.4.48.md) |
 | 0.4.47 | 11-08 | 持枪原生 crawl 鼠标 pitch 上45°/下30°限制，可配置；向内恢复不 snap，ADS 缩放后夹角且不依赖 FOV base；程序化后坐力绕过。**已实现待验收**，见 [CRAWL-PITCH-0.4.47](CRAWL-PITCH-0.4.47.md) |
