@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.47] - 2026-11-08
+
+### Added
+
+- Clamp mouse pitch while holding a gun in native crawl, after existing ADS
+  sensitivity scaling, with default limits of 45 degrees up and 30 down. An
+  already-outside view can recover inward without snapping. Unarmed/swimming
+  input and scoped programmatic camera recoil retain their existing paths.
+- Extend the existing turn hook without requiring a valid ADS FOV base for the
+  crawl constraint. Add sanitized `crawlPitchUp` / `crawlPitchDown` fields to
+  the existing local `config/aim.json`; no new hook, symbols or network packets.
+  Synthetic coverage and pending runtime acceptance: `docs/CRAWL-PITCH-0.4.47.md`.
+
 ## [0.4.44] - 2026-11-08
 
 ### Fixed

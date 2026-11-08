@@ -24,8 +24,10 @@
 #include "mc/deps/core/math/Vec2.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/gameplay/ClientRecoil.h"
+#include "client/animation/GunAnimation.h"
 #include "client/HitInput.h"
 #include "model/Aiming.h"
+#include "model/CrawlPitch.h"
 #include "model/SprintInput.h"
 #include "gun/Sprint.h"
 #include "mod/TaczMod.h"
@@ -48,6 +50,7 @@ std::atomic<bool> rightDown{false}, swallowed{false}, focusReset{false};
 std::atomic<unsigned> togglePresses{0};
 bool holdToAim = true; // read from our own config at enable, before callbacks install
 float screenDistance = 1.33f, sensitivityMultiplier = 1.f;
+model::CrawlPitchLimits crawlPitch;
 std::atomic<uintptr_t> sprintInput{0}, sprintPlayer{0};
 std::atomic<bool> sprintBlocked{false};
 std::atomic<uintptr_t> sprintSender{0};
@@ -143,12 +146,16 @@ LL_TYPE_INSTANCE_HOOK(AimSensitivityHook, ll::memory::HookPriority::Normal, Loca
             && cameraResources==state.resources && cameraResetSerial==state.resetSerial
             && fovAt && Clock::now()-*fovAt<=std::chrono::seconds(1)) base=worldFov.base();
     }
-    if (!base) { origin(delta); return; }
     // MouseHandlerMixin.java:60-70: synced progress for sensitivity ONLY. FOV,
     // model pose, recoil and crosshair still use the locally predicted snapshot.
-    auto scale = model::aimingSensitivity(*base, state.ironZoom, shooter::syncedAimingProgress(), screenDistance, sensitivityMultiplier);
-    Vec2 applied{delta.x * scale, delta.z * scale};
-    origin(applied);
+    auto scale = base ? model::aimingSensitivity(*base, state.ironZoom, shooter::syncedAimingProgress(), screenDistance, sensitivityMultiplier) : 1.f;
+    // Native turn is degrees with reversed pitch (0.3.15 measured adapter), not
+    // Java Entity.turn's mouse units * 0.15F. Clamp AFTER the existing ADS scale,
+    // even without a fresh FOV base (hip fire / first frame after switching).
+    bool crawling = anim::crawling(state.world, state.client, state.player, *state.gun);
+    auto applied = model::crawlMouseTurn({delta.x, delta.z}, scale, getRotation().x, crawlPitch, true, crawling);
+    if (state.world != shooter::worldToken()) { origin(delta); return; }
+    origin(Vec2{applied.pitch, applied.yaw});
 }
 using InputSignature = void (*)(MovementAbilitiesComponent const&, MobEffectsComponent const&, ActorDataFlagComponent const&,
     ActorOwnerComponent&, MoveInputComponent&, Optional<PassengerComponent const>, Optional<WasInWaterFlagComponent const>);
@@ -386,6 +393,7 @@ void enable() {
     clear();
     holdToAim = true;
     screenDistance = 1.33f; sensitivityMultiplier = 1.f;
+    crawlPitch = {};
     auto& mod = TaczMod::getInstance();
     try {
         auto path = mod.getSelf().getModDir() / "config" / "aim.json";
@@ -398,10 +406,13 @@ void enable() {
         }
         if (!std::isfinite(screenDistance) || screenDistance <= 0) screenDistance = 1.33f;
         sensitivityMultiplier = std::isfinite(sensitivityMultiplier) ? std::clamp(sensitivityMultiplier,0.f,2.f) : 1.f;
+        crawlPitch = model::crawlPitchLimits(config);
         config["hold_to_aim"] = holdToAim;
         config.erase("camera_bone_animation"); // 0.3.17: one switch, the live game Camera Shake option
         config["screen_distance_coefficient"] = screenDistance;
         config["zoom_sensitivity_base_multiplier"] = sensitivityMultiplier;
+        config["crawlPitchUp"] = crawlPitch.up;
+        config["crawlPitchDown"] = crawlPitch.down;
         std::filesystem::create_directories(path.parent_path());
         std::ofstream output{path};
         output << config.dump(2) << '\n'; // preserve unrelated user keys, migrate old config
@@ -417,6 +428,7 @@ void enable() {
     rawHooked = AimSprintRaw::hook() == 0;
     packetHooked = AimSprintPacket::hook() == 0;
     mod.getSelf().getLogger().info("[ads-input] sprintState/input/raw/packetHooks={}/{}/{}/{} MDV={} zoomSensitivity={}",sprintHooked,inputHooked,rawHooked,packetHooked,screenDistance,sensitivityMultiplier);
+    mod.getSelf().getLogger().info("[crawl-pitch] mouse limits up={} down={} degrees",crawlPitch.up,crawlPitch.down);
     mod.getSelf().getLogger().info("[ads] holdToAim={} worldFovHook={} sensitivityHook={} focusHook={}",
         holdToAim, fovHooked, turnHooked, focusHooked);
 }
