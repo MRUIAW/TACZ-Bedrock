@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.53] - 2026-11-08
+
+### Fixed
+
+- Show localized unload refusals above the hotbar on the action bar, matching Java.
+  Fall back to chat if the client, current player or GUI data is unavailable.
+
 ## [0.4.52] - 2026-11-08
 
 - Support server GunLogic `calcSpread` for each actual cycle's zero-based pellet,

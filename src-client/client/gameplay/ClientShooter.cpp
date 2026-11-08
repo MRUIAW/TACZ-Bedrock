@@ -53,6 +53,7 @@
 #include "client/gameplay/ClientRecoil.h"
 #include "client/render/GunRenderer.h"
 #include "client/ui/GunHud.h"
+#include "client/ui/ActionBar.h"
 #include "gun/ShootRules.h"
 #include "gun/Sprint.h"
 #include "gun/DrawRules.h"
@@ -446,7 +447,7 @@ void unloadMessage(LocalPlayer& player, gun::unload::Status status) {
     auto suffix = status == gun::unload::Status::NoAmmo ? "no_ammo"
         : status == gun::unload::Status::Unsupported ? "unsupported" : "cannot";
     auto locale = getI18n().getCurrentLanguage()->getFullLanguageCode();
-    player.displayClientMessage(TaczMod::getInstance().gunPacks().localize(std::string("message.tacz.unload.")+suffix,locale),std::nullopt);
+    ui::showActionBar(player,TaczMod::getInstance().gunPacks().localize(std::string("message.tacz.unload.")+suffix,locale));
 }
 void unload(HeldGun const& gun, LocalPlayer& player) {
     using namespace gun::unload;
