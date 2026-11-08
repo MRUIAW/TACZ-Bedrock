@@ -120,7 +120,7 @@
 | 蓄力（Rhino 357、Taurus 等） | ✅ | 0.4.31 | AUTO/HOLD/DELAY、服务端权威 tick、输入/同步、Lua/动画；用户实测蓄力正常（2026-11-07）；HOLD/DELAY 模式没有用独立配置测试；见 [CHARGE-0.4.31](CHARGE-0.4.31.md) |
 | 爆炸（M320、RPG-7 等） | 🟡 | 0.4.29 | 服务端命中/空中引信、Java 自定义范围伤害/击退、单实体判定、按枪包破坏方块；用户实测伤害和方块破坏正常（2026-11-07）。**已知问题：爆炸粒子在约 32 格外不显示；RPG 与 M320 的爆炸粒子半透明**（原生爆炸表现，未查原因，随粒子后续处理）；见 [EXPLOSION-0.4.29](EXPLOSION-0.4.29.md) |
 | 近战（螳螂刀、武士刀等） | ⬜ | — | tick_heat 分发验收不代表近战机制完成 |
-| 原生 crawl 接入 | 🟨 已实现待验收 | 0.4.43 | 只读 `isCrawling && !isSwimming`；Lua/慢速动画、准备期 LIE 散布、每发镜头倍率；不含 C 键、pitch 限制或 recoil push。见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |
+| 原生 crawl 接入 | ✅ | 0.4.43 | 2026-11-08 实机验收（0.4.44 修复连接后在 BDS 上测）：趴下动画、LIE 散布、镜头后坐力倍率、游泳不误判、站立/蹲伏/ADS/换弹回归均正常。只读 `isCrawling && !isSwimming`；Lua/慢速动画、准备期 LIE 散布、每发镜头倍率；不含 C 键、pitch 限制或 recoil push。见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |
 | 自带配件 `builtin_attachments`（如 AUG 默认瞄具） | → | — | 用户决定（2026-11-07）移交阶段 7，与配件系统一起做：Java 渲染、瞄准倍率、相机、鼠标灵敏度都要先查配件索引，依赖配件数据加载 |
 | 命令 `/tacz give ammo` 的弹药 ID 参数 | ⬜ | — | 0.4.32 实测：`/tacz give ammo tacz:308 64` 报语法错误（意外的 `:`），加引号 `"tacz:308"` 可用。参数类型按冒号处理，待改成直接接受命名空间 ID（`/tacz ammo <数量>` 不受影响） |
 | 第三方枪包扩展字段与 Lua 接口 | 🟡 | 0.4.10–0.4.11 | 已完成上述配件查询及 Lua 射击接口，其余按审计清单逐项实现；Arcana 专属部分见阶段 9 |
@@ -288,8 +288,8 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
-| 0.4.44 | 11-08 | 修复 0.4.42/0.4.43 的 BDS 握手拒绝：自动注册的卸弹前置包设为可选；编译期契约 + 全局处理器静态检查，无新增 hook/符号/空处理器，主动入口仍未接。见 [UNLOAD-PACKET-OPTIONAL-0.4.44](UNLOAD-PACKET-OPTIONAL-0.4.44.md) |
-| 0.4.43 | 11-08 | 原生 crawl 的动画、LIE 散布与镜头倍率；无新增 hook/符号/网络包，**已实现待验收**，见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |
+| 0.4.44 | 11-08 | 修复 0.4.42/0.4.43 的 BDS 握手拒绝：自动注册的卸弹前置包设为可选；编译期契约 + 全局处理器静态检查，无新增 hook/符号/空处理器，主动入口仍未接。**实机通过**（客户端可正常连接 BDS）。见 [UNLOAD-PACKET-OPTIONAL-0.4.44](UNLOAD-PACKET-OPTIONAL-0.4.44.md) |
+| 0.4.43 | 11-08 | 原生 crawl 的动画、LIE 散布与镜头倍率；无新增 hook/符号/网络包，**实机通过**（该版本本身连接 BDS 会被拒绝，在 0.4.44 上验收），见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |
 | 0.4.42 | 11-08 | 主动卸弹前置：有界双向 codec/自动注册独立包类型（此前误写未注册，0.4.44 修正可选性）、幂等/结果身份/门禁纯逻辑；同槽同 ID 替换失效未证，**未接主动入口**、无按键/执行/声音。等待库存观察决策，见 [UNLOAD-ACTIVE-0.4.42](UNLOAD-ACTIVE-0.4.42.md)。 |
 | 0.4.41 | 11-08 | TACZ 1.2.0 卸弹规则/资格：allow 字段、Lua 回调能力/分派、持枪能力同步 revision 4；无主动输入/卸弹请求。Dummy 按 Java 截断，普通返还失败余量留枪；见 [UNLOAD-RULES-0.4.41](UNLOAD-RULES-0.4.41.md)。不改阶段验收状态。 |
 | 0.4.40 | 11-08 | TACZ 1.2.0 库存冷却：非主手枪按 `inventory_cooling_per_tick` 每 tick 减热并在零热解锁；背包/快捷栏/副手、旧包兼容及 Java 时间线 synthetic 回归；无新增 hook/符号/网络包。**实机通过**（背包/非选中快捷栏降热解锁、死亡重生后热量条保留并继续冷却；副手在基岩版不可用，未测），见 [INVENTORY-COOLING-0.4.40](INVENTORY-COOLING-0.4.40.md) |
