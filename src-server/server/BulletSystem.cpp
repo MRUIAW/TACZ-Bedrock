@@ -68,6 +68,11 @@
 #include "mc/server/commands/CommandOutput.h"
 #include "gun/Explosion.h"
 #include "server/AmmoExplosion.h"
+#include "server/BulletKnockback.h"
+#include "gun/BulletKnockback.h"
+#include "mc/world/attribute/AttributeInstance.h"
+#include "mc/world/attribute/AttributeInstanceConstRef.h"
+#include "mc/world/attribute/SharedAttributes.h"
 
 namespace tacz::server::bullet {
 struct HoleDiagnosticParams { int count; };
@@ -287,10 +292,8 @@ std::vector<EntityHit> findEntityHits(
     Bullet const& bullet
 ) {
     std::vector<EntityHit> hits;
-    // TACZ: bullet box expanded along the motion, inflated by 1.
-    glm::dvec3 lo = glm::min(from, to) - 1.0;
-    glm::dvec3 hi = glm::max(from, to) + 1.0;
-    AABB scan{toVec3(lo), toVec3(hi)};
+    auto bounds=gun::bulletScanBox(from,bullet.motion.vel);
+    AABB scan{toVec3(bounds.min), toVec3(bounds.max)};
     std::vector<Actor*> candidates;
     for (Actor* candidate : region.getEntities(scan, 1.0f)) gun::appendHitCandidate(candidates, candidate);
     // LL getEntities scans chunk entities, not players. Stay in the bullet's
@@ -327,28 +330,64 @@ void reportHit(Actor const* shooter, std::string const& info) {
     if (shooter && shooter->isPlayer()) net::DebugAckPacket{0, info}.sendTo(*static_cast<Player const*>(shooter));
 }
 
-void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& hit) {
+void hitEntity(Bullet& b, Actor&, Actor* shooter, EntityHit const& hit) {
     Actor& target = *hit.actor;
     double fromMuzzle = glm::length(hit.pos - b.origin);
     auto   split      = b.damage.onHit(fromMuzzle, hit.headshot);
     int    before     = target.getHealth();
-    bool   knockback  = b.knockback > 0;
-    bool   normal     = applyDamage(target, bulletActor, shooter, split.normal, Cause::Projectile, knockback);
-    bool   piercing   = applyDamage(target, bulletActor, shooter, split.armorPiercing, piercingCause(), false);
-    if (b.igniteEntity && b.igniteSeconds > 0) target.setOnFire(b.igniteSeconds, true);
-    int  after  = target.getHealth();
-    bool killed = target.isDead() || !target.isAlive();
+    bool modern=gun::bulletknockback::enabled.load(std::memory_order_relaxed);
+    auto targetId=target.getOrCreateUniqueID();
+    auto& level=target.getLevel();
+    auto damagePart=[&](float amount,Cause cause,bool legacyKnockback,char const* part) {
+        auto* victim=level.fetchEntity(targetId,false);
+        auto* projectile=level.fetchEntity(b.entity,false);
+        auto* attacker=level.fetchEntity(b.shooter,false);
+        if (!victim || !projectile || victim->getDimensionId()!=b.dimension) return false;
+        auto before=toGlm(victim->getPosDelta());
+        auto direction=attacker ? toGlm(attacker->getPosition())-toGlm(victim->getPosition()) : glm::dvec3{0};
+        bool applied=applyDamage(*victim,*projectile,attacker,amount,cause,!modern && legacyKnockback);
+        victim=level.fetchEntity(targetId,false); // native hurt/plugin callbacks may retire it
+        if (!victim || victim->getDimensionId()!=b.dimension) return applied;
+        bool grounded=victim->isOnGround();
+        double resistance=0;
+        auto ratio=gun::bulletknockback::ratio(direction,glm::dvec3{0},glm::dvec2{0});
+        if (b.knockback>0 && gun::bulletknockback::applyPart(modern,applied,attacker!=nullptr,amount)) {
+            auto attribute=victim->getAttribute(SharedAttributes::KNOCKBACK_RESISTANCE());
+            if (auto* value=attribute.mPtr) resistance=value->mCurrentValue;
+            static std::mt19937 knockbackRng{std::random_device{}()};
+            std::uniform_real_distribution<double> unit(0,1);
+            while (glm::dot(ratio,ratio)<1.0e-4)
+                ratio={(unit(knockbackRng)-unit(knockbackRng))*.01,(unit(knockbackRng)-unit(knockbackRng))*.01};
+            if (auto velocity=gun::bulletknockback::velocity(toGlm(victim->getPosDelta()),b.knockback,resistance,ratio,grounded))
+                sendBulletMotion(*victim,*velocity);
+        }
+        if (gun::bulletknockback::takeDiagnostic()) {
+            auto after=toGlm(victim->getPosDelta());
+            logger().info("[bullet-knockback] serial={} tick={} gun={} target={} part={} modern={} amount={} applied={} strength={} resistance={} ground={} ratio=({},{}) before=({},{},{}) after=({},{},{})",
+                b.serial,experimentTick,b.gunId.toString(),targetId.rawID,part,modern,amount,applied,b.knockback,resistance,grounded,
+                ratio.x,ratio.y,before.x,before.y,before.z,after.x,after.y,after.z);
+        }
+        return applied;
+    };
+    bool normal=damagePart(split.normal,Cause::Projectile,b.knockback>0,"normal");
+    bool piercing=damagePart(split.armorPiercing,piercingCause(),false,"piercing");
+    auto* remaining=level.fetchEntity(targetId,false);
+    if (!remaining || remaining->getDimensionId()!=b.dimension) return;
+    if (b.igniteEntity && b.igniteSeconds > 0) remaining->setOnFire(b.igniteSeconds, true);
+    int  after  = remaining->getHealth();
+    bool killed = remaining->isDead() || !remaining->isAlive();
+    shooter=level.fetchEntity(b.shooter,false);
     if ((normal || piercing) && shooter && shooter->isPlayer())
         net::HitFeedbackPacket{b.gunId.toString(),hit.headshot,killed}.sendTo(*static_cast<Player const*>(shooter));
 
-    AABB const& aabb = target.getAABB();
+    AABB const& aabb = remaining->getAABB();
     reportHit(
         shooter,
         fmt::format(
             "[bullet #{}] hit {}{} at {:.1f} m: {:.2f} + {:.2f} piercing (applied {}/{}), hp {} -> {}{} "
             "| hit y {:.2f} above feet, eye {:.2f}",
             b.serial,
-            target.getTypeName(),
+            remaining->getTypeName(),
             hit.headshot ? " (HEAD)" : "",
             fromMuzzle,
             split.normal,
@@ -359,7 +398,7 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
             after,
             killed ? " KILLED" : "",
             hit.pos.y - aabb.min.y,
-            target.getHeadPos().y - aabb.min.y
+            remaining->getHeadPos().y - aabb.min.y
         )
     );
 }

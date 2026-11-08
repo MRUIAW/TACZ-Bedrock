@@ -40,6 +40,14 @@ struct HitboxTarget {
     bool       isRiding   = false;
 };
 
+// EntityKineticBullet.TYPE has width/height 0.0625. EntityUtil expands its
+// current box by the FULL velocity, then inflates by 1, before the narrow ray.
+inline Box bulletScanBox(glm::dvec3 from, glm::dvec3 velocity) {
+    Box bullet{from+glm::dvec3{-.03125,0,-.03125},from+glm::dvec3{.03125,.0625,.03125}};
+    auto scan=bullet.expandTowards(velocity);
+    return {scan.min-1.0,scan.max+1.0};
+}
+
 // TACZ config defaults (OtherConfig.SERVER_HITBOX_OFFSET).
 inline constexpr double PlayerHitboxOffset = 3.0;
 
@@ -63,27 +71,27 @@ inline Box fixedHitbox(HitboxTarget const& t) {
 // Minecraft AABB.clip: the point where the segment from -> to enters the box. A segment that
 // starts inside the box does not hit it.
 inline std::optional<glm::dvec3> clip(Box const& box, glm::dvec3 from, glm::dvec3 to) {
-    glm::dvec3 d     = to - from;
-    double     enter = 0.0;
-    double     exit  = 1.0;
-    bool       crossed = false;
+    // Vanilla AABB.getDirection/clipPoint tests the entering face of each axis.
+    // It uses a 1e-7 tolerance on the OTHER coordinates and strict 0 < t < 1.
+    // A slab intersection loses the edge tolerance and includes the endpoint.
+    constexpr double epsilon=1.0e-7;
+    auto d=to-from;
+    double nearest=1.0;
+    bool crossed=false;
     for (int i = 0; i < 3; ++i) {
-        if (std::abs(d[i]) < 1e-12) {
-            if (from[i] < box.min[i] || from[i] > box.max[i]) return std::nullopt;
-            continue;
+        if (d[i] <= epsilon && d[i] >= -epsilon) continue;
+        double face=d[i]>0 ? box.min[i] : box.max[i];
+        double t=(face-from[i])/d[i];
+        int j=(i+1)%3,k=(i+2)%3;
+        double a=from[j]+t*d[j],b=from[k]+t*d[k];
+        if (0<t && t<nearest && box.min[j]-epsilon<a && a<box.max[j]+epsilon
+            && box.min[k]-epsilon<b && b<box.max[k]+epsilon) {
+            nearest=t;
+            crossed=true;
         }
-        double t1 = (box.min[i] - from[i]) / d[i];
-        double t2 = (box.max[i] - from[i]) / d[i];
-        if (t1 > t2) std::swap(t1, t2);
-        if (t1 > enter) {
-            enter   = t1;
-            crossed = true;
-        }
-        exit = std::min(exit, t2);
-        if (enter > exit) return std::nullopt;
     }
     if (!crossed) return std::nullopt; // started inside, or never reached a face
-    return from + d * enter;
+    return from+d*nearest;
 }
 
 // TACZ's default headshot rule: the hit lies within 0.25 blocks of the target's eye height.

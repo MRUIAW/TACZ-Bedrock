@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.54] - 2026-11-08
+
+### Fixed
+
+- Use configured bullet knockback strength, resistance and Java velocity recurrence
+  for all guns; explicitly notify player victims. Add `rdebug bulletknockback 0|1`
+  (default 1) for comparison with 0.4.53 and bounded velocity diagnostics.
+- Match Java bullet candidate bounds and AABB edge/endpoint tests. Speed and life
+  already agree; retain the accepted once-per-tick scheduler and document offline
+  phase differences, including trident delays. In-game acceptance remains pending.
+  See `docs/MELEE-BLADE-FIX-0.4.54.md`.
+
 ## [0.4.53] - 2026-11-08
 
 ### Fixed
