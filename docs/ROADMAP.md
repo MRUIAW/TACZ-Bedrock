@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.54**（2026-11-08）。子弹击退强度与判定边界修复待验收；刀类延迟差异已取证，保留既有调度相位。V 键附带打击未接。MC 1.26.60 / LL 26.60.3，其它状态见下表。
+> 当前开发版本 **0.4.54**（2026-11-08）。子弹击退与 katana 射程实机通过；trident 连段末击延迟约 1 秒仍在，待定调度方案。V 键附带打击未接。MC 1.26.60 / LL 26.60.3，其它状态见下表。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -115,11 +115,11 @@
 | 手动拉栓（AWP、Kar98、M870 等栓动/泵动枪） | ✅ | 0.4.8–0.4.11 | 默认拉栓（0.4.8）、Lua 拉栓（0.4.9）、getAttachment（0.4.10）、Lua 射击（0.4.11）已按版本记录验收；见 [BOLT-0.4.8](BOLT-0.4.8.md)、[BOLT-0.4.9](BOLT-0.4.9.md)、[ATTACHMENT-0.4.10](ATTACHMENT-0.4.10.md)、[SHOOT-0.4.11](SHOOT-0.4.11.md) |
 | 过热（Minigun 等 heat 数据枪） | ✅ | 0.4.30 | 服务端权威热量/冷却/锁、NBT、间隔/散布倍率、Lua、同步/动画/HUD；用户实测 Minigun 过热正常（2026-11-07）；见 [HEAT-0.4.30](HEAT-0.4.30.md) |
 | 库存冷却 `inventory_cooling_per_tick` | ✅ | 0.4.40 | 2026-11-08 实机验收：背包/非选中快捷栏降热解锁，死亡重生后热量条保留并继续冷却；副手在基岩版不可用，未测。TACZ 1.2.0 非主手每 tick 线性冷却，覆盖背包、非选中快捷栏、副手；Minigun 满热 154 tick 归零解锁，旧包默认禁用；复用现有 tick/NBT/同步，见 [INVENTORY-COOLING-0.4.40](INVENTORY-COOLING-0.4.40.md) |
-| 主动卸弹 | 🟨 已实现待验收 | 0.4.50 / 0.4.53 | 默认左右 Alt+R，可在 aim.json 改键，阻止同键普通换弹；250ms 动作锁、双端门禁、服务端槽位 revision/生命维度 scope、幂等结算与操作者成功声。invwatch 实机证据解除身份门槛，常驻观察与可选日志共享绑定；0.4.53 提示改为 action bar，待复测；见 [UNLOAD-ENTRY-0.4.50](UNLOAD-ENTRY-0.4.50.md) |
+| 主动卸弹 | ✅ 实机通过 | 0.4.50 / 0.4.53 | 默认左右 Alt+R，可在 aim.json 改键，阻止同键普通换弹；250ms 动作锁、双端门禁、服务端槽位 revision/生命维度 scope、幂等结算与操作者成功声。invwatch 实机证据解除身份门槛，常驻观察与可选日志共享绑定；0.4.53 提示改为 action bar，实机通过；见 [UNLOAD-ENTRY-0.4.50](UNLOAD-ENTRY-0.4.50.md) |
 | 背包直接供弹（Minigun、sfms:tb23） | ✅ | 0.4.32 | 服务端背包/虚拟备弹扣除、客户端检查及 HUD/动画供弹视图；用户实测 Minigun 背包供弹正常（2026-11-07）；未实现弹药盒（本项目没有该物品）；见 [INVENTORY-AMMO-0.4.32](INVENTORY-AMMO-0.4.32.md) |
 | 蓄力（Rhino 357、Taurus 等） | ✅ | 0.4.31 | AUTO/HOLD/DELAY、服务端权威 tick、输入/同步、Lua/动画；用户实测蓄力正常（2026-11-07）；HOLD/DELAY 模式没有用独立配置测试；见 [CHARGE-0.4.31](CHARGE-0.4.31.md) |
 | 爆炸（M320、RPG-7 等） | 🟡 | 0.4.29 | 服务端命中/空中引信、Java 自定义范围伤害/击退、单实体判定、按枪包破坏方块；用户实测伤害和方块破坏正常（2026-11-07）。**已知问题：爆炸粒子在约 32 格外不显示；RPG 与 M320 的爆炸粒子半透明**（原生爆炸表现，未查原因，随粒子后续处理）；见 [EXPLOSION-0.4.29](EXPLOSION-0.4.29.md) |
-| 近战（螳螂刀、武士刀等） | 🟡 | 0.4.51 / 0.4.52 / 0.4.54 | M1 规则完成 / M2 真近战待验收；0.4.53 BDS 反馈击退偏大、范围/延迟有差异，0.4.54 修复强度和判定边界，延迟保留既有单次泵约束；V 键附带打击未接；见 [规则](MELEE-RULES-0.4.51.md)、[刀类](MELEE-BLADE-0.4.52.md)、[修复取证](MELEE-BLADE-FIX-0.4.54.md) |
+| 近战（螳螂刀、武士刀等） | 🟡 | 0.4.51 / 0.4.52 / 0.4.54 | M1 规则完成；M2 真近战：螳螂刀、sword_life、emergency_baton 实机通过，0.4.54 后击退与 katana 射程（极限约 3 格）通过；katana 前摇 300ms 与 Java 一致，trident 连段末击延迟约 1 秒未解（Java 每 tick 泵两次、我们一次，延迟越长差越大）；V 键附带打击未接；见 [规则](MELEE-RULES-0.4.51.md)、[刀类](MELEE-BLADE-0.4.52.md)、[修复取证](MELEE-BLADE-FIX-0.4.54.md) |
 | 原生 crawl 接入 | ✅ | 0.4.43 | 2026-11-08 实机验收（0.4.44 修复连接后在 BDS 上测）：趴下动画、LIE 散布、镜头后坐力倍率、游泳不误判、站立/蹲伏/ADS/换弹回归均正常。只读 `isCrawling && !isSwimming`；Lua/慢速动画、准备期 LIE 散布、每发镜头倍率；不含 C 键、pitch 限制或 recoil push。见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |
 | recoil push | ✅ | 0.4.49 | 2026-11-08 BDS 实机验收通过（蓝冰单发/连发、空中、蹲伏、普通方块、趴下、乘船，A/B 开关对照均符合预期；日志 16 次 push 全部 `explicitPacket=sent`，tick 取自 `PlayerInputTick` 且与 replay tick 一致，0 次读回不一致）。单人世界同测符合预期。0.4.48 BDS 取证：21 次推力后服务端读回正确，库存阳性 17 包，所有者观察点 motion/correct/move=0，客户端速度/位移为零。0.4.49 保持强度与总速度写入，每 cycle 用引擎工厂构造原版 SetActorMotion 并定向发本人，跳过 IfNeeded；默认开启，`rdebug recoilmotionpacket 0` 回退旧路径。tick 对齐与延迟双发待实机；见 [RECOIL-MOTION-PACKET-0.4.49](RECOIL-MOTION-PACKET-0.4.49.md)。配件整对象替换留阶段 7。 |
 | 持枪爬行 pitch 限制 | ✅ | 0.4.47 | 2026-11-08 实机验收：持枪爬行上/下限、空手与游泳不受限、后坐力过界后向内放行均正常。既有鼠标 turn hook 先 ADS 灵敏度再限角；上45°/下30°可配置，范围外可向内恢复；空手/游泳与程序化后坐力绕过。无新增 hook/符号/包，见 [CRAWL-PITCH-0.4.47](CRAWL-PITCH-0.4.47.md) |
@@ -290,8 +290,8 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
-| 0.4.54 | 11-08 | 统一子弹强度/抗性/Java 速度击退，玩家显式运动通知与 A/B；修正候选箱和 AABB 边界，基础射程一致不改；量化刀/三叉戟调度相位差异并保留既有约束，待实机，见 [取证与修复](MELEE-BLADE-FIX-0.4.54.md) |
-| 0.4.53 | 11-08 | 卸弹 no_ammo / unsupported / cannot 提示改为 action bar，缺客户端或有效 GUI 时回退聊天；文案保持，待实机复测，见 [提示位置](UNLOAD-ENTRY-0.4.50.md#0453-提示位置) |
+| 0.4.54 | 11-08 | 统一子弹强度/抗性/Java 速度击退，玩家显式运动通知与 A/B；修正候选箱和 AABB 边界，基础射程一致不改；量化刀/三叉戟调度相位差异并保留既有约束。**实机**：击退、katana 射程通过；trident 末击延迟仍约 1 秒，见 [取证与修复](MELEE-BLADE-FIX-0.4.54.md) |
+| 0.4.53 | 11-08 | 卸弹 no_ammo / unsupported / cannot 提示改为 action bar，缺客户端或有效 GUI 时回退聊天；文案保持，**实机通过**，见 [提示位置](UNLOAD-ENTRY-0.4.50.md#0453-提示位置) |
 | 0.4.52 | 11-08 | 服务端同 VM calcSpread 逐 cycle/pellet、Java 局部向量散布与预算；6 个真近战物品待实机，A 路径未接 |
 | 0.4.51 | 11-08 | typed melee 与来源、5ms 冷却、prep tick、Java 几何纯规则；离线完成，不接输入/包/原生伤害 |
 | 0.4.50 | 11-08 | 主动卸弹入口、改键与 Alt+R/R 互斥；常驻 listener/槽位 revision/生命维度 scope、250ms 锁、双端处理器与操作者结果声。**实机通过**（弹药守恒、拒绝条件、各枪种、连发性能正常；同槽换枪竞态窗口仅几十毫秒，人手无法复现，改由单元测试覆盖）；提示显示位置已在 0.4.53 改为 action bar，见 [UNLOAD-ENTRY-0.4.50](UNLOAD-ENTRY-0.4.50.md) |
