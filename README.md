@@ -18,7 +18,7 @@ For detailed instructions, see the [LeviLamina Documentation](https://docs.levim
 
 After a successful build, you will find mod in `bin/`
 
-The current 0.4.50 compatibility branch targets LeviLamina **26.60.3** /
+The current 0.4.53 compatibility branch targets LeviLamina **26.60.3** /
 Minecraft **1.26.60**. Both client and server install under `mods/tacz/`.
 Both Release variants link; server temporarily identifies target blocks by ID
 until LL fixes its vftable export. The upgrade is not released or runtime-validated;
@@ -27,7 +27,8 @@ see [the port report](docs/PORT-26.60.md) before packaging or deployment.
 Active ammo unload is connected with **Alt+R** (both Alt keys); ordinary R still
 reloads. Change `unloadKey` in `mods/tacz/config/aim.json` and restart/re-enable.
 Server inventory revisions authorize each request, and matched results control
-the local unload sound. In-game acceptance remains pending; see
+the local unload sound. Unload refusals now appear above the hotbar (action bar),
+with chat as a fallback when GUI data is unavailable. In-game acceptance remains pending; see
 [the unload entry report](docs/UNLOAD-ENTRY-0.4.50.md).
 
 Gun-body `recoil_push` writes server motion and explicitly sends vanilla owner motion;

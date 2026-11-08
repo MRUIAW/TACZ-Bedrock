@@ -191,3 +191,38 @@ Bedrock没有弹药盒，明确跳过Java先填盒子。原生重入/异常发�
    开火连发无可见性能下降。诊断关闭测生产成本，开诊断日志限速不当作漏通知。
 
 本轮不部署、不启停游戏/BDS、不push、不合并dev，不操作用户存档或hi3。
+
+## 0.4.53 提示位置
+
+`no_ammo` / `unsupported` / `cannot` 继续通过现有枪包本地化取得文本，改在物品栏上方的
+action bar 显示，不进入聊天记录。公共入口 `client::ui::showActionBar` 仅在客户端帧线程使用：
+取得 `ll::service::getClientInstance()`、核对当前玩家，再调用 `getGuiData()` 和
+`GuiData::setActionBarMessage(text, std::nullopt)`。客户端缺失、当前玩家已失效或 GUI
+非拥有指针失效时，回退到传入玩家的原 `displayClientMessage` 聊天路径。调用方仍负责
+保证传入玩家引用有效，卸弹路径已有 worldSession 与 joinedClient 门禁。
+
+26.60.3 SDK 中 `setActionBarMessage` 标为 MCAPI（客户端头文件，无成员 LL_PLAT 标记）；
+`getGuiData()` 是客户端虚接口，无需新增 hook、网络包或 LL 导出申请。
+`actionBarChannel` 的离线测试覆盖全部 8 种客户端/当前玩家/GUI 可用性组合；原生 UI
+显示与时序无法由离线测试证明。
+
+只读对照 TACZ 1.2.0 `LocalPlayerUnload.java:48,53,74` 与 en_us/zh_cn 的三个语言键，
+项目现有自有文案语义一致，保持原文；最长英文 43 个字符，中文 11 个字符，均无换行。
+常规 HUD 单行长度可接受，极小窗口、GUI 缩放与其它 action bar 提示覆盖仍待实机检查。
+官方参考资源不纳入本次提交。
+
+验收（生存模式、双端 0.4.53、LL 26.60.3 / MC 1.26.60）：
+
+1. 空枪按 Alt+R，确认 no_ammo 在物品栏上方显示，打开聊天记录确认没有新增该提示。
+2. Taurus 943 按 Alt+R，确认 unsupported 同样显示于 action bar 且不进聊天记录。
+3. 持枪 ADS 中按 Alt+R，确认 cannot 同样显示于 action bar 且不进聊天记录。
+4. 中英文、常用 GUI 缩放各复测一次；退出重进后无旧提示，正常诊断 `[TACZ] ...` 仍在聊天。
+
+0.4.53 离线验证：client/server Release 均链接成功，分别保存 `symbol_missing` 报告，
+missing 均为 0；客户端 DLL 导入表含 `GuiData::setActionBarMessage`，无 LNK2019/LNK2001。
+显式构建并直接运行测试 EXE：666/666 用例、13,686,979 断言通过，退出码 0。
+最新源码 `tests/ActionBarTests.cpp` 为 `2026-11-08T07:22:11.8520677Z`，测试 EXE 为
+`2026-11-08T07:26:05.3175335Z`，EXE 较新；22 个包处理器检查零缺失/零错误。
+产物在 `C:/Users/MRUIAW/AppData/Local/Temp/opencode/fix-unload-actionbar-artifacts`，
+包含两端 DLL/PDB/manifest、项目 BP/RP、SHA256 清单及 evidence。最后恢复 client 配置。
+这些结果不代表原生 UI 已实机验收；本轮未部署。
