@@ -5,8 +5,7 @@
 
 namespace tacz::gun::unload {
 
-// LocalPlayerUnload.java:26-88. Pure contract, intentionally not connected to
-// input until the same-slot same-ID replacement gate has been satisfied.
+// LocalPlayerUnload.java:26-88. Shared pure contract used by the active adapters.
 struct LocalGate {
     bool gameplay = false, focused = false, alive = false, spectator = false;
     bool heldGun = false, index = false, stateLock = false, charging = false;

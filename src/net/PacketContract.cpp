@@ -35,4 +35,7 @@ static_assert(HitDiagnosticPacket::Side == PacketSide::Client && HitDiagnosticPa
 static_assert(AnimationDebugPacket::Side == PacketSide::Client && AnimationDebugPacket::Optional);
 static_assert(UnloadRequestPacket::Side == PacketSide::Server && UnloadRequestPacket::Optional);
 static_assert(UnloadResultPacket::Side == PacketSide::Client && UnloadResultPacket::Optional);
+static_assert(UnloadRequestPacket::PacketVersion == gun::unload::Revision && gun::unload::Revision == 2);
+static_assert(UnloadResultPacket::PacketVersion == UnloadRequestPacket::PacketVersion);
+static_assert(gun::sync::ProtocolRevision == 5); // explicit authority-scope schema
 } // namespace tacz::net

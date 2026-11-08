@@ -54,6 +54,8 @@
 
 #include "gun/Reload.h"
 #include "gun/UnloadAmmo.h"
+#include "gun/UnloadActions.h"
+#include "gun/UnloadProtocol.h"
 #include "gun/ChargeRules.h"
 #include "net/ChargeInputPacket.h"
 #include "gun/DrawRules.h"
@@ -81,6 +83,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 uint64_t recoilPushTick = 0; // existing server tick callback, not a new engine hook
+uint64_t nextUnloadScope = 0; // never reset on world stop; stop issuing on exhaustion
 
 struct RecoilPushTrace {
     uint64_t tick, revision;
@@ -132,6 +135,9 @@ struct ShooterState {
     int64_t initialWallBase = boltNowMs();
     int64_t heatTimestamp = -1;
     uint64_t selectionGeneration = 0;
+    gun::unload::SlotStamp unloadStamp;
+    uint64_t unloadGeneration = 0, unloadScope = 0;
+    gun::unload::Ledger unloadLedger;
 
     // Reload (LivingEntityReload / ShooterDataHolder.reloadTimestamp / reloadStateType).
     gun::ReloadStateType reloadState      = gun::ReloadStateType::NotReloading;
@@ -210,16 +216,38 @@ struct HeldContext {
     debug::hit::Tag diagnostic;
     uintptr_t actor = 0;
     int dimension = 0;
+    gun::unload::SlotStamp unloadStamp;
+    uint64_t unloadScope = 0;
+    std::shared_ptr<bool> unloadInvalid;
+    gun::unload::ExecutionGuard unloadGuard;
 };
 
 bool sameHold(int64_t key, HeldContext const& context) {
+    if (context.unloadGuard.failed || (context.unloadInvalid && *context.unloadInvalid)) return false;
     auto found = states.find(key);
     auto player = taskPlayer(key);
     if (!player || found == states.end()) return false;
+    if (context.unloadScope && (!player->isAlive() || player->isDead() || player->isSpectator()
+        || player->getEntityContext().tryGetComponent<PlayerChangeDimensionRequestComponent>())) {
+        if (context.unloadInvalid) *context.unloadInvalid=true;
+        return false;
+    }
+    if (context.unloadScope && (found->second.unloadScope != context.unloadScope
+        || !invwatch::matches(*player, context.unloadStamp))) {
+        if (context.unloadInvalid) *context.unloadInvalid = true;
+        return false;
+    }
     if (context.actor != reinterpret_cast<uintptr_t>(player)
         || context.dimension != static_cast<int>(player->getDimensionId())) return false;
     auto item = nbt::readGun(player->getSelectedItem());
     return item && context.identity == gun::HoldIdentity{found->second.selectionGeneration, player->getSelectedItemSlot(), item->gunId};
+}
+
+bool unloadCheck(int64_t key, HeldContext& context, gun::unload::Checkpoint checkpoint) {
+    if (!context.unloadScope) return sameHold(key,context);
+    bool valid=context.unloadGuard.check(checkpoint,[&] { return sameHold(key,context); });
+    if (!valid && context.unloadInvalid) *context.unloadInvalid=true;
+    return valid;
 }
 
 bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
@@ -227,12 +255,17 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
 
 // Every retained closure owns its original item state and resolves the player by
 // key. No player reference, state reference or selected-item NBT pointer escapes.
-lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::GunEntry const& entry, ShooterState const& s, debug::hit::Tag diagnostic = {}) {
+lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::GunEntry const& entry, ShooterState const& s, debug::hit::Tag diagnostic = {}, std::shared_ptr<bool> unloadInvalid = {}) {
     lua::ScriptApi api;
     auto key = keyOf(player);
     auto context = std::make_shared<HeldContext>(HeldContext{item, {}, {s.selectionGeneration, player.getSelectedItemSlot(), item.gunId}, diagnostic});
     context->actor = reinterpret_cast<uintptr_t>(&player);
     context->dimension = static_cast<int>(player.getDimensionId());
+    if (unloadInvalid) {
+        context->unloadStamp = s.unloadStamp;
+        context->unloadScope = s.unloadScope;
+        context->unloadInvalid = std::move(unloadInvalid);
+    }
     if (auto tag = player.getSelectedItem().mUserData.get()) context->tag = tag->clone();
     api.gunId          = item.gunId;
     api.data           = &entry.data;
@@ -256,16 +289,17 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     api.boltClock     = boltNowMs;
     api.readNbt = [context](auto const& path, auto const& key, int mode) { return nbt::readNbt(context->tag.get(), path, key, mode); };
     api.extractAmmo = [key, context, data = &entry.data](int n) {
-        auto p = taskPlayer(key); if (!p || !sameHold(key, *context)) return 0;
+        auto p = taskPlayer(key); if (!p || !unloadCheck(key, *context,gun::unload::Checkpoint::Script)) return 0;
         auto item = nbt::readGun(p->getSelectedItem()); if (!item) return 0;
         auto before = item->dummyAmmo;
-        int taken = nbt::extractGunReserve(*p, *item, *data, n, !p->isCreative());
-        if (before != item->dummyAmmo) nbt::writeSelectedGun(*p, *item);
+        int taken = nbt::extractGunReserve(*p, *item, *data, n, !p->isCreative(),
+            context->unloadScope ? std::function<bool()>{[key,context] { return unloadCheck(key,*context,gun::unload::Checkpoint::Script); }} : std::function<bool()>{});
+        if (before != item->dummyAmmo && unloadCheck(key,*context,gun::unload::Checkpoint::Commit)) nbt::writeSelectedGun(*p, *item);
         context->item = *item;
         return taken;
     };
     api.unload = [key, context, data = &entry.data](lua::ScriptApi& a, int barrel, int amount) {
-        auto p = taskPlayer(key); if (!p || !sameHold(key, *context)) return 0;
+        auto p = taskPlayer(key); if (!p || !unloadCheck(key, *context,gun::unload::Checkpoint::Return)) return 0;
         bool valid = false;
         if (data->ammoId) {
             auto ammo = TaczMod::getInstance().gunPacks().ammo(*data->ammoId);
@@ -273,7 +307,11 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         }
         int removed = gun::unloadAmmo(a.ammo, a.bolt(), barrel, amount, a.useInventoryAmmo(),
             !p->isCreative() && !data->reload.infinite && data->reload.type != pack::FeedType::Fuel,
-            valid, a.dummyAmmo, [&](int count) { return nbt::giveAmmo(*p, *data->ammoId, count); }, context->item.maxDummyAmmo);
+            valid, a.dummyAmmo, [&](int count) {
+                if (!unloadCheck(key, *context,gun::unload::Checkpoint::Return)) return 0;
+                debug::invwatch::ModWriteScope modWrite{"unload-return",-1,&p->getInventory()};
+                return nbt::giveAmmo(*p, *data->ammoId, count,[&] { return unloadCheck(key,*context,gun::unload::Checkpoint::Return); });
+            }, context->item.maxDummyAmmo);
         // Only unload owns this mutation. Ordinary extractAmmo already commits
         // its reserve; a general commit of a stale read-only API view would undo it.
         if (removed) context->item.dummyAmmo = a.dummyAmmo;
@@ -285,7 +323,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         return item && nbt::gunReserve(*p, *item, *data, !p->isCreative()) > 0;
     };
     api.alive = [key] { auto p = taskPlayer(key); return p && p->isAlive() && !p->isDead(); };
-    api.sameHold = [key, context] { return sameHold(key, *context); };
+    api.sameHold = [key, context] { return unloadCheck(key, *context,gun::unload::Checkpoint::Script); };
     api.wallClock = boltNowMs;
     api.previousShot = [key] {
         auto found = states.find(key);
@@ -298,6 +336,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
             found->second.lastShot = gun::addTime(found->second.lastShot.value_or(-1), alpha);
     };
     api.refresh = [key, context](lua::ScriptApi& a) {
+        if (context->unloadScope && !unloadCheck(key,*context,gun::unload::Checkpoint::Script)) throw std::runtime_error("unload scope invalidated before script API");
         auto p = taskPlayer(key);
         if (p && sameHold(key, *context)) {
             context->item = *nbt::readGun(p->getSelectedItem());
@@ -321,6 +360,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         }
     };
     api.commit = [key, context](lua::ScriptApi const& a) {
+        if (context->unloadScope && !unloadCheck(key,*context,gun::unload::Checkpoint::Commit)) throw std::runtime_error("unload scope invalidated before gun commit; partial native effects retained");
         bool changed = a.ammo != gun::GunAmmo{context->item.ammo, context->item.barrel};
         context->item.ammo = a.ammo.magazine;
         context->item.barrel = a.ammo.barrel;
@@ -328,7 +368,11 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
             changed = true;
             context->item.heat = a.heat;
         }
-        if (changed && sameHold(key, *context)) if (auto p = taskPlayer(key)) nbt::writeSelectedGun(*p, context->item);
+        if (changed && sameHold(key, *context)) if (auto p = taskPlayer(key)) {
+            // The lower writer owns the exact-slot credential; no broad outer exemption.
+            if (!nbt::writeSelectedGun(*p, context->item, context->unloadScope ? "unload-gun-commit" : "selected-commit"))
+                if (context->unloadInvalid) *context->unloadInvalid = true;
+        }
         if (auto found = states.find(key); found != states.end()) found->second.boltTimestamp = a.boltTimestamp;
     };
     api.prepareRound = [key, context](lua::ScriptApi& a, bool consume) -> std::function<bool()> {
@@ -437,6 +481,91 @@ void observeSelection(Player& player, ShooterState& s) {
 
 bool drawing(ShooterState const& s, pack::GunEntry const& entry) {
     return s.draw.remaining(serverNowMs(), gun::animationMillis(entry.data.drawTime)) > 0;
+}
+
+void observeUnloadScope(Player& player, ShooterState& s) {
+    auto stamp = invwatch::stamp(player);
+    auto item = nbt::readGun(player.getSelectedItem());
+    bool usable = stamp && item && gunEntry(item->gunId) && player.isAlive() && !player.isDead()
+        && !player.isSpectator() && !player.getEntityContext().tryGetComponent<PlayerChangeDimensionRequestComponent>();
+    if (usable && s.unloadStamp == stamp && s.unloadGeneration == s.selectionGeneration && s.unloadScope
+        && s.unloadLedger.size()<gun::unload::Ledger::MaxRequests) return;
+    s.unloadLedger.invalidate();
+    s.unloadScope = 0;
+    s.unloadStamp = {};
+    if (!usable || nextUnloadScope == uint64_t{INT64_MAX}) return;
+    s.unloadStamp = stamp;
+    s.unloadGeneration = s.selectionGeneration;
+    s.unloadScope = ++nextUnloadScope;
+    s.unloadLedger.bind(s.unloadScope, stamp.slot, item->gunId.toString());
+}
+
+uint64_t effectiveAmmo(nbt::GunItemState const& item, pack::GunData const& data) {
+    return uint64_t(std::max(0, item.ammo)) + int(gun::hasChamberedRound(data.bolt,item.barrel));
+}
+
+void handleUnload(Player& player, gun::unload::Request const& request) {
+    using namespace gun::unload;
+    std::lock_guard lock(mutex); // same serial boundary as all existing gun actions
+    auto& s = stateOf(player);
+    observeSelection(player, s);
+    observeUnloadScope(player, s);
+    Result refused{request.scope, request.sequence, Status::Cannot, request.gunId, {}};
+    if (request.scope != s.unloadScope || !invwatch::matches(player, s.unloadStamp)) {
+        net::UnloadResultPacket{refused}.sendTo(player);
+        return;
+    }
+    auto result = s.unloadLedger.handle(request, [&] {
+        Result out = refused;
+        auto item = nbt::readGun(player.getSelectedItem());
+        auto entry = item ? gunEntry(item->gunId) : nullptr;
+        if (!item || !entry || request.slot != player.getSelectedItemSlot() || request.gunId != item->gunId.toString()) return out;
+        ServerGate gate;
+        gate.alive = player.isAlive() && !player.isDead(); gate.spectator = player.isSpectator();
+        gate.mainHand = true; gate.index = true; gate.sameHold = invwatch::matches(player,s.unloadStamp);
+        gate.reloading = gun::isReloading(s.reloadState); gate.bolting = s.isBolting;
+        gate.aiming = s.isAiming; gate.aimingProgress = s.aimingProgress;
+        gate.sprinting = player.isSprinting(); gate.sprintTime = s.sprintTimeS;
+        gate.shootCooldown = gun::syncedShootCooldownMs(true,&entry->data,item->fireMode,serverNowMs(),s.clockOffset,s.lastShot,item->heat.value_or(gun::HeatState{}).amount);
+        gate.drawCooldown = gun::syncedDrawCooldownMs(true,&entry->data,s.draw,serverNowMs());
+        gate.meleeCooldown = gun::syncedMeleeCooldownMs(true,&entry->data); // melee not implemented
+        gate.charging = s.charge.charging; gate.readyGrant = s.charge.ready;
+        gate.pendingCycle = gunLogic().pendingShots(keyOf(player));
+        if (!serverIdle(gate)) return out;
+        if (!gunLogic().canUnloadAmmo(entry->data)) { out.status = Status::Unsupported; return out; }
+        auto before = effectiveAmmo(*item,entry->data);
+        if (!before) { out.status = Status::NoAmmo; return out; }
+        auto invalid = std::make_shared<bool>(false);
+        auto api = scriptApi(player,*item,*entry,s,{},invalid);
+        if (!api.sameHold()) return out; // immediately before script/default dispatch
+        bool ok = false;
+        try {
+            ok = gunLogic().unloadAmmo(api);
+            api.commitView(); // preserve already performed changes even when Lua failed
+        } catch (...) {
+            ok = false; // inspect only; never retry the script or commit after failure
+        }
+        auto current = nbt::readGun(player.getSelectedItem());
+        bool matches = api.sameHold() && !*invalid;
+        if (!ok || !matches || !current) out.status = Status::Error;
+        else {
+            auto after = effectiveAmmo(*current,entry->data);
+            out.removed = before > after ? before - after : 0;
+            out.status = out.removed ? Status::Success : Status::Cannot;
+        }
+        if (matches && current) {
+            auto after = effectiveAmmo(*current,entry->data);
+            out.removed = before > after ? before-after : 0;
+        }
+        if (out.status == Status::Success) {
+            auto display = current->displayId ? current->displayId : entry->index.display;
+            if (display) out.displayId = display->toString();
+            else out.status = Status::Error;
+        }
+        if (out.status == Status::Error) logger().warn("[unload] failed scope={} sequence={} observedRemoved={} partial native effects are retained; no retry",request.scope,request.sequence,out.removed);
+        return out;
+    });
+    net::UnloadResultPacket{result.value_or(refused)}.sendTo(player);
 }
 
 gun::recoilmotion::TickSelection recoilMotionTick(Player const& player) {
@@ -943,6 +1072,7 @@ void tickSprint(Player& player, ShooterState& s) {
 }
 
 void publishShooterData(Player& player, ShooterState& s) {
+    observeUnloadScope(player, s);
     auto runtimeId = player.getRuntimeID().rawID;
     if (s.publishedRuntimeId != runtimeId) {
         s.syncBaseline = {};
@@ -974,10 +1104,9 @@ void publishShooterData(Player& player, ShooterState& s) {
     bool hasUnload = data && gunLogic().hasUnloadAmmoScript(*data);
     snapshot.set({gun::sync::Key::HasUnloadAmmoScript, hasUnload});
     snapshot.set({gun::sync::Key::CanUnloadAmmo, data && gun::canUnloadAmmo(*data, hasUnload)});
-    // Slot/ID binding only, NOT an item-incarnation scope. Active entry remains
-    // disabled until same-slot same-ID replacement observation is proven.
     snapshot.set({gun::sync::Key::UnloadIdentity, item && data
         ? gun::heatIdentity(item->gunId, player.getSelectedItemSlot()) : int64_t{0}});
+    snapshot.set({gun::sync::Key::UnloadScope, static_cast<int64_t>(s.unloadScope)});
     char const* fullReason = nullptr;
     {
         std::lock_guard lock(syncQueueMutex);
@@ -1150,6 +1279,14 @@ public:
     }
 };
 
+class UnloadRequestHandler final : public ll::network::PacketHandlerBase<UnloadRequestHandler, net::UnloadRequestPacket> {
+public:
+    void handlePacket(NetworkIdentifier const& id, NetEventCallback&, ll::network::PacketSide, net::UnloadRequestPacket const& packet) const {
+        if (!packet.request) return;
+        if (auto* player = senderOf(id,packet.mSenderSubId)) handleUnload(*player,*packet.request);
+    }
+};
+
 class BoltHandler final : public ll::network::PacketHandlerBase<BoltHandler, net::BoltPacket> {
 public:
     void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::BoltPacket const& packet) const {
@@ -1169,6 +1306,7 @@ public:
 } // namespace
 
 void enable() {
+    invwatch::enable();
     sprintHooked=ServerAimSprint::hook()==0;
     logger().info("[ads-sprint-server] native sprint-state hook={}",sprintHooked);
     auto& bus    = ll::event::EventBus::getInstance();
@@ -1212,6 +1350,7 @@ void enable() {
 }
 
 void disable() {
+    invwatch::disable();
     if (sprintHooked) ServerAimSprint::unhook();
     sprintHooked=false;
     { std::lock_guard sprintLock(sprintMutex); sprintBlockedOwners.clear(); sprintLifeResets.clear(); }

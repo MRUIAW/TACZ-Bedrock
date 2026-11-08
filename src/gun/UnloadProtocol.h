@@ -11,12 +11,11 @@
 
 namespace tacz::gun::unload {
 
-// Prepared contract ONLY. No scope issuer or game handler is installed until
-// authoritative item-incarnation observation has been proven (see 0.4.42 doc).
-inline constexpr uint32_t Revision = 1;
+// Authority is an opaque server-issued binding/slot/life scope, never an NBT hash.
+inline constexpr uint32_t Revision = 2;
 inline constexpr size_t MaxIdBytes = 256;
 inline constexpr size_t MaxRequestBytes = 4 + 8 + 8 + 1 + 2 + MaxIdBytes;
-inline constexpr size_t MaxResultBytes = 4 + 8 + 8 + 1 + 2 + MaxIdBytes + 2 + MaxIdBytes;
+inline constexpr size_t MaxResultBytes = 4 + 8 + 8 + 1 + 2 + MaxIdBytes + 2 + MaxIdBytes + 8;
 enum class Status : uint8_t { Success, Cannot, Unsupported, NoAmmo, Error };
 struct Request {
     uint64_t scope = 0;
@@ -31,6 +30,7 @@ struct Result {
     Status status = Status::Cannot;
     std::string gunId;
     std::string displayId;
+    uint64_t removed = 0; // observed effective-ammo reduction; may be nonzero on Error
     bool operator==(Result const&) const = default;
 };
 inline bool validId(std::string_view id) {
@@ -43,7 +43,8 @@ inline bool valid(Request const& r) {
 }
 inline bool valid(Result const& r) {
     return r.scope && r.sequence && r.status <= Status::Error && validId(r.gunId)
-        && (r.displayId.empty() ? r.status != Status::Success : validId(r.displayId));
+        && (r.displayId.empty() ? r.status != Status::Success : validId(r.displayId))
+        && r.removed <= uint64_t{INT32_MAX} + 1 && (r.status != Status::Success || r.removed > 0);
 }
 namespace detail {
 using sync::detail::put;
@@ -73,7 +74,8 @@ inline std::string encode(Request const& r) {
 inline std::string encode(Result const& r) {
     if (!valid(r)) throw std::invalid_argument("invalid unload result");
     auto bytes = detail::header(r.scope, r.sequence);
-    detail::put(bytes, static_cast<uint8_t>(r.status), 1); detail::id(bytes, r.gunId); detail::id(bytes, r.displayId); return bytes;
+    detail::put(bytes, static_cast<uint8_t>(r.status), 1); detail::id(bytes, r.gunId); detail::id(bytes, r.displayId);
+    detail::put(bytes, r.removed, 8); return bytes;
 }
 inline std::optional<Request> decodeRequest(std::string_view bytes) {
     if (bytes.size() > MaxRequestBytes) return {};
@@ -89,7 +91,7 @@ inline std::optional<Result> decodeResult(std::string_view bytes) {
     if (reader.get(4) != Revision || reader.truncated) return {};
     Result r; r.scope = reader.get(8); r.sequence = reader.get(8);
     auto status = reader.get(1); if (status > static_cast<uint8_t>(Status::Error)) return {};
-    r.status = static_cast<Status>(status); r.gunId = reader.id(); r.displayId = reader.id();
+    r.status = static_cast<Status>(status); r.gunId = reader.id(); r.displayId = reader.id(); r.removed = reader.get(8);
     return reader.done() && valid(r) ? std::optional{r} : std::nullopt;
 }
 

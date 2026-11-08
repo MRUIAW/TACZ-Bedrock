@@ -6,7 +6,7 @@ namespace tacz::gun {
 
 // LocalPlayerDataHolder.java:81-118. Enum counterparts of Java's predicates;
 // no engine pointers, local countdowns, packet acknowledgements or bolt latch.
-enum class LockCondition { None, Shoot, Draw, Reload, Bolt, Melee };
+enum class LockCondition { None, Shoot, Draw, Reload, Bolt, Melee, Unload };
 
 struct ClientStateLock {
     bool clientStateLock = false;
@@ -21,6 +21,7 @@ struct ClientStateLock {
     bool conditionMet(sync::Snapshot const& state) const {
         switch (lockedCondition) {
         case LockCondition::None: return true;
+        case LockCondition::Unload: return false; // always retain the full 250ms
         case LockCondition::Shoot: return state.shootCoolDown() > 0;
         case LockCondition::Draw: return state.drawCoolDown() > 0;
         case LockCondition::Reload: return isReloading(state.reload().type);

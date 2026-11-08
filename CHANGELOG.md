@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.50] - 2026-11-08
+
+### Added
+
+- Connect active ammo unload with configurable Alt+R, both Alt keys, exclusive R
+  dispatch, a real 250ms action lock, localized refusals and owner-only result audio.
+- Promote the verified inventory listener to a permanent slot revision observer;
+  bind server scopes to inventory/life/dimension/selection and invalidate on external
+  writes immediately. Keep invwatch diagnostics optional on the same binding.
+- Install both unload packet handlers with bounded codecs, sequence ledger and
+  world-scoped result inbox. Keep the action packets optional; shooter schema 5
+  explicitly rejects old scope-incompatible peers. Result revision 2 adds removed.
+- Reuse balanced inventory insertion and overflow drops, partial accepted amounts,
+  creative no-return and Java Dummy truncation. No new native hooks or LL symbols.
+  Runtime acceptance checklist: `docs/UNLOAD-ENTRY-0.4.50.md`.
+
 ## [0.4.49] - 2026-11-08
 
 ### Fixed

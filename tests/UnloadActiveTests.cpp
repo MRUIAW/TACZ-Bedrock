@@ -8,7 +8,7 @@ using namespace tacz;
 namespace u = gun::unload;
 namespace {
 u::Request request(uint64_t n = 1) { return {42, n, 3, "tacz:ak47"}; }
-u::Result success(uint64_t n = 1) { return {42, n, u::Status::Success, "tacz:ak47", "tacz:ak47_display"}; }
+u::Result success(uint64_t n = 1) { return {42, n, u::Status::Success, "tacz:ak47", "tacz:ak47_display", 1}; }
 gun::sync::Snapshot idle() {
     gun::sync::Snapshot s;
     for (auto k : {gun::sync::Key::ShootCoolDown, gun::sync::Key::DrawCoolDown, gun::sync::Key::MeleeCoolDown}) s.set({k, int64_t{0}});
@@ -48,7 +48,7 @@ TEST_CASE("Unload codecs reject zero scope sequence bad slot revision status and
         bad = s; for (int i = 0; i < 8; ++i) bad[offset + i] = 0; CHECK_FALSE(u::decodeResult(bad));
     }
     for (int slot : {9, 255}) { auto bad = r; bad[20] = static_cast<char>(slot); CHECK_FALSE(u::decodeRequest(bad)); }
-    auto bad = r; bad[0] = 2; CHECK_FALSE(u::decodeRequest(bad));
+    auto bad = r; bad[0] = 1; CHECK_FALSE(u::decodeRequest(bad));
     bad = s; bad[0] = 0; CHECK_FALSE(u::decodeResult(bad));
     bad = s; bad[20] = 5; CHECK_FALSE(u::decodeResult(bad));
     for (auto bytes : {r, s}) {

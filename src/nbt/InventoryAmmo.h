@@ -14,11 +14,12 @@ inline int gunReserve(Player const& player, GunItemState const& item, pack::GunD
 
 // Caller commits changed gun NBT through writeSelectedGun. Physical ammo uses
 // the existing force-balanced extraction and tracked single-slot packet path.
-inline int extractGunReserve(Player& player, GunItemState& item, pack::GunData const& data, int needed, bool needCheck) {
-    if (needed <= 0) return 0;
+inline int extractGunReserve(Player& player, GunItemState& item, pack::GunData const& data, int needed, bool needCheck,
+    std::function<bool()> const& valid = {}) {
+    if (needed <= 0 || (valid && !valid())) return 0;
     if (data.reload.type == pack::FeedType::Inventory && !needCheck) return needed;
     if (item.dummyAmmo) return gun::extractDummyAmmo(*item.dummyAmmo, needed, item.maxDummyAmmo);
-    return data.ammoId ? extractAmmo(player, *data.ammoId, needed) : 0;
+    return data.ammoId ? extractAmmo(player, *data.ammoId, needed, valid) : 0;
 }
 
 } // namespace tacz::nbt

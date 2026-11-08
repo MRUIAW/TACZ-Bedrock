@@ -19,13 +19,13 @@
 // Game-independent counterpart of entity/sync/ModSyncedEntityData.java:14-60.
 namespace tacz::gun::sync {
 
-inline constexpr uint32_t ProtocolRevision = 4;
+inline constexpr uint32_t ProtocolRevision = 5;
 enum class Key : uint8_t {
     ShootCoolDown, MeleeCoolDown, ReloadState, AimingProgress,
     DrawCoolDown, IsAiming, SprintTime, IsBolting,
     HeatAmount, IsOverheatLocked, HeatIdentity,
     ChargeProgress, IsCharging, ChargeReady, ChargeSequence, ChargeScope,
-    HasUnloadAmmoScript, CanUnloadAmmo, UnloadIdentity, Count
+    HasUnloadAmmoScript, CanUnloadAmmo, UnloadIdentity, UnloadScope, Count
 };
 inline constexpr size_t KeyCount = static_cast<size_t>(Key::Count);
 enum class SyncMode { All };
@@ -34,7 +34,7 @@ inline constexpr std::array ProducedKeys{Key::ShootCoolDown, Key::MeleeCoolDown,
     Key::AimingProgress, Key::DrawCoolDown, Key::IsAiming, Key::SprintTime, Key::IsBolting,
     Key::HeatAmount, Key::IsOverheatLocked, Key::HeatIdentity,
     Key::ChargeProgress, Key::IsCharging, Key::ChargeReady, Key::ChargeSequence, Key::ChargeScope,
-    Key::HasUnloadAmmoScript, Key::CanUnloadAmmo, Key::UnloadIdentity};
+    Key::HasUnloadAmmoScript, Key::CanUnloadAmmo, Key::UnloadIdentity, Key::UnloadScope};
 inline constexpr size_t MaxPayloadSize = 4 + 8 + 1 + KeyCount * (1 + 1 + 8);
 
 using Value = std::variant<int64_t, gun::ReloadState, float, bool>;
@@ -44,7 +44,7 @@ struct Message { uint64_t runtimeId = 0; std::vector<Entry> entries; };
 inline Value defaultValue(Key key) {
     switch (key) {
     case Key::ShootCoolDown: case Key::MeleeCoolDown: case Key::DrawCoolDown: return int64_t{-1};
-    case Key::HeatIdentity: case Key::UnloadIdentity: return int64_t{0};
+    case Key::HeatIdentity: case Key::UnloadIdentity: case Key::UnloadScope: return int64_t{0};
     case Key::ReloadState: return gun::ReloadState{};
     case Key::ChargeSequence: case Key::ChargeScope: return int64_t{0};
     case Key::AimingProgress: case Key::SprintTime: case Key::HeatAmount: case Key::ChargeProgress: return 0.f;
@@ -97,6 +97,7 @@ public:
     bool hasUnloadAmmoScript() const { return std::get<bool>(get(Key::HasUnloadAmmoScript)); }
     bool canUnloadAmmo() const { return std::get<bool>(get(Key::CanUnloadAmmo)); }
     int64_t unloadIdentity() const { return std::get<int64_t>(get(Key::UnloadIdentity)); }
+    int64_t unloadScope() const { return std::get<int64_t>(get(Key::UnloadScope)); }
 };
 
 inline Message full(uint64_t runtimeId, Snapshot const& state, std::span<Key const> keys = ProducedKeys) {

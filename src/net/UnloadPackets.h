@@ -1,9 +1,9 @@
 #pragma once
 
 // PacketBase automatically registers these protocol types, even without handlers.
-// They are not sent until the active unload entry is connected. Keep them optional
-// so peers without handlers are not rejected during the handshake. Connecting the
-// entry requires handlers on both ends and a fresh review of Optional.
+// Both receiving handlers accompany the active entry. Keep this feature optional:
+// packet registration alone must not require peers to implement the new action.
+// The required shooter schema separately rejects incompatible revisions.
 
 #include "gun/UnloadProtocol.h"
 #include "ll/api/network/packet/Packet.h"
@@ -23,7 +23,7 @@ inline std::optional<std::string_view> bounded(ReadOnlyBinaryStream& stream, siz
 }
 }
 // Distinct C->S/S->C types for the integrated server's shared handler table.
-// Auto-registered, optional request; no live scope/identity proof or active sender yet.
+// Auto-registered optional request, authorized only by a live server scope.
 class UnloadRequestPacket final : public ll::network::PacketBase<UnloadRequestPacket> {
 public:
     static constexpr uint PacketVersion{gun::unload::Revision};

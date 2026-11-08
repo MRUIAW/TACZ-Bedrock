@@ -21,7 +21,7 @@ sync::Snapshot active(LockCondition condition) {
     case LockCondition::Reload: state.set({sync::Key::ReloadState, gun::ReloadState{gun::ReloadStateType::EmptyFeeding, 10}}); break;
     case LockCondition::Bolt: state.set({sync::Key::IsBolting, true}); break;
     case LockCondition::Melee: state.set({sync::Key::MeleeCoolDown, int64_t{10}}); break;
-    case LockCondition::None: break;
+    case LockCondition::None: case LockCondition::Unload: break;
     }
     return state;
 }

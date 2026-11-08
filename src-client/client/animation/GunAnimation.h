@@ -22,6 +22,7 @@ bool hasStateMachine(); // frame-only presentation availability, never bolt perm
 void reload();
 void cancelReload();
 void inspect();
+void interruptInspect();
 void fireSelect();
 void movementTick();
 void captureMovementTick(); // capture each real tick, even with multiple ticks per frame

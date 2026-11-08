@@ -39,7 +39,7 @@ nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& p
 
 // Writes the state into the player's selected slot and syncs the inventory to the client.
 // Returns false if the slot is empty.
-bool writeSelectedGun(Player& player, GunItemState const& state);
+bool writeSelectedGun(Player& player, GunItemState const& state, char const* reason = "selected-commit");
 
 // Mutates only the two heat tags of a detached stack; native slot setters own
 // transaction balancing and synchronization, exactly as writeSelectedGun does.

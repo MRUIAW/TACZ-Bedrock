@@ -33,6 +33,13 @@
 
 namespace tacz::nbt {
 namespace {
+#ifdef TACZ_CLIENT
+thread_local unsigned applyingInventorySync=0;
+struct ApplyingInventorySync {
+    ApplyingInventorySync() { ++applyingInventorySync; }
+    ~ApplyingInventorySync() { --applyingInventorySync; }
+};
+#endif
 auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 thread_local char const* syncReason="native";
 struct Reason {
@@ -89,6 +96,9 @@ static_assert(std::is_same_v<decltype(&InventoryTransactionManager::addAction),A
 static_assert(std::is_same_v<decltype(&Inventory::setItemWithForceBalance),void (Inventory::*)(int,ItemStack const&,bool)>);
 LL_TYPE_INSTANCE_HOOK(AmmoSyncAction,ll::memory::HookPriority::Normal,InventoryTransactionManager,&InventoryTransactionManager::addAction,void,
     InventoryAction const& action,bool forceBalanced) {
+#ifdef TACZ_CLIENT
+    if (!applyingInventorySync) client::shooter::inventoryAction(mPlayer,action.mSlot);
+#endif
     if (!debug::ammoSync || !ll::service::getLevel()) return origin(action,forceBalanced);
     Player& player=mPlayer;
     // In an integrated game an isClientSide-only label proved ambiguous in the
@@ -167,6 +177,7 @@ const auto receiveSlot=static_cast<ReceiveSlot>(&LegacyClientNetworkHandler::$ha
 static_assert(std::is_same_v<std::remove_cv_t<decltype(receiveSlot)>,ReceiveSlot>);
 LL_TYPE_INSTANCE_HOOK(AmmoSyncReceive,ll::memory::HookPriority::Normal,LegacyClientNetworkHandler,receiveSlot,void,
     NetworkIdentifier const& source,InventorySlotPacket const& packet) {
+    ApplyingInventorySync applying;
     if (!debug::ammoSync || !client::shooter::worldToken()) return origin(source,packet);
     IClientInstance& client=mClient;
     bool trace=debug::ammoSync && client::shooter::worldToken() && client::shooter::ownsClient(&client)
@@ -190,6 +201,7 @@ const auto receiveContent=static_cast<ReceiveContent>(&LegacyClientNetworkHandle
 static_assert(std::is_same_v<std::remove_cv_t<decltype(receiveContent)>,ReceiveContent>);
 LL_TYPE_INSTANCE_HOOK(AmmoSyncReceiveContent,ll::memory::HookPriority::Normal,LegacyClientNetworkHandler,receiveContent,void,
     NetworkIdentifier const& source,InventoryContentPacket const& packet) {
+    ApplyingInventorySync applying;
     if (!debug::ammoSync || !client::shooter::worldToken() || !debug::ammoClientSamples.available()) return origin(source,packet);
     IClientInstance& client=mClient;
     if (!client::shooter::ownsClient(&client) || packet.mInventoryId!=ContainerID::Inventory) return origin(source,packet);
@@ -207,6 +219,7 @@ const auto receiveTransaction=static_cast<ReceiveTransaction>(&LegacyClientNetwo
 static_assert(std::is_same_v<std::remove_cv_t<decltype(receiveTransaction)>,ReceiveTransaction>);
 LL_TYPE_INSTANCE_HOOK(AmmoSyncReceiveTransaction,ll::memory::HookPriority::Normal,LegacyClientNetworkHandler,receiveTransaction,void,
     NetworkIdentifier const& source,std::shared_ptr<InventoryTransactionPacket> packet) {
+    ApplyingInventorySync applying;
     if (!debug::ammoSync || !client::shooter::worldToken() || !debug::ammoClientSamples.available()) return origin(source,std::move(packet));
     IClientInstance& client=mClient;
     if (!client::shooter::ownsClient(&client)) return origin(source,std::move(packet));

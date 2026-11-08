@@ -85,9 +85,9 @@ TEST_CASE("Produced shooter keys fit current revision lifecycle snapshots and id
     state.set({sync::Key::MeleeCoolDown, gun::syncedMeleeCooldownMs(false, nullptr)});
     auto full = sync::full(0x100000001ull, state);
     REQUIRE(full.entries.size() == sync::KeyCount);
-    CHECK(full.entries.back().key == sync::Key::UnloadIdentity);
+    CHECK(full.entries.back().key == sync::Key::UnloadScope);
     auto decoded = sync::decode(sync::encode(full)); REQUIRE(decoded);
-    CHECK(sync::ProtocolRevision == 4);
+    CHECK(sync::ProtocolRevision == 5);
     CHECK(decoded.message.entries.size() == sync::KeyCount);
     sync::Baseline baseline;
     CHECK(baseline.changed(1, state).entries.size() == 3); // missing (-1) -> initialized idle (0)
