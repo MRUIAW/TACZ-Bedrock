@@ -573,8 +573,25 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
     }
     auto round = bullet::roundAim(player); // exactly one unspread aim/input snapshot per cycle
     applyRecoilPush(player, item->gunId, data, round.aim);
-    bullet::fire(player,item->gunId, data, mode, inaccuracy, round, context->diagnostic);
-    return true;
+    // Synchronous same-VM calls; only numeric offsets cross into BulletSystem.
+    // Capture cycle rotation once above and retain preparation-time inaccuracy.
+    gun::CycleSpread spread;
+    if (data.script) {
+        auto found = states.find(key);
+        if (found == states.end()) return false;
+        auto api = scriptApi(player, context->item, *gunEntry(item->gunId), found->second, context->diagnostic);
+        gun::SpreadBudget budget;
+        int pellets = std::max(data.bullet.bulletAmount, 1);
+        for (int i = 0; i < pellets; ++i) {
+            auto result = gunLogic().calcSpread(api, i, inaccuracy.value, budget);
+            if (result.status == gun::SpreadStatus::Error) { spread.failed = true; break; }
+            spread.offsets.push_back(result.status == gun::SpreadStatus::Override ? std::optional{result.offset} : std::nullopt);
+        }
+        api.commitView();
+        if (!player.isAlive() || player.isDead() || !sameHold(key, *context)) return false;
+    }
+    bullet::fire(player,item->gunId, data, mode, inaccuracy, round, context->diagnostic, data.script ? &spread : nullptr);
+    return !spread.failed;
 }
 
 // LivingEntityShoot.shoot. Returns a reason when the trigger pull is refused.

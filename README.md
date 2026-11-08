@@ -18,8 +18,10 @@ For detailed instructions, see the [LeviLamina Documentation](https://docs.levim
 
 After a successful build, you will find mod in `bin/`
 
-The current 0.4.51 compatibility branch targets LeviLamina **26.60.3** /
-Minecraft **1.26.60**. Both client and server install under `mods/tacz/`.
+The current 0.4.52 compatibility branch targets LeviLamina **26.60.3** /
+Minecraft **1.26.60**. Melee M1 data/rules and M2 per-pellet `calcSpread` are implemented;
+the six installed blade/baton/trident items await in-game acceptance, and V-key melee remains unconnected.
+Both client and server install under `mods/tacz/`.
 Both Release variants link; server temporarily identifies target blocks by ID
 until LL fixes its vftable export. The upgrade is not released or runtime-validated;
 see [the port report](docs/PORT-26.60.md) before packaging or deployment.

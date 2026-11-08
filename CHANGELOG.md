@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.52] - 2026-11-08
+
+- Support server GunLogic `calcSpread` for each actual cycle's zero-based pellet,
+  using Java local vector offsets, protected dispatch and shared instruction limits.
+  Preserve blade shoot/tick_heat/async timing and normal shotgun fallback. Six installed
+  melee items remain pending in-game acceptance; V-key melee is not connected.
+  See `docs/MELEE-BLADE-0.4.52.md`.
+
 ## [0.4.51] - 2026-11-08
 
 - Add typed Java melee data and pure source, cooldown, preparation and geometry rules.

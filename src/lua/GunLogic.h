@@ -7,6 +7,7 @@
 
 #include "gun/Reload.h"
 #include "gun/CycleTasks.h"
+#include "gun/ScriptSpread.h"
 #include "lua/ScriptApi.h"
 #include "pack/GunPackLoader.h"
 
@@ -46,6 +47,8 @@ public:
     bool tickBolt(ScriptApi& api);
 
     void shoot(ScriptApi& api);
+    // Java doBulletSpread: same VM/cache, called once per actual cycle's pellet.
+    gun::SpreadResult calcSpread(ScriptApi& api, int pellet, float inaccuracy, gun::SpreadBudget& budget);
     [[nodiscard]] bool hasUnloadAmmoScript(pack::GunData const& data);
     [[nodiscard]] bool canUnloadAmmo(pack::GunData const& data);
     // False is refusal/error, never permission to retry default settlement.
