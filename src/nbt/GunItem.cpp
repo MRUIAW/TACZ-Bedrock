@@ -1,4 +1,5 @@
 #include "nbt/GunItem.h"
+#include "debug/InventoryWatch.h"
 
 #include <memory>
 
@@ -39,7 +40,8 @@ void writeInventoryGunHeat(Player& player, int slot, gun::HeatState const& heat)
     ItemStack item(inventory.getItem(slot));
     int before = item.mCount;
     writeGunHeat(item, heat);
-    model::writeServerInventorySlot(inventory, slot, item);
+    { debug::invwatch::ModWriteScope modWrite{"heat",slot,&inventory};
+      model::writeServerInventorySlot(inventory, slot, item); }
     InventorySlotPacket packet{InventorySlotPacketPayload{ContainerID::Inventory, slot, inventory.getItem(slot)}};
     player.sendNetworkPacket(packet);
     recordSentInventorySlot(player, slot, before, "gun-nbt");
@@ -127,7 +129,8 @@ bool writeSelectedGun(Player& player, GunItemState const& state) {
     // setSelectedItem -> Inventory::setItem leaves old-gun -1 / new-gun +1
     // pending even though both counts are 1, blocking the next pickup's otherwise
     // balanced actions. Finish this server-side rewrite through the native API.
-    model::writeServerInventorySlot(player.getInventory(),player.getSelectedItemSlot(),item);
+    { debug::invwatch::ModWriteScope modWrite{"selected-commit",player.getSelectedItemSlot(),&player.getInventory()};
+      model::writeServerInventorySlot(player.getInventory(),player.getSelectedItemSlot(),item); }
     // Keep the user-verified immediate NBT-only single-slot update. Commit only
     // its corresponding native baseline, never other slots' intermediate counts.
     InventorySlotPacket packet{InventorySlotPacketPayload{ContainerID::Inventory,player.getSelectedItemSlot(),player.getSelectedItem()}};

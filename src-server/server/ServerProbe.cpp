@@ -33,6 +33,7 @@
 #include "net/DebugPackets.h"
 #include "server/HitDiagnostic.h"
 #include "server/BulletSystem.h"
+#include "server/InventoryWatch.h"
 
 namespace tacz::server::probe {
 namespace {
@@ -185,6 +186,16 @@ void registerCommands() {
             debug::adsFovDiagnostics = params.value != 0;
             ++debug::adsFovRevision;
             output.success("Read-only world FOV diagnostics changed (integrated client only; see client log)");
+        });
+    command.overload<RenderToggleParams>().text("rdebug").text("invwatch").required("value")
+        .execute([](CommandOrigin const&, CommandOutput& output, RenderToggleParams const& params) {
+            if (params.value<0 || params.value>1) return output.error("invwatch: 0 or 1 (default off)");
+            invwatch::setEnabled(params.value!=0);
+            output.success("Read-only Inventory watcher changed (all online players; server log; 64 lines/second)");
+        });
+    command.overload().text("rdebug").text("invwatch").text("dump")
+        .execute([](CommandOrigin const&, CommandOutput& output) {
+            invwatch::dump(); output.success("Inventory summary requested; see server log (watcher must be enabled)");
         });
     command.overload<RenderToggleParams>().text("rdebug").text("mesh").required("value")
         .execute([](CommandOrigin const&, CommandOutput& output, RenderToggleParams const& params) {
@@ -351,6 +362,7 @@ void enable() {
 }
 
 void disable() {
+    invwatch::disable();
     if (commandListener) ll::event::EventBus::getInstance().removeListener(commandListener);
     commandListener = nullptr;
 }
