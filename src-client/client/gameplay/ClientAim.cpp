@@ -29,6 +29,7 @@
 #include "client/gameplay/ClientRecoil.h"
 #include "client/animation/GunAnimation.h"
 #include "client/HitInput.h"
+#include "client/CrawlProbe.h"
 #include "model/Aiming.h"
 #include "model/CrawlPitch.h"
 #include "model/SprintInput.h"
@@ -172,6 +173,12 @@ LL_STATIC_HOOK(AimSprintInput, ll::memory::HookPriority::Normal,
     MovementAbilitiesComponent const& abilities, MobEffectsComponent const& effects, ActorDataFlagComponent const& flags,
     ActorOwnerComponent& actor, MoveInputComponent& input, Optional<PassengerComponent const> riding,
     Optional<WasInWaterFlagComponent const> water) {
+    crawlprobe::input("inputHandler-pre",input,flags);
+    struct ProbePost {
+        MoveInputComponent const& input;
+        ActorDataFlagComponent const& flags;
+        ~ProbePost() { crawlprobe::input("inputHandler-post",input,flags); }
+    } probePost{input,flags};
     auto world=shooter::worldToken();
     if (!world || sprintInput.load() != reinterpret_cast<uintptr_t>(&input)) {
         origin(abilities,effects,flags,actor,input,riding,water);
@@ -206,6 +213,7 @@ LL_STATIC_HOOK(AimSprintRaw,ll::memory::HookPriority::Normal,&ClientInputUpdateS
     MovementAbilitiesComponent const& abilities,MoveInputComponent const& input,ActorDataFlagComponent const& flags,
     RawMoveInputComponent& raw,Optional<SneakingComponent const> sneak,Optional<WasInWaterFlagComponent const> water) {
     origin(abilities,input,flags,raw,sneak,water);
+    crawlprobe::input("raw-post-native",input,flags,&raw);
     if (!shooter::worldToken() || !sprintBlocked.load() || sprintInput.load()!=reinterpret_cast<uintptr_t>(&input)) return;
     auto bit=static_cast<size_t>(MoveInputState::Flag::SprintDown);
     if (raw.mRawInput->mFlagValues->test(bit)) ++rawSprintFiltered;
@@ -215,6 +223,7 @@ using SendSignature=void (LoopbackPacketSender::*)(Packet&);
 static_assert(std::is_same_v<decltype(&LoopbackPacketSender::$sendToServer),SendSignature>);
 LL_TYPE_INSTANCE_HOOK(AimSprintPacket,ll::memory::HookPriority::Normal,LoopbackPacketSender,
     &LoopbackPacketSender::$sendToServer,void,Packet& packet) {
+    crawlprobe::packet("send-pre",*static_cast<PacketSender*>(this),packet);
     if (shooter::worldToken() && sprintPlayer.load() && sprintSender.load()==reinterpret_cast<uintptr_t>(static_cast<PacketSender*>(this))
         && packet.mSenderSubId==sprintSubId.load()) {
         if (packet.getId()==MinecraftPacketIds::PlayerAuthInputPacket) {
@@ -443,6 +452,7 @@ void enable() {
     inputHooked = AimSprintInput::hook() == 0;
     rawHooked = AimSprintRaw::hook() == 0;
     packetHooked = AimSprintPacket::hook() == 0;
+    crawlprobe::installed(inputHooked,rawHooked,packetHooked);
     mod.getSelf().getLogger().info("[ads-input] sprintState/input/raw/packetHooks={}/{}/{}/{} MDV={} zoomSensitivity={}",sprintHooked,inputHooked,rawHooked,packetHooked,screenDistance,sensitivityMultiplier);
     mod.getSelf().getLogger().info("[crawl-pitch] mouse limits up={} down={} degrees",crawlPitch.up,crawlPitch.down);
     mod.getSelf().getLogger().info("[ads] holdToAim={} worldFovHook={} sensitivityHook={} focusHook={}",

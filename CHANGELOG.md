@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.58] - 2026-11-09
+
+### Added
+
+- Opt-in read-only crawlprobe diagnostics for native crawl inputs, flags,
+  clearance, actions and geometry, with bounded independent client/server
+  windows and a Python timeline summary. C still has no crawl behavior.
+  See `docs/CRAWL-PROBE-0.4.58.md`; live evidence remains pending.
+
 ## [0.4.56] - 2026-11-09
 
 ### Changed

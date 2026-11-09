@@ -1,6 +1,7 @@
 #include "server/HitInput.h"
 #include "server/HitDiagnostic.h"
 #include "server/RecoilSync.h"
+#include "server/CrawlProbe.h"
 
 #include <array>
 #include <mutex>
@@ -56,6 +57,7 @@ LL_TYPE_INSTANCE_HOOK(ReceivedAuthInput, ll::memory::HookPriority::Normal, Serve
         auto const& rot = *packet.mRot;
         gun::AuthInput value{{pos.x, pos.y, pos.z}, {rot.x, rot.z}, packet.mYHeadRot,
             packet.mClientTick->mValue, player->getLevel().getCurrentTick().tickID};
+        crawlprobe::received(*player,source,packet,value.receiptTick);
         auto level = &player->getLevel();
         int dimension = player->getDimensionId();
         auto key = player->getOrCreateUniqueID().rawID;
@@ -77,6 +79,7 @@ using DimensionSignature = void (ServerPlayer::*)(DimensionType);
 static_assert(std::is_same_v<decltype(&ServerPlayer::$changeDimension), DimensionSignature>);
 LL_TYPE_INSTANCE_HOOK(AuthInputDimension, ll::memory::HookPriority::Normal, ServerPlayer,
     &ServerPlayer::$changeDimension, void, DimensionType dimension) {
+    crawlprobe::erase(*this);
     erase(*this);
     origin(dimension);
 }
@@ -145,6 +148,7 @@ gun::AuthInputRing snapshot(Player& player) {
 void enable() {
     hitdiag::enableThreadEvidence();
     receiving = ReceivedAuthInput::hook() == 0;
+    crawlprobe::installed(receiving);
     dimensionHooked = AuthInputDimension::hook() == 0;
     teleportHooked = AuthInputTeleport::hook() == 0;
     TaczMod::getInstance().getSelf().getLogger().info("[hit-input] receive/dimension hooks={}/{}", receiving, dimensionHooked);

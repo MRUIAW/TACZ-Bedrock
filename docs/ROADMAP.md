@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.56**（2026-11-09）。脚本任务每 tick 两泵，trident 末击实机通过（手感接近 Java）；其它枪械回归未专门测。MC 1.26.60 / LL 26.60.3，其它状态见下表。
+> 当前开发版本 **0.4.58**（2026-11-09）：crawlprobe 只读诊断待取证，C 键仍无行为。MC 1.26.60 / LL 26.60.3，其它状态见下表。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -123,6 +123,7 @@
 | 原生 crawl 接入 | ✅ | 0.4.43 | 2026-11-08 实机验收（0.4.44 修复连接后在 BDS 上测）：趴下动画、LIE 散布、镜头后坐力倍率、游泳不误判、站立/蹲伏/ADS/换弹回归均正常。只读 `isCrawling && !isSwimming`；Lua/慢速动画、准备期 LIE 散布、每发镜头倍率；不含 C 键、pitch 限制或 recoil push。见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |
 | recoil push | ✅ | 0.4.49 | 2026-11-08 BDS 实机验收通过（蓝冰单发/连发、空中、蹲伏、普通方块、趴下、乘船，A/B 开关对照均符合预期；日志 16 次 push 全部 `explicitPacket=sent`，tick 取自 `PlayerInputTick` 且与 replay tick 一致，0 次读回不一致）。单人世界同测符合预期。0.4.48 BDS 取证：21 次推力后服务端读回正确，库存阳性 17 包，所有者观察点 motion/correct/move=0，客户端速度/位移为零。0.4.49 保持强度与总速度写入，每 cycle 用引擎工厂构造原版 SetActorMotion 并定向发本人，跳过 IfNeeded；默认开启，`rdebug recoilmotionpacket 0` 回退旧路径。tick 对齐与延迟双发待实机；见 [RECOIL-MOTION-PACKET-0.4.49](RECOIL-MOTION-PACKET-0.4.49.md)。配件整对象替换留阶段 7。 |
 | 持枪爬行 pitch 限制 | ✅ | 0.4.47 | 2026-11-08 实机验收：持枪爬行上/下限、空手与游泳不受限、后坐力过界后向内放行均正常。既有鼠标 turn hook 先 ADS 灵敏度再限角；上45°/下30°可配置，范围外可向内恢复；空手/游泳与程序化后坐力绕过。无新增 hook/符号/包，见 [CRAWL-PITCH-0.4.47](CRAWL-PITCH-0.4.47.md) |
+| C 键主动爬行 | 🔧 只读取证 | 0.4.58 | 双端 crawlprobe 默认关闭，观察原生输入、flags、净空、动作与尺寸；空手独立身份。**C 键仍无行为**，开阔地客户端输入 + 服务端能否保持待证；无新增 hook/符号/包。见 [诊断](CRAWL-PROBE-0.4.58.md)、[设计](DESIGN-CRAWL-KEY.md) |
 | 自带配件 `builtin_attachments`（如 AUG 默认瞄具） | → | — | 用户决定（2026-11-07）移交阶段 7，与配件系统一起做：Java 渲染、瞄准倍率、相机、鼠标灵敏度都要先查配件索引，依赖配件数据加载 |
 | 命令 `/tacz give ammo` 的弹药 ID 参数 | ⬜ | — | 0.4.32 实测：`/tacz give ammo tacz:308 64` 报语法错误（意外的 `:`），加引号 `"tacz:308"` 可用。参数类型按冒号处理，待改成直接接受命名空间 ID（`/tacz ammo <数量>` 不受影响） |
 | 第三方枪包扩展字段与 Lua 接口 | 🟡 | 0.4.10–0.4.11 | 已完成上述配件查询及 Lua 射击接口，其余按审计清单逐项实现；Arcana 专属部分见阶段 9 |
@@ -293,6 +294,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 0.4.54 | 11-08 | 统一子弹强度/抗性/Java 速度击退，玩家显式运动通知与 A/B；修正候选箱和 AABB 边界，基础射程一致不改；量化刀/三叉戟调度相位差异并保留既有约束。**实机**：击退、katana 射程通过；trident 末击延迟仍约 1 秒，见 [取证与修复](MELEE-BLADE-FIX-0.4.54.md) |
 | 0.4.55 | 11-08 | 默认关闭的服务端 `scripttaskdiag` 只读链路时序、trident 全连段 B/J 相位推算与日志汇总；保留每 tick 一泵与脚本语义。实机采样待验，见 [诊断](SCRIPT-TASK-DIAG-0.4.55.md) |
 | 0.4.56 | 11-09 | 全部脚本任务每 tick 两泵；`taskpump 1|2` 默认2、诊断模式对照、Java 原码时序与 burst 回归。**实机通过**（trident 末击约 2.07s，延迟与 Java 接近；其它枪械未专门回归），见 [两泵](TASK-PUMP-0.4.56.md) |
+| 0.4.58 | 11-09 | 双端 crawlprobe 只读诊断：原生输入/flags/净空/actions/几何、身份与预算、Python 时间线及候选判读。**待实机取证，C 键仍无行为**，见 [诊断](CRAWL-PROBE-0.4.58.md) |
 | 0.4.53 | 11-08 | 卸弹 no_ammo / unsupported / cannot 提示改为 action bar，缺客户端或有效 GUI 时回退聊天；文案保持，**实机通过**，见 [提示位置](UNLOAD-ENTRY-0.4.50.md#0453-提示位置) |
 | 0.4.52 | 11-08 | 服务端同 VM calcSpread 逐 cycle/pellet、Java 局部向量散布与预算；6 个真近战物品待实机，A 路径未接 |
 | 0.4.51 | 11-08 | typed melee 与来源、5ms 冷却、prep tick、Java 几何纯规则；离线完成，不接输入/包/原生伤害 |
