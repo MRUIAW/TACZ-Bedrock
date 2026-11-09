@@ -1,5 +1,6 @@
 #include "client/HitInput.h"
 #include "client/RecoilSync.h"
+#include "client/CrawlProbe.h"
 
 #include <mutex>
 #include "ll/api/service/TargetedBedrock.h"
@@ -14,6 +15,7 @@ std::mutex mutex;
 uint64_t world = 0, tick = 0;
 }
 void sent(LoopbackPacketSender& sender, Packet const& packet) {
+    crawlprobe::packet("send-post",*static_cast<PacketSender*>(&sender),packet);
     auto token = shooter::worldToken();
     if (!token || packet.getId() != MinecraftPacketIds::PlayerAuthInputPacket) return;
     auto client = ll::service::getClientInstance();

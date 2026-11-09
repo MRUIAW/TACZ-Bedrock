@@ -47,6 +47,7 @@
 #include "client/HitDiagnostic.h"
 #include "client/HitInput.h"
 #include "client/RecoilSync.h"
+#include "client/CrawlProbe.h"
 #include "client/animation/GunAnimation.h"
 #include "client/animation/ViewTurnInertia.h"
 #include "client/gameplay/ClientAim.h"
@@ -651,6 +652,7 @@ void frame() {
         motionTrace = {worldSession.current(),revision,life,position};
     } else motionTrace = {};
     bool alive = player->isAlive() && !player->isDead();
+    crawlprobe::frame(*client,*player,worldSession.current(),clientTickCount.load(std::memory_order_acquire),life.dimension,alive);
     // LocalPlayerMixin.java:125-128: reset after respawn, not on death or an
     // ordinary dimension/spectator change. Observe actual life, not usability.
     if (sprintLife && (sprintLife->actor != life.actor || (previousAlive && !*previousAlive && alive))) resetStateLock();
@@ -900,6 +902,7 @@ void endWorld(IClientInstance const* client) {
     holes::clear();
     hitinput::clear();
     recoilsync::clear();
+    crawlprobe::clear();
     worldSession.close();
     clearSyncedData();
     turn::clear();
@@ -988,6 +991,7 @@ void adjustShootInterval(int64_t delta) {
 
 void enable() {
     recoilsync::enable();
+    crawlprobe::enable();
     auto& bus = ll::event::EventBus::getInstance();
 
     listeners[0] = bus.emplaceListener<ll::event::input::MouseInputEvent>([](ll::event::input::MouseInputEvent& event) {
@@ -1064,7 +1068,7 @@ void enable() {
     listeners[2] = bus.emplaceListener<ll::event::ClientExitLevelEvent>([](ll::event::ClientExitLevelEvent& event) {
         endWorld(&event.self());
     });
-    listeners[3] = bus.emplaceListener<ll::event::ClientLevelTickEvent>([](ll::event::ClientLevelTickEvent&) {
+    listeners[3] = bus.emplaceListener<ll::event::ClientLevelTickEvent>([](ll::event::ClientLevelTickEvent& event) {
         holes::tick();
         hitdiag::tick();
         aim::tick();
@@ -1072,6 +1076,7 @@ void enable() {
         if (worldSession.current()) clientTickCount.fetch_add(1, std::memory_order_release);
         turn::tick(); // one fixed bob step per real client tick, even without a gun
         anim::captureMovementTick();
+        crawlprobe::tick(event.level(),clientTickCount.load(std::memory_order_acquire));
     });
     listeners[4] = bus.emplaceListener<ll::event::ClientJoinLevelEvent>([](ll::event::ClientJoinLevelEvent& event) {
         auto client = ll::service::getClientInstance();
@@ -1103,6 +1108,7 @@ void enable() {
 
 void disable() {
     recoilsync::disable();
+    crawlprobe::disable();
     aim::disable();
     if (hooked) ShooterFrameHook::unhook();
     if (leaveHooked) LeaveWorldHook::unhook();

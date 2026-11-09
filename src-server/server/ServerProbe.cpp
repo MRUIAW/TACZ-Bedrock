@@ -40,6 +40,7 @@
 #include "server/BulletSystem.h"
 #include "server/InventoryWatch.h"
 #include "server/RecoilSync.h"
+#include "server/CrawlProbe.h"
 #include "nbt/InventorySync.h"
 
 namespace tacz::server::probe {
@@ -271,6 +272,20 @@ void registerCommands() {
         .execute([reportTaskPump](CommandOrigin const& origin, CommandOutput& output, RenderToggleParams const& params) {
             if (!gun::taskpump::setMode(params.value)) return output.error("taskpump: 1 or 2 (default 2)");
             reportTaskPump(origin,output);
+        });
+    command.overload<RenderToggleParams>().text("rdebug").text("crawlprobe").required("value")
+        .execute([](CommandOrigin const& origin,CommandOutput& output,RenderToggleParams const& params) {
+            if (params.value<0 || params.value>1) return output.error("crawlprobe: 0 or 1 (default off)");
+            crawlprobe::setEnabled(params.value!=0);
+            auto message="[TACZ] "+crawlprobe::status();
+            output.success(message);
+            if (auto* player=originPlayer(origin)) player->sendMessage(message);
+        });
+    command.overload().text("rdebug").text("crawlprobe")
+        .execute([](CommandOrigin const& origin,CommandOutput& output) {
+            auto message="[TACZ] "+crawlprobe::status();
+            output.success(message);
+            if (auto* player=originPlayer(origin)) player->sendMessage(message);
         });
     command.overload<RenderToggleParams>().text("rdebug").text("scripttaskdiag").required("value")
         .execute([](CommandOrigin const& origin, CommandOutput& output, RenderToggleParams const& params) {

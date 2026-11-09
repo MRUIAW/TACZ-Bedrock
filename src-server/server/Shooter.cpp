@@ -6,6 +6,7 @@
 #include "debug/InventoryWatch.h"
 #include "server/HitInput.h"
 #include "server/RecoilSync.h"
+#include "server/CrawlProbe.h"
 #include "debug/RecoilSync.h"
 
 #include <array>
@@ -1253,6 +1254,7 @@ void publishShooterData(Player& player, ShooterState& s) {
 }
 
 void tick(Level& level) {
+    crawlprobe::beginTick(level);
     std::unique_lock lock(mutex);
     std::vector<melee::Strike> strikes;
     ++recoilPushTick;
@@ -1263,6 +1265,7 @@ void tick(Level& level) {
         observeSelection(player, stateOf(player));
         traceRecoilPush(player, stateOf(player));
         recoilsync::tick(player);
+        crawlprobe::tick(player);
         return true;
     });
     for (auto& [id, s] : states) {
@@ -1479,6 +1482,7 @@ void enable() {
     });
     listeners[1] = bus.emplaceListener<ll::event::PlayerDisconnectEvent>([](ll::event::PlayerDisconnectEvent& event) {
         recoilsync::erase(event.self());
+        crawlprobe::erase(event.self());
         std::lock_guard lock(mutex);
         auto            key = keyOf(event.self());
         sprintPolicy(event.self(),false);
@@ -1493,6 +1497,7 @@ void enable() {
     });
     listeners[2] = bus.emplaceListener<ll::event::ServerStoppingEvent>([](ll::event::ServerStoppingEvent&) {
         recoilsync::clear();
+        crawlprobe::clear();
         std::lock_guard lock(mutex);
         states.clear();
         if (meleeWorld!=UINT64_MAX) ++meleeWorld;
@@ -1503,6 +1508,7 @@ void enable() {
     });
     listeners[3] = bus.emplaceListener<ll::event::PlayerDieEvent>([](ll::event::PlayerDieEvent& event) {
         recoilsync::erase(event.self());
+        crawlprobe::erase(event.self());
         queueShootSprintReset(event.self());
     });
     listeners[5] = bus.emplaceListener<ll::event::PlayerJoinEvent>([](ll::event::PlayerJoinEvent& event) {
@@ -1510,12 +1516,14 @@ void enable() {
     });
     listeners[4] = bus.emplaceListener<ll::event::PlayerRespawnEvent>([](ll::event::PlayerRespawnEvent& event) {
         recoilsync::erase(event.self());
+        crawlprobe::erase(event.self());
         queueShootSprintReset(event.self());
         queueFullSync(event.self(), "respawn");
     });
 }
 
 void disable() {
+    crawlprobe::setEnabled(false);
     invwatch::disable();
     if (sprintHooked) ServerAimSprint::unhook();
     sprintHooked=false;
