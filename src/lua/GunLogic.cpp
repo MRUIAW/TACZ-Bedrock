@@ -17,6 +17,7 @@
 #include "lua/BooleanCoercion.h"
 #include "lua/NumericCoercion.h"
 #include "gun/UnloadEligibility.h"
+#include "gun/TaskPump.h"
 #include "debug/ScriptTaskDiagnostic.h"
 
 namespace tacz::lua {
@@ -153,8 +154,8 @@ struct GunLogic::Impl {
         if (diagnosticLine(*chain)) {
             auto wall = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
-            diagnostic(std::format("[taskdiag] shoot shooter={} gun={} chain={} wall_ms={} mono_ms={} tick={} triggerTs={}",
-                a.shooterKey, a.gunId.toString(), chain->id, wall, chain->shootMs, diagnosticTick, triggerTimestamp));
+            diagnostic(std::format("[taskdiag] shoot shooter={} gun={} chain={} wall_ms={} mono_ms={} tick={} triggerTs={} pump_mode={}",
+                a.shooterKey, a.gunId.toString(), chain->id, wall, chain->shootMs, diagnosticTick, triggerTimestamp, gun::taskpump::current()));
         }
         return {std::move(chain), 0};
     }

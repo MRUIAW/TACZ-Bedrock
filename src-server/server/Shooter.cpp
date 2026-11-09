@@ -60,6 +60,7 @@
 #include "net/ChargeInputPacket.h"
 #include "gun/DrawRules.h"
 #include "gun/ShootRules.h"
+#include "gun/TaskPump.h"
 #include "gun/ShooterCooldowns.h"
 #include "gun/ShooterInaccuracy.h"
 #include "gun/HeatSync.h"
@@ -1168,15 +1169,23 @@ void tick(Level& level) {
         auto& player = *static_cast<Player*>(actor);
         tickAim(player, s);
         tickSprint(player, s); // after ADS/reload/held-trigger have corrected native sprint state
-        if (!player.isAlive() || player.isDead()) gunLogic().clearTasks(id);
-        // Accepted 0.4.11 divergence: once here, NOT Forge's START + END.
-        // See SHOOT-0.4.11.md and the 20 TPS phase-contract regression test.
+        bool const pumpTasks = player.isAlive() && !player.isDead();
+        if (!pumpTasks) gunLogic().clearTasks(id);
+        // 0.4.56: first of two pumps, corresponding to Java START + END.
+        // Mode 1 retains the historical 0.4.11 one-pump contract.
         else gunLogic().tickTasks(id);
         tickReload(player, s);
         tickBolt(player, s); // LivingEntityMixin:223-236, after reload/aim/sprint, before publication
         tickHeat(player, s); // dispatch even without heat data; nil hook defaults to Java cooling
         tickInventoryHeat(player); // 1.2.0: every non-main-hand slot once, without held-gun cooling
         tickCharge(player, s);
+        // END-like checkpoint after player simulation and before publication.
+        // Mode 1 skips the entire second path; recheck life/entity after callbacks.
+        if (pumpTasks && gun::taskpump::secondPump(gun::taskpump::current())) {
+            auto* current = level.fetchEntity(ActorUniqueID{id}, false);
+            if (current && current->isPlayer() && current->isAlive() && !current->isDead()) gunLogic().tickTasks(id);
+            else gunLogic().clearTasks(id);
+        }
     }
     // After every player's aim/sprint/burst/reload simulation, not from producers.
     level.forEachPlayer([&](Player& player) {

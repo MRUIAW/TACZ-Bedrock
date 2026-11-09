@@ -1,6 +1,9 @@
 #include <doctest/doctest.h>
 #include <algorithm>
 #include <iostream>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
 #include "ScriptTaskTimingModel.h"
 
 namespace {
@@ -80,5 +83,95 @@ TEST_CASE("Task timing Java source checkpoints reconcile 0.4.54 single delay tab
         {4000,650,450},{6000,750,550},{7000,850,600},{8000,900,650}}}) {
         CHECK(taskmodel::run(false,0,10,{row[0]},false)[0]==row[1]);
         CHECK(taskmodel::run(true,0,10,{row[0]},false)[0]==row[2]);
+    }
+}
+
+TEST_CASE("Task timing two pumps matches Java TEMP semantics at 0 10 25 40 ms END offsets") {
+    for(int end:{0,10,25,40}) for(int phase=0;phase<50;++phase) {
+        for(auto delays:std::vector<std::vector<int>>{{600,8000,7000,8000},{100},{300},{600},{700,4000},{8000}}) {
+            bool nested=delays.size()==4;
+            CHECK(taskmodel::run(false,phase,end,delays,nested,2)==taskmodel::run(true,phase,end,delays,nested,2));
+        }
+        for(int period:{100,75,50,400}) for(int mode:{1,2}) {
+            auto b=taskmodel::burst(false,phase,end,period,mode);
+            CHECK(b==taskmodel::burst(true,phase,end,period,mode));
+            REQUIRE(b.size()==4);
+            CHECK(b.back()>=3*period); CHECK(b.back()<=3*period+50);
+        }
+    }
+    for(int mode:{1,2}) {
+        for(auto delays:std::vector<std::vector<int>>{{100},{300},{600},{700},{4000},{8000},{600,8000,7000,8000}}) {
+            for(int end: mode==1 ? std::vector<int>{0} : std::vector<int>{0,10,25,40}) {
+                std::vector<std::vector<int64_t>> values(delays.size());
+                for(int phase=0;phase<50;++phase) {
+                    auto row=taskmodel::run(false,phase,end,delays,delays.size()==4,mode);
+                    for(size_t i=0;i<row.size();++i)values[i].push_back(row[i]);
+                }
+                for(size_t i=0;i<values.size();++i) {
+                    auto s=stats(values[i]);
+                    std::cout<<"pumpmodel mode="<<mode<<" end="<<end<<" delay="<<delays[i]<<" stage="<<i+1
+                        <<" stats="<<s[0]<<"/"<<s[1]<<"/"<<s[2]<<"\n";
+                    if(mode==2 && end==0 && delays.size()==4 && i==3) CHECK(s==std::array<double,3>{2050,2074.5,2099});
+                }
+            }
+        }
+        for(int period:{100,75,50,400}) {
+            std::vector<int64_t> totals,gaps;
+            for(int phase=0;phase<50;++phase) {
+                auto row=taskmodel::burst(false,phase,0,period,mode);
+                totals.push_back(row.back());for(size_t i=1;i<row.size();++i)gaps.push_back(row[i]-row[i-1]);
+            }
+            auto t=stats(totals),g=stats(gaps);
+            std::cout<<"pumpburst mode="<<mode<<" period="<<period<<" total="<<t[0]<<"/"<<t[1]<<"/"<<t[2]
+                <<" gap="<<g[0]<<"/"<<g[1]<<"/"<<g[2]<<"\n";
+        }
+    }
+}
+
+TEST_CASE("Two pump nested positive delays wait for the next snapshot and real elapsed") {
+    for(int end:{0,10,25,40}) {
+        int64_t now=1000;int parent=0,child=0;
+        tacz::gun::CycleTasks tasks([&]{return now;});
+        tasks.add([&] {++parent;tasks.add([&]{++child;return false;},1,0,1,tacz::gun::CycleTasks::Kind::Async);return false;},1,0,1,tacz::gun::CycleTasks::Kind::Async);
+        now=1050;tasks.tick();CHECK(parent==1);CHECK(child==0);
+        now+=end;tasks.tick();CHECK(child==(end>0 ? 1 : 0));
+        now=1100;tasks.tick();CHECK(child==1);
+    }
+}
+
+TEST_CASE("Two pump preserves 256 admission pending shots cancelShots and clear semantics") {
+    using Tasks=tacz::gun::CycleTasks;
+    for(auto kind:{Tasks::Kind::Shot,Tasks::Kind::Async}) {
+        int64_t now=1000;int calls=0;Tasks tasks([&]{return now;});
+        for(size_t i=0;i<Tasks::Limit;++i) REQUIRE(tasks.add([&]{++calls;return false;},100,0,1,kind));
+        CHECK_FALSE(tasks.add([]{return true;},0,0,1,kind));
+        CHECK(tasks.pendingShots()==(kind==Tasks::Kind::Shot));
+        now=1050;tasks.tick();CHECK(calls==0);tasks.tick();CHECK(calls==256);
+        CHECK_FALSE(tasks.pendingShots());CHECK(tasks.size()==0);
+    }
+    int64_t now=1000;int shots=0,async=0;Tasks tasks([&]{return now;});
+    tasks.add([&]{++shots;return true;},100,100,-1,Tasks::Kind::Shot);
+    tasks.add([&]{++async;return true;},100,100,-1,Tasks::Kind::Async);
+    now=1050;tasks.tick();tasks.cancelShots();CHECK_FALSE(tasks.pendingShots());
+    tasks.tick();CHECK(shots==0);CHECK(async>0);tasks.clear();now=1200;tasks.tick();tasks.tick();CHECK(tasks.size()==0);
+}
+
+TEST_CASE("Task pump Java source oracle CSV covers production and independent reference") {
+    // Optional external evidence stream; Java source is compiled separately, never copied.
+    auto path=std::getenv("TACZ_TASK_PUMP_CSV");
+    std::ofstream csv;if(path)csv.open(path);
+    for(int mode:{1,2}) for(int end:{0,10,25,40}) for(int phase=0;phase<50;++phase) {
+        std::vector<std::vector<int>> scenarios{{600,8000,7000,8000},{100},{300},{600},{700,4000},{8000}};
+        for(size_t scenario=0;scenario<scenarios.size();++scenario) {
+            auto b=taskmodel::run(false,phase,end,scenarios[scenario],scenario==0,mode);
+            auto j=taskmodel::run(true,phase,end,scenarios[scenario],scenario==0,mode,true);
+            CHECK(b==j);
+            if(csv)for(size_t stage=0;stage<b.size();++stage)csv<<mode<<","<<end<<","<<phase<<",delay,"<<scenario<<","<<stage<<","<<b[stage]<<"\n";
+        }
+        for(int period:{100,75,50,400}) {
+            auto b=taskmodel::burst(false,phase,end,period,mode);
+            CHECK(b==taskmodel::burst(true,phase,end,period,mode));
+            if(csv)for(size_t stage=0;stage<b.size();++stage)csv<<mode<<","<<end<<","<<phase<<",burst,"<<period<<","<<stage<<","<<b[stage]<<"\n";
+        }
     }
 }

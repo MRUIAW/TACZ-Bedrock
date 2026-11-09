@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.56] - 2026-11-09
+
+### Changed
+
+- Pump all server script tasks twice per tick, matching Java START + END call
+  count. The second checkpoint follows charge processing and precedes publication.
+  See `docs/TASK-PUMP-0.4.56.md`; live acceptance is pending.
+
+### Added
+
+- Server `/tacz rdebug taskpump 1|2` switch (default 2; no argument reports the
+  current mode), diagnostic `pump_mode` and per-mode timing comparisons.
+
 ## [0.4.55] - 2026-11-08
 
 ### Added

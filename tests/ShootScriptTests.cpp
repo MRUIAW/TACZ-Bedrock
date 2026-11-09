@@ -4,11 +4,13 @@
 #include <chrono>
 #include <iostream>
 #include <tuple>
+#include <filesystem>
 #include "lua/GunLogic.h"
 #include "lua/NumericCoercion.h"
 #include "pack/GunPackParser.h"
 #include "gun/RecoilPush.h"
 #include "debug/ScriptTaskDiagnostic.h"
+#include "gun/TaskPump.h"
 
 using namespace tacz;
 namespace {
@@ -110,6 +112,7 @@ TEST_CASE("Script task diagnostic is opt in and preserves nested context through
     CHECK(on.shots.size()==off.shots.size()); REQUIRE(on.diagnostics.size()==7);
     CHECK(on.diagnostics[0].find("[taskdiag] shoot shooter=1 gun=fixture:gun chain=")==0);
     CHECK(on.diagnostics[0].find("tick=42")!=std::string::npos);
+    CHECK(on.diagnostics[0].find("pump_mode=2")!=std::string::npos);
     CHECK(on.diagnostics[1].find("task=1 parent=0 delay_ms=100 period_ms=0 cycles=1")!=std::string::npos);
     CHECK(on.diagnostics[2].find("task_fire")!=std::string::npos);
     CHECK(on.diagnostics[2].find("ticks=1")!=std::string::npos);
@@ -292,16 +295,20 @@ TEST_CASE("Cycle scheduler delayed branch retains cumulative elapsed and zero-be
     CHECK_FALSE(tasks.pendingShots());
 }
 
-TEST_CASE("20 TPS phase contract keeps one pump per tick rather than Java START plus END") {
+TEST_CASE("20 TPS phase contract defaults to two pumps and mode 1 retains historical expectations") {
+    CHECK(gun::taskpump::current()==2);
+    CHECK_FALSE(gun::taskpump::setMode(0)); CHECK_FALSE(gun::taskpump::setMode(3));
+    for(int mode:{1,2}) {
     int64_t now = 1000, delayedAt = -1, burstAt = -1;
     gun::CycleTasks once([&] { return now; });
     once.add([&] { delayedAt = now; return false; }, 1000, 0, 1, gun::CycleTasks::Kind::Async);
     int rounds = 0;
     once.add([&] { if (++rounds == 2) burstAt = now; return true; }, 0, 100, 2, gun::CycleTasks::Kind::Shot);
-    // Production calls tickTasks once after aim/sprint; no END-phase hook.
-    // At exactly 100ms strict > keeps the second burst round until 150ms.
-    for (now = 1050; now <= 1300; now += 50) once.tick();
-    CHECK(delayedAt == 1300); CHECK(burstAt == 1150);
+    // START-like pump then END-like pump before publication, coincident clock.
+    for (now = 1050; now <= 1300; now += 50) {
+        once.tick(); if(gun::taskpump::secondPump(mode)) once.tick();
+    }
+    CHECK(delayedAt == (mode==1 ? 1300 : 1200)); CHECK(burstAt == 1150);
 
     int64_t javaDelayedAt = -1, javaBurstAt = -1;
     now = 1000; rounds = 0;
@@ -313,7 +320,21 @@ TEST_CASE("20 TPS phase contract keeps one pump per tick rather than Java START 
         now = start; twice.tick(); now = start + 10; twice.tick();
     }
     CHECK(javaDelayedAt == 1210); CHECK(javaBurstAt == 1110);
-    CHECK(delayedAt - javaDelayedAt == 90); CHECK(burstAt - javaBurstAt == 40);
+    CHECK(delayedAt - javaDelayedAt == (mode==1 ? 90 : -10)); CHECK(burstAt - javaBurstAt == 40);
+    }
+}
+
+TEST_CASE("Task pump switch reports the selected mode and diagnostic ticks count pumps") {
+    struct Reset {~Reset(){gun::taskpump::setMode(2);debug::scripttaskdiag::enabled.store(false);}} reset;
+    debug::scripttaskdiag::setEnabled(true);
+    for(int mode:{1,2}) {
+        REQUIRE(gun::taskpump::setMode(mode));CHECK(gun::taskpump::current()==mode);
+        Fixture f("return {shoot=function(a) a:safeAsyncTask(function() return false end,100,0,1) end}");
+        f.shoot();f.tick(1050);f.tick(1050);
+        REQUIRE(f.diagnostics.size()==3);
+        CHECK(f.diagnostics.front().find("pump_mode="+std::to_string(mode))!=std::string::npos);
+        CHECK(f.diagnostics.back().find("ticks=2")!=std::string::npos);
+    }
 }
 
 TEST_CASE("Cycle scheduler unlimited zero negative cycles false stop and nested task staging") {
@@ -538,6 +559,96 @@ TEST_CASE("Later shot cycles stop on switching death disconnect and session clea
     }
     Fixture f("return {shoot=function(api) api:safeAsyncTask(function() api:shootOnce(false); return true end,100,100,-1) end}");
     f.shoot(); f.alive = false; f.tick(1201); f.alive = true; f.tick(2000); CHECK(f.shots.empty());
+}
+
+TEST_CASE("Two pump GunLogic cancels death disconnect and clear between checkpoints") {
+    for(int cancellation:{0,1,2}) {
+        Fixture f(R"(return {shoot=function(a)
+            a:safeAsyncTask(function() a:shootOnce(false); return false end,100,0,1)
+        end})");
+        f.shoot();f.tick(1050);CHECK(f.shots.empty());CHECK_FALSE(f.logic->pendingShots(1));
+        if(cancellation==0) f.alive=false;
+        if(cancellation==1) f.logic->clearTasks(1);
+        if(cancellation==2) f.logic->removeShooter(1);
+        f.tick(1050);f.alive=true;f.tick(1100);f.tick(1100);CHECK(f.shots.empty());
+    }
+}
+
+TEST_CASE("END-like second pump observes heat processing before publication") {
+    // Candidate A fires before heat replenishes ammo; B sees the completed state.
+    for(bool afterHeat:{false,true}) {
+        Fixture f(R"(return {
+            shoot=function(a) a:safeAsyncTask(function() a:shootOnce(true);return false end,100,0,1) end,
+            tick_heat=function(a,t) a:putAmmoInMagazine(1) end
+        })");
+        f.ammo={0,false};f.shoot();f.tick(1050);CHECK(f.shots.empty());
+        if(!afterHeat)f.tick(1050);
+        auto a=f.api();f.logic->tickHeat(a,0);
+        if(afterHeat)f.tick(1050);
+        CHECK(f.shots.size()==(afterHeat ? 1 : 0));
+        CHECK(f.ammo.magazine==(afterHeat ? 0 : 1));CHECK(f.warnings.empty());
+    }
+}
+
+TEST_CASE("Second task pump warmed benchmark per player excludes first pump and task creation") {
+    for(int count:{0,1,8}) {
+        Fixture f("return {shoot=function(a) a:safeAsyncTask(function() return true end,0,100,-1) end}");
+        if(count==0) {f.shoot();f.logic->clearTasks(1);} // retained empty scheduler, as after a completed shot
+        for(int i=0;i<count;++i) f.shoot();
+        for(int i=0;i<10000;++i) {f.logic->tickTasks(1);f.logic->tickTasks(1);}
+        constexpr int batches=9,repeats=100000;
+        std::vector<double> times;
+        for(int batch=0;batch<batches;++batch) {
+            std::chrono::steady_clock::duration elapsed{};
+            // Time batches of second-pump calls at a fixed clock: no callbacks due.
+            // The first pump has identical code and is executed outside the timed span.
+            f.logic->tickTasks(1);
+            auto start=std::chrono::steady_clock::now();
+            for(int i=0;i<repeats;++i) f.logic->tickTasks(1);
+            elapsed=std::chrono::steady_clock::now()-start;
+            times.push_back(std::chrono::duration<double,std::micro>(elapsed).count()/repeats);
+        }
+        std::sort(times.begin(),times.end());
+        std::cout<<"[taskpump benchmark] tasks="<<count<<" us/player/tick="<<times.front()<<"/"<<times[batches/2]<<"/"<<times.back()
+            <<" (min/median/max; warmed GunLogic tickTasks, fixed clock, no due callbacks; actor checks excluded)\n";
+        CHECK(f.warnings.empty());
+    }
+}
+
+TEST_CASE("Two pump installed ordinary shotgun burst Python bamboo and blades read only smoke") {
+    std::filesystem::path root="F:/Games/Minecraft/LeviLauncher/versions/1.26.60.05-LeviLamina-hi2/mods/tacz/gunpacks";
+    if(!std::filesystem::exists(root)) {MESSAGE("installed taskpump smoke skipped: directory absent");return;}
+    pack::GunPackRegistry registry;
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    for(auto const& entry:std::filesystem::directory_iterator(root)) if(entry.is_directory()) sources.push_back(pack::openFolderPack(entry.path()));
+    registry.load(std::move(sources),[](auto const&){},[](auto const&){});
+    int64_t now=1000,key=0;std::vector<std::string>warnings;
+    lua::GunLogic logic(registry,[&](auto const& w){warnings.push_back(w);},[&]{return now;});
+    int guns=0;bool python=false,bamboo=false;
+    for(auto const& [id,entry]:registry.guns()) {
+        auto script=entry.data.script ? entry.data.script->path : "";
+        if(id.toString()!="tacz:ak47" && id.toString()!="tacz:m870" && id.path.find("bamboo")==std::string::npos && script!="python_logic" && script!="bamboo_mk1_logic"
+            && script!="katana_logic" && script!="jumonji_yari_mk1_logic") continue;
+        ++guns;
+        python|=script=="python_logic";bamboo|=script=="bamboo_mk1_logic";
+        std::array<int,2> baseline{};
+        for(int mode:{1,2}) for(auto fire:{pack::FireMode::Semi,pack::FireMode::Burst}) {
+            lua::ScriptApi a;a.data=&entry.data;a.gunId=id;a.shooterKey=++key;a.maxAmmo=100;a.ammo={100,true};a.fireMode=fire;
+            a.alive=[] {return true;};a.sameHold=[] {return true;};
+            a.wallClock=[&]{return now;};a.previousShot=[&]{return now;};a.adjustShot=[](auto){};
+            int shots=0;a.prepareRound=[&](auto&,bool){return [&]{++shots;return true;};};
+            for(int attack=0;attack<4;++attack) {
+                a.aimingProgress=script=="jumonji_yari_mk1_logic" ? 1.f : 0.f;
+                logic.shoot(a);
+                for(int tick=0;tick<100;++tick) {now+=50;logic.tickTasks(key);if(mode==2)logic.tickTasks(key);}
+            }
+            CHECK(shots>0);CHECK_FALSE(logic.pendingShots(key));logic.removeShooter(key);
+            auto index=fire==pack::FireMode::Semi ? 0 : 1;
+            if(mode==1)baseline[index]=shots;else CHECK(shots==baseline[index]);
+            std::cout<<"[taskpump smoke] gun="<<id.toString()<<" mode="<<mode<<" fire="<<int(fire)<<" shots="<<shots<<"\n";
+        }
+    }
+    CHECK(guns>=6);CHECK(python);CHECK(bamboo);for(auto const& w:warnings)MESSAGE(w);CHECK(warnings.empty());
 }
 
 TEST_CASE("Heat tick dispatch sees shoot cache and can refill then shoot on a later tick") {

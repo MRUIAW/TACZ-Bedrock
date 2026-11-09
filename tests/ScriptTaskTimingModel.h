@@ -66,7 +66,7 @@ public:
 // Shoot is at 1000+phase. Bedrock's next pump is 1050; Java allows START=1000
 // (phase=0) and END=1000+endOffset, including coincident START/END at offset 0.
 // All later ticks are 50ms apart. Creation at equality precedes that checkpoint.
-inline std::vector<int64_t> run(bool java, int phase, int endOffset, std::vector<int> const& delays, bool nested) {
+inline std::vector<int64_t> run(bool java, int phase, int endOffset, std::vector<int> const& delays, bool nested, int mode=1, bool firstNextTick=false) {
     int64_t now=1000+phase, shoot=now;
     tacz::gun::CycleTasks bedrock([&] { return now; });
     JavaReference reference(now);
@@ -84,9 +84,39 @@ inline std::vector<int64_t> run(bool java, int phase, int endOffset, std::vector
     if (nested) add(0); else for (size_t i=0;i<delays.size();++i) add(i);
     for (int time=1000;time<6000;time+=50) {
         if (java) {
-            if (time>=shoot) { now=time; reference.tick(); }
-            if (time+endOffset>=shoot) { now=time+endOffset; reference.tick(); }
-        } else if (time>shoot) { now=time; bedrock.tick(); }
+            if (mode==2 || firstNextTick) {
+                if (time>shoot) {
+                    now=time; reference.tick();
+                    if(mode==2) {now=time+endOffset;reference.tick();}
+                }
+            } else {
+                if (time>=shoot) { now=time; reference.tick(); }
+                if (time+endOffset>=shoot) { now=time+endOffset; reference.tick(); }
+            }
+        } else {
+            if (time>shoot) { now=time; bedrock.tick(); }
+            if (mode==2 && time>shoot) { now=time+endOffset; bedrock.tick(); }
+        }
+    }
+    return result;
+}
+
+inline std::vector<int64_t> burst(bool java, int phase, int endOffset, int period, int mode=2) {
+    int64_t now=1000+phase, shoot=now;
+    tacz::gun::CycleTasks bedrock([&] {return now;});
+    JavaReference reference(now);
+    std::vector<int64_t> result;
+    auto callback=[&] {result.push_back(now-shoot);return true;};
+    if(java) reference.add(callback,0,period,4);
+    else bedrock.add(callback,0,period,4,tacz::gun::CycleTasks::Kind::Shot);
+    for(int time=1000;time<4000;time+=50) {
+        if(java) {
+            if(time>shoot) {now=time;reference.tick();}
+            if(time>shoot && mode==2) {now=time+endOffset;reference.tick();}
+        } else if(time>shoot) {
+            now=time;bedrock.tick();
+            if(mode==2) {now=time+endOffset;bedrock.tick();}
+        }
     }
     return result;
 }

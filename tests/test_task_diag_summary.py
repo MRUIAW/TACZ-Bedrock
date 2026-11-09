@@ -16,8 +16,8 @@ class SummaryTests(unittest.TestCase):
         SUMMARY.summarize(rows, output.append)
         return "\n".join(output)
 
-    def chain(self, final=2900):
-        rows = ["[taskdiag] shoot shooter=123 gun=sfms:trident_dea chain=8 wall_ms=1234 triggerTs=2345"]
+    def chain(self, final=2900, mode=None):
+        rows = ["[taskdiag] shoot shooter=123 gun=sfms:trident_dea chain=8 wall_ms=1234 triggerTs=2345" + (f" pump_mode={mode}" if mode is not None else "")]
         for task, (delay, since) in enumerate(((600, 250), (8000, 1150), (7000, 2000), (8000, final)), 1):
             rows.append(f"[taskdiag] task_create chain=8 task={task} parent={task-1} delay_ms={delay}")
             rows.append(f"[taskdiag] task_fire chain=8 task={task} req_delay_ms={delay} elapsed_ms=900 over_ms=-7100 since_shoot_ms={since} ticks=18")
@@ -29,13 +29,24 @@ class SummaryTests(unittest.TestCase):
         rows = ["unrelated"] + ["\x1b[32m[INFO] " + row + "\x1b[0m" for row in self.chain()]
         rows += ["[taskdiag] tick_gap gap_ms=101"]
         text = self.render(rows)
-        self.assertIn("final=2900ms model_B=2871..2920ms within model B", text)
+        self.assertIn("final=2900ms model_mode_1=2871..2920ms within model mode 1", text)
         self.assertIn("4 3 8000 900 -7100 2900 18", text)
         self.assertIn("tick_gap count=1 gap_ms=101", text)
 
     def test_above_and_below(self):
-        self.assertIn("above model B delta_to_max=+180ms", self.render(self.chain(3100)))
-        self.assertIn("below model B", self.render(self.chain(2800)))
+        self.assertIn("above model mode 1 delta_to_max=+180ms", self.render(self.chain(3100)))
+        self.assertIn("below model mode 1", self.render(self.chain(2800)))
+
+    def test_modes_boundaries_and_mixed_chains(self):
+        for mode, (low, high) in SUMMARY.MODEL_FINAL_MS.items():
+            for final in (low, high):
+                self.assertIn(f"within model mode {mode}", self.render(self.chain(final, mode)))
+            self.assertIn(f"below model mode {mode}", self.render(self.chain(low-1, mode)))
+            self.assertIn(f"above model mode {mode}", self.render(self.chain(high+1, mode)))
+        text = self.render(self.chain(2900, 1) + [s.replace("chain=8", "chain=9") for s in self.chain(2075, 2)])
+        self.assertIn("model_mode_1=2871..2920ms within", text)
+        self.assertIn("model_mode_2=2050..2099ms within", text)
+        self.assertIn("unknown pump_mode=3; no model comparison", self.render(self.chain(2075, 3)))
 
     def test_partial_parallel_and_budget(self):
         rows = self.chain()[:-1]  # only one final shoot_once: incomplete

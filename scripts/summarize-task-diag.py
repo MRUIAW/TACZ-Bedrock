@@ -6,7 +6,9 @@ import re
 from collections import OrderedDict
 
 # tests/ScriptTaskTimingTests.cpp, 20 TPS / phase 0..49ms, nested 600/8000/7000/8000.
-MODEL_B_FINAL_MS = (2871, 2920)
+MODEL_FINAL_MS = {1: (2871, 2920), 2: (2050, 2099)}
+# Mode 2: ScriptTaskTimingTests output, pumpmodel mode=2 end=0 stage=4.
+# Missing pump_mode is a legacy 0.4.55 log and means mode 1.
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 FIELD = re.compile(r"([\w]+)=([^\s]+)")
 
@@ -41,7 +43,8 @@ def summarize(lines, out=print):
             chain["budget"] = True
     for cid, chain in chains.items():
         shoot = chain["shoot"]
-        out(f"chain={cid} shooter={shoot.get('shooter', '?')} gun={shoot.get('gun', '?')} wall_ms={shoot.get('wall_ms', '?')} triggerTs={shoot.get('triggerTs', '?')}")
+        mode = shoot.get("pump_mode", "1")
+        out(f"chain={cid} shooter={shoot.get('shooter', '?')} gun={shoot.get('gun', '?')} wall_ms={shoot.get('wall_ms', '?')} triggerTs={shoot.get('triggerTs', '?')} pump_mode={mode}")
         out("task parent req_delay_ms elapsed_ms over_ms since_shoot_ms ticks")
         for tid, task in chain["tasks"].items():
             create = task["create"]
@@ -69,14 +72,18 @@ def summarize(lines, out=print):
                         final = max(int(s["since_shoot_ms"]) for s in shots)
                     except (KeyError, ValueError):
                         pass
-        low, high = MODEL_B_FINAL_MS
+        bounds = MODEL_FINAL_MS.get(int(mode)) if mode in ("1", "2") else None
         if chain["budget"]:
             out("INCOMPLETE: budget exceeded; later events may be missing")
-        if final is None:
-            out(f"final: no complete trident heavy2 chain; model_B={low}..{high}ms")
+        if bounds is None:
+            out(f"final={final if final is not None else '?'}ms: unknown pump_mode={mode}; no model comparison")
         else:
-            relation = "within model B" if low <= final <= high else ("above model B" if final > high else "below model B")
-            out(f"final={final}ms model_B={low}..{high}ms {relation} delta_to_max={final-high:+d}ms")
+            low, high = bounds
+            if final is None:
+                out(f"final: no complete trident heavy2 chain; model_mode_{mode}={low}..{high}ms")
+            else:
+                relation = "within" if low <= final <= high else ("above" if final > high else "below")
+                out(f"final={final}ms model_mode_{mode}={low}..{high}ms {relation} model mode {mode} delta_to_max={final-high:+d}ms")
         out("")
     out(f"tick_gap count={len(gaps)} gap_ms={','.join(gaps) or '-'} malformed={malformed} chains={len(chains)}")
 

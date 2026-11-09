@@ -209,6 +209,13 @@ The synthetic **20 TPS phase contract** test deliberately pins both streams so a
 future pump-rate change must revisit this accepted behavior, especially Colt
 Python and the multi-stage delayed melee scripts.
 
+**Superseded in 0.4.56:** the user explicitly replaced the one-pump decision.
+All task kinds now receive two checkpoints in the same existing listener: after
+aim/sprint and after charge, both before publication. `/tacz rdebug taskpump 1`
+restores the historical contract; default `2` enables the new contract. The
+second checkpoint is END-like ordering within PRE, not a native Forge END phase
+or a guaranteed time gap. See [TASK-PUMP-0.4.56](TASK-PUMP-0.4.56.md).
+
 ## Heat dispatch, transition audit and cost (review item 6)
 
 No-script guns now skip API/NBT construction: default cooling is deferred, so

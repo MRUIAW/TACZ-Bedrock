@@ -28,6 +28,7 @@
 #include "debug/RecoilPushDebug.h"
 #include "debug/ScriptTaskDiagnostic.h"
 #include "gun/ShootRules.h"
+#include "gun/TaskPump.h"
 #include "gun/BulletKnockback.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
@@ -237,6 +238,18 @@ void registerCommands() {
             gun::bulletknockback::diagnostic.store(params.value!=0,std::memory_order_relaxed);
             gun::bulletknockback::diagnosticBudget.store(params.value ? 512u : 0u,std::memory_order_relaxed);
             output.success("Bullet knockback velocity diagnostics changed (512 damage parts; 1 re-arms)");
+        });
+    auto reportTaskPump=[](CommandOrigin const& origin, CommandOutput& output) {
+        auto message="[TACZ] taskpump="+std::to_string(gun::taskpump::current())+" (pumps/server tick; default 2; 1 restores 0.4.55)";
+        if (auto* player=originPlayer(origin)) player->sendMessage(message);
+        output.success(message);
+    };
+    command.overload().text("rdebug").text("taskpump")
+        .execute(reportTaskPump);
+    command.overload<RenderToggleParams>().text("rdebug").text("taskpump").required("value")
+        .execute([reportTaskPump](CommandOrigin const& origin, CommandOutput& output, RenderToggleParams const& params) {
+            if (!gun::taskpump::setMode(params.value)) return output.error("taskpump: 1 or 2 (default 2)");
+            reportTaskPump(origin,output);
         });
     command.overload<RenderToggleParams>().text("rdebug").text("scripttaskdiag").required("value")
         .execute([](CommandOrigin const& origin, CommandOutput& output, RenderToggleParams const& params) {
