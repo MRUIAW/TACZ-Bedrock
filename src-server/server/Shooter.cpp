@@ -1,5 +1,8 @@
 #include "server/Shooter.h"
 #include "server/InventoryWatch.h"
+#include "server/Melee.h"
+#include "net/MeleePackets.h"
+#include "events/GunMeleeEvent.h"
 #include "debug/InventoryWatch.h"
 #include "server/HitInput.h"
 #include "server/RecoilSync.h"
@@ -85,6 +88,10 @@ namespace {
 using Clock = std::chrono::steady_clock;
 uint64_t recoilPushTick = 0; // existing server tick callback, not a new engine hook
 uint64_t nextUnloadScope = 0; // never reset on world stop; stop issuing on exhaustion
+uint64_t meleeWorld=1, nextMeleeAction=0;
+gun::melee::ActionClock meleeClock;
+uint64_t meleeAcceptTick=UINT64_MAX;
+unsigned meleeAccepts=0;
 
 struct RecoilPushTrace {
     uint64_t tick, revision;
@@ -139,6 +146,8 @@ struct ShooterState {
     gun::unload::SlotStamp unloadStamp;
     uint64_t unloadGeneration = 0, unloadScope = 0;
     gun::unload::Ledger unloadLedger;
+    gun::melee::Ledger meleeLedger; // connection lifetime; selection/life do not reset replay protection
+    gun::melee::State melee;
 
     // Reload (LivingEntityReload / ShooterDataHolder.reloadTimestamp / reloadStateType).
     gun::ReloadStateType reloadState      = gun::ReloadStateType::NotReloading;
@@ -483,6 +492,103 @@ void observeSelection(Player& player, ShooterState& s) {
 bool drawing(ShooterState const& s, pack::GunEntry const& entry) {
     return s.draw.remaining(serverNowMs(), gun::animationMillis(entry.data.drawTime)) > 0;
 }
+int64_t meleeNowMs() { return meleeClock.now(serverNowMs()); }
+
+gun::melee::Scope meleeScope(Player& player,ShooterState const& s) {
+    auto item=nbt::readGun(player.getSelectedItem());
+    auto stamp=invwatch::stamp(player);
+    return {meleeWorld,stamp.binding,s.selectionGeneration,static_cast<int>(player.getDimensionId()),
+        player.getSelectedItemSlot(),item ? item->gunId.toString() : std::string{},stamp,gun::melee::packEpoch.load()};
+}
+void meleeTrace(Player& player,gun::melee::State& state,char const* event,char const* reason="none") {
+    if (!gun::melee::diagnostic.load() || state.lines>=31) return; // reserve final resolve line
+    ++state.lines;
+    logger().info("[meleediag] {} reason={} sequence={} action={} tick={} player={} gun={} prep={}",
+        event,reason,state.requestSequence,state.actionSequence,recoilPushTick,keyOf(player),state.scope.gunId,state.prep.remaining);
+}
+void handleMelee(Player& player,gun::melee::Request const& request) {
+    using namespace gun::melee;
+    auto const ownerKey=keyOf(player);
+    std::unique_lock lock(mutex);
+    auto& s=stateOf(player);
+    observeSelection(player,s);
+    auto scope=meleeScope(player,s);
+    Reason reason=s.meleeLedger.consume(request,recoilPushTick);
+    if (reason==Reason::Budget) return; // bounded replies/logs as well as execution
+    auto item=nbt::readGun(player.getSelectedItem());
+    auto entry=item ? gunEntry(item->gunId) : nullptr;
+    if (reason==Reason::None && !enabled.load()) reason=Reason::Disabled;
+    if (reason==Reason::None) reason=serverGate(player.isAlive() && !player.isDead(),player.isSpectator(),
+        entry && scope.stamp && request.slot==scope.slot && request.gunId==scope.gunId
+            && !player.getEntityContext().tryGetComponent<PlayerChangeDimensionRequestComponent>(),
+        entry && drawing(s,*entry),s.isBolting);
+    if (s.melee.action && s.melee.scope!=scope) { meleeTrace(player,s.melee,"cancel","identity"); s.melee.cancel(); }
+    if (reason==Reason::None && meleeClock.paused) reason=Reason::Life;
+    if (reason==Reason::None) reason=s.melee.gate(meleeNowMs(),recoilPushTick);
+    if (meleeAcceptTick!=recoilPushTick) { meleeAcceptTick=recoilPushTick; meleeAccepts=0; }
+    if (reason==Reason::None && meleeAccepts>=16) reason=Reason::Budget;
+    // M5 preserves both attachment resolver inputs, currently no attachment data.
+    auto action=entry ? resolve(entry->data.melee,nullptr,nullptr) : std::nullopt;
+    if (reason==Reason::None && !action) reason=Reason::NoSource;
+    if (reason==Reason::None) {
+        // Consume ledger first, release shooter lock across arbitrary listeners.
+        auto key=ownerKey;
+        events::GunMeleeEvent event{key,request.gunId,action->source,true};
+        lock.unlock();
+        ll::event::EventBus::getInstance().publish(event);
+        lock.lock();
+        auto found=states.find(key);
+        auto* owner=taskPlayer(key);
+        if (found==states.end() || owner!=&player) return;
+        // No use of pre-callback state references until membership was rechecked.
+        auto& refreshed=found->second;
+        if (event.isCancelled()) reason=Reason::EventCancelled;
+        else if (meleeScope(player,refreshed)!=scope || !player.isAlive() || player.isDead()) reason=Reason::Identity;
+        else if (!enabled.load()) reason=Reason::Disabled;
+        else if (meleeAccepts>=16) reason=Reason::Budget;
+        else if (refreshed.melee.gate(meleeNowMs(),recoilPushTick)!=Reason::None) reason=refreshed.melee.gate(meleeNowMs(),recoilPushTick);
+    }
+    auto currentState=states.find(ownerKey);
+    if (currentState==states.end()) return;
+    auto& finalState=currentState->second;
+    if (reason==Reason::None && finalState.meleeLedger.highest!=request.sequence) reason=Reason::Replay;
+    if (reason==Reason::None) {
+        auto currentItem=nbt::readGun(player.getSelectedItem());
+        auto currentEntry=currentItem ? gunEntry(currentItem->gunId) : nullptr;
+        reason=serverGate(player.isAlive() && !player.isDead(),player.isSpectator(),
+            currentEntry && meleeScope(player,finalState)==scope
+                && !player.getEntityContext().tryGetComponent<PlayerChangeDimensionRequestComponent>(),
+            currentEntry && drawing(finalState,*currentEntry),finalState.isBolting);
+    }
+    if (!scope.life || !sequenceValid(request.sequence) || nextMeleeAction==UINT64_MAX) return;
+    auto sequence=++nextMeleeAction;
+    if (reason==Reason::None) {
+        if (finalState.melee.begin(*action,scope,meleeNowMs(),recoilPushTick,request.sequence,sequence)) {
+            ++meleeAccepts;
+            meleeTrace(player,finalState.melee,"request"); meleeTrace(player,finalState.melee,"accept");
+        } else reason=Reason::Budget;
+    }
+    if (reason!=Reason::None && diagnostic.load() && finalState.meleeLedger.requests<=32) {
+        logger().info("[meleediag] request/refuse reason={} sequence={} tick={} player={} gun={}",
+            reasonName(reason),request.sequence,recoilPushTick,keyOf(player),request.gunId);
+    }
+    Result result{scope.world,scope.life,scope.dimension,request.sequence,sequence,player.getRuntimeID().rawID,
+        request.gunId,action ? action->source : Source::Default,reason==Reason::None,reason};
+    if (valid(result)) net::MeleeActionPacket{result}.sendTo(player); // owner only, M4 tracking deferred
+}
+
+void tickMelee(Player& player,ShooterState& s,std::vector<melee::Strike>& strikes) {
+    if (!s.melee.action) return;
+    auto scope=meleeScope(player,s);
+    if (!gun::melee::enabled.load() || !player.isAlive() || player.isDead() || player.isSpectator()
+        || player.getEntityContext().tryGetComponent<PlayerChangeDimensionRequestComponent>() || scope!=s.melee.scope) {
+        meleeTrace(player,s.melee,"cancel","life/identity/disabled"); s.melee.cancel(); return;
+    }
+    if (s.melee.prep.remaining<0) return;
+    if (meleeClock.paused) return;
+    meleeTrace(player,s.melee,"prep_tick");
+    if (s.melee.tick(scope)) strikes.push_back({keyOf(player),*s.melee.action,scope,s.melee.actionSequence,recoilPushTick});
+}
 
 void observeUnloadScope(Player& player, ShooterState& s) {
     auto stamp = invwatch::stamp(player);
@@ -529,7 +635,7 @@ void handleUnload(Player& player, gun::unload::Request const& request) {
         gate.sprinting = player.isSprinting(); gate.sprintTime = s.sprintTimeS;
         gate.shootCooldown = gun::syncedShootCooldownMs(true,&entry->data,item->fireMode,serverNowMs(),s.clockOffset,s.lastShot,item->heat.value_or(gun::HeatState{}).amount);
         gate.drawCooldown = gun::syncedDrawCooldownMs(true,&entry->data,s.draw,serverNowMs());
-        gate.meleeCooldown = gun::syncedMeleeCooldownMs(true,&entry->data); // melee not implemented
+        gate.meleeCooldown = s.melee.prep.remaining>=0 ? std::max<int64_t>(1,s.melee.cooldown(meleeNowMs())) : s.melee.cooldown(meleeNowMs());
         gate.charging = s.charge.charging; gate.readyGrant = s.charge.ready;
         gate.pendingCycle = gunLogic().pendingShots(keyOf(player));
         if (!serverIdle(gate)) return out;
@@ -1103,7 +1209,7 @@ void publishShooterData(Player& player, ShooterState& s) {
     auto now = serverNowMs();
     snapshot.set({gun::sync::Key::ShootCoolDown, gun::syncedShootCooldownMs(item.has_value(), data,
         item ? item->fireMode : std::nullopt, now, s.clockOffset, s.lastShot, item && item->heat ? item->heat->amount : 0)});
-    snapshot.set({gun::sync::Key::MeleeCoolDown, gun::syncedMeleeCooldownMs(item.has_value(), data)});
+    snapshot.set({gun::sync::Key::MeleeCoolDown, data ? s.melee.cooldown(meleeNowMs()) : gun::syncedMeleeCooldownMs(item.has_value(), data)});
     snapshot.set({gun::sync::Key::ReloadState, s.reloadValue});
     snapshot.set({gun::sync::Key::AimingProgress, s.aimingProgress});
     snapshot.set({gun::sync::Key::DrawCoolDown, gun::syncedDrawCooldownMs(item.has_value(), data, s.draw, now)});
@@ -1147,8 +1253,10 @@ void publishShooterData(Player& player, ShooterState& s) {
 }
 
 void tick(Level& level) {
-    std::lock_guard lock(mutex);
+    std::unique_lock lock(mutex);
+    std::vector<melee::Strike> strikes;
     ++recoilPushTick;
+    meleeClock.sample(serverNowMs(),level.getSimPaused());
     if (logic) logic->diagnosticPump(recoilPushTick);
     // Establish timing even for players who have not shot/reloaded yet.
     level.forEachPlayer([&](Player& player) {
@@ -1176,6 +1284,7 @@ void tick(Level& level) {
         else gunLogic().tickTasks(id);
         tickReload(player, s);
         tickBolt(player, s); // LivingEntityMixin:223-236, after reload/aim/sprint, before publication
+        tickMelee(player,s,strikes); // once per actual server tick; never in either task pump
         tickHeat(player, s); // dispatch even without heat data; nil hook defaults to Java cooling
         tickInventoryHeat(player); // 1.2.0: every non-main-hand slot once, without held-gun cooling
         tickCharge(player, s);
@@ -1192,6 +1301,26 @@ void tick(Level& level) {
         publishShooterData(player, stateOf(player));
         return true;
     });
+    lock.unlock();
+    unsigned resolutionBudget=16;
+    for (auto const& strike:strikes) {
+        if (!resolutionBudget) {
+            if (gun::melee::diagnostic.load()) logger().info("[meleediag] cancel reason=tick_budget sequence={} tick={} player={} gun={}",
+                strike.sequence,strike.tick,strike.attacker,strike.scope.gunId);
+            continue;
+        }
+        --resolutionBudget;
+        melee::resolve(level,strike,[&] {
+            std::lock_guard guard(mutex);
+            auto* player=taskPlayer(strike.attacker);
+            auto it=states.find(strike.attacker);
+            return gun::melee::enabled.load() && player && player->isAlive() && !player->isDead() && !player->isSpectator()
+                && it!=states.end() && it->second.melee.action && it->second.melee.actionSequence==strike.sequence
+                && it->second.melee.scope==strike.scope
+                && meleeScope(*player,it->second)==strike.scope
+                && !player->getEntityContext().tryGetComponent<PlayerChangeDimensionRequestComponent>();
+        });
+    }
 }
 
 class AimHandler final : public ll::network::PacketHandlerBase<AimHandler, net::AimPacket> {
@@ -1313,6 +1442,12 @@ public:
         if (auto* player = senderOf(id,packet.mSenderSubId)) handleUnload(*player,*packet.request);
     }
 };
+class MeleeRequestHandler final : public ll::network::PacketHandlerBase<MeleeRequestHandler, net::MeleeRequestPacket> {
+public:
+    void handlePacket(NetworkIdentifier const& id,NetEventCallback&,ll::network::PacketSide,net::MeleeRequestPacket const& packet) const {
+        if (packet.request) if (auto* player=senderOf(id,packet.mSenderSubId)) handleMelee(*player,*packet.request);
+    }
+};
 
 class BoltHandler final : public ll::network::PacketHandlerBase<BoltHandler, net::BoltPacket> {
 public:
@@ -1360,6 +1495,8 @@ void enable() {
         recoilsync::clear();
         std::lock_guard lock(mutex);
         states.clear();
+        if (meleeWorld!=UINT64_MAX) ++meleeWorld;
+        meleeClock={};
         { std::lock_guard syncLock(syncQueueMutex); pendingFullSync.clear(); }
         { std::lock_guard sprintLock(sprintMutex); sprintBlockedOwners.clear(); sprintLifeResets.clear(); }
         logic.reset(); // a fresh Lua state per world, as TACZ reloads scripts with the data packs
@@ -1398,6 +1535,8 @@ void disable() {
         });
     }
     states.clear();
+    if (meleeWorld!=UINT64_MAX) ++meleeWorld;
+    meleeClock={};
     { std::lock_guard syncLock(syncQueueMutex); pendingFullSync.clear(); }
     logic.reset();
 }

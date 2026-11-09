@@ -10,6 +10,7 @@
 #include "model/MuzzleFlash.h"
 #include "pack/ResourceId.h"
 #include "gun/NativeCrawl.h"
+#include "gun/Melee.h"
 
 // Client adapter for TACZ's Lua animation state machine. All VM/controller logic is shared.
 namespace tacz::client::anim {
@@ -24,6 +25,8 @@ void cancelReload();
 void inspect();
 void interruptInspect();
 void fireSelect();
+// M3 action acknowledgement hook; M4 owns clip/sound dispatch.
+void meleeAction(bool accepted,gun::melee::Source source,uint64_t sequence);
 void movementTick();
 void captureMovementTick(); // capture each real tick, even with multiple ticks per frame
 bool actionsBlocked();

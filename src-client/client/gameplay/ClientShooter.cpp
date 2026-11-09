@@ -73,6 +73,8 @@
 #include "nbt/StackLimitProbe.h"
 #include "nbt/GunItem.h"
 #include "net/GunPackets.h"
+#include "net/MeleePackets.h"
+#include "events/GunMeleeEvent.h"
 #include "net/ChargeInputPacket.h"
 
 namespace tacz::client::shooter {
@@ -96,6 +98,10 @@ std::atomic<bool> fireSelectPressed{false};
 std::atomic<bool> inspectPressed{false};
 std::atomic<bool> unloadPressed{false}, unloadKeyDown{false}, appFocused{true};
 gun::unload::KeyBinding unloadKey;
+gun::melee::Binding meleeKey;
+gun::melee::InputLatch meleeInput;
+uint64_t meleeSequence=0;
+gun::melee::Cursor meleeCursor;
 std::atomic<uint64_t> localInventorySerial{0};
 std::atomic<Player const*> inventoryOwner{nullptr};
 uint64_t observedInventorySerial=0, unloadSequence=0;
@@ -120,6 +126,8 @@ struct SyncedReply {
 std::vector<SyncedReply> serverDataInbox;
 struct UnloadReply { uint64_t world; gun::unload::Result result; };
 std::vector<UnloadReply> unloadInbox;
+struct MeleeReply { uint64_t world; gun::melee::Result result; };
+std::vector<MeleeReply> meleeInbox;
 gun::sync::EntityStore syncedEntities;
 uint64_t localRuntimeId = 0; // frame-owned local-player view, not a cached actor pointer
 gun::sync::Snapshot const& localSyncedState() { return syncedEntities.local(worldSession.current(), localRuntimeId); }
@@ -442,6 +450,52 @@ bool timedUnloadLock() {
     return lockWorld == worldSession.current() && stateLock.clientStateLock
         && stateLock.lockedCondition == gun::LockCondition::Unload;
 }
+bool meleeResponseLock() {
+    std::lock_guard lock(stateLockMutex);
+    return lockWorld==worldSession.current() && stateLock.clientStateLock
+        && stateLock.lockedCondition==gun::LockCondition::Melee;
+}
+gun::melee::LocalScope meleeLocalScope(LocalPlayer& player) {
+    auto item=nbt::readGun(player.getSelectedItem());
+    return {worldSession.current(),player.getRuntimeID().rawID,localInventorySerial.load(),
+        static_cast<int>(player.getDimensionId()),player.getSelectedItemSlot(),item ? item->gunId.toString() : std::string{},gun::melee::packEpoch.load()};
+}
+bool melee(HeldGun const& gun,LocalPlayer& player) {
+    auto displayId=gun.state.displayId ? gun.state.displayId : gun.entry->index.display;
+    auto display=displayId ? TaczMod::getInstance().gunPacks().gunDisplay(*displayId) : nullptr;
+    auto const& synced=localSyncedState();
+    meleeCursor.expire(nowMs());
+    if (!inGameplay() || !appFocused.load() || !player.isAlive() || player.isDead() || player.isSpectator()
+        || !gun::melee::localGate(stateLocked(),synced.isCharging(),true,display!=nullptr,aim::snapshot().aiming)
+        || meleeCursor.pending || !pendingShots.empty() || boltLatch.isBolting
+        || synced.meleeCoolDown()>0 || !gun::melee::resolve(gun.entry->data.melee,nullptr,nullptr)
+        || meleeSequence==uint64_t{INT64_MAX}) return false;
+    gun::melee::Request request{++meleeSequence,player.getSelectedItemSlot(),gun.state.gunId.toString()};
+    acquireStateLock(gun::LockCondition::Melee); // Java acquires before cancellable event
+    events::GunMeleeEvent event{player.getOrCreateUniqueID().rawID,request.gunId,gun::melee::Source::Default,false};
+    ll::event::EventBus::getInstance().publish(event);
+    if (event.isCancelled()) return false;
+    meleeCursor.expect(request,meleeLocalScope(player),nowMs());
+    net::MeleeRequestPacket{request}.sendToServer();
+    return true;
+}
+void applyMeleeResults(LocalPlayer& player) {
+    std::vector<MeleeReply> replies;
+    { std::lock_guard lock(serverStateMutex); replies.swap(meleeInbox); }
+    auto scope=meleeLocalScope(player);
+    if (meleeCursor.pending && meleeCursor.scope!=scope) meleeCursor.reset();
+    for (auto const& reply:replies) {
+        if (!worldSession.accepts(reply.world) || !meleeCursor.accept(reply.result,scope)) continue;
+        // Accepted/refused events use the existing GunAnimation adapter. M4 may
+        // map the source to bayonet_*; M3 deliberately starts no clip or sound.
+        anim::meleeAction(reply.result.accepted,reply.result.source,reply.result.actionSequence);
+        if (!reply.result.accepted) {
+            std::lock_guard lock(stateLockMutex);
+            if (stateLock.lockedCondition==gun::LockCondition::Melee) stateLock.reset();
+        }
+    }
+    meleeCursor.expire(nowMs()); // restores response only; cannot authorize server damage
+}
 
 void unloadMessage(LocalPlayer& player, gun::unload::Status status) {
     auto suffix = status == gun::unload::Status::NoAmmo ? "no_ammo"
@@ -518,6 +572,7 @@ void frame() {
         reloadKeyPressed = fireSelectPressed = inspectPressed = false;
         unloadPressed=unloadKeyDown=false;
         unloadCursor.reset(); autoReloadSuppressed=false;
+        meleeInput.clear(); meleeCursor.clear();
         for (auto& down : actionKeyDown) down = false;
         {
             std::lock_guard lock(serverStateMutex);
@@ -567,6 +622,8 @@ void frame() {
     auto serial=localInventorySerial.load();
     if (serial!=observedInventorySerial || !inGameplay() || !appFocused.load()) {
         observedInventorySerial=serial; unloadCursor.reset(); unloadPressed=false;
+        meleeCursor.reset(); meleeInput.pressed=false;
+        if (!appFocused.load() || !inGameplay()) meleeInput.clear();
     }
     gun::SprintIntentScope life{reinterpret_cast<uintptr_t>(player), static_cast<int>(player->getDimensionId()),
         player->isAlive() && !player->isDead() && !player->isSpectator()};
@@ -602,6 +659,7 @@ void frame() {
         triggerDown = false; // no stale press across death/respawn or dimension/player replacement
         clearChargeView();
         unloadCursor.reset(); resetStateLock(); autoReloadSuppressed=false;
+        meleeCursor.reset(); meleeInput.clear();
     }
     sprintLife = life;
     auto mainHand = nbt::readGun(player->getSelectedItem());
@@ -611,6 +669,7 @@ void frame() {
     auto gun = heldGun(true);
     bool selectionChanged = anim::held(gun ? std::optional{gun->state.gunId} : std::nullopt, player->getSelectedItemSlot());
     if (selectionChanged) {
+        meleeCursor.reset(); meleeInput.pressed=false;
         unloadCursor.reset(); autoReloadSuppressed=false;
         clearChargeView();
         recoil::clear();
@@ -632,6 +691,8 @@ void frame() {
     static int64_t resultScope=0;
     if (resultScope!=localSyncedState().unloadScope()) { resultScope=localSyncedState().unloadScope(); unloadCursor.reset(); }
     applyUnloadResults(*player);
+    if (!life.usable) { meleeCursor.reset(); meleeInput.clear(); }
+    applyMeleeResults(*player);
     if (gun::clientSprintCancelsReload(inGameplay() && life.usable, mainHand.has_value() && display,
         aim::nativeSprintIntent(*player), reloadType(), reloadCancelTickGate,
         clientTickCount.load(std::memory_order_relaxed))) {
@@ -657,9 +718,11 @@ void frame() {
     // Consume unload before pending-cycle presentation and charge forwarding.
     bool wantsUnload=unloadPressed.exchange(false);
     if (wantsUnload && gun) unload(*gun,*player);
+    bool wantsMelee=meleeInput.take();
+    bool choseMelee=!wantsUnload && wantsMelee && gun && melee(*gun,*player);
     auto clockNow = Clock::now();
     for (size_t i = 0; i < pendingShots.size();) {
-        if (timedUnloadLock()) break;
+        if (timedUnloadLock() || meleeResponseLock()) break;
         if (pendingShots[i].due > clockNow) {
             ++i;
             continue;
@@ -680,7 +743,7 @@ void frame() {
     bool wantsInspect = inspectPressed.exchange(false);
     bool releasedSinceFrame = triggerReleased.exchange(false);
     lastShotSucceeded = gun::clientShotSucceededAfterInput(lastShotSucceeded, triggerDown.load(), releasedSinceFrame);
-    if (gun && gun->entry->data.chargeDataFor(gun->state.fireMode) && !timedUnloadLock()) {
+    if (gun && gun->entry->data.chargeDataFor(gun->state.fireMode) && !timedUnloadLock() && !meleeResponseLock() && !choseMelee) {
         bool active = inGameplay() && appFocused.load() && life.usable;
         if (!active && chargeInputActive) { clearChargeView(); triggerDown = false; }
         // Forward a retained release before a fast repress, so the existing server
@@ -693,6 +756,7 @@ void frame() {
         lastShotSucceeded = false;
         return;
     }
+    if (choseMelee) return; // one newly accepted action this frame, before charge forwarding
     if (wantsFireSelect && !stateLocked()) {
         if (displaySound(*gun, "fire_select")) sound::playGunSound(gun->state.gunId, "fire_select", 1.0f, 1.0f);
         net::FireSelectPacket{}.sendToServer();
@@ -700,8 +764,12 @@ void frame() {
         clearChargeView();
         predictedMode = PredictedMode{gun->state.gunId, player->getSelectedItemSlot(), gun->state.fireMode, Clock::now()};
         anim::fireSelect();
+        return; // one accepted new action per frame; do not also reload/inspect/shoot
     }
-    if (wantsReload) reload(*gun);
+    if (wantsReload) {
+        reload(*gun);
+        if (stateLocked()) return;
+    }
     // Inspect checks at execution (reload above can acquire), but never acquires.
     if (wantsInspect && !stateLocked()) {
         bool empty = gun->entry->data.bolt == pack::Bolt::OpenBolt ? gun->state.ammo <= 0 : !gun->state.barrel;
@@ -710,6 +778,7 @@ void frame() {
         sound::stopTemporary(); // LocalPlayerInspect.java:51
         sound::playGunSound(gun->state.gunId, empty ? "inspect_empty" : "inspect", 1.f, 1.f, true);
         anim::inspect();
+        return;
     }
 
     bool chargeGun = gun->entry->data.chargeDataFor(gun->state.fireMode) != nullptr;
@@ -760,6 +829,14 @@ public:
         if (worldSession.accepts(world) && unloadInbox.size()<256) unloadInbox.push_back({world,*packet.result});
     }
 };
+class MeleeActionHandler final : public ll::network::PacketHandlerBase<MeleeActionHandler,net::MeleeActionPacket> {
+public:
+    void handlePacket(NetworkIdentifier const&,NetEventCallback&,ll::network::PacketSide,net::MeleeActionPacket const& packet) const {
+        auto world=worldSession.current(); if (!world || !packet.result) return;
+        std::lock_guard lock(serverStateMutex);
+        if (worldSession.accepts(world) && meleeInbox.size()<256) meleeInbox.push_back({world,*packet.result});
+    }
+};
 
 void updateCameraRecoil() {
     if (!worldSession.current()) { recoil::clear(); return; }
@@ -791,6 +868,7 @@ void clearSyncedData() {
         std::lock_guard lock(serverStateMutex);
         serverDataInbox.clear();
         unloadInbox.clear();
+        meleeInbox.clear();
     }
     syncedEntities.clear();
     localRuntimeId = 0;
@@ -800,6 +878,7 @@ void clearSyncedData() {
     boltLatch.reset();
     clearChargeView();
     unloadCursor.reset(); autoReloadSuppressed=false; inventoryOwner=nullptr;
+    meleeCursor.clear(); meleeInput.clear();
     reloadTypePublished = 0;
     aimingProgressPublished = 0;
     isAimingPublished = false;
@@ -864,8 +943,10 @@ gun::HeatState syncedHeat(pack::ResourceId const& gunId, int slot, gun::HeatStat
 uint64_t worldToken() { return worldSession.current(); }
 bool ownsClient(IClientInstance const* client) { return worldSession.current() && client && joinedClient.load()==client; }
 void configureUnloadKey(std::string const& text) { unloadKey=gun::unload::parseKey(text).value_or(gun::unload::KeyBinding{}); }
+void configureMeleeKey(std::string const& text) { meleeKey=gun::melee::parseBinding(text,unloadKey).value_or(gun::melee::Binding{}); }
 void inputFocusLost() {
     appFocused=false; triggerDown=false; unloadPressed=unloadKeyDown=false;
+    meleeInput.clear();
     reloadKeyPressed=fireSelectPressed=inspectPressed=false;
     for (auto& down:actionKeyDown) down=false;
     localInventorySerial.fetch_add(1);
@@ -936,6 +1017,15 @@ void enable() {
         unsigned modifiers=(held(VK_LMENU)||held(VK_RMENU) ? gun::unload::Alt : 0)
             | (held(VK_LCONTROL)||held(VK_RCONTROL) ? gun::unload::Ctrl : 0)
             | (held(VK_LSHIFT)||held(VK_RSHIFT) ? gun::unload::Shift : 0);
+        if (meleeKey.enabled && key==meleeKey.key.key) {
+            bool matching=meleeKey.matches(key,modifiers);
+            auto gun=heldGun();
+            bool eligible=matching && !event.controller().mTextboxIsFocused && inGameplay() && appFocused && gun
+                && gun::melee::resolve(gun->entry->data.melee,nullptr,nullptr).has_value();
+            meleeInput.edge(event.isDown(),eligible);
+            if (!event.isDown() && key!=unloadKey.key) return;
+            if (event.isDown() && matching) { if (eligible) event.cancel(); return; }
+        }
         if (key==unloadKey.key) {
             bool was=unloadKeyDown.exchange(event.isDown());
             if (!event.isDown()) {

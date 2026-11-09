@@ -8,6 +8,7 @@
 #include "net/ChargeInputPacket.h"
 #include "net/HitFeedbackPacket.h"
 #include "net/UnloadPackets.h"
+#include "net/MeleePackets.h"
 
 namespace tacz::net {
 using ll::network::PacketSide;
@@ -38,4 +39,8 @@ static_assert(UnloadResultPacket::Side == PacketSide::Client && UnloadResultPack
 static_assert(UnloadRequestPacket::PacketVersion == gun::unload::Revision && gun::unload::Revision == 2);
 static_assert(UnloadResultPacket::PacketVersion == UnloadRequestPacket::PacketVersion);
 static_assert(gun::sync::ProtocolRevision == 5); // explicit authority-scope schema
+static_assert(MeleeRequestPacket::Side == PacketSide::Server && MeleeRequestPacket::Optional);
+static_assert(MeleeActionPacket::Side == PacketSide::Client && MeleeActionPacket::Optional);
+static_assert(MeleeRequestPacket::PacketVersion == gun::melee::Revision && gun::melee::Revision == 1);
+static_assert(MeleeActionPacket::PacketVersion == MeleeRequestPacket::PacketVersion);
 } // namespace tacz::net

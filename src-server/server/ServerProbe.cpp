@@ -30,6 +30,7 @@
 #include "gun/ShootRules.h"
 #include "gun/TaskPump.h"
 #include "gun/BulletKnockback.h"
+#include "gun/MeleeProtocol.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
 #include "nbt/GunItem.h"
@@ -238,6 +239,26 @@ void registerCommands() {
             gun::bulletknockback::diagnostic.store(params.value!=0,std::memory_order_relaxed);
             gun::bulletknockback::diagnosticBudget.store(params.value ? 512u : 0u,std::memory_order_relaxed);
             output.success("Bullet knockback velocity diagnostics changed (512 damage parts; 1 re-arms)");
+        });
+    auto reportMelee=[](CommandOrigin const& origin,CommandOutput& output,bool diag) {
+        auto message=std::string{"[TACZ] "}+(diag ? "meleediag=" : "meleeenable=")
+            +std::to_string(diag ? gun::melee::diagnostic.load() : gun::melee::enabled.load());
+        if (auto* player=originPlayer(origin)) player->sendMessage(message);
+        output.success(message);
+    };
+    command.overload().text("rdebug").text("meleeenable")
+        .execute([reportMelee](CommandOrigin const& origin,CommandOutput& output) { reportMelee(origin,output,false); });
+    command.overload().text("rdebug").text("meleediag")
+        .execute([reportMelee](CommandOrigin const& origin,CommandOutput& output) { reportMelee(origin,output,true); });
+    command.overload<RenderToggleParams>().text("rdebug").text("meleeenable").required("value")
+        .execute([reportMelee](CommandOrigin const& origin,CommandOutput& output,RenderToggleParams const& p) {
+            if (p.value<0 || p.value>1) return output.error("meleeenable: 0 or 1 (default 1)");
+            gun::melee::enabled=p.value!=0; reportMelee(origin,output,false);
+        });
+    command.overload<RenderToggleParams>().text("rdebug").text("meleediag").required("value")
+        .execute([reportMelee](CommandOrigin const& origin,CommandOutput& output,RenderToggleParams const& p) {
+            if (p.value<0 || p.value>1) return output.error("meleediag: 0 or 1 (default 0)");
+            gun::melee::diagnostic=p.value!=0; reportMelee(origin,output,true);
         });
     auto reportTaskPump=[](CommandOrigin const& origin, CommandOutput& output) {
         auto message="[TACZ] taskpump="+std::to_string(gun::taskpump::current())+" (pumps/server tick; default 2; 1 restores 0.4.55)";

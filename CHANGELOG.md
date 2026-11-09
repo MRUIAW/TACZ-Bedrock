@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.57] - 2026-11-09
+
+### Added
+
+- V-key stock bash using gun-body melee data, server preparation ticks, cooldown,
+  multi-target cone/LOS, normal damage and Java-style knockback with owner motion.
+- Optional `MeleeRequestPacket` / `MeleeActionPacket`, bounded codecs, replay
+  protection and world-scoped owner results. Configurable `meleeKey` in aim.json.
+- `/tacz rdebug meleeenable 1|0` (default 1) and `meleediag 1|0` (default 0).
+  Animation/sounds and attachment sources remain M4/M5; live acceptance is pending.
+  See `docs/MELEE-STOCK-0.4.57.md`.
+
 ## [0.4.56] - 2026-11-09
 
 ### Changed

@@ -8,6 +8,7 @@
 #include "server/HitInput.h"
 #include "nbt/PackItem.h"
 #include "nbt/StackLimitProbe.h"
+#include "gun/MeleeProtocol.h"
 #ifdef TACZ_CLIENT
 #include "client/ClientProbe.h"
 #include "client/BulletExperiment.h"
@@ -39,6 +40,8 @@ bool TaczMod::load() {
 }
 
 void TaczMod::reloadGunPacks() {
+    // Invalidate captured melee source values before mutating registry storage.
+    gun::melee::packEpoch.fetch_add(1);
     auto& logger = getSelf().getLogger();
     mGunPacks.loadFolder(
         gunPackDir(),

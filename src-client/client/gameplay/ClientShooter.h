@@ -22,6 +22,7 @@ namespace tacz::client::shooter {
 uint64_t worldToken();
 bool ownsClient(IClientInstance const* client); // cached identity only, no native service access
 void configureUnloadKey(std::string const& text);
+void configureMeleeKey(std::string const& text);
 void inputFocusLost();
 void inventoryAction(Player const& player,int slot);
 void carriedItemSent(IClientInstance const* client);

@@ -410,6 +410,12 @@ void cancelReload() { trigger("cancel_reload"); }
 void inspect() { trigger("inspect"); }
 void interruptInspect() { trigger("inspect_break_out"); }
 void fireSelect() { trigger("fire_select"); }
+void meleeAction(bool accepted,gun::melee::Source source,uint64_t sequence) {
+    // Minimal M3 event seam. Inspect exits only after authority accepts;
+    // bayonet_* animation and melee_* sounds belong to M4.
+    (void)source; (void)sequence;
+    if (accepted) interruptInspect();
+}
 void movementTick() {
     std::vector<MovementSample> samples;
     { std::lock_guard lock(movementMutex); samples.swap(movementSamples); }

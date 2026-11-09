@@ -34,6 +34,7 @@
 #include "model/SprintInput.h"
 #include "gun/Sprint.h"
 #include "gun/UnloadKey.h"
+#include "gun/MeleeProtocol.h"
 #include "mod/TaczMod.h"
 #include "net/GunPackets.h"
 #include "debug/RenderDebug.h"
@@ -402,6 +403,7 @@ void clear() {
 void enable() {
     clear();
     shooter::configureUnloadKey("Alt+R");
+    shooter::configureMeleeKey("V");
     holdToAim = true;
     screenDistance = 1.33f; sensitivityMultiplier = 1.f;
     crawlPitch = {};
@@ -423,6 +425,15 @@ void enable() {
             : gun::unload::KeyBinding{};
         config["unloadKey"] = binding.text();
         shooter::configureUnloadKey(binding.text());
+        auto meleeText=config.contains("meleeKey") && config["meleeKey"].is_string()
+            ? config["meleeKey"].get<std::string>() : std::string{"V"};
+        auto melee=gun::melee::parseBinding(meleeText,binding);
+        if (!melee || (config.contains("meleeKey") && !config["meleeKey"].is_string()))
+            mod.getSelf().getLogger().warn("[melee] invalid/conflicting meleeKey; reset to V (or Disabled if V conflicts)");
+        auto selected=melee.value_or(gun::melee::Binding{});
+        if (!gun::melee::parseBinding(selected.text(),binding)) selected.enabled=false;
+        config["meleeKey"]=selected.text();
+        shooter::configureMeleeKey(selected.text());
         config["hold_to_aim"] = holdToAim;
         config.erase("camera_bone_animation"); // 0.3.17: one switch, the live game Camera Shake option
         config["screen_distance_coefficient"] = screenDistance;
