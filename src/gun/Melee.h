@@ -81,21 +81,57 @@ inline glm::dvec3 forward(float pitch, float yaw) {
     float y = static_cast<float>(-yaw * std::numbers::pi / 180.0);
     return glm::normalize(glm::dvec3{std::cos(x) * std::sin(y), std::sin(x), std::cos(x) * std::cos(y)});
 }
+enum class Stage { Aabb, Inner, Angle, Los, Hit };
+inline char const* stageName(Stage stage) {
+    constexpr char const* names[]{"aabb", "inner", "angle", "los", "hit"};
+    return names[static_cast<unsigned>(stage)];
+}
+struct Evaluation {
+    Stage stage = Stage::Aabb;
+    glm::dvec3 forward{std::numeric_limits<double>::quiet_NaN()};
+    double r = std::numeric_limits<double>::quiet_NaN();
+    double cosine = std::numeric_limits<double>::quiet_NaN();
+    double degrees = std::numeric_limits<double>::quiet_NaN();
+    bool losCalled = false, losResult = false;
+    bool hit() const { return stage == Stage::Hit; }
+};
+// Only the supplied LOS callback can have effects. details computes geometry
+// even for early rejections; hit's normal path retains the old short circuits.
+template<class LineOfSight>
+Evaluation evaluate(Action const& action, Box const& attackerBox, glm::dvec3 eye,
+    float pitch, float yaw, Box const& targetBox, glm::dvec3 targetEye, LineOfSight&& los, bool details = true) {
+    Evaluation result;
+    double length = action.distance;
+    auto geometry = [&] {
+        result.forward = forward(pitch, yaw);
+        auto axis = result.forward * length;
+        auto v = targetEye - (eye - axis);
+        result.r = glm::length(v);
+        if (details || (std::isfinite(result.r) && result.r >= length)) {
+            result.cosine = glm::dot(v, axis) / (result.r * length);
+            if (std::isfinite(result.cosine))
+                result.degrees = std::acos(std::clamp(result.cosine, -1.0, 1.0)) * 180.0 / std::numbers::pi;
+        }
+    };
+    if (details) geometry();
+    if (!validSource(action.values) || !std::isfinite(action.distance) || action.distance <= 0 || action.distance > 16
+        || !finite(eye) || !finite(targetEye) || !std::isfinite(pitch) || !std::isfinite(yaw) || !valid(attackerBox)) return result;
+    if (!intersects({attackerBox.min - length, attackerBox.max + length}, targetBox)) return result;
+    if (!details) geometry();
+    result.stage = Stage::Inner;
+    if (!std::isfinite(result.r) || result.r < length) return result;
+    result.stage = Stage::Angle;
+    if (!std::isfinite(result.cosine) || !(result.degrees < action.values.rangeAngle / 2.f)) return result;
+    result.stage = Stage::Los;
+    result.losCalled = true;
+    result.losResult = los();
+    if (result.losResult) result.stage = Stage::Hit;
+    return result;
+}
 template<class LineOfSight>
 bool hit(Action const& action, Box const& attackerBox, glm::dvec3 eye,
     float pitch, float yaw, Box const& targetBox, glm::dvec3 targetEye, LineOfSight&& los) {
-    if (!validSource(action.values) || !std::isfinite(action.distance) || action.distance <= 0 || action.distance > 16
-        || !finite(eye) || !finite(targetEye) || !std::isfinite(pitch) || !std::isfinite(yaw) || !valid(attackerBox)) return false;
-    double length = action.distance;
-    if (!intersects({attackerBox.min - length, attackerBox.max + length}, targetBox)) return false;
-    auto axis = forward(pitch, yaw) * length;
-    auto v = targetEye - (eye - axis);
-    double r = glm::length(v);
-    if (!std::isfinite(r) || r < length) return false;
-    double cosine = glm::dot(v, axis) / (r * length);
-    if (!std::isfinite(cosine)) return false;
-    double degrees = std::acos(std::clamp(cosine, -1.0, 1.0)) * 180.0 / std::numbers::pi;
-    return degrees < action.values.rangeAngle / 2.f && los();
+    return evaluate(action, attackerBox, eye, pitch, yaw, targetBox, targetEye, los, false).hit();
 }
 
 } // namespace tacz::gun::melee

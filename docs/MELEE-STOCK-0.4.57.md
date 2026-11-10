@@ -240,3 +240,8 @@ SHA256为 `04b3cf5b8ee0ead501c39647fb9e49c3fab5a901b41e4cf5121d60b2ed72c847`。
 工件根 `C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-melee-m3-artifacts`，
 client/server各自tacz DLL/PDB/manifest与项目BP/RP、SHA256SUMS、evidence。
 构建依次暂存client再server，最后恢复client配置；官方参考/用户枪包未复制进提交或工件。
+
+## 0.4.59 逐目标诊断
+
+新增默认关闭的逐目标几何/LOS 日志、原始旋转及 Python 汇总，不改判定、伤害或击退。
+字段、预算、M870/AK47 对照步骤及代码初判见 [MELEE-DIAG-0.4.59](MELEE-DIAG-0.4.59.md)。

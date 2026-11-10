@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.59] - 2026-11-10
+
+### Added
+
+- Opt-in read-only per-target melee diagnostics with first failing geometry/LOS
+  stage, raw rotation, bounded logs and a Python summary. No changes to melee
+  decisions, damage or knockback. See `docs/MELEE-DIAG-0.4.59.md`.
+
 ## [0.4.58] - 2026-11-09
 
 ### Added

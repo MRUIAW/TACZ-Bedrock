@@ -502,7 +502,7 @@ gun::melee::Scope meleeScope(Player& player,ShooterState const& s) {
         player.getSelectedItemSlot(),item ? item->gunId.toString() : std::string{},stamp,gun::melee::packEpoch.load()};
 }
 void meleeTrace(Player& player,gun::melee::State& state,char const* event,char const* reason="none") {
-    if (!gun::melee::diagnostic.load() || state.lines>=31) return; // reserve final resolve line
+    if (!gun::melee::diagnostic.load() || state.lines>=gun::melee::DiagnosticPrefixLines) return;
     ++state.lines;
     logger().info("[meleediag] {} reason={} sequence={} action={} tick={} player={} gun={} prep={}",
         event,reason,state.requestSequence,state.actionSequence,recoilPushTick,keyOf(player),state.scope.gunId,state.prep.remaining);
@@ -588,7 +588,12 @@ void tickMelee(Player& player,ShooterState& s,std::vector<melee::Strike>& strike
     if (s.melee.prep.remaining<0) return;
     if (meleeClock.paused) return;
     meleeTrace(player,s.melee,"prep_tick");
-    if (s.melee.tick(scope)) strikes.push_back({keyOf(player),*s.melee.action,scope,s.melee.actionSequence,recoilPushTick});
+    if (s.melee.tick(scope)) {
+        strikes.push_back({keyOf(player),*s.melee.action,scope,s.melee.actionSequence,recoilPushTick,s.melee.lines});
+        // Transfer all remaining diagnostic lines to this strike. Native callbacks
+        // may cancel the old state; they must not spend the same budget twice.
+        s.melee.lines=gun::melee::DiagnosticLines;
+    }
 }
 
 void observeUnloadScope(Player& player, ShooterState& s) {

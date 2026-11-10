@@ -36,6 +36,8 @@ bool eligible(Actor const& a,Strike const& s) {
 }
 }
 void resolve(Level& level,Strike const& s,std::function<bool()> const& current) {
+    bool const diagnostic=gun::melee::diagnostic.load(std::memory_order_relaxed);
+    gun::melee::DiagnosticBudget trace{s.diagnosticLines};
     if (!current()) return;
     auto* attacker=level.fetchEntity(ActorUniqueID{s.attacker},false);
     if (!attacker || !attacker->isPlayer()) return;
@@ -65,15 +67,37 @@ void resolve(Level& level,Strike const& s,std::function<bool()> const& current) 
         auto* target=level.fetchEntity(ActorUniqueID{id},false);
         if (!attacker || !target || !eligible(*target,s)) continue;
         auto targetEye=point(target->getHeadPos());
-        bool hit=gun::melee::hit(s.action,attackerBox,eye,pitch,yaw,box(*target),targetEye,[&] {
+        auto targetBox=box(*target);
+        auto targetTrace=diagnostic ? trace.nextTarget() : gun::melee::TargetTrace::Silent;
+        auto evaluation=gun::melee::evaluate(s.action,attackerBox,eye,pitch,yaw,targetBox,targetEye,[&] {
             // Independent LOS: every collision shape blocks; no bullet whitelist,
             // fluids ignored. One bounded eye-to-eye clip per qualifying target.
             if (glm::length(targetEye-eye)>128) return false;
             auto result=attacker->getDimensionBlockSource().clip(vec(eye),vec(targetEye),false,ShapeType::Collision,
                 256,false,false,nullptr,[](BlockSource const&,Block const&,bool) { return true; },false);
             return result.mType!=HitResultType::Tile;
-        });
-        if (!hit) continue;
+        },targetTrace==gun::melee::TargetTrace::Target);
+        if (targetTrace==gun::melee::TargetTrace::Target) {
+            TaczMod::getInstance().getSelf().getLogger().info(
+                "[meleediag] target sequence={} tick={} player={} gun={} target={} type={} stage={} "
+                "L={:.3f} rangeAngle={:.3f} halfAngle={:.3f} r={:.3f} degrees={:.3f} "
+                "attackerEye=({:.3f},{:.3f},{:.3f}) targetEye=({:.3f},{:.3f},{:.3f}) pitch={:.3f} yaw={:.3f} "
+                "forward=({:.3f},{:.3f},{:.3f}) dist={:.3f} "
+                "attackerBoxMin=({:.3f},{:.3f},{:.3f}) attackerBoxMax=({:.3f},{:.3f},{:.3f}) "
+                "targetBoxMin=({:.3f},{:.3f},{:.3f}) targetBoxMax=({:.3f},{:.3f},{:.3f}) los={}",
+                s.sequence,s.tick,s.attacker,s.scope.gunId,id,target->getTypeName(),gun::melee::stageName(evaluation.stage),
+                length,s.action.values.rangeAngle,s.action.values.rangeAngle/2.f,evaluation.r,evaluation.degrees,
+                eye.x,eye.y,eye.z,targetEye.x,targetEye.y,targetEye.z,pitch,yaw,
+                evaluation.forward.x,evaluation.forward.y,evaluation.forward.z,glm::length(targetEye-eye),
+                attackerBox.min.x,attackerBox.min.y,attackerBox.min.z,attackerBox.max.x,attackerBox.max.y,attackerBox.max.z,
+                targetBox.min.x,targetBox.min.y,targetBox.min.z,targetBox.max.x,targetBox.max.y,targetBox.max.z,
+                evaluation.losCalled ? (evaluation.losResult ? "true" : "false") : "skipped");
+        } else if (targetTrace==gun::melee::TargetTrace::Budget) {
+            TaczMod::getInstance().getSelf().getLogger().info(
+                "[meleediag] target budget sequence={} tick={} player={} gun={} limit={}",
+                s.sequence,s.tick,s.attacker,s.scope.gunId,gun::melee::DiagnosticTargets);
+        }
+        if (!evaluation.hit()) continue;
         ++hits;
         bool applied=gun::melee::impact(s.action.values.damage,[&] {
             bool creativeFlying=target->isPlayer() && static_cast<Player*>(target)->isCreative() && static_cast<Player*>(target)->isFlying();
@@ -101,8 +125,9 @@ void resolve(Level& level,Strike const& s,std::function<bool()> const& current) 
         if (current() && attacker && attacker->isPlayer())
             net::HitFeedbackPacket{s.scope.gunId,false,killed}.sendTo(*static_cast<Player*>(attacker));
     }
-    if (gun::melee::diagnostic.load()) TaczMod::getInstance().getSelf().getLogger().info(
-        "[meleediag] resolve sequence={} tick={} player={} gun={} targets={} hit={} damaged={} overflow={}",
-        s.sequence,s.tick,s.attacker,s.scope.gunId,targets.size(),hits,damaged,overflow);
+    if (diagnostic && trace.summary()) TaczMod::getInstance().getSelf().getLogger().info(
+        "[meleediag] resolve sequence={} tick={} player={} gun={} targets={} hit={} damaged={} overflow={} "
+        "attackerPitchRaw_x={:.3f} attackerYawRaw_y={:.3f} attackerYawRaw_z={:.3f}",
+        s.sequence,s.tick,s.attacker,s.scope.gunId,targets.size(),hits,damaged,overflow,rotation.x,rotation.y,rotation.z);
 }
 } // namespace tacz::server::melee
