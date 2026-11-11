@@ -54,7 +54,7 @@ TEST_CASE("Release manifests agree on 0.4.60 and category identity stays languag
         CHECK(variant.at("assets").at(0).at("placements").at(0).at("dest")=="mods/tacz/");
     for (auto relative:{"packs/behavior_packs/tacz_bp/manifest.json","packs/resource_packs/tacz_rp/manifest.json"}) {
         std::ifstream file(root/relative); auto manifest=nlohmann::json::parse(file);
-        CHECK(manifest.at("header").at("version")==nlohmann::json::array({0,4,59}));
+        CHECK(manifest.at("header").at("version")==nlohmann::json::array({0,4,60}));
         for (auto const& module:manifest.at("modules")) CHECK(module.at("version")==manifest.at("header").at("version"));
         if (manifest.contains("dependencies")) for (auto const& dependency:manifest.at("dependencies"))
             CHECK(dependency.at("version")==manifest.at("header").at("version"));
