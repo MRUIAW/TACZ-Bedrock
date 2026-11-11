@@ -24,6 +24,8 @@ void reload();
 void cancelReload();
 void inspect();
 void interruptInspect();
+// Java LocalPlayerMelee: fired at local key accept (before the server reply).
+void meleeStart(gun::melee::Source source,bool stock);
 void fireSelect();
 // M3 action acknowledgement hook; M4 owns clip/sound dispatch.
 void meleeAction(bool accepted,gun::melee::Source source,uint64_t sequence);

@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.60] - 2026-11-11
+
+### Added
+
+- M4: V-key stock bash now plays the first-person `bayonet_stock`/`bayonet_push` animation
+  input and the `melee_stock`/`melee_push` sound at local key accept, like Java.
+  Third-person/other-player animation is deferred to the third-person animation stage.
+
 ## [0.4.59] - 2026-11-10
 
 ### Added

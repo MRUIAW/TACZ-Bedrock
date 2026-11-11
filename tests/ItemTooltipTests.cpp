@@ -44,10 +44,10 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
     CHECK(registry().packDisplayName(ak.id,"zh_CN")=="TAC Zero 默认枪械包");
     CHECK(registry().packDisplayName({"missing","x"},"zh_CN").empty());
 }
-TEST_CASE("Release manifests agree on 0.4.59 and category identity stays language neutral") {
+TEST_CASE("Release manifests agree on 0.4.60 and category identity stays language neutral") {
     auto root=std::filesystem::path(TACZ_PROJECT_DIR);
     std::ifstream toothFile(root/"tooth.json"); auto tooth=nlohmann::json::parse(toothFile);
-    CHECK(tooth.at("version")=="0.4.59");
+    CHECK(tooth.at("version")=="0.4.60");
     CHECK(tooth.at("variants").at(0).at("dependencies").at("github.com/LiteLDev/LeviLamina")=="26.60.3");
     CHECK(tooth.at("variants").at(1).at("dependencies").at("github.com/LiteLDev/LeviLamina#client")=="26.60.3");
     for (auto const& variant:tooth.at("variants"))

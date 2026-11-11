@@ -477,7 +477,12 @@ bool melee(HeldGun const& gun,LocalPlayer& player) {
     ll::event::EventBus::getInstance().publish(event);
     if (event.isCancelled()) return false;
     meleeCursor.expect(request,meleeLocalScope(player),nowMs());
+    // Java LocalPlayerMelee: sound, request, then animation input, all at key accept.
+    auto const& dm=gun.entry->data.melee->defaultMelee;
+    bool stock=dm && dm->animationType && *dm->animationType=="melee_stock";
+    sound::playGunSound(gun.state.gunId,stock ? "melee_stock" : "melee_push",1.f,1.f);
     net::MeleeRequestPacket{request}.sendToServer();
+    anim::meleeStart(gun::melee::Source::Default,stock);
     return true;
 }
 void applyMeleeResults(LocalPlayer& player) {

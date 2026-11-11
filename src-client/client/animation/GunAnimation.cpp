@@ -410,6 +410,10 @@ void cancelReload() { trigger("cancel_reload"); }
 void inspect() { trigger("inspect"); }
 void interruptInspect() { trigger("inspect_break_out"); }
 void fireSelect() { trigger("fire_select"); }
+void meleeStart(gun::melee::Source source,bool stock) {
+    // Java INPUT_BAYONET_*; only the gun-body (Default) source exists until M5.
+    trigger(source==gun::melee::Source::Muzzle ? "bayonet_muzzle" : stock ? "bayonet_stock" : "bayonet_push");
+}
 void meleeAction(bool accepted,gun::melee::Source source,uint64_t sequence) {
     // Minimal M3 event seam. Inspect exits only after authority accepts;
     // bayonet_* animation and melee_* sounds belong to M4.

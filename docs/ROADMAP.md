@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.59**（2026-11-10）。新增近战逐目标只读诊断，待 BDS 取证；C 键仍无行为。MC 1.26.60 / LL 26.60.3，其它状态见下表。
+> 当前开发版本 **0.4.60**（2026-11-11）。V 键近战 M4 第一人称动画与声音待实机验收；C 键仍无行为。MC 1.26.60 / LL 26.60.3，其它状态见下表。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -275,6 +275,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 用户明确决定暂缓的内容；26.60 升级已获新授权恢复，仍在此保留状态入口。**这些不是已完成项，也不会在没有新决定的情况下自行开工。**
 
 | 项目 | 搁置原因 | 说明 |
+| 近战第三人称/他人可见动画 | Java 经 `ServerMessageGunMelee` 发给追踪者并播放 `melee_upper` 系列玩家动画；Bedrock 暂无第三人称枪械动画 | 并入未来第三人称动画阶段，0.4.60 只做本机第一人称动画与声音 |
 | --- | --- | --- |
 | 子弹命中方块时调用原版 onProjectileHit（标靶红石、钟等） | ⬜ 搁置（2026-11-06） | **Bedrock TargetBlock 需要 ProjectileComponent，当前 tacz:bullet 没有该组件；按用户要求停止接入。** Java TACZ 在 AmmoHitBlockEvent 未取消后、爆炸/弹孔前调用原版行为。仅移动 actor 到命中点不能通过门禁；可选方案与资格/命中数据要求见 [PROJECTILE-BLOCK-26.60](PROJECTILE-BLOCK-26.60.md)。未改子弹组件/类型，未接入回调。 |
 | 升级到 LeviLamina 26.60 / MC 1.26.60 | 🔧 双端链接通过，待实机验收 | **用户新决定（2026-11-06）：server 临时按方块 ID 判断靶方块，client 保留 vftable，待 LL 修复 server 导出后恢复。** 0.4.26 双端 Release 编译/链接成功，缺失符号均为 0；484 用例 / 1,330,026 断言通过，双端产物与 BP/RP 已 stage。未部署/未发布；hi2 与 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60` 的 LL 由用户自行升到 26.60.3，本轮不操作实例。保留 overlay/helper/cursor 风险和原生手臂搁置状态，详见 [PORT-26.60](PORT-26.60.md) |
