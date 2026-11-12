@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.60**（2026-11-11）。V 键近战 M4 第一人称动画与声音待实机验收；C 键仍无行为。MC 1.26.60 / LL 26.60.3，其它状态见下表。
+> 当前开发版本 **0.4.60**（2026-11-11）。V 键近战 M3/M4（本机动画与声音）BDS 验收通过；C 键仍无行为。MC 1.26.60 / LL 26.60.3，其它状态见下表。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -119,7 +119,7 @@
 | 背包直接供弹（Minigun、sfms:tb23） | ✅ | 0.4.32 | 服务端背包/虚拟备弹扣除、客户端检查及 HUD/动画供弹视图；用户实测 Minigun 背包供弹正常（2026-11-07）；未实现弹药盒（本项目没有该物品）；见 [INVENTORY-AMMO-0.4.32](INVENTORY-AMMO-0.4.32.md) |
 | 蓄力（Rhino 357、Taurus 等） | ✅ | 0.4.31 | AUTO/HOLD/DELAY、服务端权威 tick、输入/同步、Lua/动画；用户实测蓄力正常（2026-11-07）；HOLD/DELAY 模式没有用独立配置测试；见 [CHARGE-0.4.31](CHARGE-0.4.31.md) |
 | 爆炸（M320、RPG-7 等） | 🟡 | 0.4.29 | 服务端命中/空中引信、Java 自定义范围伤害/击退、单实体判定、按枪包破坏方块；用户实测伤害和方块破坏正常（2026-11-07）。**已知问题：爆炸粒子在约 32 格外不显示；RPG 与 M320 的爆炸粒子半透明**（原生爆炸表现，未查原因，随粒子后续处理）；见 [EXPLOSION-0.4.29](EXPLOSION-0.4.29.md) |
-| 近战（刀类主攻击 / V 键附带打击） | 🟡 | 0.4.51–0.4.59 | M1 规则完成；螳螂刀、sword_life、emergency_baton、0.4.54 击退与 katana 射程实机通过。0.4.56 两泵 trident 末击实测约 2.07s，手感接近 Java，其它延迟枪未专门回归。0.4.57 M3：V 键、本体来源、两可选包、权威 prep/cooldown/锥体/LOS/伤害击退，待单人+BDS验收；M4 动画声音、M5 附件来源未接。0.4.59 增加[逐目标只读诊断](MELEE-DIAG-0.4.59.md)，定位 M870 的 hit=0，判定不变。BDS 实测 AK47/M870 可近战,但须瞄准身体(Java 按目标眼位算锥角,瞄腿不中),与 Java 一致,不改。见 [M3](MELEE-STOCK-0.4.57.md)、[两泵](TASK-PUMP-0.4.56.md)、[刀类](MELEE-BLADE-0.4.52.md)、[取证](MELEE-BLADE-FIX-0.4.54.md) |
+| 近战（刀类主攻击 / V 键附带打击） | 🟡 | 0.4.51–0.4.60 | M1 规则完成；螳螂刀、sword_life、emergency_baton、0.4.54 击退与 katana 射程实机通过。0.4.56 两泵 trident 末击实测约 2.07s，手感接近 Java，其它延迟枪未专门回归。0.4.57 M3：V 键、本体来源、两可选包、权威 prep/cooldown/锥体/LOS/伤害击退，BDS 验收通过；M5 附件来源未接。0.4.60 M4：按键时本机第一人称 bayonet_stock/push 动画与 melee_stock/push 音效，BDS 实测正常；他人/第三人称动画并入第三人称阶段（第四节）。0.4.59 增加[逐目标只读诊断](MELEE-DIAG-0.4.59.md)，定位 M870 的 hit=0，判定不变。BDS 实测 AK47/M870 可近战,但须瞄准身体(Java 按目标眼位算锥角,瞄腿不中),与 Java 一致,不改。见 [M3](MELEE-STOCK-0.4.57.md)、[两泵](TASK-PUMP-0.4.56.md)、[刀类](MELEE-BLADE-0.4.52.md)、[取证](MELEE-BLADE-FIX-0.4.54.md) |
 | 原生 crawl 接入 | ✅ | 0.4.43 | 2026-11-08 实机验收（0.4.44 修复连接后在 BDS 上测）：趴下动画、LIE 散布、镜头后坐力倍率、游泳不误判、站立/蹲伏/ADS/换弹回归均正常。只读 `isCrawling && !isSwimming`；Lua/慢速动画、准备期 LIE 散布、每发镜头倍率；不含 C 键、pitch 限制或 recoil push。见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |
 | recoil push | ✅ | 0.4.49 | 2026-11-08 BDS 实机验收通过（蓝冰单发/连发、空中、蹲伏、普通方块、趴下、乘船，A/B 开关对照均符合预期；日志 16 次 push 全部 `explicitPacket=sent`，tick 取自 `PlayerInputTick` 且与 replay tick 一致，0 次读回不一致）。单人世界同测符合预期。0.4.48 BDS 取证：21 次推力后服务端读回正确，库存阳性 17 包，所有者观察点 motion/correct/move=0，客户端速度/位移为零。0.4.49 保持强度与总速度写入，每 cycle 用引擎工厂构造原版 SetActorMotion 并定向发本人，跳过 IfNeeded；默认开启，`rdebug recoilmotionpacket 0` 回退旧路径。tick 对齐与延迟双发待实机；见 [RECOIL-MOTION-PACKET-0.4.49](RECOIL-MOTION-PACKET-0.4.49.md)。配件整对象替换留阶段 7。 |
 | 持枪爬行 pitch 限制 | ✅ | 0.4.47 | 2026-11-08 实机验收：持枪爬行上/下限、空手与游泳不受限、后坐力过界后向内放行均正常。既有鼠标 turn hook 先 ADS 灵敏度再限角；上45°/下30°可配置，范围外可向内恢复；空手/游泳与程序化后坐力绕过。无新增 hook/符号/包，见 [CRAWL-PITCH-0.4.47](CRAWL-PITCH-0.4.47.md) |
@@ -292,6 +292,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| 0.4.60 | 11-11 | M4 V 键近战第一人称动画（bayonet_stock/push）与声音（melee_stock/push），按键接受时本地触发，同 Java；BDS 实测通过。 |
 | 0.4.59 | 11-10 | melee 逐目标只读诊断、旋转原值及 Python 阶段汇总；不改判定/伤害/击退，待 BDS 取证，见[说明](MELEE-DIAG-0.4.59.md)。 |
 | 0.4.54 | 11-08 | 统一子弹强度/抗性/Java 速度击退，玩家显式运动通知与 A/B；修正候选箱和 AABB 边界，基础射程一致不改；量化刀/三叉戟调度相位差异并保留既有约束。**实机**：击退、katana 射程通过；trident 末击延迟仍约 1 秒，见 [取证与修复](MELEE-BLADE-FIX-0.4.54.md) |
 | 0.4.55 | 11-08 | 默认关闭的服务端 `scripttaskdiag` 只读链路时序、trident 全连段 B/J 相位推算与日志汇总；保留每 tick 一泵与脚本语义。实机采样待验，见 [诊断](SCRIPT-TASK-DIAG-0.4.55.md) |
