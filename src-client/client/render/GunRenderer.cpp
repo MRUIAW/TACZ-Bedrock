@@ -114,6 +114,7 @@ struct ShellDiagnosticParams { int count; }; // external linkage for command ref
 struct MuzzleDiagnosticParams { int count; };
 struct MuzzleLayerParams { std::string layer; };
 struct SkinDiagnosticParams { int count; };
+struct SkinThreadParams {};
 namespace {
 
 using TextureVariant = std::variant<std::monostate, mce::TexturePtr, mce::ClientTexture, mce::ServerTexture>;
@@ -1262,6 +1263,12 @@ void enable() {
                 if (params.count<0 || params.count>64) return output.error("diag: 0 stops; 1..64 decision changes, 30 seconds");
                 armSkinDiagnostics(params.count);
                 output.success("Skin diagnostic armed: "+std::to_string(params.count));
+            });
+        skin.overload<SkinThreadParams>().text("threads")
+            .execute([](CommandOrigin const&,CommandOutput& output,SkinThreadParams const&) {
+                if (!shooter::worldToken()) return output.error("No world session");
+                if (!diagnoseSkinThreads()) return output.error("No active local player/world session");
+                output.success("Skin thread snapshot logged: [skin-thread]");
             });
         auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczshell","TACZ local shell diagnostics");
         command.overload<ShellDiagnosticParams>().text("diag").required("count")

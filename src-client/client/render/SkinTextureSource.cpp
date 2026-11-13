@@ -11,9 +11,12 @@
 
 #include "ll/api/io/Logger.h"
 #include "ll/api/memory/Hook.h"
+#include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/components/ClientSkin.h"
 #include "mc/client/components/ClientSkinSystem.h"
 #include "mc/client/game/IClientInstance.h"
+#include "mc/client/game/ClientInstance.h"
+#include "mc/client/multiplayer/ClientLevel.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/deps/ecs/gamerefs_entity/EntityRegistry.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
@@ -21,7 +24,10 @@
 #include "mc/world/actor/player/AnimatedImageData.h"
 #include "mc/world/actor/player/SerializedPersonaPieceHandle.h"
 #include "mc/world/actor/player/SerializedSkinImpl.h"
+#include "mc/world/actor/player/PlayerListEntry.h"
+#include "mc/world/level/Level.h"
 #include "client/gameplay/ClientShooter.h"
+#include "model/SkinThreadReport.h"
 #include "mod/TaczMod.h"
 
 namespace tacz::client::render {
@@ -112,6 +118,75 @@ void armSkinDiagnostics(int count) {
     diagnosticUntil = Clock::now() + std::chrono::seconds(30);
     diagnosticKey.clear();
     diagnosticOwner.reset();
+}
+
+bool diagnoseSkinThreads() {
+    auto const world = shooter::worldToken();
+    if (!world) return false;
+    auto client = ll::service::getClientInstance();
+    if (!client || !shooter::ownsClient(&*client)) return false;
+    auto* level = client->getLevel();
+    auto* player = client->getLocalPlayer();
+    if (!level || !player) return false;
+
+    auto const commandThread = std::this_thread::get_id();
+    std::thread::id recordedRender, recordedUpdate;
+    {
+        std::lock_guard lock(sourceMutex);
+        recordedRender = renderThread; // existing render observation; no new per-frame work
+    }
+    {
+        std::lock_guard lock(observerDiagnosticMutex);
+        recordedUpdate = lastUpdateThread; // global observer, possibly another player's skin
+    }
+    auto const hash = [](std::thread::id id) -> uint64_t {
+        return id == std::thread::id{} ? 0 : std::hash<std::thread::id>{}(id);
+    };
+    auto const markers = [&](SerializedSkinRef const* ref) {
+        model::SkinThreadMarkers result;
+        result.renderObserved = recordedRender != std::thread::id{};
+        if (!ref) return result;
+        auto const& owner = ref->mSkinImpl;
+        result.present = bool(owner);
+        result.useCount = owner.use_count(); // reference only: sampling does not increment it
+        if (!owner) return result;
+        result.initialized = owner->mThreadIdInitialized;
+        auto const ownerThread = owner->mThreadId;
+        result.ownerHash = hash(ownerThread);
+        result.checkIndex = owner->mThreadCheckIndex;
+        result.sameCommand = ownerThread == commandThread;
+        result.sameRender = result.renderObserved && ownerThread == recordedRender;
+        // Deliberately never access mObject, even when the readable() gate would pass.
+        return result;
+    };
+
+    auto const* localRef = player->mSkin.get();
+    auto const path1 = markers(localRef);
+    // Virtual const access to the player list; no MCNAPI manager helper or entry copy.
+    auto const& list = std::as_const(*level).getPlayerList();
+    auto const entry = list.find(player->getUuid());
+    bool const found = entry != list.end();
+    auto const* listRef = found ? &entry->second.mSkin.get() : nullptr;
+    auto const path2 = markers(listRef);
+    bool const bothPresent = path1.present && path2.present;
+    bool sameControlBlock = false, samePointer = false;
+    if (bothPresent) {
+        auto const& first = localRef->mSkinImpl;
+        auto const& second = listRef->mSkinImpl;
+        sameControlBlock = !first.owner_before(second) && !second.owner_before(first);
+        samePointer = first.get() == second.get();
+    }
+    if (shooter::worldToken() != world) return false;
+    TaczMod::getInstance().getSelf().getLogger().info(
+        "[skin-thread] world={} commandThreadHash={} renderThreadHash={} renderObserved={} commandSameRender={} lastGlobalUpdateThreadHash={} updateObserved={} commandSameGlobalUpdate={} path1=[skinRefPresent={} {}] path2=[tableSize={} found={} {} sameControlBlock={} samePointer={} relation={}] metadataRead=0",
+        world, hash(commandThread), hash(recordedRender), recordedRender != std::thread::id{},
+        recordedRender != std::thread::id{} && commandThread == recordedRender,
+        hash(recordedUpdate), recordedUpdate != std::thread::id{},
+        recordedUpdate != std::thread::id{} && commandThread == recordedUpdate,
+        localRef != nullptr, model::formatSkinThreadMarkers(path1), list.size(), found,
+        model::formatSkinThreadMarkers(path2), sameControlBlock, samePointer,
+        model::skinThreadOwnerRelation(bothPresent, sameControlBlock, samePointer));
+    return true;
 }
 
 void clearSkinTextureSource() {
