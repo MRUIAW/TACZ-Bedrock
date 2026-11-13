@@ -30,6 +30,7 @@
 #include "client/animation/GunAnimation.h"
 #include "client/HitInput.h"
 #include "client/CrawlProbe.h"
+#include "client/CrawlTrial.h"
 #include "model/Aiming.h"
 #include "model/CrawlPitch.h"
 #include "model/SprintInput.h"
@@ -225,6 +226,7 @@ using SendSignature=void (LoopbackPacketSender::*)(Packet&);
 static_assert(std::is_same_v<decltype(&LoopbackPacketSender::$sendToServer),SendSignature>);
 LL_TYPE_INSTANCE_HOOK(AimSprintPacket,ll::memory::HookPriority::Normal,LoopbackPacketSender,
     &LoopbackPacketSender::$sendToServer,void,Packet& packet) {
+    crawltrial::inject(*static_cast<PacketSender*>(this),packet);
     crawlprobe::packet("send-pre",*static_cast<PacketSender*>(this),packet);
     if (shooter::worldToken() && sprintPlayer.load() && sprintSender.load()==reinterpret_cast<uintptr_t>(static_cast<PacketSender*>(this))
         && packet.mSenderSubId==sprintSubId.load()) {

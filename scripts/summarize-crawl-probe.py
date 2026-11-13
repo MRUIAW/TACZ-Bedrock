@@ -16,7 +16,7 @@ COMMON = ("side", "phase", "world", "life", "dim", "runtime", "subId", "revision
           "packetInputTick", "currentUpdateTick", "replayTick")
 FIELDS = ("start", "stop", "currentStart", "currentStop", "rawCrawl", "crawl", "swim", "sneak",
           "unblockedStand", "unblockedSneak", "unblockedCrawl", "aabbHeight", "eyeFromAabbMin",
-          "actionsRaw", "candidateStart32", "candidateStop33")
+          "actionsRaw", "candidateStart32", "candidateStop33", "tryRequest", "tryInjected", "tryRevision", "trySequence", "tryHold")
 LABELS = {
     "prediction-request-confirmation": ("客户端预测/请求与服务端状态变化相关", "不能证明 start 单独足够或排除服务端独立推导"),
     "request-refusal": ("收到 start 后服务端未降低姿态且本人同步仍为 false 的候选", "不能归因于开阔地或某一资格；send 不证明交付"),
@@ -119,8 +119,78 @@ def candidates(rows, before, after, complete):
     return tags
 
 
-def summarize(lines, emit=print, context=4):
+def trials(records, malformed, emit, wait):
+    """Match process-local scopes independently, then correlate by input tick.
+
+    Durations use consecutive serverTick samples, not a stale currentUpdate tick.
+    A native Stop is deliberately retained and can explain accepted-cleared.
+    """
+    sent = sorted((r for r in records if r.get("side") == "client" and r.get("phase") == "send-post"
+                   and truth(r.get("tryInjected")) and r.get("tryRequest") == "enter"),
+                  key=lambda r: number(r["sequence"]))
+    seen = set()
+    for start in sent:
+        key = (local_scope(start), start["revision"], start["runtime"], start.get("tryRevision"), start.get("trySequence"))
+        if key in seen:
+            continue  # repeated hold injections belong to one C request
+        seen.add(key)
+        anchor = tick(start)
+        result, reason, delay, duration = "inconclusive", "missing-matched-receive", None, None
+        receives = [r for r in records if r.get("phase") == "received-pre-native" and r["runtime"] == start["runtime"]
+                    and r["dim"] == start["dim"] and r["subId"] == start["subId"] and tick(r) == anchor
+                    and truth(r.get("start")) and not truth(r.get("stop"))]
+        if anchor is not None and len(receives) == 1 and truth(start.get("start")):
+            received = receives[0]
+            scoped = [r for r in records if r["runtime"] == start["runtime"] and
+                      (local_scope(r), r["revision"]) in ((local_scope(start), start["revision"]), (local_scope(received), received["revision"]))]
+            summaries = [r for r in scoped if r["kind"] == "summary" and r["phase"] == "summary"]
+            clean = not malformed and all(any(r["side"] == side for r in summaries) for side in ("server", "client"))
+            clean = clean and all(number(r.get(k)) is not None for r in summaries for k in ("attempted", "emitted", "suppressed", "dropped"))
+            clean = clean and all(number(r.get(k)) in (None, 0) for r in summaries for k in ("suppressed", "dropped", "globalDropped", "summaryDropped"))
+            clean = clean and not any(r.get(k) in ("false", "0") for r in scoped if r["kind"] != "summary" for k in ("identityMatch", "installed"))
+            server = sorted((r for r in scoped if r["side"] == "server" and r["kind"] == "state"), key=lambda r: number(r["sequence"]))
+            baseline = [r for r in server if number(r["sequence"]) < number(received["sequence"])]
+            samples = [r for r in server if number(r["sequence"]) > number(received["sequence"])]
+            # Bound observations by the next explicit trial request or scope end.
+            later = [tick(r) for r in scoped if r["side"] == "client" and r["phase"] == "send-post" and truth(r.get("tryInjected"))
+                     and number(r["sequence"]) > number(start["sequence"]) and
+                     (r.get("tryRequest") == "exit" or r.get("trySequence") != start.get("trySequence")) and tick(r) is not None]
+            if later:
+                samples = [r for r in samples if tick(r) is not None and tick(r) < min(later)]
+            reason = "incomplete-window"
+            if clean and baseline and baseline[-1].get("crawl") in ("false", "0") and samples:
+                chain = [baseline[-1]] + samples
+                ticks = [number(r.get("serverTick")) for r in chain]
+                inputs = [tick(r) for r in samples]
+                continuous = all(t is not None for t in ticks + inputs)
+                continuous = continuous and all(b == a + 1 for a, b in zip(ticks, ticks[1:]))
+                continuous = continuous and all(a <= b for a, b in zip(inputs, inputs[1:]))
+                continuous = continuous and all(r.get("crawl") in ("true", "1", "false", "0") for r in samples)
+                reason = "gaps-replay-or-unavailable"
+                if continuous:
+                    first = next((i for i, r in enumerate(samples) if truth(r.get("crawl"))), None)
+                    if first is None:
+                        reason = "observation-too-short"
+                        if inputs[-1] >= anchor + wait:
+                            result, reason = "rejected", "no-server-crawl-within-window"
+                    else:
+                        delay = inputs[first] - anchor
+                        reason = "acceptance-outside-window"
+                        if 0 <= delay <= wait:
+                            cleared = next((i for i in range(first + 1, len(samples)) if not truth(samples[i].get("crawl"))), None)
+                            end = cleared if cleared is not None else len(samples) - 1
+                            duration = number(samples[end]["serverTick"]) - number(samples[first]["serverTick"])
+                            reason = "held-less-than-20-or-cleared-after-2"
+                            if duration >= 20:
+                                result, reason = "accepted-held", "server-crawl-at-least-20-ticks"
+                            elif cleared is not None and duration <= 2:
+                                result, reason = "accepted-cleared", "server-cleared-within-2-ticks"
+        emit(f"trial={result} tryRevision={start.get('tryRevision')} trySequence={start.get('trySequence')} runtime={start['runtime']} packetInputTick={anchor} waitTicks={wait} acceptedAfterInputTicks={delay} heldServerTicks={duration} reason={reason}")
+
+
+def summarize(lines, emit=print, context=4, trial_wait=40):
     records, malformed = parse(lines)
+    trials(records, malformed, emit, trial_wait)
     groups = defaultdict(list)
     for row in records:
         # revision is process-local. Equal revisions are a grouping candidate;
@@ -178,11 +248,14 @@ def main():
     parser.add_argument("server", type=Path, help="BDS logs/console.txt")
     parser.add_argument("client", type=Path, help="client logs/latest.log")
     parser.add_argument("--context", type=int, default=4, help="packet input ticks before/after each transition")
+    parser.add_argument("--trial-wait", type=int, default=40, help="input ticks allowed for trial acceptance/rejection (at least 20)")
     args = parser.parse_args()
     if args.context < 0:
         parser.error("--context must be nonnegative")
+    if args.trial_wait < 20:
+        parser.error("--trial-wait must be at least 20")
     lines = args.server.read_text(encoding="utf-8-sig").splitlines() + args.client.read_text(encoding="utf-8-sig").splitlines()
-    summarize(lines, context=args.context)
+    summarize(lines, context=args.context, trial_wait=args.trial_wait)
 
 
 if __name__ == "__main__":
