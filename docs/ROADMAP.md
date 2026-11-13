@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.66**（2026-11-13）。C 键意图包与服务端 Crawling 执行器（0.4.65，默认关）、管理命令 `/tacz dummy` 与 `hide_tooltip_part`（0.4.66）均待实机。MC 1.26.60 / LL 26.60.3。
+> 当前开发版本 **0.4.66**（2026-11-13）。管理命令 `/tacz dummy` 与 `hide_tooltip_part`（0.4.66）BDS 验收通过；C 键爬行（0.4.65 意图通道，默认关）实测未成功，已搁置。MC 1.26.60 / LL 26.60.3。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -123,7 +123,7 @@
 | 原生 crawl 接入 | ✅ | 0.4.43 | 2026-11-08 实机验收（0.4.44 修复连接后在 BDS 上测）：趴下动画、LIE 散布、镜头后坐力倍率、游泳不误判、站立/蹲伏/ADS/换弹回归均正常。只读 `isCrawling && !isSwimming`；Lua/慢速动画、准备期 LIE 散布、每发镜头倍率；不含 C 键、pitch 限制或 recoil push。见 [CRAWL-NATIVE-0.4.43](CRAWL-NATIVE-0.4.43.md) |
 | recoil push | ✅ | 0.4.49 | 2026-11-08 BDS 实机验收通过（蓝冰单发/连发、空中、蹲伏、普通方块、趴下、乘船，A/B 开关对照均符合预期；日志 16 次 push 全部 `explicitPacket=sent`，tick 取自 `PlayerInputTick` 且与 replay tick 一致，0 次读回不一致）。单人世界同测符合预期。0.4.48 BDS 取证：21 次推力后服务端读回正确，库存阳性 17 包，所有者观察点 motion/correct/move=0，客户端速度/位移为零。0.4.49 保持强度与总速度写入，每 cycle 用引擎工厂构造原版 SetActorMotion 并定向发本人，跳过 IfNeeded；默认开启，`rdebug recoilmotionpacket 0` 回退旧路径。tick 对齐与延迟双发待实机；见 [RECOIL-MOTION-PACKET-0.4.49](RECOIL-MOTION-PACKET-0.4.49.md)。配件整对象替换留阶段 7。 |
 | 持枪爬行 pitch 限制 | ✅ | 0.4.47 | 2026-11-08 实机验收：持枪爬行上/下限、空手与游泳不受限、后坐力过界后向内放行均正常。既有鼠标 turn hook 先 ADS 灵敏度再限角；上45°/下30°可配置，范围外可向内恢复；空手/游泳与程序化后坐力绕过。无新增 hook/符号/包，见 [CRAWL-PITCH-0.4.47](CRAWL-PITCH-0.4.47.md) |
-| C 键主动爬行 | 🔧 行为试验 | 0.4.65 | `/taczcrawl intent` 默认关闭，B+D 意图包、服务端资格重判与每 tick 写 Crawling，下一 tick 读回；保持/碰撞箱/眼高待实机。**0.4.64 BDS 开阔地 AuthInput 40 未采纳**，旧 try 规则保留。见 [意图试验](CRAWL-INTENT-0.4.65.md)、[旧试验](CRAWL-TRIAL-0.4.64.md)、[设计](DESIGN-CRAWL-KEY.md) |
+| C 键主动爬行 | ⏸ 搁置 | 0.4.65 | `/taczcrawl intent` 默认关闭，B+D 意图包、服务端资格重判与每 tick 写 Crawling。**BDS 实测（2026-11-13）：包与校验正常，服务端写入 54 次，下一 tick 读回全部 false（引擎清除），碰撞箱 1.8、眼高 1.62 不变，玩家未趴下。0.4.64 开阔地 AuthInput 40 同样未采纳。** 结论：引擎每 tick 按净空重新推导姿态，写标志无效；候选路径是 hook `PlayerBoundingBoxStateUpdateSystem::tickPlayerBoundingBoxStateUpdateSystem`（26.60 头里为 MCAPI）改写 `PlayerInputRequestComponent` 的 mUnblockedToStand/Sneak/Crawl，须先加只读 hook 确认它对玩家执行（0.4.58 探针中该组件两端均 unavailable），需用户批准。另有 `/taczcrawl intent` 聊天栏无回显待查。见 [意图试验](CRAWL-INTENT-0.4.65.md)、[旧试验](CRAWL-TRIAL-0.4.64.md)、[设计](DESIGN-CRAWL-KEY.md) |
 | 自带配件 `builtin_attachments`（如 AUG 默认瞄具） | → | — | 用户决定（2026-11-07）移交阶段 7，与配件系统一起做：Java 渲染、瞄准倍率、相机、鼠标灵敏度都要先查配件索引，依赖配件数据加载 |
 | 命令 `/tacz give ammo` 的弹药 ID 参数 | ⬜ | — | 0.4.32 实测：`/tacz give ammo tacz:308 64` 报语法错误（意外的 `:`），加引号 `"tacz:308"` 可用。参数类型按冒号处理，待改成直接接受命名空间 ID（`/tacz ammo <数量>` 不受影响） |
 | 第三方枪包扩展字段与 Lua 接口 | 🟡 | 0.4.10–0.4.11 | 已完成上述配件查询及 Lua 射击接口，其余按审计清单逐项实现；Arcana 专属部分见阶段 9 |
@@ -276,6 +276,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 项目 | 搁置原因 | 说明 |
 | 近战第三人称/他人可见动画 | Java 经 `ServerMessageGunMelee` 发给追踪者并播放 `melee_upper` 系列玩家动画；Bedrock 暂无第三人称枪械动画 | 并入未来第三人称动画阶段，0.4.60 只做本机第一人称动画与声音 |
+| C 键主动爬行 | 2026-11-13 用户决定暂时放下；0.4.64/0.4.65 两次实测均未让服务端进入爬行，详见阶段 4 | 恢复条件：用户批准只读 hook（服务端 `tickPlayerBoundingBoxStateUpdateSystem`，默认关，只记日志）后再决定是否改写净空字段；参考 iScale 的 hook 思路（其用手写字节签名，本项目不可照搬） |
 | 近战附件来源（M5） | Java 的 V 键附带打击除枪本体外还读附件的近战数据；本项目配件系统在阶段 7 | 并入阶段 7 与配件系统一起做，`bayonet_muzzle` 动画为 M5 预留 |
 | --- | --- | --- |
 | 子弹命中方块时调用原版 onProjectileHit（标靶红石、钟等） | ⬜ 搁置（2026-11-06） | **Bedrock TargetBlock 需要 ProjectileComponent，当前 tacz:bullet 没有该组件；按用户要求停止接入。** Java TACZ 在 AmmoHitBlockEvent 未取消后、爆炸/弹孔前调用原版行为。仅移动 actor 到命中点不能通过门禁；可选方案与资格/命中数据要求见 [PROJECTILE-BLOCK-26.60](PROJECTILE-BLOCK-26.60.md)。未改子弹组件/类型，未接入回调。 |
@@ -293,8 +294,8 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
-| 0.4.66 | 11-13 | `/tacz dummy` 与 `/tacz hide_tooltip_part`：OP、实体选择器、主手 NBT 更新及现有库存同步，Java 非负 int / setter 规则；实机待验。见[说明](ADMIN-COMMANDS-0.4.66.md) |
-| 0.4.65 | 11-13 | C 键意图包与服务端 Crawling 执行器，默认关，独立日志与下一 tick 读回判读；待实机。见[意图试验](CRAWL-INTENT-0.4.65.md) |
+| 0.4.66 | 11-13 | `/tacz dummy` 与 `/tacz hide_tooltip_part`：OP、实体选择器、主手 NBT 更新及现有库存同步，Java 非负 int / setter 规则；BDS 实测通过。见[说明](ADMIN-COMMANDS-0.4.66.md) |
+| 0.4.65 | 11-13 | C 键意图包与服务端 Crawling 执行器，默认关，独立日志与下一 tick 读回判读；BDS 实测标志被引擎每 tick 清除，未趴下，功能搁置。见[意图试验](CRAWL-INTENT-0.4.65.md) |
 | 0.4.64 | 11-13 | C 键试验可观测性：独立事件日志、具体未注入归因、90 秒双端诊断窗口；注入规则不变。见[试验](CRAWL-TRIAL-0.4.64.md) |
 | 0.4.63 | 11-13 | C 键爬行行为试验，默认关；单次/持续注入与双端日志判读，开阔地保持待实机。见[试验](CRAWL-TRIAL-0.4.63.md) |
 | 0.4.62 | 11-13 | 空手按住左/右键切枪时补发原版松开，再接手开火/开镜；客户端回退开关默认开，BDS 实测通过。见[说明](INPUT-HANDOFF-0.4.62.md) |
