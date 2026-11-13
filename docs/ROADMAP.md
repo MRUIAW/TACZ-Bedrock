@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.71**（2026-11-14）。曳光弹（含第一人称）实测通过；皮肤：LL 开发者确认新版 `ThreadOwner` 只剩 `mObject`，我们之前读的线程标记是越界数据，线程门作废，下一步直接读 `mObject`；LL 26.60.7 回归通过；C 键爬行仍搁置。MC 1.26.60 / LL 26.60.7。
+> 当前开发版本 **0.4.72**（2026-11-14）。曳光弹（含第一人称）实测通过；皮肤：LL 开发者确认新版 `ThreadOwner` 只剩 `mObject`，我们之前读的线程标记是越界数据；0.4.72 增加只读内容探针并停用 threads 命令的旧标记读取，渲染线程门保留到下一版，见 [SKIN-PROBE-0.4.72](SKIN-PROBE-0.4.72.md)；LL 26.60.7 回归通过；C 键爬行仍搁置。MC 1.26.60 / LL 26.60.7。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -28,7 +28,7 @@
 | 3 | 物品系统（真实物品、图标、名称、描述、堆叠） | ✅ | 拾取/容器/图标/地面补弹/飞行图标/堆叠上限/语言切换已验收；手持与掉落物外观并入阶段 7 第三人称 |
 | 4 | 机制补齐（拉栓、背包供弹、过热、蓄力、爆炸、近战、自带配件） | 🟡 | 0.4.8–0.4.11 拉栓及相关接口已验收，其余机制待实现 |
 | 5 | 效果（抛壳、枪口火焰、弹孔、弹药实体模型、飞行粒子） | 🟡 | 弹药模型三后端/移除/回归大体正常，方向难判、重进/换维度暂定；0.4.22c campfire轨迹连续/淡出已验，碰撞关闭；0.4.23c首段/不卡已验，d6000容量远距/连发待测；smoke/mycelium与AWP首段不改，其他后端/回收未验；曳光弹0.4.69三后端可见已验，0.4.71第一人称已实现、待实机 |
-| 6 | 皮肤（手臂显示玩家真实皮肤） | 🟡 | 0.4.24 复核现有 SDK 与 Windows 独立皮肤资源 registry/发布阶段，仍缺合法经典元数据读取及本地玩家同步关联；保留 owner 门禁，补 dirty 拒绝，未新增 hook、未绑定；0.4.70 增加只读线程诊断，见 [SKIN-THREADS-0.4.70](SKIN-THREADS-0.4.70.md) |
+| 6 | 皮肤（手臂显示玩家真实皮肤） | 🟡 | 0.4.24 复核现有 SDK 与 Windows 独立皮肤资源 registry/发布阶段，仍缺合法经典元数据读取及本地玩家同步关联；保留 owner 门禁，补 dirty 拒绝，未新增 hook、未绑定；0.4.70 增加只读线程诊断，见 [SKIN-THREADS-0.4.70](SKIN-THREADS-0.4.70.md)；0.4.72 增加 mObject 内容探针，见 [SKIN-PROBE-0.4.72](SKIN-PROBE-0.4.72.md) |
 | 7 | 后续里程碑（配件改装、枪械工作台、第三人称与手持/掉落物外观、热重载） | ⬜ | |
 | 8 | 服务端（BDS 联调、枪包数据同步、只装服务端时的提示、他人听到枪声） | ⬜ | 按用户决定放在阶段 0–7 之后 |
 | 9 | Arcana 扩展（扩展字段、Lua 接口、Arcana 兼容） | ⬜ | |
@@ -169,7 +169,7 @@
 | 项目 | 状态 | 说明 |
 | --- | :---: | --- |
 | 手臂跟随动画 | ✅ | 0.3.11 |
-| 读取经典皮肤（宽/细手臂与袖层） | 🟡 实测未绑定，契约阻塞 | 0.4.24核对：ClientSkin/System/Info字段旧调查已有，GeometryPtr/request/delegate/frame context仍空；Windows按full ID创建独立资源entity，不能直接当Player组件。9条hi2日志均在local owner门禁拒绝；保留检查，补valid但dirty的旧纹理拒绝及A→B→A回归。无新hook、未实机；缺失API/契约与精确frameUpdate候选见[SKIN-0.4.24](SKIN-0.4.24.md)；0.4.70 增加只读线程诊断，见 [SKIN-THREADS-0.4.70](SKIN-THREADS-0.4.70.md) |
+| 读取经典皮肤（宽/细手臂与袖层） | 🟡 实测未绑定，契约阻塞 | 0.4.24核对：ClientSkin/System/Info字段旧调查已有，GeometryPtr/request/delegate/frame context仍空；Windows按full ID创建独立资源entity，不能直接当Player组件。9条hi2日志均在local owner门禁拒绝；保留检查，补valid但dirty的旧纹理拒绝及A→B→A回归。无新hook、未实机；缺失API/契约与精确frameUpdate候选见[SKIN-0.4.24](SKIN-0.4.24.md)；0.4.70 增加只读线程诊断，见 [SKIN-THREADS-0.4.70](SKIN-THREADS-0.4.70.md)；0.4.72 增加 mObject 内容探针，见 [SKIN-PROBE-0.4.72](SKIN-PROBE-0.4.72.md) |
 | Persona 皮肤 | ⬜ | 新SDK皮肤/资源声明可供后续调查；不据“头文件已完整”宣称渲染绑定或Persona兼容已实现 |
 | 右手袖层末端细线（袖层 UV 向内收半个皮肤像素） | 🟡 初步验收通过 | 0.4.25（2026-11-05）：此前普通 / deferred / RTX 三个后端都有的肤色细线，部署后用户确认**细线看不到了**。**只算初步通过**：用户的默认手臂在根部袖层位置没有像素，因此看不出袖层有贴图时收缩后的实际表现（袖口色行位移、64 图 3/4/12 跨度保留约 66.64%/74.98%/91.66%、自定义皮肤棱边可能色差）。三个后端是否各自确认、普通 / deferred 是否也消失，用户未逐一说明。需待经典皮肤绑定后，用带袖层贴图的皮肤复查；收缩量由 `sleeveUVInsetTexels`（`src/model/PlayerArms.h`）控制，设 0 即恢复原样。见 [SLEEVE-INSET](SLEEVE-INSET.md) |
 
@@ -294,6 +294,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| 0.4.72 | 11-14 | 默认关闭的客户端 `/taczskin probe`：两条路径各自持有 shared_ptr，逐字段验证并只读 mObject；VirtualQuery + POD/SEH 有界快照，报告 firstInvalidField；threads 停读已删除的 ThreadOwner 线程成员；渲染门禁与绑定保持原样，待实机；见 [SKIN-PROBE-0.4.72](SKIN-PROBE-0.4.72.md) |
 | 0.4.71 | 11-14 | 曳光弹第一人称：独立锁定每发枪口与角度、Java 1.2.0 lateral 保 z 补偿、50 格线性衰减；客户端 tracerfp 默认 1，旧 viewOffset 保留；**BDS 实测全部通过**；见 [TRACER-FP](TRACER-FP-0.4.71.md) |
 | 0.4.70 | 11-14 | 默认关闭的客户端 `/taczskin threads`：单次只读快照比较本地玩家与 UUID 玩家列表皮肤 owner 的线程标记、既有渲染线程及对象身份；不读 mObject、不新增 hook、不改渲染；待实机，见 [SKIN-THREADS-0.4.70](SKIN-THREADS-0.4.70.md) |
 | 0.4.69 | 11-14 | 曳光弹第一步：Java 逐实体/逐弹丸计数、旧 JSON v1 兼容追加 tracer、现有 moving-block 路径提交彩色满亮光束、客户端 tracerforce；自己第一人称跳过、发光/半透明及三后端待实机，第二步接枪口偏移和后端适配；见 [TRACER](TRACER-0.4.69.md) |

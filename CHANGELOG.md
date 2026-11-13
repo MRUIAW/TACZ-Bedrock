@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.72] - 2026-11-14
+
+### Added
+
+- Client `/taczskin probe`: one read-only `ThreadOwner::mObject` content snapshot
+  for local and player-list skins, with independent field and memory validation.
+  See `docs/SKIN-PROBE-0.4.72.md`. Rendering and texture binding remain unchanged.
+
+### Changed
+
+- `/taczskin threads` no longer reads removed ThreadOwner thread members;
+  legacy marker fields now report `removed-by-0.4.72`.
+
 ## [0.4.71] - 2026-11-14
 
 ### Added

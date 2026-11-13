@@ -150,13 +150,8 @@ bool diagnoseSkinThreads() {
         result.present = bool(owner);
         result.useCount = owner.use_count(); // reference only: sampling does not increment it
         if (!owner) return result;
-        result.initialized = owner->mThreadIdInitialized;
-        auto const ownerThread = owner->mThreadId;
-        result.ownerHash = hash(ownerThread);
-        result.checkIndex = owner->mThreadCheckIndex;
-        result.sameCommand = ownerThread == commandThread;
-        result.sameRender = result.renderObserved && ownerThread == recordedRender;
-        // Deliberately never access mObject, even when the readable() gate would pass.
+        // Game ThreadOwner now only contains mObject. SDK thread fields are stale.
+        // This command samples shared ownership only; /taczskin probe reads mObject.
         return result;
     };
 

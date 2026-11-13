@@ -6,29 +6,21 @@
 
 namespace tacz::model {
 
-// Equality is established with thread::id / shared_ptr, never inferred from hashes.
+// ThreadOwner's removed thread fields are never sampled by the command.
 struct SkinThreadMarkers {
     bool present = false;
     long useCount = 0;
-    bool initialized = false;
-    uint64_t ownerHash = 0;
-    uint32_t checkIndex = 0;
-    bool sameCommand = false;
     bool renderObserved = false;
-    bool sameRender = false;
 };
 
 inline std::string_view skinThreadState(SkinThreadMarkers const& m) {
     if (!m.present) return "owner-missing";
-    if (!m.initialized) return "owner-uninitialized";
-    return m.sameCommand ? "same-as-command-thread" : "different-thread";
+    return "removed-by-0.4.72";
 }
 
 inline std::string_view skinThreadRenderState(SkinThreadMarkers const& m) {
     if (!m.present) return "owner-missing";
-    if (!m.initialized) return "owner-uninitialized";
-    if (!m.renderObserved) return "render-unobserved";
-    return m.sameRender ? "same-as-render-thread" : "different-from-render-thread";
+    return "removed-by-0.4.72";
 }
 
 inline std::string_view skinThreadOwnerRelation(bool bothPresent, bool sameControlBlock, bool samePointer) {
@@ -41,10 +33,10 @@ inline std::string_view skinThreadOwnerRelation(bool bothPresent, bool sameContr
 
 inline std::string formatSkinThreadMarkers(SkinThreadMarkers const& m) {
     return "implPresent=" + std::to_string(m.present) + " useCount=" + std::to_string(m.useCount)
-        + " initialized=" + std::to_string(m.initialized) + " ownerThreadHash=" + std::to_string(m.ownerHash)
-        + " threadCheckIndex=" + std::to_string(m.checkIndex) + " sameCommand=" + std::to_string(m.sameCommand)
+        + " initialized=removed-by-0.4.72 ownerThreadHash=removed-by-0.4.72"
+        + " threadCheckIndex=removed-by-0.4.72 sameCommand=removed-by-0.4.72"
         + " state=" + std::string(skinThreadState(m)) + " renderObserved=" + std::to_string(m.renderObserved)
-        + " sameRender=" + std::to_string(m.sameRender) + " renderState=" + std::string(skinThreadRenderState(m));
+        + " sameRender=removed-by-0.4.72 renderState=" + std::string(skinThreadRenderState(m));
 }
 
 } // namespace tacz::model

@@ -1270,6 +1270,12 @@ void enable() {
                 if (!diagnoseSkinThreads()) return output.error("No active local player/world session");
                 output.success("Skin thread snapshot logged: [skin-thread]");
             });
+        skin.overload<SkinThreadParams>().text("probe")
+            .execute([](CommandOrigin const&,CommandOutput& output,SkinThreadParams const&) {
+                if (!shooter::worldToken()) return output.error("No world session");
+                if (!probeSkinObject()) return output.error("No active local player/world session");
+                output.success("Skin object snapshot logged: [skin-probe]");
+            });
         auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczshell","TACZ local shell diagnostics");
         command.overload<ShellDiagnosticParams>().text("diag").required("count")
             .execute([](CommandOrigin const&,CommandOutput& output,ShellDiagnosticParams const& params) {
