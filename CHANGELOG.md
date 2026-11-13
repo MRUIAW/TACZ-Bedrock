@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.68] - 2026-11-13
+
+### Changed
+
+- Build against LeviLamina 26.60.7 (was 26.60.3). The ItemDescriptor move-constructor
+  overlay is still required and is rechecked against 26.60.7. Upstream 26.60.4 to
+  26.60.7 fix client exit crashes and the client ServerInstance lifecycle; no
+  TACZ source changes.
+
 ## [0.4.67] - 2026-11-13
 
 ### Fixed

@@ -3,7 +3,7 @@ add_rules("mode.debug", "mode.release")
 
 -- Single source of the mod version. Keep tooth.json "version" in sync.
 -- Patch +1 per small item / test round; minor +1 per finished feature or phase.
-local tacz_version = "0.4.67"
+local tacz_version = "0.4.68"
 set_version(tacz_version)
 
 add_repositories("levimc-repo https://github.com/LiteLDev/xmake-repo.git")
@@ -17,7 +17,7 @@ option_end()
 -- add_requires("levilamina x.x.x") for a specific version
 -- add_requires("levilamina develop") to use develop version
 -- please note that you should add bdslibrary yourself if using dev version
-add_requires("levilamina 26.60.3", {configs = {target_type = get_config("target_type")}})
+add_requires("levilamina 26.60.7", {configs = {target_type = get_config("target_type")}})
 
 add_requires("levibuildscript")
 
@@ -73,11 +73,11 @@ rule_end()
 
 target("tacz")
     add_rules("symbol_missing")
-    -- 26.60.3 still lacks descriptor copy/move support. Generate a local move
+    -- 26.60.7 still lacks descriptor copy/move support. Generate a local move
     -- declaration without modifying the installed SDK or resolving new symbols.
     on_load(function (target)
         local pkg = target:pkg("levilamina")
-        assert(tostring(pkg:version()) == "26.60.3", "Review ItemDescriptor overlay before upgrading SDK")
+        assert(tostring(pkg:version()) == "26.60.7", "Review ItemDescriptor overlay before upgrading SDK")
         local relative = "mc/world/item/ItemDescriptor.h"
         local header = io.readfile(path.join(pkg:installdir(), "include", relative))
         local anchor = "    ItemDescriptor() { mImpl = nullptr; }"
