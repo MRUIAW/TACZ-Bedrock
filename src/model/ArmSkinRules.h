@@ -15,10 +15,25 @@ inline SkinAssociation armSkinAssociation(bool sameOwner, bool sameFullId) {
     return sameOwner ? SkinAssociation::Match : SkinAssociation::Unrelated;
 }
 
-inline std::optional<bool> classicArmWidth(SkinArmSize arm, std::string_view geometry) {
-    if (arm == SkinArmSize::Slim && geometry == "geometry.humanoid.customSlim") return true;
-    if (arm == SkinArmSize::Wide && geometry == "geometry.humanoid.custom") return false;
+inline bool skinGeometryEquals(std::string_view value, std::string_view expected) {
+    if (value.size() != expected.size()) return false;
+    for (size_t i = 0; i < value.size(); ++i) {
+        auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + ('a' - 'A')) : c; };
+        if (lower(value[i]) != lower(expected[i])) return false;
+    }
+    return true;
+}
+
+// Geometry is authoritative: observed imported slim skins can report ArmSizeType::Wide.
+inline std::optional<bool> classicArmWidth(SkinArmSize, std::string_view geometry) {
+    if (skinGeometryEquals(geometry, "geometry.humanoid.customslim")) return true;
+    if (skinGeometryEquals(geometry, "geometry.humanoid.custom")) return false;
     return {};
+}
+
+inline bool armEnumMismatch(SkinArmSize arm, std::string_view geometry) {
+    auto layout = classicArmWidth(arm, geometry);
+    return layout && arm != (*layout ? SkinArmSize::Slim : SkinArmSize::Wide);
 }
 
 struct ArmSkinEvidence {
@@ -34,7 +49,7 @@ struct ArmSkinEvidence {
 inline char const* armSkinRejection(ArmSkinEvidence const& e) {
     if (!e.associated) return "association-unverified";
     if (e.unsupported) return "nonclassic-or-animated";
-    if (!classicArmWidth(e.arm, e.geometry)) return "arm-layout-unverified";
+    if (!classicArmWidth(e.arm, e.geometry)) return "nonclassic-or-animated";
     if (!e.initialized || e.loadingGeometry || !e.geometryPresent) return "geometry-pending";
     if (!e.valid) return "skin-invalid";
     if (e.dirty) return "skin-publication-pending";

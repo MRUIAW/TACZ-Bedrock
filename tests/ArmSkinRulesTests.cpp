@@ -28,17 +28,44 @@ TEST_CASE("Skin: matching requires current shared owner and exact full ID to agr
     CHECK(armSkinAssociation(sameOwner(a, alias), true) == SkinAssociation::Match);
 }
 
-TEST_CASE("Skin: width requires authoritative enum and agreeing classic geometry") {
-    CHECK(classicArmWidth(SkinArmSize::Slim, "geometry.humanoid.customSlim") == true);
-    CHECK(classicArmWidth(SkinArmSize::Wide, "geometry.humanoid.custom") == false);
+TEST_CASE("Skin: classic geometry determines width ignoring ASCII case and arm enum") {
+    struct Case { std::string_view geometry; bool slim; };
     for (auto arm : {SkinArmSize::Slim, SkinArmSize::Wide, SkinArmSize::Count, SkinArmSize::Unknown}) {
+        for (auto const& c : {
+            Case{"geometry.humanoid.customSlim", true}, Case{"geometry.humanoid.customslim", true},
+            Case{"geometry.humanoid.CUSTOMSLIM", true}, Case{"GEOMETRY.HUMANOID.CUSTOMSLIM", true},
+            Case{"geometry.humanoid.custom", false}, Case{"geometry.humanoid.Custom", false}}) {
+            CHECK(classicArmWidth(arm, c.geometry) == c.slim);
+            CHECK(armEnumMismatch(arm, c.geometry) == (arm != (c.slim ? SkinArmSize::Slim : SkinArmSize::Wide)));
+            auto e = ready(); e.arm = arm; e.geometry = c.geometry;
+            CHECK(selectArmSkin(e).native);
+            CHECK(selectArmSkin(e).slim == c.slim);
+        }
         CHECK_FALSE(classicArmWidth(arm, ""));
         CHECK_FALSE(classicArmWidth(arm, "geometry.persona"));
         CHECK_FALSE(classicArmWidth(arm, "geometry.humanoid"));
     }
-    CHECK_FALSE(classicArmWidth(SkinArmSize::Slim, "geometry.humanoid.custom"));
-    CHECK_FALSE(classicArmWidth(SkinArmSize::Wide, "geometry.humanoid.customSlim"));
-    CHECK_FALSE(classicArmWidth(SkinArmSize::Unknown, "geometry.humanoid.customSlim"));
+}
+
+TEST_CASE("Skin: nonclassic names and unverified aliases always select default") {
+    for (auto geometry : {"", "geometry.persona_imported-8", "geometry.humanoid", "geometry.humanoid.slim",
+        "geometry.humanoid.customslim.extra", "geometry.humanoid.custom ", "geometry.custom.creature"}) {
+        auto e = ready(); e.geometry = geometry;
+        CHECK_FALSE(selectArmSkin(e).native);
+        CHECK(std::string_view(selectArmSkin(e).reason) == "nonclassic-or-animated");
+        CHECK_FALSE(armEnumMismatch(e.arm, geometry));
+    }
+}
+
+TEST_CASE("Skin: observed lowercase slim geometry overrides Wide for each supported atlas") {
+    for (auto size : {64u, 128u, 256u}) for (auto height : {size, 32u}) {
+        auto e = ready(); e.arm = SkinArmSize::Wide; e.geometry = "geometry.humanoid.customslim";
+        e.width = size; e.height = height;
+        auto selection = selectArmSkin(e);
+        CHECK(selection.slim);
+        CHECK(selection.native == ((size == 64 || size == 128) && size == height));
+        CHECK(armEnumMismatch(e.arm, e.geometry));
+    }
 }
 
 TEST_CASE("Skin: every association geometry and texture gate fails closed independently") {
@@ -57,8 +84,9 @@ TEST_CASE("Skin: every association geometry and texture gate fails closed indepe
         CHECK_FALSE(selectArmSkin(bad).native);
     }
     for (auto arm : {SkinArmSize::Count, SkinArmSize::Unknown, static_cast<SkinArmSize>(255)}) {
-        auto bad = good; bad.arm = arm;
-        CHECK_FALSE(selectArmSkin(bad).native);
+        auto diagnosticOnly = good; diagnosticOnly.arm = arm;
+        CHECK(selectArmSkin(diagnosticOnly).native);
+        CHECK(armEnumMismatch(arm, diagnosticOnly.geometry));
     }
 }
 

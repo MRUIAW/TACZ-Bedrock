@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.73] - 2026-11-14
+
+### Changed
+
+- First-person classic arm skins read `ThreadOwner::mObject` directly, removing the
+  obsolete thread gate. Classic geometry names determine arm width ignoring ASCII
+  case; the arm enum is diagnostic only. Engine texture borrowing and publication
+  guards remain in place. Persona and animated skins use default arms.
+- `/taczskin diag` includes full ID, geometry, arm enum mismatches and geometry JSON
+  state; the first native binding per full ID/world emits one info message.
+  See `docs/SKIN-BIND-0.4.73.md`; live rendering verification is pending.
+
+### Fixed
+
+- Imported lowercase `customslim` skins with a contradictory Wide arm enum can
+  qualify for native binding. Nonempty geometry JSON is admitted only within the
+  classic metadata/64-or-128-square policy; custom UV compatibility remains unverified.
+
 ## [0.4.72] - 2026-11-14
 
 ### Added

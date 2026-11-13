@@ -22,13 +22,16 @@ bool diagnoseSkinThreads(); // explicit command only; one read-only snapshot, fa
 bool probeSkinObject(); // explicit command only; independent field validation, no rendering changes
 
 struct RenderSkinTexture {
-    std::weak_ptr<void> skinOwner;
+    std::shared_ptr<void> skinOwner; // retain only the wrapper, never copy ThreadOwner itself
     std::shared_ptr<BedrockTextureData const> texture; // current draw only, not a weak event snapshot
     std::optional<mce::ClientTexture> handle; // owning copy for this synchronous render draw
     std::string fullId, geometry;
     uint64_t revision = 0;
-    uint64_t ownerThreadHash = 0;
+    uint64_t ownerThreadHash = 0; // removed game fields: always zero
     uint32_t width = 0, height = 0;
+    model::SkinArmSize arm = model::SkinArmSize::Unknown;
+    int geometryJsonType = -1, mutableGeometryJsonType = -1;
+    bool geometryJsonEmpty = true, mutableGeometryJsonEmpty = true;
     bool slim = false;
     char const* reason = "skin-ref-missing";
     char const* ownerState = "not-checked";
