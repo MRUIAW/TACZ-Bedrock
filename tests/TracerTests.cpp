@@ -3,6 +3,7 @@
 #include <map>
 #include "gun/TracerCounter.h"
 #include "model/AmmoVisual.h"
+#include "model/MuzzleFlash.h"
 #include "model/PackedUV.h"
 #include "pack/AmmoVisualAssets.h"
 
@@ -39,7 +40,8 @@ TEST_CASE("tracer beam near owner gate length width and first person") {
     struct Row { int age; double distance; bool visible; };
     for (auto r:{Row{0,0,false},Row{4,2,false},Row{0,2.001,true},Row{5,1,true}})
         CHECK(t::beam(r.age,r.distance,10,false).visible==r.visible);
-    CHECK_FALSE(t::beam(10,100,10,true).visible);
+    CHECK(t::beam(10,100,10,true).visible);
+    CHECK_FALSE(t::beam(10,100,10,true,1,-1,false).visible);
     CHECK_FALSE(t::beam(0,3,10,false,1,2).visible);
     CHECK(t::beam(0,1,10,false,1,3).visible);
     CHECK(t::beam(5,1,10,false).length==doctest::Approx(.8));
@@ -49,6 +51,73 @@ TEST_CASE("tracer beam near owner gate length width and first person") {
     CHECK_FALSE(t::beam(5,7,0,false).visible);
     CHECK_FALSE(t::beam(5,-1,10,false).visible);
     CHECK_FALSE(t::beam(5,7,std::numeric_limits<double>::infinity(),false).visible);
+}
+TEST_CASE("first person tracer Java lateral compensation preserves depth") {
+    struct Row { double item,world,ratio; };
+    for (auto r:{Row{0,2,1},Row{1e-7,2,1},Row{1e-6,2,1},Row{1,1,1},Row{1,2,2},Row{2,1,.5}})
+        CHECK(t::lateral(r.item,r.world)==doctest::Approx(r.ratio));
+    for (auto fovs:{glm::vec2(70,70),glm::vec2(45,80),glm::vec2(80,45)}) {
+        auto ratio=std::tan(glm::radians(fovs.y)*.5f)/std::tan(glm::radians(fovs.x)*.5f);
+        auto v=t::viewOffset({2,-3,-4},fovs.x,fovs.y);
+        CHECK(v.x==doctest::Approx(2*ratio)); CHECK(v.y==doctest::Approx(-3*ratio)); CHECK(v.z==-4);
+    }
+}
+TEST_CASE("first person tracer offset converges at fifty blocks") {
+    struct Row { double distance,reducer; };
+    for (auto r:{Row{0,1},Row{25,.5},Row{50,0},Row{75,0}})
+        CHECK(t::offsetReducer(r.distance)==doctest::Approx(r.reducer));
+    CHECK(t::beamTranslation(true,8)==glm::vec3(0,0,4));
+    CHECK(t::beamTranslation(false,8)==glm::vec3(0,-.2f,4));
+    for (auto r:{Row{0,0},Row{2,0},Row{2.001,1}})
+        CHECK(t::beam(0,r.distance,10,true).visible==bool(r.reducer));
+    CHECK(t::beam(5,1,10,true).visible);
+}
+TEST_CASE("muzzle cache publishes independent Java 1.2.0 tracer and legacy offsets") {
+    namespace m=tacz::model::muzzle;
+    auto locator=glm::translate(glm::mat4(1),glm::vec3(.2f,-.3f,-2.f));
+    auto tracer=m::tracerViewOffset(locator,45,80); REQUIRE(tracer);
+    auto legacy=m::viewOffset(locator,45,80); REQUIRE(legacy);
+    CHECK(tracer->z==-2); CHECK(legacy->x==.2f); CHECK(legacy->y==-.3f);
+    CHECK(tracer->x==doctest::Approx(.2*std::tan(glm::radians(40.))/std::tan(glm::radians(22.5))));
+    m::OffsetCache cache; m::Scope scope{1,1,1,0}; tacz::pack::ResourceId gun{"fixture","tool"};
+    cache.publish(scope,3,gun,locator,45,80);
+    auto snapshot=cache.get(scope,3,gun); REQUIRE(snapshot);
+    CHECK(snapshot->tracerView==*tracer); CHECK(snapshot->view==*legacy);
+    CHECK(cache.getForTracer(scope,3,gun)); CHECK(cache.getForTracer(scope,4,gun));
+    CHECK_FALSE(cache.getForTracer(scope,2,gun)); CHECK_FALSE(cache.getForTracer(scope,5,gun));
+    CHECK_FALSE(cache.getForTracer(scope,4,{"fixture","other"}));
+    for (int change=0;change<4;++change) {
+        auto changed=scope;
+        if (change==0) ++changed.selection; if (change==1) ++changed.dimension;
+        if (change==2) ++changed.world; if (change==3) ++changed.resources;
+        CHECK_FALSE(cache.getForTracer(changed,4,gun));
+    }
+    snapshot->tracerView.x=100; CHECK(cache.get(scope,3,gun)->tracerView==*tracer);
+    for (auto invalid:{glm::vec2(0,70),glm::vec2(70,180),glm::vec2(70,std::numeric_limits<float>::quiet_NaN())}) {
+        CHECK_FALSE(m::tracerViewOffset(locator,invalid.x,invalid.y));
+        cache.publish(scope,3,gun,locator,invalid.x,invalid.y); CHECK_FALSE(cache.get(scope,3,gun));
+    }
+    cache.publish(scope,3,gun,locator,45,80); cache.clear(); CHECK_FALSE(cache.get(scope,3,gun));
+}
+TEST_CASE("first person tracer locks each bullet on first render and preserves Java matrix order") {
+    for (auto angles:{glm::vec2(0,0),glm::vec2(25,80),glm::vec2(-40,-120)}) {
+        t::FirstPersonLock first,second;
+        CHECK(first.capture({1,2,-3},angles.x,angles.y));
+        auto before=first.transform(25);
+        CHECK_FALSE(first.capture({9,8,7},-60,140));
+        CHECK(first.offset==glm::vec3(1,2,-3));
+        CHECK(first.camX==angles.x); CHECK(first.camY==angles.y);
+        CHECK(second.capture({9,8,7},-60,140)); CHECK(second.offset!=first.offset);
+        auto rotation=glm::rotate(glm::mat4(1),glm::radians(-(angles.y+180)),glm::vec3(0,1,0));
+        rotation=glm::rotate(rotation,glm::radians(-angles.x),glm::vec3(1,0,0));
+        auto expected=glm::vec3(rotation*glm::vec4(.5f,1,-1.5f,0));
+        for (int col=0;col<4;++col) for (int row=0;row<4;++row) {
+            CHECK(first.transform(25)[col][row]==doctest::Approx(before[col][row]));
+            CHECK(first.transform(50)[col][row]==doctest::Approx(col==row ? 1.f : 0.f).epsilon(.00001));
+        }
+        for (int axis=0;axis<3;++axis) CHECK(before[3][axis]==doctest::Approx(expected[axis]));
+        first={}; CHECK(first.capture({4,5,6},0,0));
+    }
 }
 TEST_CASE("tracer companion v1 accepts old messages and rejects malformed booleans") {
     namespace a=tacz::model::ammo;

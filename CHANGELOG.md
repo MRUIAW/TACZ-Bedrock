@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.71] - 2026-11-14
+
+### Added
+
+- First-person tracer beams with a per-bullet muzzle/camera snapshot, Java 1.2.0
+  lateral FOV compensation and linear offset convergence over 50 blocks.
+  Client `/taczammo tracerfp 0|1` defaults to enabled. Live verification pending;
+  see `docs/TRACER-FP-0.4.71.md`.
+
 ## [0.4.70] - 2026-11-14
 
 ### Added

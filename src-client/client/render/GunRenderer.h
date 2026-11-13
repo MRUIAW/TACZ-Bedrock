@@ -13,7 +13,8 @@ void disable();
 void releaseWorld(IClientInstance const* client); // identity only; never dereferenced
 void diagnoseFrame(); // low-rate heartbeat independent of the first-person render hook
 // A value copy for later tracer presentation only; no gameplay consumers or native pointers.
-// Absent unless the current world/selection/animation frame has published a muzzle.
+// Same world/selection/resources; latest muzzle from this or the previous animation frame.
+// Includes legacy view and Java 1.2.0 tracerView (lateral FOV compensation).
 std::optional<model::muzzle::Offset> muzzleOffset();
 
 } // namespace tacz::client::render

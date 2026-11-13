@@ -3,6 +3,7 @@
 #include <cmath>
 #include <optional>
 #include "model/ShellEjection.h"
+#include "gun/TracerCounter.h"
 
 namespace tacz::model::muzzle {
 using Scope=shell::Scope; // same world/selection/dimension/resource invalidation as casings
@@ -73,13 +74,19 @@ inline glm::mat4 layerTransform(float configured,double ageMs,float rotation,boo
     m=glm::rotate(m,glm::radians(rotation),{0,0,1});
     return glm::translate(m,{0,glow ? -.9f : -1.f,0});
 }
-// Java tracer foundation, NOT inverse(Pnative)*Pitem (which changes x/y instead).
-// Publish x/y unchanged and convert z only; never used for ballistic spawning.
+// Legacy depth compensation, retained for existing callers/tests.
+// Tracers use the separate Java 1.2.0 lateral compensation below.
 inline std::optional<glm::vec3> viewOffset(glm::mat4 const& posedLocator,float itemFov,float worldFov) {
     if (!std::isfinite(itemFov) || !std::isfinite(worldFov) || itemFov<=0 || itemFov>=180 || worldFov<=0 || worldFov>=180) return {};
     auto v=glm::vec3(posedLocator[3]);
     v.z=static_cast<float>(v.z*std::tan(glm::radians(static_cast<double>(itemFov))*.5)
         /std::tan(glm::radians(static_cast<double>(worldFov))*.5));
+    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return {};
+    return v;
+}
+inline std::optional<glm::vec3> tracerViewOffset(glm::mat4 const& posedLocator,float itemFov,float worldFov) {
+    if (!std::isfinite(itemFov) || !std::isfinite(worldFov) || itemFov<=0 || itemFov>=180 || worldFov<=0 || worldFov>=180) return {};
+    auto v=gun::tracer::viewOffset(glm::vec3(posedLocator[3]),itemFov,worldFov);
     if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return {};
     return v;
 }
@@ -89,17 +96,24 @@ struct Offset {
     pack::ResourceId gun;
     glm::vec3 view{};
     float itemFov=0,worldFov=0;
+    glm::vec3 tracerView{};
 };
 class OffsetCache {
     std::optional<Offset> value;
 public:
     void publish(Scope scope,uint64_t frame,pack::ResourceId const& gun,glm::mat4 const& locator,float itemFov,float worldFov) {
         auto view=viewOffset(locator,itemFov,worldFov);
+        auto tracerView=tracerViewOffset(locator,itemFov,worldFov);
         value.reset();
-        if (view) value=Offset{scope,frame,gun,*view,itemFov,worldFov};
+        if (view && tracerView) value=Offset{scope,frame,gun,*view,itemFov,worldFov,*tracerView};
     }
     std::optional<Offset> get(Scope scope,uint64_t frame,pack::ResourceId const& gun) const {
         return value && value->scope==scope && value->frame==frame && value->gun==gun ? value : std::nullopt;
+    }
+    // Entity effects may precede this frame's hand pass. Java also reads the
+    // most recently rendered muzzle; allow exactly one prior animation frame.
+    std::optional<Offset> getForTracer(Scope scope,uint64_t frame,pack::ResourceId const& gun) const {
+        return value && value->scope==scope && value->gun==gun && value->frame<=frame && frame-value->frame<=1 ? value : std::nullopt;
     }
     void clear() { value.reset(); }
 };

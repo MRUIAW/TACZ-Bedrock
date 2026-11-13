@@ -1334,7 +1334,7 @@ std::optional<model::muzzle::Offset> muzzleOffset() {
     if (!pose.gun || pose.puttingAway || !anim::effectScopeCurrent(pose.world,pose.shellEpoch)) return {};
     std::lock_guard lock(cacheMutex);
     if (!resourceKey || boundPackGeneration!=TaczMod::getInstance().gunPacks().generation()) return {};
-    return muzzleOffsetCache.get({pose.world,pose.shellEpoch,resourceSerial,pose.dimension},pose.frame,*pose.gun);
+    return muzzleOffsetCache.getForTracer({pose.world,pose.shellEpoch,resourceSerial,pose.dimension},pose.frame,*pose.gun);
 }
 
 void diagnoseFrame() {

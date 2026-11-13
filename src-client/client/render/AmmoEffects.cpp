@@ -3,6 +3,7 @@
 #include "client/render/ParticleTickObserver.h"
 #include "client/render/CampfireTrail.h"
 #include "client/render/TrailBreadcrumb.h"
+#include "client/render/GunRenderer.h"
 
 #include <chrono>
 #include <climits>
@@ -175,6 +176,7 @@ struct Visual {
     uint64_t seen=0;
     bool driven=false,diagnostic=false,drawLogged=false;
     f::CaptureGate firstGate;
+    gun::tracer::FirstPersonLock firstTracer;
 };
 struct Asset {
     bool failed=false,tracer=false;
@@ -201,7 +203,7 @@ struct State {
     a::DiagnosticShots diagnostic;
     std::chrono::steady_clock::time_point deadline{},rearm{};
     bool enabled=false,failed=false;
-    bool tracerForce=false,tracerFailed=false;
+    bool tracerForce=false,tracerFailed=false,tracerFirstPerson=true;
 };
 auto& state=*new State;
 std::recursive_mutex mutex;
@@ -233,6 +235,7 @@ void release() {
         if (auto owner=asset->owner.lock();owner && asset->location) owner->unloadTexture(*asset->location,false);
     }
     state.assets.clear(); state.resources.reset(); state.tracerFailed=false;
+    for (auto& [serial,v]:state.visuals) v.firstTracer={};
 }
 void diagnosticSummary(uint64_t serial,a::DiagnosticShot const& d,char const* reason) {
     log().info("[ammo-client-summary] serial={} runtime={} unique={} driverAge={} driverTick={} metadataAge={} metadataTick={} metadataApplied={} actorAge={} actorTick={} eligibleAge={} eligibleTick={} callbacks={} missingMetadata={} missingActor={} duplicateAge={} lines={} reason={}",
@@ -267,7 +270,7 @@ void clearLocked() {
     campfiretrail::clear();
     finishDiagnostics("scope-clear");
     release(); state.visuals.clear(); state.inbox.clear(); state.reservations.clear();
-    state.diagnostics.clear(); state.world=0; state.failed=false; state.tracerForce=false;
+    state.diagnostics.clear(); state.world=0; state.failed=false; state.tracerForce=false; state.tracerFirstPerson=true;
 }
 void sync(int dimension) {
     auto world=shooter::worldToken(); auto generation=TaczMod::getInstance().gunPacks().generation();
@@ -703,17 +706,29 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                 auto head=vector(owner->getHeadPos());
                 auto eye=head+vector(owner->getInterpolatedPosition(context.mFrameAlpha))-vector(owner->getPosition());
                 bool first=owner==player && glm::length(vector(camera)-eye)<.75;
+                // No camera-mode accessor is used elsewhere in this client; retain
+                // the existing near-eye fallback. Snapshot at first eligible render,
+                // before the Java age/distance visibility gate, independently per bullet.
+                if (first && state.tracerFirstPerson && !v.firstTracer.locked) {
+                    if (auto muzzle=render::muzzleOffset()) {
+                        auto rotation=player->getRotation(); // existing pitch .x / yaw .z convention
+                        v.firstTracer.capture(muzzle->tracerView,rotation.x,rotation.z);
+                    }
+                }
                 auto beam=gun::tracer::beam(std::max(v.rotationAge,v.message.age),glm::length(vector(position)-eye),glm::length(v.velocity),first,1,
-                    glm::length(vector(position)-head));
-                if (beam.visible) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
+                    glm::length(vector(position)-head),state.tracerFirstPerson);
+                // A missing current muzzle sample is retried on the next draw;
+                // do not permanently lock a fabricated zero offset.
+                if (beam.visible && (!first || v.firstTracer.locked)) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
                     auto& mesh=meshFor(*tracer,screen,15);
                     BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
                     ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,false,*light,Vec2{1,1},Vec4{0,0,0,0});
                     auto yaw=float(v.rotation.previousYaw+(v.rotation.yaw-v.rotation.previousYaw)*context.mFrameAlpha);
                     auto pitch=float(v.rotation.previousPitch+(v.rotation.pitch-v.rotation.previousPitch)*context.mFrameAlpha);
-                    auto pose=glm::rotate(glm::mat4(1),glm::radians(yaw-180.f),glm::vec3(0,1,0));
+                    auto pose=first ? v.firstTracer.transform(glm::length(vector(position)-eye)) : glm::mat4(1);
+                    pose=glm::rotate(pose,glm::radians(yaw-180.f),glm::vec3(0,1,0));
                     pose=glm::rotate(pose,glm::radians(pitch),glm::vec3(1,0,0));
-                    pose=glm::translate(pose,glm::vec3(0,-.2f,float(beam.length/2)));
+                    pose=glm::translate(pose,gun::tracer::beamTranslation(first,beam.length));
                     pose=glm::scale(pose,glm::vec3(float(beam.width),float(beam.width),float(beam.length)));
                     MatrixScope matrix(stack);
                     matrix.ref.mat->_m=glm::translate(base,glm::vec3(position.x-camera.x,position.y-camera.y,position.z-camera.z))*pose;
@@ -765,6 +780,12 @@ void enable() {
             std::lock_guard lock(mutex); state.tracerForce=p.enabled!=0;
             log().info("[ammo-tracer-control] force={} clientOnly=true",state.tracerForce);
             out.success("Client tracer force: "+std::to_string(p.enabled));
+        });
+        cmd.overload<TracerParams>().text("tracerfp").required("enabled").execute([](CommandOrigin const&,CommandOutput& out,TracerParams const& p) {
+            if (p.enabled!=0 && p.enabled!=1) return out.error("tracerfp: 0 or 1");
+            std::lock_guard lock(mutex); state.tracerFirstPerson=p.enabled!=0;
+            log().info("[ammo-tracer-control] firstPerson={} clientOnly=true",state.tracerFirstPerson);
+            out.success("Client first-person tracer: "+std::to_string(p.enabled));
         });
         cmd.overload<DiagnosticParams>().text("diag").required("count").execute([](CommandOrigin const&,CommandOutput& out,DiagnosticParams const& p) {
             if (!shooter::worldToken()) return out.error("No world session");
