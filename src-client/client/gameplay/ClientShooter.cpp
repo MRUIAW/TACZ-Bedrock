@@ -48,6 +48,7 @@
 #include "client/HitInput.h"
 #include "client/RecoilSync.h"
 #include "client/CrawlProbe.h"
+#include "client/CrawlTrial.h"
 #include "client/animation/GunAnimation.h"
 #include "client/animation/ViewTurnInertia.h"
 #include "client/gameplay/ClientAim.h"
@@ -669,6 +670,7 @@ void frame() {
         motionTrace = {worldSession.current(),revision,life,position};
     } else motionTrace = {};
     bool alive = player->isAlive() && !player->isDead();
+    crawltrial::refresh();
     crawlprobe::frame(*client,*player,worldSession.current(),clientTickCount.load(std::memory_order_acquire),life.dimension,alive);
     // LocalPlayerMixin.java:125-128: reset after respawn, not on death or an
     // ordinary dimension/spectator change. Observe actual life, not usability.
@@ -932,6 +934,7 @@ void endWorld(IClientInstance const* client) {
     hitinput::clear();
     recoilsync::clear();
     crawlprobe::clear();
+    crawltrial::clear();
     worldSession.close();
     clearSyncedData();
     turn::clear();
@@ -981,6 +984,7 @@ void configureMeleeKey(std::string const& text) { meleeKey=gun::melee::parseBind
 void inputFocusLost() {
     std::lock_guard lock(inputhandoff::mutex());
     physicalLeft=false;
+    crawltrial::clear();
     appFocused=false; triggerDown=false; unloadPressed=unloadKeyDown=false;
     meleeInput.clear();
     reloadKeyPressed=fireSelectPressed=inspectPressed=false;
@@ -1061,6 +1065,12 @@ void enable() {
         unsigned modifiers=(held(VK_LMENU)||held(VK_RMENU) ? gun::unload::Alt : 0)
             | (held(VK_LCONTROL)||held(VK_RCONTROL) ? gun::unload::Ctrl : 0)
             | (held(VK_LSHIFT)||held(VK_RSHIFT) ? gun::unload::Shift : 0);
+        if (key=='C') {
+            // Existing configurable bindings win. The experimental key does not
+            // consume events or change melee/unload configuration.
+            bool conflict=unloadKey.matches(key,modifiers) || (meleeKey.enabled && meleeKey.matches(key,modifiers));
+            crawltrial::key(event.isDown(),!conflict && modifiers==0 && !event.controller().mTextboxIsFocused && inGameplay());
+        }
         if (meleeKey.enabled && key==meleeKey.key.key) {
             bool matching=meleeKey.matches(key,modifiers);
             auto gun=heldGun();
@@ -1116,6 +1126,7 @@ void enable() {
         if (worldSession.current()) clientTickCount.fetch_add(1, std::memory_order_release);
         turn::tick(); // one fixed bob step per real client tick, even without a gun
         anim::captureMovementTick();
+        crawltrial::refresh();
         crawlprobe::tick(event.level(),clientTickCount.load(std::memory_order_acquire));
     });
     listeners[4] = bus.emplaceListener<ll::event::ClientJoinLevelEvent>([](ll::event::ClientJoinLevelEvent& event) {

@@ -1,4 +1,5 @@
 #include "client/CrawlProbe.h"
+#include "client/CrawlTrial.h"
 #include "debug/CrawlProbeRead.h"
 #include "client/gameplay/ClientShooter.h"
 #include "mod/TaczMod.h"
@@ -68,12 +69,13 @@ void feedback(CommandOutput& output) {
     if (client && shooter::ownsClient(&*client)) if (auto p=client->getLocalPlayer()) p->displayClientMessage("[TACZ] "+message,std::nullopt);
 }
 void registerCommands() {
-    auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczcrawl","TACZ read-only native crawl diagnostics");
+    auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczcrawl","TACZ native crawl diagnostics and injection trial");
     command.overload<ToggleParams>().text("diag").required("value").execute([](CommandOrigin const&,CommandOutput& output,ToggleParams const& p) {
         if (p.value<0 || p.value>1) return output.error("diag: 0 or 1; /taczcrawl diag status");
         set(p.value!=0); feedback(output);
     });
     command.overload().text("diag").text("status").execute([](CommandOrigin const&,CommandOutput& output) { feedback(output); });
+    crawltrial::registerCommands();
 }
 }
 void installed(bool a,bool b,bool c) { std::lock_guard lock(mutex); inputInstalled=a; rawInstalled=b; sendInstalled=c; }
@@ -150,8 +152,8 @@ void packet(char const* phase,PacketSender const& sender,Packet const& packet) {
     auto& sample=inputSamples[std::strcmp(phase,"send-pre")==0 ? 3:4];
     if (!sample.sample(d::bitString<66>(auth.mInputData->mContainer),completed->completed) && !d::transition(auth)) return;
     if (!window.take(true,d::transition(auth),completed->completed,d::now(),budget.rate)) return;
-    logger().info("[crawl-probe-input] {} {} ecsRead=false threadMatchesTick={}",
-        d::common("client",phase,window,budget,{},completed->completed,auth.mClientTick->mValue,{},{}),d::packetData(auth),tickThread==std::this_thread::get_id());
+    logger().info("[crawl-probe-input] {} {} ecsRead=false threadMatchesTick={} {}",
+        d::common("client",phase,window,budget,{},completed->completed,auth.mClientTick->mValue,{},{}),d::packetData(auth),tickThread==std::this_thread::get_id(),crawltrial::fields(sender,packet));
 }
 void clear() {
     if (!enabled.load(std::memory_order_relaxed)) return;
@@ -159,6 +161,7 @@ void clear() {
 }
 void enable() { commandListener=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) { registerCommands(); }); }
 void disable() {
+    crawltrial::clear();
     set(false);
     if (commandListener) ll::event::EventBus::getInstance().removeListener(commandListener);
     commandListener=nullptr;

@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.63] - 2026-11-13
+
+### Added
+
+- Opt-in C-key crawl injection behavior trial (`/taczcrawl try`), disabled by default;
+  single/sustained native AuthInput requests and crawlprobe verdicts. This is a
+  behavior experiment without product crawl controls. See `docs/CRAWL-TRIAL-0.4.63.md`.
+
 ## [0.4.62] - 2026-11-13
 
 ### Fixed
