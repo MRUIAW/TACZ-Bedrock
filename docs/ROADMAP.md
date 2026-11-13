@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.71**（2026-11-14）。只读皮肤线程诊断已实现、待实机；曳光弹第一步三后端可见已验，第一人称已实现、待实机；LL 26.60.7 的 0.4.68 回归通过；C 键爬行仍搁置。MC 1.26.60 / LL 26.60.7。
+> 当前开发版本 **0.4.71**（2026-11-14）。曳光弹（含第一人称）实测通过；皮肤：LL 开发者确认新版 `ThreadOwner` 只剩 `mObject`，我们之前读的线程标记是越界数据，线程门作废，下一步直接读 `mObject`；LL 26.60.7 回归通过；C 键爬行仍搁置。MC 1.26.60 / LL 26.60.7。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -162,7 +162,7 @@
 | Campfire named 生产尾迹 | 🟡 c首发/不卡已验，d远距容量待复测 | 0.4.22c–0.4.23 | c首发第3格起烟且不卡；用户UtilityRenderDistanceExpansion0.1.6扩距后两发各200触顶、丢389/387，d改本地6000软限并加peakLive，不删保护；actor/100ms/map校验不变。远距依赖独立mod，超Java80格为扩展非一致；其他kind/AWP不改；见[首段规则](FIRST-SEGMENT-0.4.23.md) |
 | Windows 回收采样边界 | 🔘 🔧 已追链，同步阻塞 | 0.4.20 | [Windows调查](PARTICLE-WINDOWS-SAMPLING-0.4.20.md)：直接getter/tick、三层caller及render effects父边界已匹配，覆盖create/clear/析构的串行/job join未证；getter含缓存写入，paused也推进timestamp。未加native读取/hook/专项命令，8/64不变；仅文档，不构建、不重测已验样例 |
 | 恢复 Java 飞行粒子全计数与淘汰语义 | → | — | 按用户决定移交 UtilityRenderDistanceExpansion 项目，本项目不做；交接说明见 [HANDOFF-FLIGHT-PARTICLE-FULL-COUNT](HANDOFF-FLIGHT-PARTICLE-FULL-COUNT.md)。本项目继续保留原生容量限制，不新增 hook 或修改原生 maximum；RPG 烟距截断已确认为距离门 |
-| 曳光弹 | 🟡 | 0.4.71 | 第一步三后端实测可见，光追/灵动视效下看起来发光，AK47 淡红正确；第一人称已实现、待实机：每发首次渲染锁定枪口/角度、Java 1.2.0 保 z 的 FOV 补偿、50 格汇入弹道、默认开启的 tracerfp 命令。枪口/开镜/FOV/转向、周期/多人/霰弹/生命周期待验；见 [TRACER-FP](TRACER-FP-0.4.71.md)、[TRACER](TRACER-0.4.69.md) |
+| 曳光弹 | 🟡 | 0.4.71 | 第一步三后端实测可见，光追/灵动视效下看起来发光，AK47 淡红正确；第一人称（0.4.71）用户 BDS 实测全部通过：每发首次渲染锁定枪口/角度、Java 1.2.0 保 z 的 FOV 补偿、50 格汇入弹道、默认开启的 tracerfp 命令。仍有差异：光束为程序化六面长方体，无 Java 柔边双层模型；脚本 tracerSize/Color override 未实现；见 [TRACER-FP](TRACER-FP-0.4.71.md)、[TRACER](TRACER-0.4.69.md) |
 
 ### 阶段 6：皮肤 🟡
 
@@ -294,7 +294,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
-| 0.4.71 | 11-14 | 曳光弹第一人称已实现、待实机：独立锁定每发枪口与角度、Java 1.2.0 lateral 保 z 补偿、50 格线性衰减；客户端 tracerfp 默认 1，旧 viewOffset 保留；见 [TRACER-FP](TRACER-FP-0.4.71.md) |
+| 0.4.71 | 11-14 | 曳光弹第一人称：独立锁定每发枪口与角度、Java 1.2.0 lateral 保 z 补偿、50 格线性衰减；客户端 tracerfp 默认 1，旧 viewOffset 保留；**BDS 实测全部通过**；见 [TRACER-FP](TRACER-FP-0.4.71.md) |
 | 0.4.70 | 11-14 | 默认关闭的客户端 `/taczskin threads`：单次只读快照比较本地玩家与 UUID 玩家列表皮肤 owner 的线程标记、既有渲染线程及对象身份；不读 mObject、不新增 hook、不改渲染；待实机，见 [SKIN-THREADS-0.4.70](SKIN-THREADS-0.4.70.md) |
 | 0.4.69 | 11-14 | 曳光弹第一步：Java 逐实体/逐弹丸计数、旧 JSON v1 兼容追加 tracer、现有 moving-block 路径提交彩色满亮光束、客户端 tracerforce；自己第一人称跳过、发光/半透明及三后端待实机，第二步接枪口偏移和后端适配；见 [TRACER](TRACER-0.4.69.md) |
 | 0.4.68 | 11-13 | 升级到 LeviLamina 26.60.7（26.60.4–26.60.7 为客户端退出崩溃、ServerInstance 生命周期、SerializedSkinRef 构造签名修复与依赖版本更新）；ItemDescriptor 移动构造覆盖层仍需保留；仅改依赖版本。客户端与 BDS（`lip update` 到 26.60.7）均已升级，**实机回归通过**：基本射击/换弹/ADS、近战、give ammo、进退世界，以及两泵后的 katana 蓄力、Colt Python、竹节、连发 RPM 均无问题 |
