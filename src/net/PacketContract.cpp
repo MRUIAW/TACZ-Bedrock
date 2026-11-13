@@ -6,6 +6,7 @@
 #include "net/DebugPackets.h"
 #include "net/GunPackets.h"
 #include "net/ChargeInputPacket.h"
+#include "net/CrawlIntentPacket.h"
 #include "net/HitFeedbackPacket.h"
 #include "net/UnloadPackets.h"
 #include "net/MeleePackets.h"
@@ -18,6 +19,7 @@ static_assert(ShootSprintPacket::Side == PacketSide::Server && !ShootSprintPacke
 static_assert(DrawPacket::Side == PacketSide::Server && !DrawPacket::Optional);
 static_assert(ShootPacket::Side == PacketSide::Server && !ShootPacket::Optional);
 static_assert(ChargeInputPacket::Side == PacketSide::Server && !ChargeInputPacket::Optional);
+static_assert(CrawlIntentPacket::Side == PacketSide::Server && CrawlIntentPacket::Optional);
 static_assert(FireSelectPacket::Side == PacketSide::Server && !FireSelectPacket::Optional);
 static_assert(BoltPacket::Side == PacketSide::Server && !BoltPacket::Optional);
 static_assert(ReloadPacket::Side == PacketSide::Server && !ReloadPacket::Optional);

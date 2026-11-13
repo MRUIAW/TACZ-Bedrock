@@ -51,6 +51,21 @@ struct LogBudget {
     }
     bool finish() { if (finished) return false; finished=true; ++emitted; return true; }
 };
+// Intent trials need consecutive per-tick readbacks as well as execution lines.
+// Keep status observable after the detail quota is exhausted, without replenishing
+// that quota on every key press or network request.
+struct IntentLogBudget {
+    uint64_t second=UINT64_MAX,used=0,emitted=0,suppressed=0,statuses=0;
+    bool finished=false;
+    bool take(uint64_t ms,bool status=false) {
+        if (second!=ms/1000) { second=ms/1000; used=0; }
+        if (finished || used>=64 || (status ? statuses>=45 : emitted>=2048)) { ++suppressed; return false; }
+        ++used;
+        if (status) ++statuses; else ++emitted;
+        return true;
+    }
+    bool finish() { if (finished) return false; finished=true; return true; }
+};
 inline constexpr uint64_t WindowMs=90000;
 // Origin is deliberately absent until the first eligible sample, not command.
 struct ClockWindow {

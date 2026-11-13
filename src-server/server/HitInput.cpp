@@ -2,6 +2,7 @@
 #include "server/HitDiagnostic.h"
 #include "server/RecoilSync.h"
 #include "server/CrawlProbe.h"
+#include "server/CrawlIntent.h"
 
 #include <array>
 #include <mutex>
@@ -80,6 +81,7 @@ static_assert(std::is_same_v<decltype(&ServerPlayer::$changeDimension), Dimensio
 LL_TYPE_INSTANCE_HOOK(AuthInputDimension, ll::memory::HookPriority::Normal, ServerPlayer,
     &ServerPlayer::$changeDimension, void, DimensionType dimension) {
     crawlprobe::erase(*this);
+    crawlintent::erase(*this);
     erase(*this);
     origin(dimension);
 }
@@ -146,6 +148,7 @@ gun::AuthInputRing snapshot(Player& player) {
 }
 
 void enable() {
+    crawlintent::enable();
     hitdiag::enableThreadEvidence();
     receiving = ReceivedAuthInput::hook() == 0;
     crawlprobe::installed(receiving);
@@ -154,13 +157,14 @@ void enable() {
     TaczMod::getInstance().getSelf().getLogger().info("[hit-input] receive/dimension hooks={}/{}", receiving, dimensionHooked);
     TaczMod::getInstance().getSelf().getLogger().info("[hit-input] teleport hook={} ackTimeoutTicks={}", teleportHooked, gun::TeleportAckTimeoutTicks);
     auto& bus = ll::event::EventBus::getInstance();
-    listeners[0] = bus.emplaceListener<ll::event::PlayerDisconnectEvent>([](auto& event) { erase(event.self()); });
-    listeners[1] = bus.emplaceListener<ll::event::PlayerDieEvent>([](auto& event) { erase(event.self()); });
-    listeners[2] = bus.emplaceListener<ll::event::PlayerRespawnEvent>([](auto& event) { erase(event.self()); });
-    listeners[3] = bus.emplaceListener<ll::event::ServerStoppingEvent>([](auto&) { clear(); });
-    listeners[4] = bus.emplaceListener<ll::event::ServerLevelTickEvent>([](auto& event) { expireTeleports(event.level()); });
+    listeners[0] = bus.emplaceListener<ll::event::PlayerDisconnectEvent>([](auto& event) { crawlintent::erase(event.self(),true); erase(event.self()); });
+    listeners[1] = bus.emplaceListener<ll::event::PlayerDieEvent>([](auto& event) { crawlintent::erase(event.self()); erase(event.self()); });
+    listeners[2] = bus.emplaceListener<ll::event::PlayerRespawnEvent>([](auto& event) { crawlintent::erase(event.self()); erase(event.self()); });
+    listeners[3] = bus.emplaceListener<ll::event::ServerStoppingEvent>([](auto&) { crawlintent::clear(); clear(); });
+    listeners[4] = bus.emplaceListener<ll::event::ServerLevelTickEvent>([](auto& event) { crawlintent::tick(event.level()); expireTeleports(event.level()); });
 }
 void disable() {
+    crawlintent::clear();
     if (receiving) ReceivedAuthInput::unhook();
     if (dimensionHooked) AuthInputDimension::unhook();
     if (teleportHooked) AuthInputTeleport::unhook();

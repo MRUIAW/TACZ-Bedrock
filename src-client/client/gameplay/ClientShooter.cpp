@@ -81,6 +81,7 @@
 #include "net/MeleePackets.h"
 #include "events/GunMeleeEvent.h"
 #include "net/ChargeInputPacket.h"
+#include "client/CrawlIntent.h"
 
 namespace tacz::client::shooter {
 namespace {
@@ -671,6 +672,7 @@ void frame() {
     } else motionTrace = {};
     bool alive = player->isAlive() && !player->isDead();
     crawltrial::refresh();
+    crawlintent::refresh();
     crawlprobe::frame(*client,*player,worldSession.current(),clientTickCount.load(std::memory_order_acquire),life.dimension,alive);
     // LocalPlayerMixin.java:125-128: reset after respawn, not on death or an
     // ordinary dimension/spectator change. Observe actual life, not usability.
@@ -935,6 +937,7 @@ void endWorld(IClientInstance const* client) {
     recoilsync::clear();
     crawlprobe::clear();
     crawltrial::clear();
+    crawlintent::clear();
     worldSession.close();
     clearSyncedData();
     turn::clear();
@@ -985,6 +988,7 @@ void inputFocusLost() {
     std::lock_guard lock(inputhandoff::mutex());
     physicalLeft=false;
     crawltrial::clear();
+    crawlintent::clear();
     appFocused=false; triggerDown=false; unloadPressed=unloadKeyDown=false;
     meleeInput.clear();
     reloadKeyPressed=fireSelectPressed=inspectPressed=false;
@@ -1073,6 +1077,8 @@ void enable() {
             bool gameplay=inGameplay();
             crawltrial::key(event.isDown(),!conflict && modifiers==0 && !textboxFocused && gameplay,
                 {conflict,modifiers,textboxFocused,gameplay});
+            crawlintent::key(event.isDown(),!conflict && modifiers==0 && !textboxFocused && gameplay,
+                {conflict,modifiers,textboxFocused,gameplay});
         }
         if (meleeKey.enabled && key==meleeKey.key.key) {
             bool matching=meleeKey.matches(key,modifiers);
@@ -1131,6 +1137,8 @@ void enable() {
         anim::captureMovementTick();
         crawltrial::refresh();
         crawltrial::tick(event.level(),clientTickCount.load(std::memory_order_acquire));
+        crawlintent::refresh();
+        crawlintent::tick(event.level(),clientTickCount.load(std::memory_order_acquire));
         crawlprobe::tick(event.level(),clientTickCount.load(std::memory_order_acquire));
     });
     listeners[4] = bus.emplaceListener<ll::event::ClientJoinLevelEvent>([](ll::event::ClientJoinLevelEvent& event) {

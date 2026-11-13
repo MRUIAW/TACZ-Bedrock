@@ -1,5 +1,6 @@
 #include "client/CrawlTrial.h"
 #include "client/CrawlProbe.h"
+#include "client/CrawlIntent.h"
 #include "mod/TaczMod.h"
 #include "client/gameplay/ClientShooter.h"
 #include "gun/CrawlTrial.h"
@@ -86,6 +87,7 @@ void registerCommands() {
     auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczcrawl","TACZ native crawl diagnostics and injection trial");
     command.overload<ToggleParams>().text("try").required("value").execute([](CommandOrigin const&,CommandOutput& output,ToggleParams const& p) {
         if (p.value<0 || p.value>1) return output.error("try: 0 or 1; /taczcrawl try status");
+        if (p.value && crawlintent::active()) return output.error("intent is enabled; /taczcrawl intent 0 first");
         enabled.store(false);
         { std::lock_guard lock(mutex);
           if (!p.value) log("try","enabled=false action=off",current());
@@ -103,6 +105,11 @@ void registerCommands() {
           log("hold",fmt::format("enabled={} hold={} action={}",trial.enabled,trial.hold,p.value ? "on":"off"),current()); }
         feedback(output);
     });
+}
+void disableForIntent() {
+    enabled.store(false);
+    std::lock_guard lock(mutex);
+    summary("intent-on"); trial.set(false); last={};
 }
 void clear() {
     if (!enabled.load(std::memory_order_relaxed)) return;

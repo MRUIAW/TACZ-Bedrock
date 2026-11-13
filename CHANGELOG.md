@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.65] - 2026-11-13
+
+### Added
+
+- Opt-in C-key crawl intent channel and server flag executor (`/taczcrawl intent`),
+  disabled by default, with toggle/hold controls, server checks and bounded logs.
+  Flag persistence, collision box and eye height require live validation. See `docs/CRAWL-INTENT-0.4.65.md`.
+
 ## [0.4.64] - 2026-11-13
 
 ### Changed
