@@ -67,6 +67,7 @@
 #include "mc/world/level/block/actor/BlockActorRendererId.h"
 #include "client/gameplay/ClientShooter.h"
 #include "model/AmmoVisual.h"
+#include "gun/TracerCounter.h"
 #include "model/AmmoDiagnostic.h"
 #include "model/FirstSegment.h"
 #include "model/BulletHole.h"
@@ -78,6 +79,7 @@
 
 namespace tacz::client::ammo {
 struct DiagnosticParams { int count; };
+struct TracerParams { int enabled; };
 namespace {
 namespace a=model::ammo;
 namespace f=model::firstsegment;
@@ -167,13 +169,16 @@ struct Visual {
     a::Message message;
     a::Rotation rotation;
     pack::AmmoVisualAssets assets;
+    glm::vec3 tracerColour{1};
+    glm::dvec3 velocity{};
     int rotationAge=-1,particleAge=-1;
     uint64_t seen=0;
     bool driven=false,diagnostic=false,drawLogged=false;
     f::CaptureGate firstGate;
 };
 struct Asset {
-    bool failed=false;
+    bool failed=false,tracer=false;
+    glm::vec3 colour{1};
     pack::LoadedAmmoModel cpu;
     std::optional<mce::TexturePtr> texture;
     std::unique_ptr<ResourceLocation> location;
@@ -196,6 +201,7 @@ struct State {
     a::DiagnosticShots diagnostic;
     std::chrono::steady_clock::time_point deadline{},rearm{};
     bool enabled=false,failed=false;
+    bool tracerForce=false,tracerFailed=false;
 };
 auto& state=*new State;
 std::recursive_mutex mutex;
@@ -226,7 +232,7 @@ void release() {
         asset->meshes.clear(); asset->texture.reset();
         if (auto owner=asset->owner.lock();owner && asset->location) owner->unloadTexture(*asset->location,false);
     }
-    state.assets.clear(); state.resources.reset();
+    state.assets.clear(); state.resources.reset(); state.tracerFailed=false;
 }
 void diagnosticSummary(uint64_t serial,a::DiagnosticShot const& d,char const* reason) {
     log().info("[ammo-client-summary] serial={} runtime={} unique={} driverAge={} driverTick={} metadataAge={} metadataTick={} metadataApplied={} actorAge={} actorTick={} eligibleAge={} eligibleTick={} callbacks={} missingMetadata={} missingActor={} duplicateAge={} lines={} reason={}",
@@ -261,7 +267,7 @@ void clearLocked() {
     campfiretrail::clear();
     finishDiagnostics("scope-clear");
     release(); state.visuals.clear(); state.inbox.clear(); state.reservations.clear();
-    state.diagnostics.clear(); state.world=0; state.failed=false;
+    state.diagnostics.clear(); state.world=0; state.failed=false; state.tracerForce=false;
 }
 void sync(int dimension) {
     auto world=shooter::worldToken(); auto generation=TaczMod::getInstance().gunPacks().generation();
@@ -479,23 +485,33 @@ void observeStep(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,
     }
 }
 void step(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age,char const* source) {
+    v.velocity=velocity;
     observeStep(v,actor,position,velocity,age,source);
     if (v.rotationAge<age) { v.rotation.tick(velocity); v.rotationAge=age; }
     if (actor) particles(v,*actor,position,velocity,age);
 }
-Asset* assetFor(Visual const& v,IClientInstance& client) {
-    if (!v.assets.model || !v.assets.texture) return nullptr;
-    auto key=std::make_pair(*v.assets.model,*v.assets.texture);
+Asset* assetFor(Visual const& v,IClientInstance& client,bool tracer=false) {
+    if (!tracer && (!v.assets.model || !v.assets.texture)) return nullptr;
+    auto colourKey=std::to_string(int(std::lround(v.tracerColour.r*255)))+"_"+std::to_string(int(std::lround(v.tracerColour.g*255)))+"_"+std::to_string(int(std::lround(v.tracerColour.b*255)));
+    auto key=tracer ? std::make_pair(pack::ResourceId{"tacz_internal","tracer_box"},pack::ResourceId{"tacz_internal","tracer_white/"+colourKey})
+        : std::make_pair(*v.assets.model,*v.assets.texture);
     auto [it,inserted]=state.assets.try_emplace(key);
     if (!inserted) return it->second->failed ? nullptr : it->second.get();
     it->second=std::make_unique<Asset>(); auto& asset=*it->second;
     try {
-        asset.cpu=pack::loadAmmoModel(TaczMod::getInstance().gunPacks(),v.assets);
+        asset.tracer=tracer;
+        if (tracer) asset.colour=v.tracerColour;
+        if (tracer) {
+            // Six quads, centred on Z, unit length. Pure white texture preserves tint.
+            asset.cpu.vertices=pack::tracerVertices();
+        } else asset.cpu=pack::loadAmmoModel(TaczMod::getInstance().gunPacks(),v.assets);
         int width=0,height=0,channels=0;
         if (asset.cpu.png.size()>INT_MAX) throw std::runtime_error("PNG too large");
-        auto* pixels=stbi_load_from_memory(reinterpret_cast<stbi_uc const*>(asset.cpu.png.data()),int(asset.cpu.png.size()),&width,&height,&channels,4);
-        if (!pixels) throw std::runtime_error("unsupported ammo PNG");
+        auto* pixels=tracer ? nullptr : stbi_load_from_memory(reinterpret_cast<stbi_uc const*>(asset.cpu.png.data()),int(asset.cpu.png.size()),&width,&height,&channels,4);
         std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> decoded(pixels,stbi_image_free);
+        stbi_uc white[4]={255,255,255,255};
+        if (tracer) { pixels=white; width=height=1; }
+        if (!pixels) throw std::runtime_error("unsupported ammo PNG");
         mce::Image image(uint32_t(width),uint32_t(height),mce::ImageFormat::RGBA8Unorm,mce::ImageUsage::SRGB);
         image.mAlphaUsage=mce::AlphaUsage::Transparent;
         image.setRawImage(mce::Blob(pixels,size_t(width)*size_t(height)*4));
@@ -516,9 +532,9 @@ mce::Mesh& meshFor(Asset& asset,ScreenContext& screen,int sky) {
     if (!inserted) return *it->second;
     auto vertices=model::packedRepeatUVQuads(asset.cpu.vertices);
     Tessellator batch(screen.tessellator.mBufferResourceService);
-    batch.begin({},mce::PrimitiveMode::QuadList,int(vertices.size()),false); batch.color(1,1,1,1);
+    batch.begin({},mce::PrimitiveMode::QuadList,int(vertices.size()),false); batch.color(asset.colour.r,asset.colour.g,asset.colour.b,1);
     for (auto const& v:vertices) {
-        batch.mNextUV[0]=v.uv; batch.mNextUV[1]=a::lightUV(sky);
+        batch.mNextUV[0]=v.uv; batch.mNextUV[1]=a::lightUV(asset.tracer ? 15 : sky);
         batch.mNextNormal=glm::vec4(v.normal,0); batch.mNextPBRTextureIdx=65535;
         batch.vertex(v.pos.x,v.pos.y,v.pos.z);
     }
@@ -562,9 +578,12 @@ void beginTick(ClientLevel& level) {
             log().info("[ammo-client-arrival] serial={} runtime={} unique={} phase=metadata-applied tick={} age={}",m.serial,m.runtime,m.unique,state.tick,m.age);
         }
         if (created) {
+            v.velocity=m.velocity;
             v.rotation.launch(m.velocity);
             try { v.assets=pack::ammoVisualAssets(TaczMod::getInstance().gunPacks(),m); }
             catch (std::exception const& e) { diagnosticOnce("display:"+m.ammo+":"+m.display,e.what()); }
+            try { v.tracerColour=pack::ammoTracerColour(TaczMod::getInstance().gunPacks(),m); }
+            catch (std::exception const& e) { diagnosticOnce("tracer-colour:"+m.ammo,e.what()); }
             v.diagnostic=state.diagnostic.find(m.serial,m.runtime,m.unique) && diagnosticWindow();
             if (v.diagnostic) {
                 auto const& p=v.assets.particle;
@@ -675,9 +694,39 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
         auto* actor=level->getRuntimeEntity(ActorRuntimeID{v.message.runtime},false);
         if (!actor || actor->getOrCreateUniqueID().rawID!=v.message.unique || actor->mRemoved) continue;
         if (renderer.mActorRenderQueue->find(gsl::not_null<Actor*>{actor})==renderer.mActorRenderQueue->end()) continue;
-        auto* asset=assetFor(v,client); if (!asset) continue;
         auto position=actor->getInterpolatedPosition(context.mFrameAlpha);
         auto& region=actor->getDimensionBlockSource();
+        if ((v.message.tracer || state.tracerForce) && !state.tracerFailed) try {
+            auto* owner=level->fetchEntity(ActorUniqueID{v.message.owner},false);
+            if (owner && !owner->mRemoved && int(owner->getDimensionId())==state.dimension) {
+                // getHeadPos already links through server hit detection in both builds.
+                auto head=vector(owner->getHeadPos());
+                auto eye=head+vector(owner->getInterpolatedPosition(context.mFrameAlpha))-vector(owner->getPosition());
+                bool first=owner==player && glm::length(vector(camera)-eye)<.75;
+                auto beam=gun::tracer::beam(std::max(v.rotationAge,v.message.age),glm::length(vector(position)-eye),glm::length(v.velocity),first,1,
+                    glm::length(vector(position)-head));
+                if (beam.visible) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
+                    auto& mesh=meshFor(*tracer,screen,15);
+                    BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
+                    ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,false,*light,Vec2{1,1},Vec4{0,0,0,0});
+                    auto yaw=float(v.rotation.previousYaw+(v.rotation.yaw-v.rotation.previousYaw)*context.mFrameAlpha);
+                    auto pitch=float(v.rotation.previousPitch+(v.rotation.pitch-v.rotation.previousPitch)*context.mFrameAlpha);
+                    auto pose=glm::rotate(glm::mat4(1),glm::radians(yaw-180.f),glm::vec3(0,1,0));
+                    pose=glm::rotate(pose,glm::radians(pitch),glm::vec3(1,0,0));
+                    pose=glm::translate(pose,glm::vec3(0,-.2f,float(beam.length/2)));
+                    pose=glm::scale(pose,glm::vec3(float(beam.width),float(beam.width),float(beam.length)));
+                    MatrixScope matrix(stack);
+                    matrix.ref.mat->_m=glm::translate(base,glm::vec3(position.x-camera.x,position.y-camera.y,position.z-camera.z))*pose;
+                    model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
+                    Texture texture=*tracer->texture;
+                    mesh.renderMesh(screen,material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
+                    diagnosticOnce("tracer-backend:"+std::to_string(lighting),"tracer submitted backend="+std::to_string(lighting)+" full-light=15; glow/transparency require live verification");
+                }
+            }
+        } catch (std::exception const& e) {
+            state.tracerFailed=true; diagnosticOnce("tracer-failed",std::string("tracer disabled until resource/lifecycle reset: ")+e.what());
+        }
+        auto* asset=assetFor(v,client); if (!asset) continue;
         auto brightness=region.getBrightnessPair(BlockPos{native(a::lightProbe(vector(position)))});
         brightness.block->mValue=15;
         int sky=std::clamp(int(brightness.sky->mValue),0,15); auto& mesh=meshFor(*asset,screen,sky);
@@ -711,6 +760,12 @@ void enable() {
     if (!state.enabled) log().error("[ammo-client] particle initialization hook unavailable; ammo effects disabled");
     command=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
         auto& cmd=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczammo","TACZ ammo model/particle diagnostics");
+        cmd.overload<TracerParams>().text("tracerforce").required("enabled").execute([](CommandOrigin const&,CommandOutput& out,TracerParams const& p) {
+            if (p.enabled!=0 && p.enabled!=1) return out.error("tracerforce: 0 or 1");
+            std::lock_guard lock(mutex); state.tracerForce=p.enabled!=0;
+            log().info("[ammo-tracer-control] force={} clientOnly=true",state.tracerForce);
+            out.success("Client tracer force: "+std::to_string(p.enabled));
+        });
         cmd.overload<DiagnosticParams>().text("diag").required("count").execute([](CommandOrigin const&,CommandOutput& out,DiagnosticParams const& p) {
             if (!shooter::worldToken()) return out.error("No world session");
             if (p.count<0 || p.count>16) return out.error("diag: 0 stops; 1..16 bullets for 20 seconds");

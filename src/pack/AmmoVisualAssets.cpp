@@ -1,8 +1,19 @@
 #include "pack/AmmoVisualAssets.h"
 #include "pack/GunPackParser.h"
 #include "model/ShellEjection.h"
+#include "pack/HoleAssets.h"
 
 namespace tacz::pack {
+std::vector<model::Vertex> tracerVertices() {
+    auto vertices=model::boxVertices({-8,-8,-8},{16,16,16},{0,0},{64,64});
+    constexpr glm::vec2 uv[4]={{0,0},{1,0},{1,1},{0,1}};
+    for (size_t i=0;i<vertices.size();++i) vertices[i].uv=uv[i%4];
+    return vertices;
+}
+glm::vec3 ammoTracerColour(GunPackRegistry const& packs,model::ammo::Message const& m) {
+    model::hole::Message hole; hole.gun=m.gun; hole.display=m.display; hole.ammo=m.ammo;
+    return holeTracer(packs,hole);
+}
 AmmoVisualAssets ammoVisualAssets(GunPackRegistry const& packs,model::ammo::Message const& m) {
     AmmoVisualAssets result;
     GunDisplay const* gunDisplay=nullptr;

@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.69] - 2026-11-14
+
+### Added
+
+- Tracer ammo step 1: Java per-entity/per-pellet interval counting, a backward-compatible
+  `tracer` boolean in the existing v1 ammo companion JSON, and coloured full-light beam
+  submissions through the existing moving-block render path. Client-only
+  `/taczammo tracerforce 0|1` aids verification. Own first-person beams await muzzle
+  offset integration; transparency/glow and all three backends await live testing.
+  See `docs/TRACER-0.4.69.md`.
+
 ## [0.4.68] - 2026-11-13
 
 ### Changed

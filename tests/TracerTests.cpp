@@ -1,0 +1,80 @@
+#include <doctest/doctest.h>
+#include <limits>
+#include <map>
+#include "gun/TracerCounter.h"
+#include "model/AmmoVisual.h"
+#include "model/PackedUV.h"
+#include "pack/AmmoVisualAssets.h"
+
+namespace t=tacz::gun::tracer;
+TEST_CASE("tracer intervals follow Java short circuit per pellet") {
+    for (int interval:{-1,0,1,2,4}) {
+        uint64_t count=0;
+        for (int pellet=1;pellet<=30;++pellet) {
+            CHECK(t::next(count,interval)==(interval>=0 && pellet%(interval+1)==0));
+            CHECK(count==(interval<0 ? 0 : uint64_t(pellet)));
+        }
+    }
+}
+TEST_CASE("tracer sequence is per entity across rounds with explicit lifecycle reset") {
+    std::map<int64_t,uint64_t> counts;
+    CHECK_FALSE(t::next(counts[10],2)); CHECK_FALSE(t::next(counts[20],2));
+    CHECK_FALSE(t::next(counts[10],2)); CHECK(t::next(counts[10],2));
+    CHECK(counts[20]==1);
+    CHECK_FALSE(t::next(counts[10],-1)); CHECK(counts[10]==3);
+    counts.erase(10); CHECK_FALSE(t::next(counts[10],2)); CHECK(counts[20]==1);
+    // One shotgun round of six pellets: tracer pellets 3 and 6.
+    uint64_t shotgun=0; int tracers=0;
+    for (int pellet=0;pellet<6;++pellet) tracers+=t::next(shotgun,2);
+    CHECK(tracers==2);
+}
+TEST_CASE("tracer counter widening and unsigned wrap are defined") {
+    uint64_t count=uint64_t(std::numeric_limits<int32_t>::max());
+    CHECK(t::next(count,1)); CHECK(count==2147483648ULL);
+    count=std::numeric_limits<uint64_t>::max();
+    CHECK(t::next(count,4)); CHECK(count==0); CHECK_FALSE(t::next(count,4));
+    count=0; CHECK_FALSE(t::next(count,std::numeric_limits<int>::max()));
+}
+TEST_CASE("tracer beam near owner gate length width and first person") {
+    struct Row { int age; double distance; bool visible; };
+    for (auto r:{Row{0,0,false},Row{4,2,false},Row{0,2.001,true},Row{5,1,true}})
+        CHECK(t::beam(r.age,r.distance,10,false).visible==r.visible);
+    CHECK_FALSE(t::beam(10,100,10,true).visible);
+    CHECK_FALSE(t::beam(0,3,10,false,1,2).visible);
+    CHECK(t::beam(0,1,10,false,1,3).visible);
+    CHECK(t::beam(5,1,10,false).length==doctest::Approx(.8));
+    CHECK(t::beam(5,100,10,false).length==doctest::Approx(8.5));
+    CHECK(t::beam(5,3.5,10,false).width==doctest::Approx(.005));
+    CHECK(t::beam(5,7,10,false,2).width==doctest::Approx(.02));
+    CHECK_FALSE(t::beam(5,7,0,false).visible);
+    CHECK_FALSE(t::beam(5,-1,10,false).visible);
+    CHECK_FALSE(t::beam(5,7,std::numeric_limits<double>::infinity(),false).visible);
+}
+TEST_CASE("tracer companion v1 accepts old messages and rejects malformed booleans") {
+    namespace a=tacz::model::ammo;
+    a::Message m; m.serial=1; m.runtime=2; m.life=20;
+    for (bool tracer:{false,true}) {
+        m.tracer=tracer;
+        auto j=nlohmann::json::parse(a::encode(m));
+        CHECK(j.at("v")==1); CHECK(j.at("tracer")==tracer);
+        auto decoded=a::decode(j.dump()); REQUIRE(decoded); CHECK(decoded->tracer==tracer);
+        j.erase("tracer"); decoded=a::decode(j.dump()); REQUIRE(decoded); CHECK_FALSE(decoded->tracer);
+        for (auto bad:{nlohmann::json(1),nlohmann::json("true"),nlohmann::json(nullptr),nlohmann::json::array()}) {
+            j["tracer"]=bad; CHECK_FALSE(a::decode(j.dump()));
+        }
+    }
+}
+TEST_CASE("tracer production mesh preserves closed unit box and valid tangent UVs") {
+    auto vertices=tacz::model::packedRepeatUVQuads(tacz::pack::tracerVertices());
+    REQUIRE(vertices.size()==24);
+    glm::vec3 low(100),high(-100);
+    for (size_t i=0;i<vertices.size();i+=4) {
+        auto e1=vertices[i+1].pos-vertices[i].pos,e2=vertices[i+2].pos-vertices[i].pos;
+        CHECK(glm::length(glm::cross(e1,e2))==doctest::Approx(1));
+        auto uv1=vertices[i+1].uv-vertices[i].uv,uv2=vertices[i+2].uv-vertices[i].uv;
+        CHECK(std::abs(uv1.x*uv2.y-uv2.x*uv1.y)==doctest::Approx(1));
+        CHECK(glm::length(vertices[i].normal)==doctest::Approx(1));
+    }
+    for (auto const& vertex:vertices) { low=glm::min(low,vertex.pos); high=glm::max(high,vertex.pos); }
+    CHECK(low==glm::vec3(-.5)); CHECK(high==glm::vec3(.5));
+}

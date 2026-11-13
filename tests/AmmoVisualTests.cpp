@@ -189,3 +189,14 @@ TEST_CASE("ammo gun particle overrides even when unsupported and without suppres
     auto fallback=ammoAssets(ammo); auto f=tacz::pack::ammoVisualAssets(fallback,m);
     REQUIRE(f.particle); CHECK(f.particle->count==0); CHECK(f.particle->name=="smoke");
 }
+TEST_CASE("ammo tracer shares hole colour precedence and white fallback") {
+    auto m=visualIdentity();
+    auto packs=ammoAssets({{"tracer_color","#00FF00"}},{{"ammo",{{"tracer_color","#FF0000"}}}});
+    CHECK(pack::ammoTracerColour(packs,m)==glm::vec3(1,0,0));
+    packs=ammoAssets({{"tracer_color","#00FF00"}});
+    CHECK(pack::ammoTracerColour(packs,m)==glm::vec3(0,1,0));
+    packs=ammoAssets(nlohmann::json::object());
+    CHECK(pack::ammoTracerColour(packs,m)==glm::vec3(1));
+    packs=ammoAssets({{"tracer_color","#00FF00"}},{{"ammo",{{"tracer_color","bad"}}}});
+    CHECK(pack::ammoTracerColour(packs,m)==glm::vec3(1));
+}

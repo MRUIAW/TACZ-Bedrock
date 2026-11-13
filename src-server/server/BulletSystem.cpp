@@ -45,6 +45,7 @@
 #include "debug/RenderDebug.h"
 #include "gun/BulletHit.h"
 #include "gun/BulletPhysics.h"
+#include "gun/TracerCounter.h"
 #include "gun/GunStats.h"
 #include "gun/ShootRules.h"
 #include "mod/TaczMod.h"
@@ -96,7 +97,7 @@ struct Bullet {
     int               serial = 0;
     pack::ResourceId  gunId;
     std::string ammoId,displayId;
-    bool explosive=false;
+    bool explosive=false,tracer=false;
     pack::ExplosionData explosion;
     int explosionDelay=0;
     debug::hit::Tag diagnostic;
@@ -109,6 +110,8 @@ struct Bullet {
 
 std::mutex          mutex;
 std::vector<Bullet> bullets;
+std::mutex tracerMutex; // lifecycle resets can run inside native damage callbacks
+std::unordered_map<int64_t,uint64_t> tracerCounts;
 int                 nextSerial = 1;
 gun::DisplacementHistory targetHistory;
 Level const* historyLevel = nullptr;
@@ -172,6 +175,7 @@ void sendVisual(Level& level,Bullet const& b,bool removed=false) {
     m.serial=b.serial; m.runtime=b.runtime; m.unique=b.entity.rawID; m.owner=b.shooter.rawID;
     m.dimension=b.dimension; m.age=b.motion.age; m.life=b.motion.life;
     m.velocity=b.motion.vel; m.ammo=b.ammoId; m.gun=b.gunId.toString(); m.display=b.displayId; m.removed=removed;
+    m.tracer=b.tracer;
     // A superset of native trackers, including clients joining or entering range
     // later. Metadata alone never creates an actor or extends native residency.
     level.forEachPlayer([&](Player& viewer) {
@@ -576,6 +580,10 @@ std::string experimentStatus() {
     return fmt::format("server sync=every5 moveMode={} speedScale={} active={}",debug::bulletMoveMode.load(),
         debug::bulletSpeedScale.load(),bullets.size());
 }
+void resetTracer(Player& player) {
+    std::lock_guard lock(tracerMutex);
+    tracerCounts.erase(player.getOrCreateUniqueID().rawID);
+}
 void armDiagnostic(Player& player, unsigned count) {
     std::lock_guard lock(mutex);
     for (auto& b : bullets) if (b.shooter == player.getOrCreateUniqueID()) experimentSummary(b,"rearm");
@@ -610,6 +618,11 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         auto offset = scriptedSpread ? scriptedSpread->offsets[i] : std::nullopt;
         auto custom = offset ? gun::scriptedSpreadDirection(round.rotation, *offset) : std::nullopt;
         if (offset && !custom) break;
+        bool tracer=false;
+        if (gun.bullet.tracerCountInterval>=0) {
+            std::lock_guard lock(tracerMutex);
+            tracer=gun::tracer::next(tracerCounts[shooter.getOrCreateUniqueID().rawID],gun.bullet.tracerCountInterval);
+        }
         auto velocity = custom ? *custom * speed + inherited
             : gun::spreadVelocity(direction, speed, inaccuracy.value, rng) + inherited;
         auto motion   = gun::BulletMotion::launchWithVelocity(gun.bullet, origin, velocity);
@@ -631,6 +644,7 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         Bullet b;
         b.entity        = actor->getOrCreateUniqueID();
         b.shooter       = shooter.getOrCreateUniqueID();
+        b.tracer        = tracer;
         // One observation per cycle after its first projectile exists; reuse UID.
         if (i == 0) tacz::server::shooter::diagnosticShot(b.shooter.rawID);
         b.motion        = motion;
@@ -707,6 +721,7 @@ void enable() {
         std::lock_guard lock(mutex);
         for (auto& b : bullets) experimentSummary(b,"server-stop");
         bullets.clear();
+        { std::lock_guard tracerLock(tracerMutex); tracerCounts.clear(); }
         holeDiagnostic=0;
         experimentArms.clear();
         targetHistory.clear(); historyLevel = nullptr;
@@ -723,6 +738,7 @@ void disable() {
     std::lock_guard lock(mutex);
     for (auto& b : bullets) experimentSummary(b,"disable");
     bullets.clear();
+    { std::lock_guard tracerLock(tracerMutex); tracerCounts.clear(); }
     holeDiagnostic=0;
     experimentArms.clear();
     targetHistory.clear(); historyLevel = nullptr;

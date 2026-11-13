@@ -23,6 +23,8 @@ void enable();
 void disable();
 std::string experimentStatus();
 void armDiagnostic(Player& player, unsigned bullets);
+// initialData/draw and entity lifecycle reset this entity's tracer sequence.
+void resetTracer(Player& player);
 
 struct RoundAim {
     gun::AuthInputRing input;

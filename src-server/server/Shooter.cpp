@@ -431,6 +431,7 @@ void observeSelection(Player& player, ShooterState& s) {
     // LL 26.51.9 has no typed player dimension-change event. Observation is also
     // used by actions, but publication always waits for the next shooter tick.
     if (s.observedDimension && *s.observedDimension != dimension) {
+        bullet::resetTracer(player);
         s.recoilPushTraces.clear();
         // Retire delayed cycles as well as charge/input on a dimension change.
         ++s.selectionGeneration;
@@ -449,6 +450,7 @@ void observeSelection(Player& player, ShooterState& s) {
     {
         std::lock_guard lock(sprintMutex);
         if (sprintLifeResets.erase(keyOf(player))) {
+            bullet::resetTracer(player);
             s.recoilPushTraces.clear();
             ++s.selectionGeneration;
             s.charge.clear();
@@ -467,6 +469,7 @@ void observeSelection(Player& player, ShooterState& s) {
         player.isAlive() && !player.isDead() && !player.isSpectator() && item.has_value()}, next != s.selection);
     invwatch::observeHold(player,s.selectionGeneration+(next!=s.selection));
     if (next == s.selection) return;
+    bullet::resetTracer(player); // Java LivingEntityDrawGun.draw -> initialData
     ++s.selectionGeneration;
     s.charge.clear();
     s.chargeActive = false;
@@ -1486,6 +1489,7 @@ void enable() {
         tick(event.level());
     });
     listeners[1] = bus.emplaceListener<ll::event::PlayerDisconnectEvent>([](ll::event::PlayerDisconnectEvent& event) {
+        bullet::resetTracer(event.self());
         recoilsync::erase(event.self());
         crawlprobe::erase(event.self());
         std::lock_guard lock(mutex);
@@ -1517,6 +1521,7 @@ void enable() {
         queueShootSprintReset(event.self());
     });
     listeners[5] = bus.emplaceListener<ll::event::PlayerJoinEvent>([](ll::event::PlayerJoinEvent& event) {
+        bullet::resetTracer(event.self());
         queueFullSync(event.self(), "join");
     });
     listeners[4] = bus.emplaceListener<ll::event::PlayerRespawnEvent>([](ll::event::PlayerRespawnEvent& event) {

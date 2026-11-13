@@ -117,14 +117,14 @@ struct Message {
     uint64_t serial=0,runtime=0;
     int64_t unique=0,owner=0;
     int dimension=0,age=0,life=0;
-    bool removed=false;
+    bool removed=false,tracer=false;
     std::string ammo,gun,display;
     glm::dvec3 velocity{};
 };
 inline std::string encode(Message const& m) {
     nlohmann::json j={{"v",1},{"serial",m.serial},{"runtime",m.runtime},{"unique",m.unique},
         {"owner",m.owner},{"dimension",m.dimension},{"age",m.age},{"life",m.life},
-        {"removed",m.removed},{"ammo",m.ammo},{"gun",m.gun},{"display",m.display},
+        {"removed",m.removed},{"tracer",m.tracer},{"ammo",m.ammo},{"gun",m.gun},{"display",m.display},
         {"velocity",{m.velocity.x,m.velocity.y,m.velocity.z}}};
     return j.dump();
 }
@@ -138,6 +138,7 @@ inline std::optional<Message> decode(std::string_view bytes) {
         m.serial=j.at("serial"); m.runtime=j.at("runtime"); m.unique=j.at("unique");
         m.owner=j.at("owner"); m.dimension=j.at("dimension"); m.age=j.at("age"); m.life=j.at("life");
         m.removed=j.at("removed"); m.ammo=j.at("ammo"); m.gun=j.at("gun"); m.display=j.at("display");
+        m.tracer=j.value("tracer",false);
         auto const& v=j.at("velocity"); if (!v.is_array() || v.size()!=3) return {};
         for (int i=0;i<3;++i) { m.velocity[i]=v[i].get<double>(); if (!std::isfinite(m.velocity[i])) return {}; }
         if (!m.serial || !m.runtime || m.age<0 || m.life<1) return {};
