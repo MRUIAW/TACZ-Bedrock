@@ -20,6 +20,7 @@
 #include "mc/server/commands/CommandOrigin.h"
 #include "mc/server/commands/CommandOutput.h"
 #include "mc/server/commands/CommandPermissionLevel.h"
+#include "mc/server/commands/CommandRawText.h"
 #include "mc/server/commands/CommandSelector.h"
 #include "mc/world/actor/player/Player.h"
 #include "mc/world/item/ItemStack.h"
@@ -33,6 +34,7 @@
 #include "gun/BulletKnockback.h"
 #include "gun/MeleeProtocol.h"
 #include "mod/TaczMod.h"
+#include "pack/GiveAmmoArguments.h"
 #include "nbt/AmmoItem.h"
 #include "nbt/GunItem.h"
 #include "nbt/PackItem.h"
@@ -77,7 +79,7 @@ struct HitDiagnosticParams { int shots; };
 struct AmmoParams {
     int count;
 };
-struct GiveAmmoParams { std::string ammoId; int count=1; };
+struct GiveAmmoParams { CommandRawText ammoIdAndCount; };
 struct AdminGunParams { CommandSelector<Actor> target; int value; };
 
 struct AnimationParams {
@@ -406,13 +408,16 @@ void registerCommands() {
         given=nbt::giveAmmo(player,id,left); left-=given;
         player.sendMessage("[TACZ] Gave "+std::to_string(given)+" x "+id.toString()+(left ? " (item registration or overflow drop failed)" : ""));
     };
-    command.overload<GiveAmmoParams>().text("give").text("ammo").required("ammoId").optional("count")
+    command.overload<GiveAmmoParams>().text("give").text("ammo").required("ammoIdAndCount")
         .execute([giveAmmo](CommandOrigin const& origin,CommandOutput& output,GiveAmmoParams const& params) {
             auto* player=originPlayer(origin); if (!player) return output.error("Player only");
-            auto id=pack::ResourceId::parse(params.ammoId);
-            if (!id || !TaczMod::getInstance().gunPacks().ammo(*id)) return output.error("Unknown ammo id");
-            if (params.count<1 || params.count>64*36) return output.error("count: 1..2304");
-            giveAmmo(*player,*id,params.count);
+            auto args=pack::parseGiveAmmoArguments(params.ammoIdAndCount.mText);
+            if (args.error==pack::GiveAmmoError::MissingId || args.error==pack::GiveAmmoError::InvalidQuotes
+                || args.error==pack::GiveAmmoError::ExtraArguments)
+                return output.error("Usage: /tacz give ammo <ammoId> [count]");
+            if (!args.id || !TaczMod::getInstance().gunPacks().ammo(*args.id)) return output.error("Unknown ammo id");
+            if (args.error==pack::GiveAmmoError::InvalidCount) return output.error("count: 1..2304");
+            giveAmmo(*player,*args.id,args.count);
         });
     // /tacz ammo <count> : real TACZ ammo for the held gun, including legacy guns.
     command.overload<AmmoParams>()

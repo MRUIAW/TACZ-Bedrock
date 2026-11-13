@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.66**（2026-11-13）。管理命令 `/tacz dummy` 与 `hide_tooltip_part`（0.4.66）BDS 验收通过；C 键爬行（0.4.65 意图通道，默认关）实测未成功，已搁置。MC 1.26.60 / LL 26.60.3。
+> 当前开发版本 **0.4.67**（2026-11-13）。弹药命令命名空间 ID 修复，实机待验；0.4.66 管理命令 BDS 通过，C 键爬行仍搁置。MC 1.26.60 / LL 26.60.3。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -125,7 +125,7 @@
 | 持枪爬行 pitch 限制 | ✅ | 0.4.47 | 2026-11-08 实机验收：持枪爬行上/下限、空手与游泳不受限、后坐力过界后向内放行均正常。既有鼠标 turn hook 先 ADS 灵敏度再限角；上45°/下30°可配置，范围外可向内恢复；空手/游泳与程序化后坐力绕过。无新增 hook/符号/包，见 [CRAWL-PITCH-0.4.47](CRAWL-PITCH-0.4.47.md) |
 | C 键主动爬行 | ⏸ 搁置 | 0.4.65 | `/taczcrawl intent` 默认关闭，B+D 意图包、服务端资格重判与每 tick 写 Crawling。**BDS 实测（2026-11-13）：包与校验正常，服务端写入 54 次，下一 tick 读回全部 false（引擎清除），碰撞箱 1.8、眼高 1.62 不变，玩家未趴下。0.4.64 开阔地 AuthInput 40 同样未采纳。** 结论：引擎每 tick 按净空重新推导姿态，写标志无效；候选路径是 hook `PlayerBoundingBoxStateUpdateSystem::tickPlayerBoundingBoxStateUpdateSystem`（26.60 头里为 MCAPI）改写 `PlayerInputRequestComponent` 的 mUnblockedToStand/Sneak/Crawl，须先加只读 hook 确认它对玩家执行（0.4.58 探针中该组件两端均 unavailable），需用户批准。另有 `/taczcrawl intent` 聊天栏无回显待查。见 [意图试验](CRAWL-INTENT-0.4.65.md)、[旧试验](CRAWL-TRIAL-0.4.64.md)、[设计](DESIGN-CRAWL-KEY.md) |
 | 自带配件 `builtin_attachments`（如 AUG 默认瞄具） | → | — | 用户决定（2026-11-07）移交阶段 7，与配件系统一起做：Java 渲染、瞄准倍率、相机、鼠标灵敏度都要先查配件索引，依赖配件数据加载 |
-| 命令 `/tacz give ammo` 的弹药 ID 参数 | ⬜ | — | 0.4.32 实测：`/tacz give ammo tacz:308 64` 报语法错误（意外的 `:`），加引号 `"tacz:308"` 可用。参数类型按冒号处理，待改成直接接受命名空间 ID（`/tacz ammo <数量>` 不受影响） |
+| 命令 `/tacz give ammo` 的弹药 ID 参数 | ✅ 实机待验 | 0.4.67 | RawText 尾部纯解析支持无引号命名空间 ID、旧引号形式与可选数量 1..2304；`/tacz ammo <数量>` 不受影响，枪械命令未改。见[说明](GIVE-AMMO-ID-0.4.67.md) |
 | 第三方枪包扩展字段与 Lua 接口 | 🟡 | 0.4.10–0.4.11 | 已完成上述配件查询及 Lua 射击接口，其余按审计清单逐项实现；Arcana 专属部分见阶段 9 |
 
 ### 阶段 5：效果 🟡
@@ -294,6 +294,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| 0.4.67 | 11-13 | `/tacz give ammo` 无引号命名空间 ID 修复，兼容引号与可选数量；离线验证、实机待验。见[说明](GIVE-AMMO-ID-0.4.67.md) |
 | 0.4.66 | 11-13 | `/tacz dummy` 与 `/tacz hide_tooltip_part`：OP、实体选择器、主手 NBT 更新及现有库存同步，Java 非负 int / setter 规则；BDS 实测通过。见[说明](ADMIN-COMMANDS-0.4.66.md) |
 | 0.4.65 | 11-13 | C 键意图包与服务端 Crawling 执行器，默认关，独立日志与下一 tick 读回判读；BDS 实测标志被引擎每 tick 清除，未趴下，功能搁置。见[意图试验](CRAWL-INTENT-0.4.65.md) |
 | 0.4.64 | 11-13 | C 键试验可观测性：独立事件日志、具体未注入归因、90 秒双端诊断窗口；注入规则不变。见[试验](CRAWL-TRIAL-0.4.64.md) |
