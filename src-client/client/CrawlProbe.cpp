@@ -59,8 +59,8 @@ void set(bool value) {
 void feedback(CommandOutput& output) {
     std::string message;
     { std::lock_guard lock(mutex);
-      message=fmt::format("crawl diag={} revision={} world={} life={} runtime={} dim={} subId={} frames={}/4000 expired={} identityMatch={} installed={}/{}/{} suppressed={} dropped={} summaryDropped={}",
-        enabled.load(),budget.revision,window.scope.world,window.life,window.scope.runtime,window.scope.dim,window.scope.subId,frames,budget.expired,bool(completed),inputInstalled,rawInstalled,sendInstalled,window.counts.suppressed,window.counts.dropped+budget.totals.dropped,budget.summaryDropped);
+      message=fmt::format("crawl diag={} revision={} world={} life={} runtime={} dim={} subId={} frames={} remainingMs={} expired={} waitingForPlayer={} identityMatch={} installed={}/{}/{} suppressed={} dropped={} summaryDropped={}",
+        enabled.load(),budget.revision,window.scope.world,window.life,window.scope.runtime,window.scope.dim,window.scope.subId,frames,budget.clock.remaining(d::now()),budget.expired||!budget.clock.remaining(d::now()),!budget.clock.origin,bool(completed),inputInstalled,rawInstalled,sendInstalled,window.counts.suppressed,window.counts.dropped+budget.totals.dropped,budget.summaryDropped);
       if (budget.rate.take(d::now(),true)) logger().info("[crawl-probe-summary] {} reason=status enabled={} attempted={} emitted={} suppressed={} dropped={} summaryDropped={} {}",
         d::common("client","status",window,budget,{},{},{},{},{},bool(completed),inputInstalled&&rawInstalled&&sendInstalled),enabled.load(),window.counts.attempted,window.counts.emitted,window.counts.suppressed,window.counts.dropped+budget.totals.dropped,budget.summaryDropped,availability);
       else ++budget.summaryDropped; }
@@ -96,6 +96,7 @@ void tick(Level& level,uint64_t count) {
         summary("scope"); clearValues(); window.bind(scope,++budget.life); tickThread=std::this_thread::get_id();
     }
     if (!scope.alive) { completed.reset(); return; }
+    if (!budget.advanceTime(d::now())) { summary("expired"); clearValues(); return; }
     auto input=p->getEntityContext().tryGetComponent<MoveInputComponent>();
     auto state=d::read(*p); availability=state.availability;
     completed=Snapshot{scope,budget.revision,count,input?reinterpret_cast<uintptr_t>(&*input):0,std::move(state),lastInputTick};
@@ -103,7 +104,8 @@ void tick(Level& level,uint64_t count) {
 void frame(IClientInstance& client,LocalPlayer& p,uint64_t world,uint64_t count,int dim,bool alive) {
     if (!enabled.load(std::memory_order_relaxed)) return;
     std::lock_guard lock(mutex); if (!enabled || budget.expired) return;
-    if (!budget.advance(frames++,d::ClientFrames)) { summary("expired"); clearValues(); return; }
+    ++frames;
+    if (budget.clock.origin && !budget.advanceTime(d::now())) { summary("expired"); clearValues(); return; }
     // Identity/life scalars already read by the existing frame callback. This
     // invalidates tick values immediately when frame observes death/transfer.
     if (completed && (completed->scope.dim!=dim || completed->scope.alive!=alive || completed->scope.world!=world
@@ -134,7 +136,7 @@ void input(char const* phase,MoveInputComponent const& move,ActorDataFlagCompone
     auto extracted=raw?d::bitString<27>(*raw->mRawInput->mFlagValues):"unavailable";
     auto index=raw ? 2u : std::strcmp(phase,"inputHandler-pre")==0 ? 0u : 1u;
     auto& sample=inputSamples[index];
-    if (!sample.sample(f+rawMove+currentMove+moveFlags+extracted,completed->completed)) return;
+    if (!sample.sample(f+rawMove+currentMove+moveFlags+extracted,completed->completed,20)) return;
     bool priority=sample.changed;
     if (!window.take(true,priority,completed->completed,d::now(),budget.rate)) return;
     logger().info("[crawl-probe-input] {} rawMove={} currentMove={} moveFlags={} extractedRaw={} flagsRaw={} start=unavailable stop=unavailable actionsRaw=unavailable requestComponent=unavailable ecsRead=false fieldReason=callback-has-no-auth-or-ecs actionPhase={} threadMatchesTick={} rawSneakDown={} rawSprintDown={} rawJumpDown={} moveSneaking={} moveSprinting={} moveJumping={} rawSwim=unavailable",
@@ -150,7 +152,7 @@ void packet(char const* phase,PacketSender const& sender,Packet const& packet) {
     auto const& auth=static_cast<PlayerAuthInputPacket const&>(packet);
     lastInputTick=auth.mClientTick->mValue;
     auto& sample=inputSamples[std::strcmp(phase,"send-pre")==0 ? 3:4];
-    if (!sample.sample(d::bitString<66>(auth.mInputData->mContainer),completed->completed) && !d::transition(auth)) return;
+    if (!sample.sample(d::bitString<66>(auth.mInputData->mContainer),completed->completed,20) && !d::transition(auth)) return;
     if (!window.take(true,d::transition(auth),completed->completed,d::now(),budget.rate)) return;
     logger().info("[crawl-probe-input] {} {} ecsRead=false threadMatchesTick={} {}",
         d::common("client",phase,window,budget,{},completed->completed,auth.mClientTick->mValue,{},{}),d::packetData(auth),tickThread==std::this_thread::get_id(),crawltrial::fields(sender,packet));
@@ -158,6 +160,13 @@ void packet(char const* phase,PacketSender const& sender,Packet const& packet) {
 void clear() {
     if (!enabled.load(std::memory_order_relaxed)) return;
     std::lock_guard lock(mutex); summary("world-exit"); clearValues(); window.scope={};
+}
+std::string windowStatus() {
+    std::lock_guard lock(mutex);
+    auto remaining=enabled.load() ? budget.clock.remaining(d::now()) : 0;
+    return fmt::format("diag={} diagRemainingMs={} diagExpired={} diagWaitingForPlayer={} diagInputLinesRemaining={} diagStateLinesRemaining={} diagFramesRemaining=unavailable(time-window)",
+        enabled.load(),remaining,budget.expired||(enabled.load()&&!remaining),!budget.clock.origin,
+        d::InputLines-window.inputs,d::StateLines-window.states);
 }
 void enable() { commandListener=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) { registerCommands(); }); }
 void disable() {

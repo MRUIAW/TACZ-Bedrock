@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <string>
 class Level;
 class IClientInstance;
 class LocalPlayer;
@@ -19,4 +20,5 @@ void frame(IClientInstance&,LocalPlayer&,uint64_t world,uint64_t completed,int d
 void input(char const* phase,MoveInputComponent const&,ActorDataFlagComponent const&,RawMoveInputComponent const* raw=nullptr);
 void packet(char const* phase,PacketSender const&,Packet const&);
 void installed(bool input,bool raw,bool send);
+std::string windowStatus();
 }

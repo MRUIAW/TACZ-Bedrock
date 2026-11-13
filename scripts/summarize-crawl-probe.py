@@ -10,7 +10,8 @@ import re
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 PREFIX = re.compile(r"\[crawl-probe-(input|state|summary)\]")
-KEYS = re.compile(r"([A-Za-z][A-Za-z0-9_/]*)=([^\s]+)")
+KEYS = re.compile(r"([A-Za-z][A-Za-z0-9_/.-]*)=([^\s]+)")
+TRIAL_PREFIX = re.compile(r"\[crawl-trial\]")
 COMMON = ("side", "phase", "world", "life", "dim", "runtime", "subId", "revision",
           "sequence", "localMonotonicMs", "serverTick", "clientCompletedTick",
           "packetInputTick", "currentUpdateTick", "replayTick")
@@ -61,6 +62,92 @@ def parse(lines):
             continue
         records.append(row)
     return records, malformed
+
+
+def parse_trial_events(lines):
+    events = []
+    for index, text in enumerate(lines, 1):
+        text = ANSI.sub("", text)
+        match = TRIAL_PREFIX.search(text)
+        if match:
+            row = dict(KEYS.findall(text[match.end():]))
+            row["line"] = index
+            events.append(row)
+    # One client process only; these milliseconds are never compared to BDS.
+    return sorted(events, key=lambda r: (number(r.get("localMonotonicMs")) or 0, r["line"]))
+
+
+def no_injection_reason(key, following):
+    if key is None:
+        return "key-not-reached-module"
+    if not truth(key.get("enabled")):
+        return "trial-disabled"
+    if not truth(key.get("eligible")):
+        components = [name for name in ("conflict", "textboxFocused") if truth(key.get(name))]
+        if number(key.get("modifiers")) not in (None, 0):
+            components.append("modifiers")
+        if not truth(key.get("inGameplay")):
+            components.append("inGameplay")
+        return "eligible=false:" + (",".join(components) or key.get("gateReason", "unavailable"))
+    if not truth(key.get("scope.valid")):
+        return "scope-invalid:" + key.get("scopeInvalid", "unavailable")
+    cleared = next((r for r in following if r.get("event") == "key-event" and r.get("pending") == "none"
+                    and (not truth(r.get("eligible")) or not truth(r.get("scope.valid")))), None)
+    if cleared:
+        return no_injection_reason(cleared, []) + ":cleared-on-later-key-event"
+    skips = [r for r in following if r.get("event") == "skip"]
+    # Prefer the terminal invalidation to earlier incidental non-Auth packets.
+    for reason in ("scope-invalid", "scope-mismatch", "sender-mismatch", "subId-mismatch", "nativeStop-deferred", "non-auth-input"):
+        row = next((r for r in reversed(skips) if r.get("reason") == reason), None)
+        if row:
+            return reason + (":" + row.get("scopeInvalid", "unavailable") if reason == "scope-invalid" else "")
+    if key.get("pending") == "none":
+        return "no-pending"
+    return "pending-without-auth-input-evidence"
+
+
+def trial_events(events, records, emit):
+    emit(f"trial-events count={len(events)} clock=client-local-only")
+    for row in events:
+        emit("  " + " ".join(f"{k}={v}" for k, v in row.items() if k != "line"))
+    # Each command starts a new bounded observation session, including repeated 1.
+    sessions = []
+    for row in events:
+        if row.get("event") == "try" and row.get("action") == "on":
+            sessions.append([])
+        if sessions:
+            sessions[-1].append(row)
+    for session in sessions:
+        summaries = [r for r in session if r.get("event") == "summary"]
+        lossy = any(number(r.get("suppressed")) not in (None, 0) for r in summaries)
+        has_injected_count = any((number(r.get("injected")) or 0) > 0 for r in session)
+        keys = [i for i, r in enumerate(session) if r.get("event") == "key-event" and truth(r.get("down"))]
+        if not keys:
+            if not any(r.get("event") == "inject" for r in session) and not has_injected_count:
+                reason = "events-suppressed" if lossy else "key-not-reached-module"
+                emit(f"trial=no-injection reason={reason} tryRevision={session[0].get('revision')} evidence=observed-log-only")
+        for pos, index in enumerate(keys):
+            key = session[index]
+            following = session[index + 1:keys[pos + 1] if pos + 1 < len(keys) else len(session)]
+            if key.get("edge") in ("false", "0"):
+                # Auto-repeat is already in the timeline; it does not define a
+                # new request or truncate the preceding request's evidence.
+                continue
+            next_edge = next((j for j in keys[pos + 1:] if session[j].get("edge") not in ("false", "0")), len(session))
+            following = session[index + 1:next_edge]
+            injected = any(r.get("event") == "inject" for r in following)
+            injected = injected or any(truth(r.get("tryInjected")) and r.get("tryRevision") == key.get("revision")
+                                       and r.get("trySequence") == key.get("trySequence")
+                                       and r.get("runtime") == key.get("runtime") and r.get("world") == key.get("world")
+                                       for r in records)
+            if not injected:
+                reason = no_injection_reason(key, following)
+                if lossy and has_injected_count:
+                    emit(f"trial=inconclusive reason=injection-records-suppressed tryRevision={key.get('revision')} trySequence={key.get('trySequence')}")
+                    continue
+                emit(f"trial=no-injection reason={reason} tryRevision={key.get('revision')} trySequence={key.get('trySequence')} keyMs={key.get('localMonotonicMs')} evidence=observed-log-only")
+        if lossy:
+            emit("trial-events warning=logs-suppressed no-injection-means-no-recorded-injection-check-summary-counters")
 
 
 def local_scope(row):
@@ -119,7 +206,7 @@ def candidates(rows, before, after, complete):
     return tags
 
 
-def trials(records, malformed, emit, wait):
+def trials(records, malformed, emit, wait, events=()):
     """Match process-local scopes independently, then correlate by input tick.
 
     Durations use consecutive serverTick samples, not a stale currentUpdate tick.
@@ -128,6 +215,18 @@ def trials(records, malformed, emit, wait):
     sent = sorted((r for r in records if r.get("side") == "client" and r.get("phase") == "send-post"
                    and truth(r.get("tryInjected")) and r.get("tryRequest") == "enter"),
                   key=lambda r: number(r["sequence"]))
+    # Independent trial injection is evidence even with diag disabled. It cannot
+    # establish acceptance without the original paired probe state/summary.
+    for event in events:
+        if event.get("event") != "inject" or event.get("request") != "enter":
+            continue
+        if any(r.get("runtime") == event.get("runtime") and r.get("tryRevision") == event.get("revision")
+               and r.get("trySequence") == event.get("trySequence") for r in sent):
+            continue
+        sent.append(dict(event, side="client", kind="input", phase="trial-inject", sequence=str(event["line"]),
+                         tryInjected="true", tryRequest="enter", tryRevision=event.get("revision"),
+                         trySequence=event.get("trySequence"), dim=event.get("dim", "unavailable"),
+                         life="unavailable", start="true"))
     seen = set()
     for start in sent:
         key = (local_scope(start), start["revision"], start["runtime"], start.get("tryRevision"), start.get("trySequence"))
@@ -189,8 +288,11 @@ def trials(records, malformed, emit, wait):
 
 
 def summarize(lines, emit=print, context=4, trial_wait=40):
+    lines = list(lines)
     records, malformed = parse(lines)
-    trials(records, malformed, emit, trial_wait)
+    events = parse_trial_events(lines)
+    trial_events(events, records, emit)
+    trials(records, malformed, emit, trial_wait, events)
     groups = defaultdict(list)
     for row in records:
         # revision is process-local. Equal revisions are a grouping candidate;

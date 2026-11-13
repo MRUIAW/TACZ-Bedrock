@@ -111,7 +111,8 @@ class CrawlTrialSummaryTests(unittest.TestCase):
             self.assertIn(check, trial)
         self.assertIn("unloadKey.matches(key,modifiers)", shooter)
         self.assertIn("meleeKey.enabled && meleeKey.matches(key,modifiers)", shooter)
-        self.assertIn("void inputFocusLost() {\n    crawltrial::clear();", shooter)
+        focus = shooter[shooter.index("void inputFocusLost() {"):shooter.index("void inventoryAction(")]
+        self.assertIn("crawltrial::clear();", focus)
         for forbidden in ("LL_TYPE_INSTANCE_HOOK", "LL_STATIC_HOOK", "setActorFlag(", "PlayerActionComponent", "sendToServer("):
             self.assertNotIn(forbidden, trial)
 

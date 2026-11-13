@@ -1069,7 +1069,10 @@ void enable() {
             // Existing configurable bindings win. The experimental key does not
             // consume events or change melee/unload configuration.
             bool conflict=unloadKey.matches(key,modifiers) || (meleeKey.enabled && meleeKey.matches(key,modifiers));
-            crawltrial::key(event.isDown(),!conflict && modifiers==0 && !event.controller().mTextboxIsFocused && inGameplay());
+            bool textboxFocused=event.controller().mTextboxIsFocused;
+            bool gameplay=inGameplay();
+            crawltrial::key(event.isDown(),!conflict && modifiers==0 && !textboxFocused && gameplay,
+                {conflict,modifiers,textboxFocused,gameplay});
         }
         if (meleeKey.enabled && key==meleeKey.key.key) {
             bool matching=meleeKey.matches(key,modifiers);
@@ -1127,6 +1130,7 @@ void enable() {
         turn::tick(); // one fixed bob step per real client tick, even without a gun
         anim::captureMovementTick();
         crawltrial::refresh();
+        crawltrial::tick(event.level(),clientTickCount.load(std::memory_order_acquire));
         crawlprobe::tick(event.level(),clientTickCount.load(std::memory_order_acquire));
     });
     listeners[4] = bus.emplaceListener<ll::event::ClientJoinLevelEvent>([](ll::event::ClientJoinLevelEvent& event) {

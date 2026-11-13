@@ -4,9 +4,10 @@
 #include <optional>
 #include <string>
 #include <mutex>
+#include "gun/CrawlObservability.h"
 
 namespace tacz::debug::crawlprobe {
-inline constexpr unsigned Players=64, InputLines=1024, ServerTicks=400, ClientFrames=4000;
+inline constexpr unsigned Players=64, InputLines=1024, StateLines=4000, ServerTicks=400, ClientFrames=4000;
 struct Scope {
     uint64_t world=0, actor=0, client=0, sender=0, runtime=0;
     int dim=0, subId=-1;
@@ -36,7 +37,7 @@ struct ProcessRate {
 struct Counts { uint64_t attempted=0, emitted=0, suppressed=0, dropped=0; };
 struct Window {
     Scope scope;
-    uint64_t life=0, inputs=0;
+    uint64_t life=0, inputs=0, states=0;
     Counts counts;
     std::optional<uint64_t> lastState;
     bool active=false;
@@ -52,8 +53,10 @@ struct Window {
         if (!input && lastState==tick) { ++counts.suppressed; return false; }
         if (!input) lastState=tick;
         if (input && inputs>=InputLines) { ++counts.dropped; return false; }
+        if (!input && states>=StateLines) { ++counts.dropped; return false; }
         if (!rate.take(ms,priority)) { ++counts.suppressed; return false; }
         if (input) ++inputs;
+        else ++states;
         ++counts.emitted; return true;
     }
 };
@@ -61,11 +64,16 @@ struct Budget {
     bool enabled=false, expired=false;
     uint64_t revision=0, sequence=0, life=0, age=0;
     std::optional<uint64_t> origin;
+    gun::crawltrial::diagnostics::ClockWindow clock;
     ProcessRate rate;
     Counts totals;
     uint64_t summaryDropped=0;
     void reset(bool value) {
-        enabled=value; expired=false; ++revision; age=0; origin.reset(); totals={};
+        enabled=value; expired=false; ++revision; age=0; origin.reset(); totals={}; clock={};
+    }
+    bool advanceTime(uint64_t ms) {
+        if (!enabled || expired) return false;
+        bool active=clock.advance(ms); expired=clock.expired; age=clock.age; return active;
     }
     bool advance(uint64_t tick,uint64_t limit) {
         if (!enabled || expired) return false;
@@ -78,10 +86,10 @@ struct SampleGate {
     std::string previous;
     std::optional<uint64_t> lastTick;
     bool changed=false;
-    bool sample(std::string const& value,uint64_t tick) {
+    bool sample(std::string const& value,uint64_t tick,uint64_t heartbeatTicks=4) {
         changed=previous!=value;
         previous=value;
-        bool heartbeat=tick%4==0 && lastTick!=tick;
+        bool heartbeat=tick%heartbeatTicks==0 && lastTick!=tick;
         lastTick=tick;
         return changed || heartbeat;
     }

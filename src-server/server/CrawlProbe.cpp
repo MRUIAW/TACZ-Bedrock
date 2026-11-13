@@ -44,12 +44,12 @@ void setEnabled(bool value) {
     retireAll("toggle"); players.clear(); budget.reset(value); tickThread={};
     enabled.store(value);
     d::Window control;
-    if (budget.rate.take(d::now(),true)) logger().info("[crawl-probe-summary] {} reason=control enabled={} attempted=0 emitted=0 suppressed=0 dropped=0 maxPlayers=64 serverTicks=400 inputLines=1024 linesPerSecond=128 summaryDropped={} actorDataObservation=unavailable",
+    if (budget.rate.take(d::now(),true)) logger().info("[crawl-probe-summary] {} reason=control enabled={} attempted=0 emitted=0 suppressed=0 dropped=0 maxPlayers=64 windowMs=90000 waitingForPlayer=true inputLines=1024 stateLines=4000 linesPerSecond=128 summaryDropped={} actorDataObservation=unavailable",
         d::common("server","control",control,budget,{},{},{},{},{},false,hookInstalled),value,budget.summaryDropped);
 }
 std::string status() {
     std::lock_guard lock(mutex);
-    return fmt::format("crawlprobe={} revision={} world={} players={} age={}/400 expired={} installed={} dropped={} summaryDropped={} (client: /taczcrawl diag 1)",enabled.load(),budget.revision,generation,players.size(),budget.age,budget.expired,hookInstalled,budget.totals.dropped,budget.summaryDropped);
+    return fmt::format("crawlprobe={} revision={} world={} players={} ageMs={}/90000 remainingMs={} waitingForPlayer={} expired={} installed={} dropped={} summaryDropped={} (client: /taczcrawl diag 1)",enabled.load(),budget.revision,generation,players.size(),budget.age,budget.clock.remaining(d::now()),!budget.clock.origin,budget.expired||!budget.clock.remaining(d::now()),hookInstalled,budget.totals.dropped,budget.summaryDropped);
 }
 void beginTick(Level& level) {
     if (!enabled.load(std::memory_order_relaxed)) return;
@@ -59,12 +59,13 @@ void beginTick(Level& level) {
     // ServerLevelTickEvent is the existing pre-native-subTick execution domain.
     // Record it before *any* crawl ECS reads, including receive observations.
     tickThread=std::this_thread::get_id(); serverTick=level.getCurrentTick().tickID;
-    if (!budget.advance(serverTick,d::ServerTicks)) retireAll("expired");
+    if (budget.clock.origin && !budget.advanceTime(d::now())) retireAll("expired");
 }
 void tick(Player const& p) {
     if (!enabled.load(std::memory_order_relaxed)) return;
     std::lock_guard lock(mutex);
     if (!enabled || budget.expired || tickThread!=std::this_thread::get_id()) return;
+    if (!budget.advanceTime(d::now())) { retireAll("expired"); return; }
     auto actor=reinterpret_cast<uintptr_t>(&p);
     if (!players.contains(actor) && players.size()>=d::Players) { ++budget.totals.dropped; return; }
     auto& e=players[actor]; auto& w=e.window;
@@ -96,7 +97,7 @@ void received(Player const& p,NetworkIdentifier const& source,PlayerAuthInputPac
     auto& e=it->second; auto& w=e.window;
     if (!w.active || int(packet.mSenderSubId)!=w.scope.subId || !e.network || !source.equalsTypeData(*e.network)) { ++w.counts.dropped; return; }
     e.received=packet.mClientTick->mValue; e.input=d::bitString<66>(packet.mInputData->mContainer);
-    if (!e.sample.sample(e.input,serverTick) && !d::transition(packet)) return;
+    if (!e.sample.sample(e.input,serverTick,20) && !d::transition(packet)) return;
     if (!w.take(true,d::transition(packet),serverTick,d::now(),budget.rate)) return;
     logger().info("[crawl-probe-input] {} {} receiptTick={} ecsRead=false threadMatchesTick={} identitySource=native-network-dispatch+exact-network-copy senderSource=networkHash",
         d::common("server","received-pre-native",w,budget,receiptTick,{},packet.mClientTick->mValue,{},{},true,hookInstalled),d::packetData(packet),receiptTick,tickThread==std::this_thread::get_id());
