@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.64**（2026-11-13）。C 键试验增加独立日志，行为不变、默认关闭；BDS 实测开阔地注入 AuthInput 40 被服务端忽略，改走服务端写 Crawling 标志加意图包。MC 1.26.60 / LL 26.60.3。
+> 当前开发版本 **0.4.66**（2026-11-13）。补充虚拟弹药与 tooltip 隐藏位管理命令，待实机验收。MC 1.26.60 / LL 26.60.3。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -183,8 +183,8 @@
 | 自己的第三人称抛壳与枪口火焰 | ⬜ | — | 阶段 5 移交；其他玩家效果见阶段 8 |
 | `/tacz reload` | ⬜ | — | 重新加载枪包并触发客户端资源重载（类似切换资源包），尚未实现。Java：客户端调 `ClientAssetsManager.reloadAllPack`，专用服务端调 `CommonAssetsManager.reloadAllPack`，完成后回报耗时毫秒 |
 | `/tacz attachment_lock <目标> <布尔>` | ⬜ | — | Java `AttachmentLockCommand`：对目标实体主手枪设置配件锁定标记（`setAttachmentLock`），返回受影响数量。依赖配件与改装界面（阶段 7）；我们目前没有该 NBT 字段 |
-| `/tacz dummy <目标> <数量>` | ⬜ | — | Java `DummyAmmoCommand`：对目标实体主手枪设置虚拟弹药数量（`setDummyAmmoAmount`）。我们的物品读取已能识别 NBT 里的 `DummyAmmo`（`src/nbt/PackItem.cpp`），但还没有设置命令，供弹逻辑里"使用虚拟弹药"的分支是否完整另核 |
-| `/tacz hide_tooltip_part <目标> <掩码>` | ⬜ | — | Java `HideTooltipPartCommand`：对目标实体主手枪写入 NBT `HideFlags`（整数掩码）。我们的 tooltip 已按 `HideFlags` 位过滤（`src/pack/ItemTooltip.cpp`），缺的只是设置命令 |
+| `/tacz dummy <目标> <数量>` | ✅ | 0.4.66 | 实现与离线验证完成，实机待验：实体选择器、主手枪、非负 int、修改计数；直接写 DummyAmmo，不按 MaxDummyAmmo 截断，同 Java setter。现有 HUD/换弹/库存供弹读取该字段。见[说明](ADMIN-COMMANDS-0.4.66.md) |
+| `/tacz hide_tooltip_part <目标> <掩码>` | ✅ | 0.4.66 | 实现与离线验证完成，实机待验：写 HideFlags Int，保留其它 NBT，复用主手单槽同步与现有 tooltip 位过滤。见[说明](ADMIN-COMMANDS-0.4.66.md) |
 | `/tacz config <key> <布尔>` | ⬜ | — | Java `ConfigCommand`：键为 `defaultTableLimit`、`serverShootNetworkCheck`、`serverShootCooldownCheck`，分别写同步配置。我们没有对应的配置系统，射击网络与冷却校验的实现方式不同，需先确认这三项在 Bedrock 上有没有意义 |
 | `/tacz overwrite <布尔>` | ⬜ | — | Java `OverwriteCommand`：开关"启动时是否用模组自带内容覆盖 `.minecraft/tacz` 下的默认枪包"。参数 `enable=true` 表示允许覆盖，命令内部存的是 `PreLoadConfig.override = !enable`（配置项 `DefaultPackDebug`，为 true 时不覆盖，便于调试自己改过的默认包），`GunPackLoader` 读取该值；只在启动客户端或专用服务端时运行覆盖。我们的默认包随模组分发，是否需要该开关待定 |
 | `/tacz debug <布尔>` | ⬜ | — | Java `DebugCommand`：开关全局 `DEBUG` 标志并提示。我们另有若干诊断命令（`/taczskin diag`、`/taczammo diag` 等），是否需要等价的统一开关待定 |
@@ -292,6 +292,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| 0.4.66 | 11-13 | `/tacz dummy` 与 `/tacz hide_tooltip_part`：OP、实体选择器、主手 NBT 更新及现有库存同步，Java 非负 int / setter 规则；实机待验。见[说明](ADMIN-COMMANDS-0.4.66.md) |
 | 0.4.64 | 11-13 | C 键试验可观测性：独立事件日志、具体未注入归因、90 秒双端诊断窗口；注入规则不变。见[试验](CRAWL-TRIAL-0.4.64.md) |
 | 0.4.63 | 11-13 | C 键爬行行为试验，默认关；单次/持续注入与双端日志判读，开阔地保持待实机。见[试验](CRAWL-TRIAL-0.4.63.md) |
 | 0.4.62 | 11-13 | 空手按住左/右键切枪时补发原版松开，再接手开火/开镜；客户端回退开关默认开，BDS 实测通过。见[说明](INPUT-HANDOFF-0.4.62.md) |

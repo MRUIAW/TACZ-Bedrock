@@ -11,6 +11,8 @@
 #include "mc/deps/nbt/StringTag.h"
 #include "mc/network/packet/InventorySlotPacket.h"
 #include "mc/world/ContainerID.h"
+#include "mc/world/actor/ActorCategory.h"
+#include "mc/world/actor/Mob.h"
 #include "mc/world/actor/player/Player.h"
 #include "mc/world/actor/player/Inventory.h"
 #include "mc/world/item/ItemStack.h"
@@ -26,6 +28,17 @@ namespace {
 void writeHeatTags(CompoundTag& tag, gun::HeatState const& heat) {
     tag["HeatAmount"] = FloatTag{gun::storedHeat(heat.amount)};
     tag["OverHeated"] = ByteTag{heat.locked ? 1 : 0};
+}
+
+void commitSelectedGunItem(Player& player, ItemStack const& item, char const* reason) {
+    int before=player.getSelectedItem().mCount;
+    // NBT participates in the native transaction balance key. Keep the existing
+    // force-balanced write, immediate single-slot packet and same-slot baseline.
+    { debug::invwatch::ModWriteScope modWrite{reason,player.getSelectedItemSlot(),&player.getInventory()};
+      model::writeServerInventorySlot(player.getInventory(),player.getSelectedItemSlot(),item); }
+    InventorySlotPacket packet{InventorySlotPacketPayload{ContainerID::Inventory,player.getSelectedItemSlot(),player.getSelectedItem()}};
+    player.sendNetworkPacket(packet);
+    recordSentInventorySlot(player,player.getSelectedItemSlot(),before,"gun-nbt");
 }
 }
 
@@ -114,7 +127,6 @@ nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& p
 bool writeSelectedGun(Player& player, GunItemState const& state, char const* reason) {
     ItemStack item(player.getSelectedItem());
     if (item.isNull()) return false;
-    int before=item.mCount;
     auto tag = item.mUserData ? item.mUserData->clone() : std::make_unique<CompoundTag>();
     (*tag)[GunId]               = StringTag{state.gunId.toString()};
     (*tag)[GunFireMode]         = StringTag{fireModeName(state.fireMode)};
@@ -125,17 +137,26 @@ bool writeSelectedGun(Player& player, GunItemState const& state, char const* rea
     }
     if (state.dummyAmmo) (*tag)["DummyAmmo"] = IntTag{std::max(0, *state.dummyAmmo)};
     item.setUserData(std::move(tag));
-    // NBT is part of the native transaction balance key. A plain
-    // setSelectedItem -> Inventory::setItem leaves old-gun -1 / new-gun +1
-    // pending even though both counts are 1, blocking the next pickup's otherwise
-    // balanced actions. Finish this server-side rewrite through the native API.
-    { debug::invwatch::ModWriteScope modWrite{reason,player.getSelectedItemSlot(),&player.getInventory()};
-      model::writeServerInventorySlot(player.getInventory(),player.getSelectedItemSlot(),item); }
-    // Keep the user-verified immediate NBT-only single-slot update. Commit only
-    // its corresponding native baseline, never other slots' intermediate counts.
-    InventorySlotPacket packet{InventorySlotPacketPayload{ContainerID::Inventory,player.getSelectedItemSlot(),player.getSelectedItem()}};
-    player.sendNetworkPacket(packet);
-    recordSentInventorySlot(player,player.getSelectedItemSlot(),before,"gun-nbt");
+    commitSelectedGunItem(player,item,reason);
+    return true;
+}
+
+bool editMainHandGun(Actor& target, admin::Field field, std::int64_t value) {
+    if (!admin::makeEdit(field,value) || !target.isAlive()
+        || (!target.isPlayer() && !target.hasCategory(ActorCategory::Mob))) return false;
+    auto* player=target.isPlayer() ? static_cast<Player*>(&target) : nullptr;
+    ItemStack item(player ? player->getSelectedItem() : target.getCarriedItem());
+    if (item.isNull() || !readGun(item)) return false;
+    auto tag=item.mUserData->clone();
+    if (!admin::applyEdit(*tag,field,value,[](CompoundTag& data,std::string_view key,int amount) {
+        data[std::string(key)]=IntTag{amount};
+    })) return false;
+    item.setUserData(std::move(tag));
+    if (player) commitSelectedGunItem(*player,item,"admin-gun-edit");
+    else {
+        target.setCarriedItem(item);
+        static_cast<Mob&>(target).sendInventory(false);
+    }
     return true;
 }
 
