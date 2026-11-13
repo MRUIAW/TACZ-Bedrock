@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.66] - 2026-11-13
+
+### Added
+
+- OP `/tacz dummy <target> <amount>` and `/tacz hide_tooltip_part <target> <mask>`:
+  edit living targets' main-hand guns, preserve other NBT, report affected counts,
+  and reuse existing inventory synchronization. Nonnegative Java int limits apply;
+  setting DummyAmmo does not clamp to MaxDummyAmmo. See `docs/ADMIN-COMMANDS-0.4.66.md`.
+
 ## [0.4.65] - 2026-11-13
 
 ### Added

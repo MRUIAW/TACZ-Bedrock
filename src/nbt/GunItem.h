@@ -7,10 +7,12 @@
 #include "pack/ResourceId.h"
 #include "gun/AttachmentRules.h"
 #include "gun/HeatRules.h"
+#include "nbt/AdminGunEdit.h"
 
 class ItemStack;
 class Player;
 class CompoundTag;
+class Actor;
 
 // Gun state stored on the item, read and written with TACZ's NBT keys and encodings
 // (api/item/nbt/GunItemDataAccessor): GunFireMode is the Java enum name, HasBulletInBarrel a byte.
@@ -40,6 +42,11 @@ nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& p
 // Writes the state into the player's selected slot and syncs the inventory to the client.
 // Returns false if the slot is empty.
 bool writeSelectedGun(Player& player, GunItemState const& state, char const* reason = "selected-commit");
+
+// Admin commands: edit only the named IntTag on a living target's main hand.
+// Player writes reuse writeSelectedGun's balanced slot/packet/baseline path;
+// other mobs use their native carried-item setter and equipment synchronization.
+bool editMainHandGun(Actor& target, admin::Field field, std::int64_t value);
 
 // Mutates only the two heat tags of a detached stack; native slot setters own
 // transaction balancing and synchronization, exactly as writeSelectedGun does.

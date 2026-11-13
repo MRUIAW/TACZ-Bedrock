@@ -20,6 +20,7 @@
 #include "mc/server/commands/CommandOrigin.h"
 #include "mc/server/commands/CommandOutput.h"
 #include "mc/server/commands/CommandPermissionLevel.h"
+#include "mc/server/commands/CommandSelector.h"
 #include "mc/world/actor/player/Player.h"
 #include "mc/world/item/ItemStack.h"
 
@@ -77,6 +78,7 @@ struct AmmoParams {
     int count;
 };
 struct GiveAmmoParams { std::string ammoId; int count=1; };
+struct AdminGunParams { CommandSelector<Actor> target; int value; };
 
 struct AnimationParams {
     std::string name;
@@ -146,6 +148,25 @@ void registerCommands() {
     command.overload().text("guns").execute([listGuns](CommandOrigin const& origin,CommandOutput& output) { listGuns(origin,output,{}); });
     command.overload<GunListParams>().text("guns").required("namespaceName")
         .execute([listGuns](CommandOrigin const& origin,CommandOutput& output,GunListParams const& params) { listGuns(origin,output,params.namespaceName); });
+    // Java RootCommand requires OP level 2; share /tacz give's GameDirectors root.
+    for (auto field:{nbt::admin::Field::DummyAmmo,nbt::admin::Field::HideFlags}) {
+        bool dummy=field==nbt::admin::Field::DummyAmmo;
+        command.overload<AdminGunParams>().text(dummy ? "dummy" : "hide_tooltip_part")
+            .required("target").required("value")
+            .execute([field](CommandOrigin const& origin,CommandOutput& output,AdminGunParams const& params) {
+                if (!nbt::admin::makeEdit(field,params.value))
+                    return output.error("value: integer 0..2147483647");
+                int modified=0;
+                for (auto* target:params.target.results(origin))
+                    if (target && nbt::editMainHandGun(*target,field,params.value)) ++modified;
+                auto message="[TACZ] Modified "+std::to_string(modified)+" living target(s)' main-hand gun(s)";
+                if (modified==0) message+="; no living target holding a gun matched";
+                if (auto* player=originPlayer(origin)) player->sendMessage(message);
+                if (modified==0) output.error(message);
+                else output.success(message);
+                output.mSuccessCount=modified; // Java returns the affected entity count.
+            });
+    }
     command.overload<AnimationParams>()
         .text("anim")
         .required("name")
