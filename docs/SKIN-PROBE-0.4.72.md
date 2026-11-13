@@ -69,6 +69,21 @@ SDK 引用（相对于安装包 include/mc）：`util/ThreadOwner.h:10`，`world
 
 探针只记录内容，第一人称手臂仍可能保持默认 Steve/Alex，这是本版预期。此处“之前可信”只限被探测字段的合理性，不包含未采样的 MinEngineVersion/map/Color/ProfileHash 等，也不是布局或并发安全证明。
 
+## 实机结果（2026-11-14，hi2，用户，5 次采样 × 2 路径，无崩溃）
+
+全部 10 组读数 `firstInvalidField=none`，`threadFieldsRead=0`、`pixelRead=0`。字段偏移一直到 `mIsPersona`（偏移 490）与 SDK 头文件一致，说明 0.4.20/0.4.24 的线程门拒绝只是读了已删除的 `ThreadOwner` 成员。
+
+| 采样 | 皮肤 | 图片 | 几何名 | `mArmSizeType` 原始值 → 枚举（`Slim=0, Wide=1`，`ArmSizeType.h`） | 用户所见 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Persona `persona-…-8` | 256×256，262144 字节 | `geometry.persona_…-8` | 0 → Slim | 细臂 |
+| 2、3 | 导入经典 `…skin1` | 64×64，16384 字节；披风 64×32 | `geometry.humanoid.customslim`（**小写 s**） | 1 → **Wide** | 细臂 |
+| 4 | Persona `persona-…-20` | 256×256 | `geometry.persona_…-20` | 1 → Wide | 粗臂 |
+
+要点：
+- 路径②（`PlayerListManager`）在经典皮肤上与路径①是同一对象，在 Persona 上是另一个对象但内容一致；路径①足够。
+- **经典皮肤 2、3 次：几何名为 `customslim`（细），`mArmSizeType` 却是 Wide（粗），与用户所见（细）矛盾。** 因此以几何名为准，不再要求两者一致；且几何名是**小写 `customslim`**，现有 `ArmSkinRules.h:19` 比较的是 `customSlim`（大写 S），原规则本来也不会匹配。
+- Persona 为 256×256，不在现有"经典 64/128 方形"支持范围内，继续显示默认手臂。
+
 ## 尚不确定与下一版
 
 | 不确定项 | 当前结论 |
