@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.62] - 2026-11-13
+
+### Fixed
+
+- Switching from an empty-hand mouse hold to a gun now feeds vanilla one release
+  and transfers the held button to TACZ ADS/fire. Synthetic releases preserve
+  physical input and swallowed-release pairing. Client `/taczinput handoff 0`
+  restores 0.4.61 behavior (default 1). See `docs/INPUT-HANDOFF-0.4.62.md`.
+
 ## [0.4.61] - 2026-11-13
 
 ### Fixed

@@ -24,6 +24,8 @@ void disable();
 void clear();
 // Input thread writes atomics only. Return true when vanilla use/place must be swallowed.
 bool mouse(bool down, bool gameplay, bool gunHeld);
+void resetPhysical();
+void handoff(bool switchedToGun, bool gameplay);
 // stopSprint is ShootKey's scoped main-hand-gun/non-spectator/gameplay intent,
 // independent of ADS/display readiness and whether a shot succeeds.
 // Frame thread only, after world/player validation and before sprint suppression.

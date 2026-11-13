@@ -51,12 +51,14 @@
 #include "client/animation/GunAnimation.h"
 #include "client/animation/ViewTurnInertia.h"
 #include "client/gameplay/ClientAim.h"
+#include "client/gameplay/ClientInputHandoff.h"
 #include "client/gameplay/ClientRecoil.h"
 #include "client/render/GunRenderer.h"
 #include "client/ui/GunHud.h"
 #include "client/ui/ActionBar.h"
 #include "gun/ShootRules.h"
 #include "gun/InputSwallow.h"
+#include "gun/InputHandoff.h"
 #include "gun/Sprint.h"
 #include "gun/DrawRules.h"
 #include "gun/ClientWorldSession.h"
@@ -94,6 +96,7 @@ ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); 
 // Written from the window procedure / packet threads, consumed in frame().
 std::atomic<bool> triggerDown{false};
 std::atomic<bool> leftSwallowed{false};
+std::atomic<bool> physicalLeft{false};
 std::atomic<bool> triggerReleased{false}; // retain up/down pairs between rendered frames
 std::atomic<bool> resetPending{false};
 std::atomic<bool> reloadKeyPressed{false};
@@ -575,6 +578,7 @@ void applyUnloadResults(LocalPlayer& player) {
 // ShootKey.autoShoot and the reload / fire-select keys. Runs every rendered frame on the main thread.
 void frame() {
     if (resetPending.exchange(false)) {
+        physicalLeft = false;
         triggerDown = false;
         triggerReleased = false;
         reloadKeyPressed = fireSelectPressed = inspectPressed = false;
@@ -627,6 +631,12 @@ void frame() {
     auto foreground=GetForegroundWindow();
     if (foreground) GetWindowThreadProcessId(foreground,&foregroundProcess);
     appFocused=foreground && foregroundProcess==GetCurrentProcessId();
+    if (!appFocused.load() || !inGameplay()) {
+        std::lock_guard lock(inputhandoff::mutex());
+        physicalLeft = false;
+        if (inputhandoff::enabled()) triggerDown = false;
+        aim::resetPhysical();
+    }
     auto serial=localInventorySerial.load();
     if (serial!=observedInventorySerial || !inGameplay() || !appFocused.load()) {
         observedInventorySerial=serial; unloadCursor.reset(); unloadPressed=false;
@@ -665,6 +675,8 @@ void frame() {
     if (sprintLife && (sprintLife->actor != life.actor || (previousAlive && !*previousAlive && alive))) resetStateLock();
     previousAlive = alive;
     if (sprintLife && *sprintLife != life) {
+        physicalLeft = false;
+        aim::resetPhysical();
         triggerDown = false; // no stale press across death/respawn or dimension/player replacement
         clearChargeView();
         unloadCursor.reset(); resetStateLock(); autoReloadSuppressed=false;
@@ -677,6 +689,16 @@ void frame() {
     sprintSelection = selection; // actual gun identity even if pack data/display is unavailable
     auto gun = heldGun(true);
     bool selectionChanged = anim::held(gun ? std::optional{gun->state.gunId} : std::nullopt, player->getSelectedItemSlot());
+    {
+        std::lock_guard lock(inputhandoff::mutex());
+        bool gameplay = inGameplay() && appFocused.load() && life.usable;
+        bool switchedToGun = sprintSelectionChanged && mainHand.has_value();
+        aim::handoff(switchedToGun, gameplay);
+        auto decision = input::handoffDecision(physicalLeft.load(), leftSwallowed.load(), switchedToGun,
+            gameplay, inputhandoff::enabled(), inputhandoff::synthetic());
+        if (decision.releaseVanilla) inputhandoff::releaseVanilla(MouseAction::ActionLeft);
+        if (decision.takeOver) { triggerDown = true; leftSwallowed = true; }
+    }
     if (selectionChanged) {
         meleeCursor.reset(); meleeInput.pressed=false;
         unloadCursor.reset(); autoReloadSuppressed=false;
@@ -918,6 +940,8 @@ void endWorld(IClientInstance const* client) {
     recoil::requestClear();
     render::releaseWorld(client);
     joinedClient = nullptr;
+    physicalLeft = false;
+    aim::resetPhysical();
     triggerDown = false;
     resetPending = true;
     for (auto& down : actionKeyDown) down = false;
@@ -955,6 +979,8 @@ bool ownsClient(IClientInstance const* client) { return worldSession.current() &
 void configureUnloadKey(std::string const& text) { unloadKey=gun::unload::parseKey(text).value_or(gun::unload::KeyBinding{}); }
 void configureMeleeKey(std::string const& text) { meleeKey=gun::melee::parseBinding(text,unloadKey).value_or(gun::melee::Binding{}); }
 void inputFocusLost() {
+    std::lock_guard lock(inputhandoff::mutex());
+    physicalLeft=false;
     appFocused=false; triggerDown=false; unloadPressed=unloadKeyDown=false;
     meleeInput.clear();
     reloadKeyPressed=fireSelectPressed=inspectPressed=false;
@@ -997,11 +1023,14 @@ void adjustShootInterval(int64_t delta) {
 }
 
 void enable() {
+    inputhandoff::enable();
     recoilsync::enable();
     crawlprobe::enable();
     auto& bus = ll::event::EventBus::getInstance();
 
     listeners[0] = bus.emplaceListener<ll::event::input::MouseInputEvent>([](ll::event::input::MouseInputEvent& event) {
+        std::lock_guard lock(inputhandoff::mutex());
+        if (inputhandoff::synthetic()) return; // native up must pass without changing physical/TACZ latches
         if (event.actionButtonId() == MouseAction::ActionRight) {
             bool gameplay = inGameplay();
             if (aim::mouse(event.buttonData() == MouseAction::DataDown, gameplay, gameplay && heldGun().has_value())) event.cancel();
@@ -1009,6 +1038,7 @@ void enable() {
         }
         if (event.actionButtonId() != MouseAction::ActionLeft) return;
         bool down = event.buttonData() == MouseAction::DataDown;
+        physicalLeft = down && inGameplay();
         if (!down) { triggerDown = false; triggerReleased = true; } // retain release even across a fast repress
         bool swallowPress = down && inGameplay() && hasMainHandGun();
         // A press is swallowed while a gun is held (no mining, no attack); its release is
@@ -1117,6 +1147,7 @@ void enable() {
 }
 
 void disable() {
+    inputhandoff::disable();
     recoilsync::disable();
     crawlprobe::disable();
     aim::disable();
@@ -1133,6 +1164,7 @@ void disable() {
     }
     triggerDown  = false;
     leftSwallowed = false;
+    physicalLeft = false;
     sound::stopAllTracked(); // disable is full sound teardown, not tmpSoundInstance cancellation
     hitdiag::clear();
     hitinput::clear();

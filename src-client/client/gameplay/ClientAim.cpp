@@ -37,6 +37,9 @@
 #include "gun/UnloadKey.h"
 #include "gun/MeleeProtocol.h"
 #include "gun/InputSwallow.h"
+#include "gun/InputHandoff.h"
+#include "client/gameplay/ClientInputHandoff.h"
+#include "mc/deps/input/MouseAction.h"
 #include "mod/TaczMod.h"
 #include "net/GunPackets.h"
 #include "debug/RenderDebug.h"
@@ -54,6 +57,7 @@ static_assert(std::is_same_v<decltype(&MinecraftGame::$onAppFocusLost), FocusSig
 static_assert(std::is_same_v<decltype(&LocalPlayer::$setSprinting), void (LocalPlayer::*)(bool)>);
 
 std::atomic<bool> rightDown{false}, swallowed{false}, focusReset{false};
+std::atomic<bool> physicalRight{false};
 std::atomic<unsigned> togglePresses{0};
 bool holdToAim = true; // read from our own config at enable, before callbacks install
 float screenDistance = 1.33f, sensitivityMultiplier = 1.f;
@@ -66,6 +70,7 @@ std::atomic<uint64_t> rawSprintFiltered{0}, authSprintFiltered{0}, actionSprintF
 std::atomic<uint64_t> nativeResumeOffered{0};
 bool sprintHooked = false, inputHooked = false, rawHooked=false, packetHooked=false;
 bool toggled = false, target = false, tickValid = false;
+bool toggleHandoffPending = false; // frame-owned; retain this new click through draw/put-away
 bool loggedFull = false;
 uint64_t aimResources=0;
 uint64_t aimResetSerial=0;
@@ -255,8 +260,7 @@ LL_TYPE_INSTANCE_HOOK(AimSprintState, ll::memory::HookPriority::Normal, LocalPla
 }
 LL_TYPE_INSTANCE_HOOK(AimFocusHook, ll::memory::HookPriority::Normal, MinecraftGame,
     &MinecraftGame::$onAppFocusLost, void) {
-    rightDown = false;
-    togglePresses = 0;
+    resetPhysical();
     focusReset = true; // do not send gameplay packets or mutate frame-owned state here
     shooter::inputFocusLost();
     origin();
@@ -264,12 +268,30 @@ LL_TYPE_INSTANCE_HOOK(AimFocusHook, ll::memory::HookPriority::Normal, MinecraftG
 }
 
 bool mouse(bool down, bool gameplay, bool gunHeld) {
+    physicalRight = down && gameplay;
     bool was = rightDown.exchange(down && gameplay);
     bool swallowPress = down && gameplay && gunHeld;
     auto decision = gun::swallowDecision(down, swallowPress, swallowed.load());
     swallowed = decision.pressSwallowed;
     if (swallowPress && !was) ++togglePresses;
     return decision.cancel;
+}
+void resetPhysical() {
+    std::lock_guard lock(inputhandoff::mutex());
+    physicalRight = rightDown = false;
+    togglePresses = 0;
+}
+void handoff(bool switchedToGun, bool gameplay) {
+    std::lock_guard lock(inputhandoff::mutex());
+    auto decision = input::handoffDecision(physicalRight.load(), swallowed.load(), switchedToGun,
+        gameplay && !focusReset.load(), inputhandoff::enabled(), inputhandoff::synthetic());
+    if (decision.releaseVanilla) inputhandoff::releaseVanilla(MouseAction::ActionRight);
+    if (decision.takeOver) {
+        rightDown = true;
+        swallowed = true;
+        ++togglePresses;
+        toggleHandoffPending = true;
+    }
 }
 bool nativeSprintIntent(LocalPlayer& player) {
     if (!shooter::worldToken() || focusReset.load()) return false;
@@ -299,19 +321,22 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     auto resources=TaczMod::getInstance().gunPacks().generation();
     bool resourcesChanged=resources!=aimResources;
     aimResources=resources;
+    if (!inputhandoff::enabled() || reset || resourcesChanged || !gameplay || (selectionChanged && !gun))
+        toggleHandoffPending = false;
     if (selectionChanged || reset || resourcesChanged) {
         ++aimResetSerial;
         setTarget(false);
         previous = current = 0;
         view.reset();
         lastTick = now;
-        toggled = false;
+        if (!toggleHandoffPending) toggled = false;
     }
     auto presses = togglePresses.exchange(0);
-    if (!gameplay || reset) { rightDown = false; toggled = false; }
+    if (!gameplay || reset) { resetPhysical(); toggled = false; }
     else if (presses % 2) toggled = !toggled;
-    if (!allowed) toggled = false; // unlike hold pre-input, toggle cannot persist through put-away
+    if (!allowed && !toggleHandoffPending) toggled = false;
     bool usable = gameplay && !reset && gun && data && display && allowed;
+    if (usable) toggleHandoffPending = false;
     setTarget(usable && (holdToAim ? rightDown.load() : toggled));
     tickValid = usable;
     adsSeconds = data ? model::effectiveAdsTime(data->aimTime) : .2f; // unmodified ads cache; attachments deferred
@@ -396,10 +421,12 @@ void clear() {
     sprintSender=0;
     rawSprintFiltered=authSprintFiltered=actionSprintFiltered=0;
     nativeResumeOffered=0;
-    rightDown = swallowed = false;
+    resetPhysical();
+    swallowed = false;
     togglePresses = 0;
     focusReset = false;
     target = toggled = tickValid = false;
+    toggleHandoffPending = false;
     loggedFull = false;
     previous = current = 0;
     lastTick.reset(); lastFrame.reset();
