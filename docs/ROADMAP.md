@@ -162,7 +162,7 @@
 | Campfire named 生产尾迹 | 🟡 c首发/不卡已验，d远距容量待复测 | 0.4.22c–0.4.23 | c首发第3格起烟且不卡；用户UtilityRenderDistanceExpansion0.1.6扩距后两发各200触顶、丢389/387，d改本地6000软限并加peakLive，不删保护；actor/100ms/map校验不变。远距依赖独立mod，超Java80格为扩展非一致；其他kind/AWP不改；见[首段规则](FIRST-SEGMENT-0.4.23.md) |
 | Windows 回收采样边界 | 🔘 🔧 已追链，同步阻塞 | 0.4.20 | [Windows调查](PARTICLE-WINDOWS-SAMPLING-0.4.20.md)：直接getter/tick、三层caller及render effects父边界已匹配，覆盖create/clear/析构的串行/job join未证；getter含缓存写入，paused也推进timestamp。未加native读取/hook/专项命令，8/64不变；仅文档，不构建、不重测已验样例 |
 | 恢复 Java 飞行粒子全计数与淘汰语义 | → | — | 按用户决定移交 UtilityRenderDistanceExpansion 项目，本项目不做；交接说明见 [HANDOFF-FLIGHT-PARTICLE-FULL-COUNT](HANDOFF-FLIGHT-PARTICLE-FULL-COUNT.md)。本项目继续保留原生容量限制，不新增 hook 或修改原生 maximum；RPG 烟距截断已确认为距离门 |
-| 曳光弹 | 🟡 | 0.4.69 | 第一步已实现、待实机：玩家/逐弹丸计数、兼容 v1 伴随标志、彩色光束与客户端 tracerforce；自己第一人称暂不画，枪口偏移及 deferred/RTX 外观适配留第二步；见 [TRACER](TRACER-0.4.69.md) |
+| 曳光弹 | 🟡 | 0.4.69 | 第一步已实现，三后端实测可见：玩家/逐弹丸计数、兼容 v1 伴随标志、彩色光束与客户端 tracerforce；光追/灵动视效下看起来发光；AK47 为淡红（与默认包 `#FF8888` 一致）。自己第一人称暂不画，枪口偏移留第二步；周期/多人/霰弹/生命周期逐项待回报；见 [TRACER](TRACER-0.4.69.md) |
 
 ### 阶段 6：皮肤 🟡
 
