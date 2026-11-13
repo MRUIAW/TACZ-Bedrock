@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.61] - 2026-11-13
+
+### Fixed
+
+- Mouse release is now swallowed only when its press was swallowed. Pressing right
+  (or left) with empty hands and switching to a gun before releasing no longer leaves
+  vanilla holding the button, which made trapdoors toggle repeatedly.
+  See `docs/INPUT-SWALLOW-0.4.61.md`.
+
 ## [0.4.60] - 2026-11-11
 
 ### Added

@@ -36,6 +36,7 @@
 #include "gun/Sprint.h"
 #include "gun/UnloadKey.h"
 #include "gun/MeleeProtocol.h"
+#include "gun/InputSwallow.h"
 #include "mod/TaczMod.h"
 #include "net/GunPackets.h"
 #include "debug/RenderDebug.h"
@@ -264,13 +265,11 @@ LL_TYPE_INSTANCE_HOOK(AimFocusHook, ll::memory::HookPriority::Normal, MinecraftG
 
 bool mouse(bool down, bool gameplay, bool gunHeld) {
     bool was = rightDown.exchange(down && gameplay);
-    bool release = !down && swallowed.exchange(false);
-    if (!gameplay || !gunHeld) return release;
-    if (down) {
-        swallowed = true;
-        if (!was) ++togglePresses;
-    }
-    return true;
+    bool swallowPress = down && gameplay && gunHeld;
+    auto decision = gun::swallowDecision(down, swallowPress, swallowed.load());
+    swallowed = decision.pressSwallowed;
+    if (swallowPress && !was) ++togglePresses;
+    return decision.cancel;
 }
 bool nativeSprintIntent(LocalPlayer& player) {
     if (!shooter::worldToken() || focusReset.load()) return false;

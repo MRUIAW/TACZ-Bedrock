@@ -56,6 +56,7 @@
 #include "client/ui/GunHud.h"
 #include "client/ui/ActionBar.h"
 #include "gun/ShootRules.h"
+#include "gun/InputSwallow.h"
 #include "gun/Sprint.h"
 #include "gun/DrawRules.h"
 #include "gun/ClientWorldSession.h"
@@ -92,6 +93,7 @@ ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); 
 
 // Written from the window procedure / packet threads, consumed in frame().
 std::atomic<bool> triggerDown{false};
+std::atomic<bool> leftSwallowed{false};
 std::atomic<bool> triggerReleased{false}; // retain up/down pairs between rendered frames
 std::atomic<bool> resetPending{false};
 std::atomic<bool> reloadKeyPressed{false};
@@ -1008,10 +1010,13 @@ void enable() {
         if (event.actionButtonId() != MouseAction::ActionLeft) return;
         bool down = event.buttonData() == MouseAction::DataDown;
         if (!down) { triggerDown = false; triggerReleased = true; } // retain release even across a fast repress
-        if (!inGameplay() || !hasMainHandGun()) return;
-        // Both edges are swallowed while a gun is held (verified in 0.1.x: no mining, no attack).
-        event.cancel();
-        if (down) triggerDown = true;
+        bool swallowPress = down && inGameplay() && hasMainHandGun();
+        // A press is swallowed while a gun is held (no mining, no attack); its release is
+        // swallowed only if that press was, so a press made empty-handed is never left held in vanilla.
+        auto decision = gun::swallowDecision(down, swallowPress, leftSwallowed.load());
+        leftSwallowed = decision.pressSwallowed;
+        if (decision.cancel) event.cancel();
+        if (swallowPress) triggerDown = true;
     });
 
     // TACZ's default keys: G fire select, R reload, H inspect.
@@ -1127,6 +1132,7 @@ void disable() {
         listener = nullptr;
     }
     triggerDown  = false;
+    leftSwallowed = false;
     sound::stopAllTracked(); // disable is full sound teardown, not tmpSoundInstance cancellation
     hitdiag::clear();
     hitinput::clear();
