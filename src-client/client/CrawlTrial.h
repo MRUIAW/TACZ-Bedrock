@@ -7,6 +7,7 @@ class PacketSender;
 namespace tacz::client::crawltrial {
 void registerCommands();
 void clear();
+void disableForIntent();
 void refresh();
 void key(bool down,bool eligible,gun::crawltrial::diagnostics::Gates gates);
 void tick(Level&,uint64_t completed);

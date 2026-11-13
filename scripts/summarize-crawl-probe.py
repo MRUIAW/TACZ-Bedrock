@@ -12,6 +12,7 @@ ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 PREFIX = re.compile(r"\[crawl-probe-(input|state|summary)\]")
 KEYS = re.compile(r"([A-Za-z][A-Za-z0-9_/.-]*)=([^\s]+)")
 TRIAL_PREFIX = re.compile(r"\[crawl-trial\]")
+INTENT_PREFIX = re.compile(r"\[crawl-intent\]")
 COMMON = ("side", "phase", "world", "life", "dim", "runtime", "subId", "revision",
           "sequence", "localMonotonicMs", "serverTick", "clientCompletedTick",
           "packetInputTick", "currentUpdateTick", "replayTick")
@@ -104,6 +105,52 @@ def no_injection_reason(key, following):
     if key.get("pending") == "none":
         return "no-pending"
     return "pending-without-auth-input-evidence"
+
+
+def intent_events(lines, emit):
+    events = []
+    for index, text in enumerate(lines, 1):
+        text = ANSI.sub("", text)
+        match = INTENT_PREFIX.search(text)
+        if match:
+            row = dict(KEYS.findall(text[match.end():]))
+            row["line"] = index
+            events.append(row)
+    emit(f"intent-events count={len(events)} clock=process-local-only")
+    for row in events:
+        emit("  " + " ".join(f"{key}={value}" for key, value in row.items() if key != "line"))
+    groups = defaultdict(list)
+    for row in events:
+        if row.get("side") == "server":
+            groups[tuple(row.get(k) for k in ("world", "runtime", "dim", "subId", "sequence"))].append(row)
+    if not groups:
+        emit("intent=no-intent reason=no-server-evidence evidence=observed-log-only")
+    for scope, rows in groups.items():
+        label, reason = "no-intent", "no-owned-write-evidence"
+        readbacks = [r for r in rows if r.get("event") == "readback"]
+        # A single positive readback does not establish persistence. A cleared
+        # readback is evidence even when the executor rewrites true afterward.
+        if any(r.get("nextTickCrawl") in ("false", "0") for r in readbacks):
+            label, reason = "cleared-by-engine", "next-tick-readback-false"
+        else:
+            held = [number(r.get("serverTick")) for r in readbacks if truth(r.get("nextTickCrawl"))]
+            held = sorted(set(t for t in held if t is not None))
+            longest = run = 0
+            previous = None
+            for current in held:
+                run = run + 1 if previous is not None and current == previous + 1 else 1
+                longest = max(longest, run)
+                previous = current
+            if longest >= 20:
+                label, reason = "held", "20-consecutive-next-tick-readbacks"
+            elif any(r.get("event") == "reject" or
+                     (r.get("event") == "execute" and r.get("canCrawl") in ("false", "0")) for r in rows):
+                label, reason = "rejected-by-checks", next((r.get("reason", "unavailable") for r in rows if r.get("event") == "reject" or r.get("canCrawl") in ("false", "0")), "unavailable")
+            elif readbacks or any(r.get("write") == "true" for r in rows):
+                reason = "insufficient-consecutive-readback-evidence"
+        emit(f"intent={label} reason={reason} world={scope[0]} runtime={scope[1]} dim={scope[2]} subId={scope[3]} sequence={scope[4]} evidence=observed-log-only")
+        if any((number(r.get("suppressed")) or 0) > 0 for r in rows):
+            emit("intent-events warning=logs-suppressed missing-lines-do-not-prove-engine-clearing-or-rejection")
 
 
 def trial_events(events, records, emit):
@@ -289,6 +336,7 @@ def trials(records, malformed, emit, wait, events=()):
 
 def summarize(lines, emit=print, context=4, trial_wait=40):
     lines = list(lines)
+    intent_events(lines, emit)
     records, malformed = parse(lines)
     events = parse_trial_events(lines)
     trial_events(events, records, emit)

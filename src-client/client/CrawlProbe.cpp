@@ -1,4 +1,5 @@
 #include "client/CrawlProbe.h"
+#include "client/CrawlIntent.h"
 #include "client/CrawlTrial.h"
 #include "debug/CrawlProbeRead.h"
 #include "client/gameplay/ClientShooter.h"
@@ -76,6 +77,7 @@ void registerCommands() {
     });
     command.overload().text("diag").text("status").execute([](CommandOrigin const&,CommandOutput& output) { feedback(output); });
     crawltrial::registerCommands();
+    crawlintent::registerCommands();
 }
 }
 void installed(bool a,bool b,bool c) { std::lock_guard lock(mutex); inputInstalled=a; rawInstalled=b; sendInstalled=c; }
