@@ -18,7 +18,7 @@
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/multiplayer/ClientLevel.h"
 #include "mc/client/player/LocalPlayer.h"
-#include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
+#include "mc/deps/core/image/Image.h"
 #include "mc/world/actor/player/PlayerListEntry.h"
 #include "mc/world/level/Level.h"
 #include "client/gameplay/ClientShooter.h"
@@ -33,7 +33,9 @@ using UpdateSkinSignature = void (ClientSkinInfoData::*)(SerializedSkinRef const
 static_assert(std::is_same_v<decltype(&ClientSkinInfoData::$updateSkin), UpdateSkinSignature>);
 static_assert(std::is_same_v<decltype(&ClientSkinInfoData::$dtor), void (ClientSkinInfoData::*)()>);
 static_assert(sizeof(ClientSkin) == 384 && sizeof(ClientSkinInfoData) == 328);
-static_assert(sizeof(mce::ClientTexture) == 16);
+static_assert(static_cast<unsigned>(mce::ImageFormat::RGBA8Unorm) == model::skinRgba8Format);
+static_assert(static_cast<unsigned>(mce::ImageUsage::Data) == 2);
+static_assert(static_cast<unsigned>(mce::AlphaUsage::Transparent) == 2);
 static_assert(static_cast<unsigned>(SharedTypes::persona::ArmSizeType::Slim)
     == static_cast<unsigned>(model::SkinArmSize::Slim));
 static_assert(static_cast<unsigned>(SharedTypes::persona::ArmSizeType::Wide)
@@ -44,6 +46,8 @@ std::atomic<uint64_t> revision = 0;
 std::atomic<unsigned> updatesInProgress = 0;
 std::atomic<bool> observersReady = false;
 std::atomic<uint64_t> diagnosticRequest = 0;
+std::atomic<uint64_t> pixelUploads = 0, pixelReleases = 0, pixelUnloads = 0;
+thread_local char const* pixelUploadReason = "await-upload";
 bool hooked = false, lifetimeHooked = false, layoutHealthy = true;
 bool metadataStrict = false;
 std::string lastMetadataDiagnostic;
@@ -81,7 +85,8 @@ bool sameDecision(RenderSkinTexture const& a, RenderSkinTexture const& b) {
         && a.strict == b.strict && a.metadataRead == b.metadataRead && a.storedMetadataRead == b.storedMetadataRead
         && a.metadata == b.metadata && a.storedMetadata == b.storedMetadata
         && a.metadataDecision == b.metadataDecision && a.storedMetadataDecision == b.storedMetadataDecision
-        && a.handleEvidence == b.handleEvidence;
+        && a.pixels == b.pixels && a.pixelHash == b.pixelHash
+        && a.pixelHeaderRead == b.pixelHeaderRead && a.pixelCopyOk == b.pixelCopyOk;
 }
 
 // Identity only: preserve page/SEH checks, but never retain or dereference the
@@ -196,99 +201,6 @@ LL_TYPE_INSTANCE_HOOK(ObserveClientSkinDestruction, ll::memory::HookPriority::No
     origin();
 }
 
-// Variant access is confined to a POD leaf after the block/resource page probes.
-using TextureResource = std::variant<std::monostate, mce::Texture,
-    mce::ClientResourcePointer<dragon::ResolvedTextureResource>>;
-__declspec(noinline) bool resourceLeaf(TextureResource const* resource,
-    mce::ClientResourcePointer<dragon::ResolvedTextureResource> const** resolved,
-    model::SkinTextureResourceKind* kind) noexcept {
-    __try {
-        if (resource->valueless_by_exception()) { *kind = model::SkinTextureResourceKind::Invalid; return true; }
-        if (std::holds_alternative<std::monostate>(*resource)) { *kind = model::SkinTextureResourceKind::Empty; return true; }
-        if (std::holds_alternative<mce::Texture>(*resource)) {
-            *kind = model::SkinTextureResourceKind::Direct;
-            return true;
-        }
-        *resolved = std::get_if<mce::ClientResourcePointer<dragon::ResolvedTextureResource>>(resource);
-        *kind = *resolved ? model::SkinTextureResourceKind::Resolved : model::SkinTextureResourceKind::Invalid;
-        return true;
-    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
-        || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
-        ++sehIntercepts; return false;
-    }
-}
-
-bool textureHandle(BedrockTextureData const& data, RenderSkinTexture& out) {
-    auto& probe = out.handleEvidence;
-    using Block = mce::ResourceBlockTemplate<TextureResource>;
-    std::shared_ptr<Block> block;
-    SharedHeader header{};
-    probe.outerHeaderRead = copy(&header, &data.mClientTexture->mResourcePointerBlock, sizeof(header));
-    if (!probe.outerHeaderRead) return false;
-    probe.outerBlockPresent = header.object && header.control;
-    if (!probe.outerBlockPresent) return false;
-    if (!retainChecked(block, &data.mClientTexture->mResourcePointerBlock)) return false;
-    probe.outerBlockRetained = true;
-    uintptr_t resource = 0;
-    probe.outerTrackerRead = field(block.get(), offsetof(Block, mTrackingBlock)
-        + offsetof(mce::PerFrameHandleTracker, mIsValid), probe.outerTrackerRaw);
-    if (!probe.outerTrackerRead || probe.outerTrackerRaw != 1) return false;
-    probe.resourcePointerRead = field(block.get(), offsetof(Block, mResource), resource);
-    if (!probe.resourcePointerRead) return false;
-    probe.resourcePresent = resource != 0;
-    if (!probe.resourcePresent) return false;
-    probe.resourceReadable = readable(reinterpret_cast<void const*>(resource), sizeof(TextureResource));
-    if (!probe.resourceReadable) return false;
-    mce::ClientResourcePointer<dragon::ResolvedTextureResource> const* resolved = nullptr;
-    probe.sdkVariantSize = static_cast<uint16_t>(sizeof(TextureResource));
-    probe.rawRead = copy(probe.raw, reinterpret_cast<void const*>(resource), sizeof(probe.raw));
-    {
-        skinmemory::ReadMeasurement measurement;
-        probe.variantRead = resourceLeaf(reinterpret_cast<TextureResource const*>(resource), &resolved, &probe.resourceKind);
-    }
-    if (!probe.variantRead || (probe.resourceKind != model::SkinTextureResourceKind::Direct
-        && probe.resourceKind != model::SkinTextureResourceKind::Resolved)) return false;
-    if (resolved) {
-        using ResolvedBlock = mce::ResourceBlockTemplate<dragon::ResolvedTextureResource>;
-        std::shared_ptr<ResolvedBlock> resolvedBlock;
-        probe.resolvedHeaderRead = copy(&header, &resolved->mResourcePointerBlock, sizeof(header));
-        if (!probe.resolvedHeaderRead) return false;
-        probe.resolvedBlockPresent = header.object && header.control;
-        if (!probe.resolvedBlockPresent || !retainChecked(resolvedBlock, &resolved->mResourcePointerBlock)) return false;
-        probe.resolvedBlockRetained = true;
-        probe.resolvedTrackerRead = field(resolvedBlock.get(), offsetof(ResolvedBlock, mTrackingBlock)
-            + offsetof(mce::PerFrameHandleTracker, mIsValid), probe.resolvedTrackerRaw);
-        if (!probe.resolvedTrackerRead || probe.resolvedTrackerRaw != 1) return false;
-        probe.resolvedResourceRead = field(resolvedBlock.get(), offsetof(ResolvedBlock, mResource), resource);
-        if (!probe.resolvedResourceRead) return false;
-        probe.resolvedResourcePresent = resource != 0;
-        if (!probe.resolvedResourcePresent) return false;
-    }
-    // Guard the typed native copy, then replace its block with the validated
-    // retained block. No byte-cast object is allowed to reach renderMesh.
-    alignas(mce::ClientTexture) unsigned char storage[sizeof(mce::ClientTexture)]{};
-    auto held = reinterpret_cast<mce::ClientTexture*>(storage);
-    {
-        skinmemory::ReadMeasurement measurement;
-        probe.copySucceeded = retainTexture(storage, &data.mClientTexture.get());
-    }
-    if (!probe.copySucceeded) return false;
-    SharedHeader copied{}, expected{};
-    std::memcpy(&copied, &held->mResourcePointerBlock, sizeof(copied));
-    std::memcpy(&expected, &block, sizeof(expected));
-    probe.copyIdentityMatches = copied == expected;
-    if (!probe.copyIdentityMatches) {
-        // Native publication raced the copy. Do not destroy an unverified block;
-        // quarantine this partial reference and disable binding via the fault gate.
-        ++snapshotRejects;
-        return false;
-    }
-    held->mResourcePointerBlock = std::move(block);
-    out.handle.emplace(std::move(*held));
-    held->~ClientTexture();
-    probe.handleConstructed = out.handle.has_value();
-    return model::skinHandleRejection(probe) == nullptr;
-}
 } // namespace
 
 void armSkinDiagnostics(int count) {
@@ -414,64 +326,33 @@ void disableSkinTextureSource() {
     lastMetadataDiagnostic.clear();
 }
 
-static void evaluateNativeSkinTexture(RenderSkinTexture& out, ClientSkinInfoData const* info,
-    bool valid, bool dirty, bool animatedEmpty, uint64_t world) {
-    auto expectedWidth = out.width, expectedHeight = out.height;
-    out.texture.reset(); out.handle.reset();
-    out.handleEvidence = {};
-    model::ArmSkinEvidence evidence;
-    evidence.associated = true;
-    // Our classic mesh needs no native geometry resource; publication is gated by
-    // the info's valid/dirty flags and the actual color texture below.
-    evidence.initialized = evidence.geometryPresent = true; evidence.loadingGeometry = false;
-    evidence.valid = valid != 0; evidence.dirty = dirty != 0;
-    evidence.unsupported = !animatedEmpty; evidence.arm = static_cast<model::SkinArmSize>(out.armRaw);
-    evidence.geometry = out.geometry;
-    std::shared_ptr<BedrockTextureData> data;
-    if (!evidence.valid || evidence.dirty || evidence.unsupported) {
-        out.reason = model::selectArmSkin(evidence).reason; return;
+// Must run under sourceMutex on the verified render thread. Headers and bytes
+// are bounded protected snapshots; neither data nor deleter escapes this scope.
+static void copySkinPixels(RenderSkinTexture& out, Owner const& owner) {
+    ImageHeader header{}, after{};
+    auto object = static_cast<void const*>(owner.get());
+    auto offset = offsetof(SerializedSkinImpl, mSkinImage);
+    if (!field(object, offset, header)) { out.reason = "pixels-header-unreadable"; return; }
+    out.pixelHeaderRead = true;
+    out.pixels = {header.format, header.width, header.height, header.depth, header.usage, header.alpha, header.bytes};
+    if (auto reason = model::skinPixelRejection(out.pixels)) { out.reason = reason; return; }
+    if (header.width != out.width || header.height != out.height) { out.reason = "pixels-size-changed"; return; }
+    if (!model::addressRangeLooksValid(header.data, static_cast<size_t>(header.bytes))) {
+        out.reason = "pixels-pointer-invalid"; return;
     }
-    SharedHeader textureHeader{};
-    auto& handleProbe = out.handleEvidence;
-    handleProbe.attempted = true;
-    auto textureSource = &info->mSkinTexture->mBedrockTextureData;
-    if (!copy(&textureHeader, textureSource, sizeof(textureHeader))) {
-        out.reason = "texture-owner-unreadable"; failLayout(); return;
+    out.rgba.resize(static_cast<size_t>(header.bytes));
+    ++renderEvaluation.metrics.pixelCopies;
+    if (!skinmemory::copy(out.rgba.data(), reinterpret_cast<void const*>(header.data), out.rgba.size())) {
+        out.rgba.clear(); out.reason = "pixels-data-unreadable"; return;
     }
-    handleProbe.textureObjectPresent = textureHeader.object != 0;
-    if (!textureHeader.object) { out.reason = "texture-pending"; return; }
-    if (!retainChecked(data, textureSource)) { out.reason = "texture-owner-unreadable"; failLayout(); return; }
-    handleProbe.dataRetained = true;
-    uint8_t missing = 0, load = 0;
-    if (!field(data.get(), offsetof(BedrockTextureData, mTextureDescription) + offsetof(mce::TextureDescription, mWidth), out.width)
-        || !field(data.get(), offsetof(BedrockTextureData, mTextureDescription) + offsetof(mce::TextureDescription, mHeight), out.height)
-        || !field(data.get(), offsetof(BedrockTextureData, mIsMissingTexture), missing)
-        || !field(data.get(), offsetof(BedrockTextureData, mTextureLoadState), load) || missing > 1) {
-        out.reason = "texture-layout-selfcheck-failed"; failLayout(); return;
+    renderEvaluation.metrics.pixelBytes += out.rgba.size();
+    if (!field(object, offset, after) || std::memcmp(&header, &after, sizeof(header))) {
+        out.rgba.clear(); out.reason = "pixels-header-changed"; return;
     }
-    evidence.width = out.width; evidence.height = out.height;
-    evidence.loaded = (load & static_cast<uint8_t>(TextureLoadState::LoadedBit)) != 0;
-    evidence.missing = missing == static_cast<uint8_t>(IsMissingTexture::Yes);
-    handleProbe.loadRaw = load;
-    handleProbe.loaded = evidence.loaded; handleProbe.missing = evidence.missing;
-    handleProbe.descriptorValid = out.width == expectedWidth && out.height == expectedHeight
-        && model::classicSkinTextureSize(out.width, out.height);
-    if (out.width != expectedWidth || out.height != expectedHeight) { out.reason = "texture-size-mismatch"; return; }
-    auto queryBefore = queryIntercepts.load(), sehBefore = sehIntercepts.load(), snapshotBefore = snapshotRejects.load();
-    // Successful metadata still needs current native publication checks. Failed
-    // publication is cached by the caller for 500ms; old handles are never reused.
-    if (evidence.loaded && !evidence.missing) evidence.handle = textureHandle(*data, out);
-    if (queryIntercepts.load() != queryBefore || sehIntercepts.load() != sehBefore || snapshotRejects.load() != snapshotBefore) {
-        out.reason = "texture-handle-unreadable"; out.handle.reset(); failLayout(); return;
-    }
-    auto selection = model::selectArmSkin(evidence);
-    out.reason = selection.reason;
-    if (updatesInProgress.load() || revision.load() != out.revision || shooter::worldToken() != world) {
-        out.reason = "skin-update-during-selection"; out.handle.reset(); return;
-    }
-    if (selection.native) out.texture = std::move(data);
-    else out.handle.reset();
-    return;
+    out.pixelHash = model::skinPixelHash(out.rgba);
+    out.pixelOwner = identity(owner);
+    out.pixelCopyOk = true;
+    out.reason = "pixels-ready";
 }
 
 static RenderSkinTexture evaluateRenderSkinTexture(IClientInstance& client, LocalPlayer& player) {
@@ -493,12 +374,12 @@ static RenderSkinTexture evaluateRenderSkinTexture(IClientInstance& client, Loca
         || !owner(reinterpret_cast<SerializedSkinRef const*>(refAddress), localOwner)) {
         out.reason = "local-owner-unreadable"; revokeCandidate(); return out;
     }
-    out.skinOwner = localOwner;
     Metadata local;
     if (!timedMetadata(localOwner, local)) { out.reason = "local-layout-selfcheck-failed"; failLayout(); return out; }
     out.fullId = local.id; out.geometry = local.geometry;
     out.armRaw = local.arm;
     out.width = local.width; out.height = local.height;
+    out.pixels = local.image; out.pixelHeaderRead = true;
     out.metadata = local; out.metadataRead = true;
     out.metadataDecision = model::classicSkinMetadata(local, local.geometry, local.width, local.height, out.strict);
     out.widthSource = model::classicSkinWidthSource(local.geometry);
@@ -544,16 +425,31 @@ static RenderSkinTexture evaluateRenderSkinTexture(IClientInstance& client, Loca
         revokeCandidate(); candidateInfo = info; candidatePlayer = reinterpret_cast<uintptr_t>(&player); candidateWorld = world;
         candidateGeneration = match->generation;
     }
-    evaluateNativeSkinTexture(out, info, valid != 0, dirty != 0, animatedEmpty, world);
+    if (!valid) { out.reason = "skin-invalid"; return out; }
+    if (dirty) { out.reason = "skin-publication-pending"; return out; }
+    if (!animatedEmpty) { out.reason = "nonclassic-or-animated"; return out; }
+    if (stored.image != local.image) { out.reason = "pixels-header-owner-mismatch"; return out; }
+    copySkinPixels(out, localOwner);
     return out;
 }
 
 SkinEvaluationMetrics skinEvaluationMetrics() { return renderEvaluation.metrics; }
 void recordSkinEvaluationCallSite(double elapsed) { renderEvaluation.metrics.callSiteMs += elapsed; }
-void releaseRenderSkinTexture() {
-    renderEvaluation.result.handle.reset();
-    renderEvaluation.result.texture.reset();
-    renderEvaluation.result.skinOwner.reset();
+uint64_t skinTextureRevision() { return revision.load(); }
+void discardRenderSkinPixels() {
+    auto& cache = renderEvaluation;
+    cache.policy.invalidate(); cache.info = nullptr;
+    std::vector<uint8_t>().swap(cache.result.rgba);
+    cache.result.pixelCopyOk = false;
+    ++cache.state;
+}
+void recordSkinPixelTextureEvent(bool upload, bool unloaded) {
+    if (upload) ++pixelUploads;
+    else { ++pixelReleases; if (unloaded) ++pixelUnloads; }
+    ++renderEvaluation.state;
+}
+void setSkinPixelUploadReason(char const* reason) {
+    if (pixelUploadReason != reason) { pixelUploadReason = reason; ++renderEvaluation.state; }
 }
 
 static RenderSkinTexture const& refreshCachedSkinTexture(RenderEvaluationCache& cache,
@@ -576,27 +472,28 @@ static RenderSkinTexture const& refreshCachedSkinTexture(RenderEvaluationCache& 
         if (!cache.info || !observersReady.load() || !layoutHealthy || renderThread != std::this_thread::get_id()
             || !field(cache.info, offsetof(ClientSkinInfoData, mValid), valid) || valid > 1
             || !field(cache.info, offsetof(ClientSkinInfoData, mIsDirty), dirty) || dirty > 1) {
-            releaseRenderSkinTexture(); cache.result.handleEvidence = {};
+            cache.result.rgba.clear(); cache.result.pixelCopyOk = false;
             failLayout(); cache.policy.publish(key, now, false); cache.result.reason = "info-layout-selfcheck-failed";
             ++cache.state; return cache.result;
         }
-        auto oldProbe = cache.result.handleEvidence;
-        auto oldReason = cache.result.reason;
-        evaluateNativeSkinTexture(cache.result, cache.info, valid != 0, dirty != 0, true, world);
-        if (oldProbe != cache.result.handleEvidence || oldReason != cache.result.reason) ++cache.state;
-        if (!cache.result.texture) cache.policy.publish(key, now, false);
+        if (!valid || dirty) {
+            cache.result.rgba.clear(); cache.result.pixelCopyOk = false;
+            cache.result.reason = dirty ? "skin-publication-pending" : "skin-invalid";
+            cache.policy.publish(key, now, false, true);
+            ++cache.state;
+        }
     } else {
         ++cache.metrics.fullEvaluations;
         auto result = evaluateRenderSkinTexture(client, player);
         if (!sameDecision(cache.result, result) || cache.policy.key.world != world) ++cache.state;
         cache.result = std::move(result);
         cache.info = candidateInfo;
-        cache.policy.publish(key, now, cache.result.texture != nullptr);
+        cache.policy.publish(key, now, cache.result.pixelCopyOk, true);
     }
     auto current = key;
     if (!localIdentity(&player, current) || current != key || shooter::worldToken() != world
         || revision.load() != key.revision || updatesInProgress.load()) {
-        releaseRenderSkinTexture(); cache.policy.invalidate();
+        cache.result.rgba.clear(); cache.result.pixelCopyOk = false; cache.policy.invalidate();
         unavailable.reason = "skin-update-during-selection"; return unavailable;
     }
     return cache.result;
@@ -670,24 +567,17 @@ void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     } timer{diagnosticStart};
     if (cache.snapshotState != cache.state || request != cache.handledRequest) {
         auto formatStart = Clock::now();
-        auto const& probe = skin.handleEvidence;
-        auto handleStep = model::skinHandleRejection(probe);
         ++cache.metrics.formats;
-        auto handleText = fmt::format("step={} attempted={} textureObjectPresent={} dataRetained={} descriptorValid={} loaded={} missing={} loadRaw={} outerHeaderRead={} outerBlockPresent={} outerBlockRetained={} outerTrackerRead={} outerTrackerRaw={} resourcePointerRead={} resourcePresent={} resourceReadable={} variantRead={} resourceKind={} resolvedHeaderRead={} resolvedBlockPresent={} resolvedBlockRetained={} resolvedTrackerRead={} resolvedTrackerRaw={} resolvedResourceRead={} resolvedResourcePresent={} copySucceeded={} copyIdentityMatches={} handleConstructed={} retry=failure-500ms-or-invalidation bgfxHandleValid=unavailable sdkVariantSize={} sizeofTexture={} sizeofClientPtr={} rawRead={} raw={}",
-            handleStep ? handleStep : "ready", probe.attempted, probe.textureObjectPresent, probe.dataRetained,
-            probe.descriptorValid, probe.loaded, probe.missing, probe.loadRaw, probe.outerHeaderRead, probe.outerBlockPresent,
-            probe.outerBlockRetained, probe.outerTrackerRead, probe.outerTrackerRaw, probe.resourcePointerRead, probe.resourcePresent,
-            probe.resourceReadable, probe.variantRead, model::skinTextureResourceKindName(probe.resourceKind),
-            probe.resolvedHeaderRead, probe.resolvedBlockPresent, probe.resolvedBlockRetained, probe.resolvedTrackerRead,
-            probe.resolvedTrackerRaw, probe.resolvedResourceRead, probe.resolvedResourcePresent, probe.copySucceeded, probe.copyIdentityMatches,
-            probe.handleConstructed, probe.sdkVariantSize, sizeof(mce::Texture),
-            sizeof(mce::ClientResourcePointer<dragon::ResolvedTextureResource>), probe.rawRead,
-            probe.rawRead ? model::skinRawBytesHex(probe.raw, probe.rawBytes) : std::string("unreadable"));
+        auto pixelText = fmt::format("format={} usage={} alpha={} width={} height={} depth={} bytes={} hash={:016x} headerRead={} copyOk={} copies={} copiedBytes={} uploadCount={} releaseCount={} unloadCount={} sourceReason={} uploadReason={} engineHandle=unused",
+            skin.pixels.format, skin.pixels.usage, skin.pixels.alpha, skin.pixels.width, skin.pixels.height,
+            skin.pixels.depth, skin.pixels.bytes, skin.pixelHash, skin.pixelHeaderRead, skin.pixelCopyOk,
+            cache.metrics.pixelCopies, cache.metrics.pixelBytes, pixelUploads.load(), pixelReleases.load(),
+            pixelUnloads.load(), skin.reason, pixelUploadReason);
         ++cache.metrics.formats;
-        auto metadataText = fmt::format("world={} reason={} size={}x{} strict={} widthSource={} armRaw={} slim={} geometry={} local=[{}] stored=[{}] handle=[{}]",
+        auto metadataText = fmt::format("world={} reason={} size={}x{} strict={} widthSource={} armRaw={} slim={} geometry={} local=[{}] stored=[{}] pixels=[{}]",
             world, skin.reason, skin.width, skin.height, skin.strict, skin.widthSource, skin.armRaw, skin.slim, skin.geometry,
             metadataDiagnostic(skin.metadata, skin.metadataRead, skin.metadataDecision),
-            metadataDiagnostic(skin.storedMetadata, skin.storedMetadataRead, skin.storedMetadataDecision), handleText);
+            metadataDiagnostic(skin.storedMetadata, skin.storedMetadataRead, skin.storedMetadataDecision), pixelText);
         lastMetadataDiagnostic = metadataText;
         cache.diagnosticText = std::to_string(world) + ':' + skin.fullId + ':' + skin.reason
             + ':' + std::to_string(skin.width) + 'x' + std::to_string(skin.height) + ':' + metadataText;
@@ -709,8 +599,8 @@ void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     cache.nextDiagnosticCheck = {};
     ++cache.metrics.formats;
     logger().info("[arm-skin] path=update-observer-single-info world={} source={} reason={} class={} size={}x{} slim={} armRaw={} ready={} hooksUpdate={} hooksDtor={} selfcheck={} lifecycle={} candidateGeneration={} candidate={} revocations={} observations={} dtorCalls={} revision={} vqIntercepts={} sehIntercepts={} snapshotRejects={} geometry={} {}",
-        world, skin.texture ? "native" : "default", skin.reason, model::skinFallbackClass(skin.reason),
-        skin.width, skin.height, skin.slim, skin.armRaw, skin.handle.has_value(), hooked, lifetimeHooked, layoutHealthy,
+        world, skin.pixelCopyOk ? "pixels" : "default", skin.reason, model::skinFallbackClass(skin.reason),
+        skin.width, skin.height, skin.slim, skin.armRaw, skin.pixelCopyOk, hooked, lifetimeHooked, layoutHealthy,
         lifetimeGeneration, candidateGeneration, candidateInfo != nullptr, candidateRevocations, observations.size(), destructorCalls,
         skin.revision, queryIntercepts.load(), sehIntercepts.load(), snapshotRejects.load(), skin.geometry, lastMetadataDiagnostic);
 }

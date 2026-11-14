@@ -4,6 +4,7 @@
 #include <string>
 #include "client/render/SkinBindingMemory.h"
 #include "model/SkinMetadataRules.h"
+#include "model/SkinPixelRules.h"
 #include "mc/world/actor/player/AnimatedImageData.h"
 #include "mc/world/actor/player/SerializedPersonaPieceHandle.h"
 #include "mc/world/actor/player/SerializedSkinImpl.h"
@@ -24,6 +25,8 @@ struct ImageHeader {
 static_assert(sizeof(StringHeader) == sizeof(std::string));
 static_assert(sizeof(VectorHeader) == sizeof(std::vector<AnimatedImageData>));
 static_assert(sizeof(ImageHeader) == sizeof(SkinImage));
+static_assert(offsetof(ImageHeader, data) == offsetof(mce::Image, mImageBytes) + sizeof(uintptr_t));
+static_assert(offsetof(ImageHeader, bytes) == offsetof(mce::Image, mImageBytes) + 2 * sizeof(uintptr_t));
 static_assert(offsetof(SerializedSkinRef::SerializedSkinWrapper, mObject) == 0);
 
 inline bool string(void const* object, size_t offset, std::string& out) {
@@ -84,6 +87,7 @@ struct Metadata : model::SkinMetadataFields {
     std::string id, geometry;
     uint32_t width = 0, height = 0;
     uint8_t arm = 3;
+    model::SkinPixelHeader image;
 };
 
 inline bool metadata(Owner const& owner, Metadata& out) {
@@ -99,8 +103,6 @@ inline bool metadata(Owner const& owner, Metadata& out) {
         || !field(object, offsetof(SerializedSkinImpl, mAnimationData), animationAfter)
         || std::memcmp(&animation, &animationAfter, sizeof(animation))
         || !field(object, offsetof(SerializedSkinImpl, mSkinImage), image)
-        || !model::imageLooksValid(image.width, image.height, image.bytes)
-        || !model::imageScalarsLookValid(image.format, image.depth, image.usage, image.alpha)
         || !field(object, offsetof(SerializedSkinImpl, mArmSizeType), out.arm)
         || out.arm > 3 || !field(object, offsetof(SerializedSkinImpl, mIsPersona), persona)
         || !model::boolLooksValid(persona)
@@ -109,6 +111,9 @@ inline bool metadata(Owner const& owner, Metadata& out) {
         || !jsonMetadata(object, offsetof(SerializedSkinImpl, mGeometryData), out.geometryEmpty, out.geometryType, out.geometrySize)
         || !jsonMetadata(object, offsetof(SerializedSkinImpl, mGeometryDataMutable), out.mutableEmpty, out.mutableType, out.mutableSize)) return false;
     out.width = image.width; out.height = image.height;
+    // Pixel validation belongs to SkinPixelRules; malformed image data must not
+    // permanently disable the metadata observer or reach an allocation.
+    out.image = {image.format, image.width, image.height, image.depth, image.usage, image.alpha, image.bytes};
     out.persona = persona != 0;
     out.animationEmpty = animation.size == 0;
     return true;

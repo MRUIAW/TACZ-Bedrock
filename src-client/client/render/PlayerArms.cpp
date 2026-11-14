@@ -37,7 +37,6 @@
 #include "mc/deps/core_graphics/TextureSetLayerType.h"
 #include "mc/deps/core_graphics/enums/PrimitiveMode.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTexture.h"
-#include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
 #include "mc/deps/minecraft_renderer/renderer/MaterialPtr.h"
 #include "mc/deps/minecraft_renderer/renderer/Mesh.h"
 #include "mc/deps/minecraft_renderer/renderer/TexturePtr.h"
@@ -109,6 +108,9 @@ struct ArmCache {
     std::optional<bool> meshSlim;
     glm::uvec2 meshTextureSize{0, 0};
     uint64_t hash = 0;
+    model::SkinPixelUploadState upload;
+    std::array<model::SkinPixelUploadKey, 2> attemptedUpload;
+    std::array<Clock::time_point, 2> nextUpload;
     bool slim = false, fallback = false, defaultSlim = false;
     uint32_t width = 0;
     bool missingLogged = false;
@@ -124,8 +126,10 @@ void dropTexture(ArmCache& a) {
     a.texture = {};
     a.textureReady = false;
     if (a.location) {
-        if (auto owner = a.owner.lock()) owner->unloadTexture(*a.location, false);
+        bool unloaded = false;
+        if (auto owner = a.owner.lock()) { owner->unloadTexture(*a.location, false); unloaded = true; }
         a.location.reset();
+        if (a.upload.release()) recordSkinPixelTextureEvent(false, unloaded);
     }
     a.owner.reset();
 }
@@ -155,68 +159,81 @@ void ensureArmMeshes(ScreenContext& screen, ArmCache& a, glm::uvec2 textureSize)
     a.buildMs += msSince(start);
 }
 
-void prepareDefault(ScreenContext& screen, IClientInstance& client, bool slim,
-    uint64_t world, uint64_t resourceSerial) {
+// The same upload path serves copied user pixels and the vanilla fallback. Hash
+// and identity are checked before any vector copy, image construction or upload.
+bool preparePixels(ScreenContext& screen, IClientInstance& client, std::span<uint8_t const> rgba,
+    model::SkinPixelUploadKey key) {
     auto& a = *cache;
-    SkinPixels skin;
-    skin.slim = slim;
-    a.slim = slim;
-    if (a.textureReady && a.location && a.fallback && a.defaultSlim == skin.slim) {
-        ensureArmMeshes(screen, a, {a.width, a.width});
-        return; // unchanged fallback needs neither PNG I/O nor another upload
+    a.slim = key.slim;
+    if (!a.upload.needsUpload(key)) {
+        ensureArmMeshes(screen, a, {key.width, key.height});
+        return true;
     }
-    if (skin.rgba.empty() && !readDefault(skin)) {
-        // Keep an already prepared default alive if disk access fails transiently.
-        // Its mesh width must continue to match that default's layout.
-        if (a.textureReady && a.fallback && a.location) {
-            a.slim = a.defaultSlim;
-            ensureArmMeshes(screen, a, {a.width, a.width});
-            return;
-        }
-        // Do not retain a previous user's skin if both current and default are unavailable.
-        dropTexture(a);
-        if (!a.missingLogged) logger().warn("[arm-gpu] skin/default unavailable; arms deferred ({})", skin.reason);
-        a.missingLogged = true;
-        return;
-    }
-    model::makeArmSkinBaseOpaque(skin.rgba, skin.width, skin.height);
-    auto hash = model::armSkinHash(skin.rgba);
-    bool same = a.location && hash == a.hash && skin.width == a.width
-        && skin.slim == a.defaultSlim && a.fallback;
-    if (same) { ensureArmMeshes(screen, a, {a.width, a.width}); return; }
-    a.frames = a.builds = a.draws = 0;
-    a.totalMs = a.probeMs = a.buildMs = a.drawMs = a.maxMs = 0;
+    auto now = Clock::now();
+    auto slot = key.fallback ? 1 : 0;
+    if (a.attemptedUpload[slot] == key && now < a.nextUpload[slot]) return false;
+    a.attemptedUpload[slot] = key; a.nextUpload[slot] = now + std::chrono::milliseconds(500);
+    auto group = client.getTextureGroup();
+    if (!group) { setSkinPixelUploadReason("texture-group-pending"); return false; }
     auto start = Clock::now();
-    auto group = client.getTextureGroup(); // already authorized by the caller's resource key
-    if (!group) {
-        if (a.textureReady && a.fallback) {
-            a.slim = a.defaultSlim;
-            ensureArmMeshes(screen, a, {a.width, a.width});
-        }
-        return;
-    }
     auto location = std::make_unique<ResourceLocation>(Core::PathView(fmt::format(
-        "tacz/runtime/{}/{}/arms/{}", world, resourceSerial, ++skinSerial)), ResourceFileSystem::Raw);
-    mce::Image image(skin.width, skin.height, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
+        "tacz/runtime/{}/{}/arms/{}", key.world, key.resource, ++skinSerial)), ResourceFileSystem::Raw);
+    std::vector<uint8_t> uploadPixels(rgba.begin(), rgba.end());
+    model::makeArmSkinBaseOpaque(uploadPixels, key.width, key.height);
+    mce::Image image(key.width, key.height, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
     image.mAlphaUsage = mce::AlphaUsage::Transparent;
-    image.setRawImage(mce::Blob(skin.rgba.data(), skin.rgba.size()));
+    image.setRawImage(mce::Blob(uploadPixels.data(), uploadPixels.size()));
+    // If upload/TexturePtr construction throws, unload the reserved location and
+    // balance its ownership counters; no partially published cache entry escapes.
+    struct PendingUpload {
+        mce::TextureGroup& group;
+        ResourceLocation const& location;
+        bool committed = false;
+        ~PendingUpload() {
+            if (!committed) { group.unloadTexture(location, false); recordSkinPixelTextureEvent(false); }
+        }
+    } pending{*group, *location};
+    recordSkinPixelTextureEvent(true);
     auto& texture = group->uploadTexture(*location, cg::ImageBuffer(std::move(image)));
     Texture replacement = mce::TexturePtr(texture, *location, cg::TextureSetLayerType::Color);
-    // Publish the replacement only after construction succeeds. Keep a ready
-    // default available throughout PNG I/O, group lookup and upload.
+    if (skinTextureRevision() != key.revision || shooter::worldToken() != key.world) {
+        setSkinPixelUploadReason("pixels-invalidated-during-upload"); return false;
+    }
     dropTexture(a);
     a.texture = std::move(replacement);
     a.location = std::move(location);
     a.owner = group;
-    a.hash = hash;
-    a.width = skin.width;
-    a.slim = skin.slim;
-    a.defaultSlim = skin.slim;
-    a.fallback = skin.fallback;
-    a.textureReady = true;
-    a.missingLogged = false;
+    a.hash = key.hash; a.width = key.width; a.slim = key.slim;
+    a.defaultSlim = key.slim; a.fallback = key.fallback;
+    a.upload.publish(key);
+    a.textureReady = true; a.missingLogged = false;
+    pending.committed = true;
     a.buildMs += msSince(start);
-    ensureArmMeshes(screen, a, {skin.width, skin.height});
+    setSkinPixelUploadReason(key.fallback ? "default-uploaded" : "pixels-uploaded");
+    ensureArmMeshes(screen, a, {key.width, key.height});
+    return true;
+}
+
+void prepareDefault(ScreenContext& screen, IClientInstance& client, bool slim,
+    uint64_t world, uint64_t resourceSerial) {
+    auto& a = *cache;
+    a.slim = slim;
+    if (a.textureReady && a.location && a.fallback && a.defaultSlim == slim) {
+        ensureArmMeshes(screen, a, {a.width, a.width}); return;
+    }
+    auto now = Clock::now();
+    if (now < a.nextUpload[1] && a.attemptedUpload[1].slim == slim
+        && a.attemptedUpload[1].revision == skinTextureRevision()) return;
+    SkinPixels skin; skin.slim = slim;
+    if (!readDefault(skin)) {
+        a.attemptedUpload[1] = {world, skinTextureRevision(), resourceSerial, 0, 0, 0, 0, 0, slim, true};
+        a.nextUpload[1] = now + std::chrono::milliseconds(500);
+        if (!a.missingLogged) logger().warn("[arm-gpu] default pixel read unavailable");
+        a.missingLogged = true; setSkinPixelUploadReason("default-pixels-unavailable"); return;
+    }
+    model::SkinPixelUploadKey key{world, skinTextureRevision(), resourceSerial, model::skinPixelHash(skin.rgba),
+        0, 0, skin.width, skin.height, slim, true};
+    preparePixels(screen, client, skin.rgba, key);
 }
 
 void pop(MatrixStack::MatrixStackRef& ref) {
@@ -231,11 +248,13 @@ void pop(MatrixStack::MatrixStackRef& ref) {
 
 void releasePlayerArms(char const* reason) {
     clearSkinTextureSource();
+    discardRenderSkinPixels();
     if (!cache) return;
     for (auto& mesh : cache->meshes) mesh.reset();
     dropTexture(*cache);
+    logger().info("[arm-gpu] release reason={} uploads={} releases={} live={}", reason,
+        cache->upload.uploads, cache->upload.releases, cache->upload.ready ? 1 : 0);
     cache.reset();
-    logger().info("[arm-gpu] release reason={}", reason);
 }
 
 size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlayer& player,
@@ -253,13 +272,7 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
         cache = std::make_unique<ArmCache>();
     }
     cache->dimension = dimension;
-    // Prepare the fallback before native selection, so a later publication gate
-    // can switch to a ready default without removing the previous GPU texture.
-    if (!cache->textureReady) prepareDefault(screen, client, false, world, resourceSerial);
     auto probeStart = Clock::now();
-    // Borrow cached metadata; release all engine ownership after this synchronous
-    // draw, including early returns and exceptions.
-    struct ReleaseSkin { ~ReleaseSkin() { releaseRenderSkinTexture(); } } releaseSkin;
     RenderSkinTexture const* selectedSource;
     {
         auto evaluationStart = Clock::now();
@@ -268,19 +281,30 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
             ~EvaluationTimer() { recordSkinEvaluationCallSite(msSince(start)); }
         } timer{evaluationStart};
         selectedSource = &findRenderSkinTexture(client, player);
-        diagnoseArmSkin(*selectedSource, world);
     }
     auto const& source = *selectedSource;
     auto& a = *cache;
-    Texture nativeTexture;
-    if (source.texture) {
-        nativeTexture = *source.handle;
-        a.slim = source.slim;
-        ensureArmMeshes(screen, a, {source.width, source.height});
-    } else prepareDefault(screen, client, source.slim, world, resourceSerial);
-    auto const& selectedTexture = source.texture ? nativeTexture : a.texture;
+    model::SkinPixelUploadKey key{world, source.revision, resourceSerial, source.pixelHash,
+        source.pixelOwner.object, source.pixelOwner.control, source.width, source.height, source.slim, false};
+    // A stale upload is dropped before fallback or replacement, including same
+    // pixel bytes under a new lifecycle ticket. Never render a previous user.
+    if (a.textureReady && ((!a.fallback && (!source.pixelCopyOk || a.upload.needsUpload(key)))
+        || a.upload.key.revision != skinTextureRevision())) dropTexture(a);
+    bool uploaded = false;
+    if (source.pixelCopyOk && source.revision == skinTextureRevision())
+        uploaded = preparePixels(screen, client, source.rgba, key);
+    if (!uploaded) prepareDefault(screen, client, source.slim, world, resourceSerial);
+    {
+        auto diagnosticStart = Clock::now();
+        diagnoseArmSkin(source, world);
+        recordSkinEvaluationCallSite(msSince(diagnosticStart));
+    }
+    auto const& selectedTexture = a.texture;
     if (a.frames < 120) a.probeMs += msSince(probeStart);
-    if (!source.texture && !a.textureReady) return 0;
+    if (!a.textureReady || a.upload.key.revision != skinTextureRevision()) {
+        if (a.textureReady) dropTexture(a);
+        return 0;
+    }
     auto* light = client.getLightTexture();
     if (!light) return 0;
     for (int layer=0;layer<2;++layer) if (!a.materials[layer]) {

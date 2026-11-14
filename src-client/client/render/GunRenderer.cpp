@@ -1424,6 +1424,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         counters.skin.queryCalls += skinAfter.queryCalls - skinBefore.queryCalls;
         counters.skin.lockAttempts += skinAfter.lockAttempts - skinBefore.lockAttempts;
         counters.skin.lockBusy += skinAfter.lockBusy - skinBefore.lockBusy;
+        counters.skin.pixelCopies += skinAfter.pixelCopies - skinBefore.pixelCopies;
+        counters.skin.pixelBytes += skinAfter.pixelBytes - skinBefore.pixelBytes;
     } catch (...) {
         pop(world);
         throw;
@@ -1448,7 +1450,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         if (scope) logger().info("[scope-window] world={} client={} gun={} attachment=tacz:scope_acog_ta31 packGeneration={} frame={} backend={} path={} p={} O={} W={} groups={} triangles={} affectedTriangles={} outputTriangles={} uploads={} reusedBuffers={} CPU-only-current-frame=true GPU-not-timed",
             pose.world,pose.client,gunId->toString(),packGeneration,pose.frame,lighting,path,progress,scope->ocular.size(),scope->window.size(),
             scope->groups,scope->stats.triangles,scope->stats.intersecting,scope->stats.output,scope->uploads,scope->reused);
-        logger().info("[gun-render] path={} rtx={} deferred={} seconds={:.2f} frames={} hooks={} builds={} gunDrawCalls={} armDrawCalls={} gunCallsPerFrame={:.2f} lastGunCalls={} cacheHits={} cacheMisses={} CPUmean={:.3f} CPUmax={:.3f} prepareMean={:.3f} gunAndArmDrawMean={:.3f} ms poseChanges={} animFrame={} poseRev={} matrixRev={} invalidMeshes={} groups={} firstPerson={} meshDiagnostics={} skinEvalMean={:.6f} skinEvalCalls={} skinLookupMean={:.6f} skinMetadataMean={:.6f} skinProtectedReadMean={:.6f} skinDiagnosticMean={:.6f} skinFormatMean={:.6f} skinLockMean={:.6f} skinFullEvals={} skinCacheHits={} skinNativeChecks={} skinFormats={} skinReadCalls={} skinVQCalls={} skinLockAttempts={} skinLockBusy={} skinTiming=nested-ms-per-frame trace=call-site-only GPU-not-timed",
+        logger().info("[gun-render] path={} rtx={} deferred={} seconds={:.2f} frames={} hooks={} builds={} gunDrawCalls={} armDrawCalls={} gunCallsPerFrame={:.2f} lastGunCalls={} cacheHits={} cacheMisses={} CPUmean={:.3f} CPUmax={:.3f} prepareMean={:.3f} gunAndArmDrawMean={:.3f} ms poseChanges={} animFrame={} poseRev={} matrixRev={} invalidMeshes={} groups={} firstPerson={} meshDiagnostics={} skinEvalMean={:.6f} skinEvalCalls={} skinLookupMean={:.6f} skinMetadataMean={:.6f} skinProtectedReadMean={:.6f} skinDiagnosticMean={:.6f} skinFormatMean={:.6f} skinLockMean={:.6f} skinFullEvals={} skinCacheHits={} skinNativeChecks={} skinFormats={} skinReadCalls={} skinVQCalls={} skinLockAttempts={} skinLockBusy={} skinPixelCopies={} skinPixelBytes={} skinTiming=nested-ms-per-frame trace=call-site-only GPU-not-timed",
             path,lighting==1,lighting==2,elapsed,counters.frames,counters.hooks,counters.builds,counters.draws,counters.armDraws,
             double(counters.draws)/counters.frames,gunCalls,counters.cacheHits,counters.cacheMisses,counters.totalMs/counters.frames,counters.maxMs,
             counters.prepareMs/counters.frames,counters.drawMs/counters.frames,counters.poseChanges,counters.animationFrame,counters.lastPose,
@@ -1457,7 +1459,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             counters.skin.metadataMs/counters.frames,counters.skin.protectedReadMs/counters.frames,
             counters.skin.diagnosticMs/counters.frames,counters.skin.formatMs/counters.frames,counters.skin.lockMs/counters.frames,
             counters.skin.fullEvaluations,counters.skin.cacheHits,counters.skin.nativeChecks,counters.skin.formats,
-            counters.skin.readCalls,counters.skin.queryCalls,counters.skin.lockAttempts,counters.skin.lockBusy);
+            counters.skin.readCalls,counters.skin.queryCalls,counters.skin.lockAttempts,counters.skin.lockBusy,
+            counters.skin.pixelCopies,counters.skin.pixelBytes);
         counters.start=now;
         counters.hooks=counters.builds=counters.draws=counters.poseChanges=counters.invalidMeshes=0;
         counters.cacheHits=counters.cacheMisses=counters.frames=counters.armDraws=0;
