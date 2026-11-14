@@ -1091,8 +1091,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         ++counters.invalidMeshes;
         return pose.puttingAway;
     }
+    if (lastFovGun!=gunId) visual->modelFovAt.reset();
     if (lastFovGun!=gunId || lastWindowAttachments!=pose.attachments) {
-        visual->modelFovAt.reset();
         for (auto& [id,v]:cache) v.windowMeshes.clear();
         for (auto& [id,v]:attachmentCache) v.windowMeshes.clear();
     }
