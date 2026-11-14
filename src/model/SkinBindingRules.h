@@ -51,7 +51,7 @@ constexpr std::string_view skinFallbackClass(std::string_view reason) {
     if (reason.find("geometry") != reason.npos || reason.find("nonclassic") != reason.npos
         || reason.find("layout-unsupported") != reason.npos) return "unsupported";
     if (reason.find("pending") != reason.npos || reason.find("updating") != reason.npos) return "pending";
-    if (reason == "native") return "ready";
+    if (reason == "native" || reason == "pixels-ready") return "ready";
     return "identity-or-resource";
 }
 

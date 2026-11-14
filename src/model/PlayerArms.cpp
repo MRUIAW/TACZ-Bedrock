@@ -1,4 +1,5 @@
 #include "model/PlayerArms.h"
+#include "model/SkinPixelRules.h"
 
 #include <cmath>
 #include <numbers>
@@ -114,9 +115,7 @@ void makeArmSkinBaseOpaque(std::span<uint8_t> rgba, uint32_t width, uint32_t hei
 }
 
 uint64_t armSkinHash(std::span<uint8_t const> rgba) {
-    uint64_t hash = 14695981039346656037ull;
-    for (auto byte : rgba) hash = (hash ^ byte) * 1099511628211ull;
-    return hash;
+    return skinPixelHash(rgba);
 }
 
 } // namespace tacz::model

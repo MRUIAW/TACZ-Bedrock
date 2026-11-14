@@ -18,15 +18,16 @@ struct SkinEvaluationCache {
     static constexpr uint64_t retryMilliseconds = 500;
     SkinEvaluationKey key;
     uint64_t evaluatedAt = 0;
-    bool present = false, native = false;
+    bool present = false, native = false, ownedPixels = false;
 
     constexpr SkinEvaluationWork work(SkinEvaluationKey const& current, uint64_t now) const {
-        if (!present || key != current || now < evaluatedAt || now - evaluatedAt >= retryMilliseconds)
+        if (!present || key != current || now < evaluatedAt
+            || ((!native || !ownedPixels) && now - evaluatedAt >= retryMilliseconds))
             return SkinEvaluationWork::Refresh;
         return native ? SkinEvaluationWork::RevalidateNative : SkinEvaluationWork::CachedFallback;
     }
-    constexpr void publish(SkinEvaluationKey current, uint64_t now, bool isNative) {
-        key = current; evaluatedAt = now; present = true; native = isNative;
+    constexpr void publish(SkinEvaluationKey current, uint64_t now, bool isNative, bool ownsPixels = false) {
+        key = current; evaluatedAt = now; present = true; native = isNative; ownedPixels = ownsPixels;
     }
     constexpr void invalidate() { present = false; }
 };
