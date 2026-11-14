@@ -24,12 +24,12 @@
 | C：player.mSkin 直接取 GPU 纹理 | SerializedSkinRef/Impl 只有 serialized 元数据和 CPU 图像，没有当前 ClientTexture；重新上传违反任务 | 不采用 |
 | C：update 返回立即复制 GPU 句柄，之后只用 weak texture | update 的 valid+dirty 可能早于 frameUpdate 纹理发布；旧 weak texture 存活不证明属于新请求 | 不采用；每 draw 重新校验 dirty 和实际 GPU 资源 |
 
-源码文件简写 S=src-client/client/render/SkinTextureSource.cpp，M=src-client/client/render/SkinBindingMemory.h，P=src-client/client/render/SkinBindingSnapshot.h，R=src/model/SkinBindingRules.h。关键入口：S:91 update、S:127 dtor、S:152 textureHandle、S:192 diag、S:266 clear、S:274 enable、S:300 find、S:409 决策日志；符号名同时供升级后检索。
+源码文件简写 S=src-client/client/render/SkinTextureSource.cpp，M=src-client/client/render/SkinBindingMemory.h，P=src-client/client/render/SkinBindingSnapshot.h，R=src/model/SkinBindingRules.h。关键入口：S:91 update、S:134 dtor、S:159 textureHandle、S:199 diag、S:273 clear、S:281 enable、S:307 find、S:416 决策日志；符号名同时供升级后检索。
 
 | 步骤 | 源码 | 源码确定的行为 |
 | --- | --- | --- |
 | 安装门禁 | S:enableSkinTextureSource | 先安装 dtor、再 update，二者均成功才 observersReady。失败全局默认，启动日志 skin-lifetime-observer-unavailable |
-| 回调目录 | S:ObserveClientSkinTexture | 开始时删旧同地址项、分配 ticket；origin 不持锁，结束时 ticket/clear 世代仍一致才保留经过保护的 serialized owner。最多 128 个回调对象，超过禁用绑定 |
+| 回调目录 | S:ObserveClientSkinTexture | 开始时删旧同地址项、分配 ticket；origin 不持锁，结束时 ticket/clear 世代仍一致才保留经过保护的 serialized owner 和有界 fullId 快照。全空更新视为正常撤回，不误判布局失败。最多 128 个回调对象，超过禁用绑定 |
 | 析构 | S:ObserveClientSkinDestruction | origin 前计数、递增 lifecycle/revision，删除对应目录项，撤销当前候选；origin 不持锁。销毁与 TACZ 借句柄阶段共享 sourceMutex |
 | 本地身份 | S:findRenderSkinTexture；P:owner/metadata | owning client/world/local player，保护读取 player.mSkin，再保护 shared owner/mObject；有界快照 fullId、geometry、图像/Persona/动画/JSON |
 | 选择目录项 | S:findRenderSkinTexture；R:skinBindingMatches | 先只比较本地和目录的 object+control 身份；只对唯一命中的 info 读元数据，并要求完整 fullId、geometry、尺寸及 subclient 相同。不同 owner 但同 ID 不放行 |
@@ -85,7 +85,7 @@ classicArmWidth 对 custom/customslim 做 ASCII 大小写不敏感比较，经�
 | armRaw | 本地 SDK 原始臂枚举，用于与 geometry/slim 对照；不覆盖已验证的 customslim 名字 |
 | dtorCalls | 全局被观察到的析构次数，可能属于其它玩家/菜单；不能单凭该计数证明本地释放全部覆盖 |
 | vqIntercepts/sehIntercepts | 页检查拒绝/读取异常次数；SEH 仅捕获 AV/in-page error，不吞 native origin 的异常 |
-| snapshotRejects | 复制到本地的 typed handle 与已验证 block 身份不一致的拒绝次数；与真实 SEH 拦截分开统计 |
+| snapshotRejects | 复制到本地的 shared owner 或 typed handle 与验证时身份不一致的拒绝次数；与真实 SEH 拦截分开统计。故障路径隔离该引用，避免析构未验证控制块 |
 | 自动日志 | 默认开启，决策变化去重、最多每两秒一行；显式 diag 额外输出不受该两秒间隔限制，不每帧刷日志 |
 
 ## 与 0.4.73 的差异
@@ -124,15 +124,22 @@ classicArmWidth 对 custom/customslim 做 ASCII 大小写不敏感比较，经�
 
 | 项目 | 结果 |
 | --- | --- |
-| 已提交阶段 | 99778d3 计划；73e4321 根因/设计；b4b466e 批准 dtor 与门禁；c53d2a3 取纹理与规则；8c33142 版本同步 |
+| 已提交阶段 | 99778d3 计划；73e4321 根因/设计；b4b466e 批准 dtor 与门禁；c53d2a3 取纹理与规则；8c33142 版本同步；6ffdf01 SDK shared_ptr 修正；274361c handle 故障关闭；55a98fa ID 快照/默认纹理；4b9eaac 快照诊断；ace06f9 空更新撤回/引用隔离（最终构建源码） |
 | 版本 | xmake/tooth/BP/RP header/modules/dependencies/ItemTooltipTests/README 已 0.4.86；LL 26.60.7 断言未变 |
-| 规则测试 | 新增 SkinBindingRulesTests 8 用例；既有 ArmSkinRulesTests 更新几何名优先规则；全量结果待后台构建完成填写 |
-| client/server | 后台构建中；最终回 client 配置，产物独立 stage 至 feat-skin-arms-artifacts |
+| 规则测试 | 新增 SkinBindingRulesTests 8 用例；既有 ArmSkinRulesTests 更新几何名优先规则；全量 910 用例 / 16,700,052 断言，全部通过，0 failed / 0 skipped（基线 902 + 新增 8） |
+| client/server | Windows x64 Release 均通过；client configure/build、tests build/run、server configure/build、回 client configure 共 7 阶段全部退出 0；产物独立 stage 至 C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-skin-arms-artifacts；两端产物 manifest 版本均为 0.4.86 |
 | packet | python scripts/check-packet-handlers.py：25 包、0 缺失、0 错误 |
-| symbol_missing/weak、SHA256、EXE 时间戳 | 待双端构建完成填写，不采用旧产物冒充 |
+| symbol_missing/weak | client missing=0 / weak=0；server missing=0 / weak=0；两端各保存 symbol_missing.json/txt |
+| 最后源码时间 | src-client/client/render/SkinTextureSource.cpp：2026-11-14 21:30:31.643858（本机时间） |
+| 测试 EXE 时间 | build/windows/x64/release/tacz-tests.exe：2026-11-14 21:36:27.831425，晚于最后源码修改 |
+| client DLL SHA256 | 0724984F653C57AC575DB6BFD06339759953FADA007779F622BFAECDAD2B6161；DLL 时间 2026-11-14 21:36:01.738642 |
+| server DLL SHA256 | 4453FE323F16FFC7A348FA294FF73DA31B4C30EEF030C66D4BE17BE64335FD47；DLL 时间 2026-11-14 21:40:39.794614 |
+| 验证证据 | 产物目录含 verification.json、build-tests.log、packet-handlers.txt、SHA256SUMS、双端 DLL/PDB/manifest、BP/RP；验证脚本已核对 staged DLL 哈希、7 阶段退出码、测试数、符号及时间戳 |
 | 源码搜索 | SkinTextureSource.cpp 无旧 ThreadOwner 字段读取、无 registry.view/storage；无新增包/MCNAPI/RVA/手写修饰名 |
 | 文本 | 18 个改动文件按字节校验，全部 CRLF、UTF-8 无 BOM；git diff --check 通过 |
 | 实机/部署 | 未执行 |
+
+本轮构建曾有两处 SDK 类型用法编译错误（shared_ptr 特化的 TypedStorage 直接就是 shared_ptr，不能对其 .get() 返回值取址），已修正后重建。另一次完整流水线所有阶段均退出 0，但脚本继承 robocopy 的成功码 1，已显式 exit 0；不以这些中间失败作为最终验收。最终源码提交 ace06f9 之后只更新文档和外部验证脚本。
 
 ## Hook 清单与升级核对表
 
@@ -140,8 +147,8 @@ classicArmWidth 对 custom/customslim 做 ASCII 大小写不敏感比较，经�
 
 | Hook ID | 源码文件/行 | 类+完整签名+重载选择 | SDK/MC版本及头SHA256 | 原声明MCAPI/虚/$thunk | 链接/安装结果 | CPU阶段/线程/重入 | GPU pass/target/格式/依赖 | 所有权及恢复 | 后端验收 | 升级动作/负责人 | 失败退路 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ObserveClientSkinTexture（复用） | S:91 | void ClientSkinInfoData::$updateSkin(SerializedSkinRef const&, mce::Image const*, mce::Image const*)；成员指针 static_assert | LL26.60.7/MC1.26.60；上列头哈希 | MCAPI $thunk；虚业务声明 SDK :35、thunk :71 | 离线链接待填；安装看启动 update=；本轮未实机 | origin 前后更新计数/ticket，支持嵌套更新；origin 不持锁；选择只接受 observed/render 同线程 | 不推断 GPU pass，dirty+load+有效 block 才借当前 color；不插入 GPU pass | 保留 serialized owner；clear ticket 失效；draw 后释放 native 句柄 | 普通/deferred/RTX 均待实机 | 主代理：核签名、布局、实际调用次数、update 与 GPU 发布排序、A→B→A | 两 hook 任一失败全局默认；skin-lifetime-observer-unavailable |
-| ObserveClientSkinDestruction（新增，用户批准） | S:127 | MCAPI void ClientSkinInfoData::$dtor()；目标 &ClientSkinInfoData::$dtor；成员指针 static_assert | 同上；SDK ClientSkinInfoData.h:65 | MCAPI $dtor；虚析构业务声明 SDK :33 | 离线链接待填；安装看启动 dtor=；实际覆盖待实机 | origin 前删除同地址 ticket/目录、撤销候选、计数；锁只覆盖 TACZ 读取阶段，origin 不持锁 | 无 GPU 提交；不卸载或销毁引擎纹理 | info 不拥有；以回调撤销；draw 自持 texture/block，不持 raw info | 普通/deferred/RTX × 换肤/重进待实机 | 主代理：核 dtor 是否内联/绕开/搬移、计数与本地候选撤销，若不覆盖关闭绑定并重新报告 hook 需求 | 安装失败不保存候选，全局默认；selfcheck 异常清目录并禁用 |
+| ObserveClientSkinTexture（复用） | S:91 | void ClientSkinInfoData::$updateSkin(SerializedSkinRef const&, mce::Image const*, mce::Image const*)；成员指针 static_assert | LL26.60.7/MC1.26.60；上列头哈希 | MCAPI $thunk；虚业务声明 SDK :35、thunk :71 | client 真链接通过，missing=0/weak=0；安装看启动 update=；本轮未实机 | origin 前后更新计数/ticket，支持嵌套更新；origin 不持锁；选择只接受 observed/render 同线程 | 不推断 GPU pass，dirty+load+有效 block 才借当前 color；不插入 GPU pass | 保留 serialized owner；clear ticket 失效；draw 后释放 native 句柄 | 普通/deferred/RTX 均待实机 | 主代理：核签名、布局、实际调用次数、update 与 GPU 发布排序、A→B→A | 两 hook 任一失败全局默认；skin-lifetime-observer-unavailable |
+| ObserveClientSkinDestruction（新增，用户批准） | S:134 | MCAPI void ClientSkinInfoData::$dtor()；目标 &ClientSkinInfoData::$dtor；成员指针 static_assert | 同上；SDK ClientSkinInfoData.h:65 | MCAPI $dtor；虚析构业务声明 SDK :33 | client 真链接通过，missing=0/weak=0；安装看启动 dtor=；实际覆盖待实机 | origin 前删除同地址 ticket/目录、撤销候选、计数；锁只覆盖 TACZ 读取阶段，origin 不持锁 | 无 GPU 提交；不卸载或销毁引擎纹理 | info 不拥有；以回调撤销；draw 自持 texture/block，不持 raw info | 普通/deferred/RTX × 换肤/重进待实机 | 主代理：核 dtor 是否内联/绕开/搬移、计数与本地候选撤销，若不覆盖关闭绑定并重新报告 hook 需求 | 安装失败不保存候选，全局默认；selfcheck 异常清目录并禁用 |
 
 | 升级检查 | 完成标准 |
 | --- | --- |
