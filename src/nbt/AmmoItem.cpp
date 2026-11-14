@@ -163,7 +163,7 @@ int giveAmmo(Player& player, pack::ResourceId const& ammoId, int count, std::fun
     int limit=pack::ammoStackLimit(ammo->index.stackSize),given=0,dropped=0;
     for (int chunk:pack::splitAmmo(count,limit)) {
         if (valid && !valid()) break;
-        ItemStack stack(ItemStack::EMPTY_ITEM()); stack.reinit("tacz:ammo",chunk,0);
+        ItemStack stack; stack.reinit("tacz:ammo",chunk,0);
         if (stack.isNull()) break;
         auto tag=std::make_unique<CompoundTag>(); (*tag)[AmmoId]=StringTag{ammoId.toString()};
         stack.setUserData(std::move(tag));

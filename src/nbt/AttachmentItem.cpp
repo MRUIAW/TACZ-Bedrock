@@ -54,7 +54,7 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
     auto state=readGun(beforeGun);
     auto entry=state ? packs.gun(state->gunId) : nullptr;
     auto root=beforeGun.mUserData ? beforeGun.mUserData->clone() : std::make_unique<CompoundTag>();
-    ItemStack empty(ItemStack::EMPTY_ITEM());
+    ItemStack empty;
     auto emptySaved=serialize(empty);
     auto bridge=access(*root,*emptySaved);
     AttachmentExchangeInput input;
@@ -62,7 +62,7 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
     input.locked=hasAttachmentLock(bridge.read);
     auto allowed=entry ? &entry->data.allowAttachmentTypes : nullptr;
     std::string type=requested;
-    ItemStack source(ItemStack::EMPTY_ITEM());
+    ItemStack source;
     std::optional<pack::ResourceId> attachmentId;
     if (!detach) {
         if (attachmentInventorySlot(sourceSlot,size)) source=inventory.getItem(sourceSlot);
@@ -77,7 +77,7 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
     input.typeAllowed=allowAttachmentType(allowed,type);
     std::string key="Attachment"+type;
     CompoundTag const* installed=root->contains(key,Tag::Compound) ? &(*root)[key].get<CompoundTag>() : nullptr;
-    ItemStack old(ItemStack::EMPTY_ITEM());
+    ItemStack old;
     if (installed) old=restore(*installed);
     input.current.present=!old.isNull();
     // No virtual/OEM items are created in 0.4.77. Keep the pure decision's
@@ -93,7 +93,7 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
     // A nonempty unreadable old compound must never be silently overwritten.
     if (installed && old.isNull() && installed->contains("tag",Tag::Compound))
         return "Installed attachment stack cannot be restored; no items changed";
-    ItemStack afterGun(beforeGun),afterItem(ItemStack::EMPTY_ITEM());
+    ItemStack afterGun(beforeGun),afterItem;
     int itemSlot=detach ? freeSlot : sourceSlot;
     ItemStack beforeItem(itemSlot>=0 ? inventory.getItem(itemSlot) : empty);
     if (detach) {
@@ -128,7 +128,7 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
     if (returned>0) {
         auto ammo=entry->data.ammoId ? packs.ammo(*entry->data.ammoId) : nullptr;
         if (!ammo) return "Ammo data unavailable; no items changed";
-        ItemStack incoming(ItemStack::EMPTY_ITEM()); incoming.reinit("tacz:ammo",1,0);
+        ItemStack incoming; incoming.reinit("tacz:ammo",1,0);
         if (incoming.isNull()) return "Cannot create returned ammo; no items changed";
         auto ammoTag=std::make_unique<CompoundTag>();
         (*ammoTag)["AmmoId"]=StringTag{entry->data.ammoId->toString()};

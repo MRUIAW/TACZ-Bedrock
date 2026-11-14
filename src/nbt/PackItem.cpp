@@ -50,7 +50,7 @@ void writeAttachmentId(ItemStack& item,pack::ResourceId const& id) {
 bool giveGun(Player& player,pack::ResourceId const& id) {
     auto const& packs=TaczMod::getInstance().gunPacks();
     auto gun=packs.gun(id); if (!gun) return false;
-    ItemStack stack(ItemStack::EMPTY_ITEM());
+    ItemStack stack;
     stack.reinit(std::string(pack::itemType(pack::ItemKind::Gun)),1,0);
     if (stack.isNull()) return false; // missing BP: never silently substitute vanilla
     auto values=pack::itemUserData({pack::ItemKind::Gun,id},&gun->data);
@@ -76,7 +76,7 @@ bool giveGun(Player& player,pack::ResourceId const& id) {
 }
 bool giveAttachment(Player& player,pack::ResourceId const& id) {
     if (!TaczMod::getInstance().gunPacks().attachment(id)) return false;
-    ItemStack stack(ItemStack::EMPTY_ITEM());
+    ItemStack stack;
     stack.reinit(std::string(pack::itemType(pack::ItemKind::Attachment)),1,0);
     if (stack.isNull()) return false;
     writeAttachmentId(stack,id);
