@@ -19,7 +19,7 @@
 | 项目 | 源码确定的实现 | 文件:行号 |
 | --- | --- | --- |
 | 启用范围 | 仅安装槽 0 的 `tacz:scope_acog_ta31`、有效 scope_pos、祖先可见、ocular/scope_body/scope_view 齐全时启用。其他 ID 仍用原 attachmentVisibility 和原烘焙/rigid 路径 | src-client/client/render/GunRenderer.cpp:853、1124 |
-| 物理 ocular0 | ACOG 专用可见性恢复 ocular0，按 scope_body 子树处理；frustum_1/2、octagon12、bone7、red_illuminated 原几何均保留，投影跨镜口才切分，镜外片段保留。未改骨骼名、未删除整树 | src/model/ScopeWindow.cpp:214、224；tests/ScopeWindowTests.cpp:111 |
+| 物理 ocular0 | ACOG 专用可见性恢复 ocular0，按 scope_body 子树处理；frustum_1/2、octagon12、bone7、red_illuminated 原几何均保留，投影跨镜口才切分，镜外片段保留。未改骨骼名、未删除整树 | src/model/ScopeWindow.cpp:214、224；tests/ScopeWindowTests.cpp:139 |
 | O 轮廓 | 原 ocular 的 8 个旋转共面 quad 逐一投影，以多凸多边形的并集表示；不取圆或包围盒代替。连续做各凸窗的差运算得到对并集的差，重叠区不会重复恢复 | src/model/ScopeWindow.cpp:133、161；GunRenderer.cpp:926 |
 | 真实投影链 | `nativeProjection * nativeView * selectedHandBase * gunTransform * attachmentPlacement(animatedScopePos) * attachmentBone`；gunTransform 含原有模型 FOV correction、camera 动画、转向残差和 ADS placement | GunRenderer.cpp:926、1361 |
 | eye-box | `r=80*clamp(p,0,1)`，modifier=1（Java 默认）；取 ocular **骨骼原点**的当前 view-space x/y，圆心 `(x*16*90,y*16*90,-90)`，90 段，使用实际 correction 搬到 view-space 后的投影；W=O∩eye-box。使用 p，不使用 viewProgress；p=0 空窗 | src/model/ScopeWindow.cpp:141；GunRenderer.cpp:939 |
@@ -27,7 +27,7 @@
 | V2 开窗 | scope_body−O；ocular−W（即原 O−W 黑面）；gun−W。同帧露出已有世界，不复制屏幕、不新建相机，不改 0.4.83 的倍率/FOV 逻辑 | GunRenderer.cpp:1364；src-client/client/gameplay/ClientAim.cpp（未改） |
 | 半平面分割 | quad→两三角形；先以 double clip 坐标裁 `w≥1e-6, z≥0, z≤w`（Bedrock [0,w] 深度）；屏幕边线 `a*x+b*y+c*w=0` 在齐次空间求交，`t=dA/(dA−dB)` 同时线性插值原 local position、UV、normal。依边输出 outside、继续裁 inside，构成真实多边形差；剩余凸多边形扇形三角化 | src/model/ScopeWindow.cpp:30、47、161 |
 | 提交格式 | 每个三角形写成 `[a,b,c,c]` 退化 quad，使用已有 QuadList Tessellator/MCAPI Mesh；原矩阵继续用于 GPU 透视插值。负/越界 UV 在原矩形拓扑上预先做 PackedUV 分割，避免截断 repeat/破坏裁后 UV | GunRenderer.cpp:882；src/model/PackedUV.cpp:57（未改） |
-| 对中 | ADS 终点为 attachment scope_view 的 positioningInverse × gun scope_pos 的 positioningInverse，各自处理独立 root 的 24 像素偏移；当前 ACOG display 的 idle_scope_height_adjust 同 Java 以剩余 y-path 进度衰减。移除 ACOG 自动回 iron_view | src/model/ScopeWindow.cpp:228；GunRenderer.cpp:1244；tests/ScopeWindowTests.cpp:125 |
+| 对中 | ADS 终点为 attachment scope_view 的 positioningInverse × gun scope_pos 的 positioningInverse，各自处理独立 root 的 24 像素偏移；当前 ACOG display 的 idle_scope_height_adjust 同 Java 以剩余 y-path 进度衰减。移除 ACOG 自动回 iron_view | src/model/ScopeWindow.cpp:228；GunRenderer.cpp:1244；tests/ScopeWindowTests.cpp:153 |
 
 原 ACOG 纹理只读核对：参考 PNG 在 `(0,55)` 为 RGBA `(61,62,64,255)`，UV 为 `[0,55] + [0.5,0.5]`，因此这里“黑面”保留 Java 的原纹理而非强制 RGB=0。未修改参考源、SDK 或用户枪包。
 
@@ -80,7 +80,7 @@
 | V1 hip | 不按 ADS，查看目镜面；轻微偏轴、慢转视角；对照相同姿态 Java 图 | 平整暗黑面，frustum/octagon12/bone7/red 内腔不在镜内透出，ocular_ring 完整；镜外本来应见的几何仍见 |
 | V2 进出 | 对准远处标靶与镜外地标，慢进/退出 ADS，记录 p≈0/.25/.5/1 视频/截图 | 世界原倍率连续；硬 eye-box 从零打开，窗口露当前帧放大世界；无残留黑面或枪体穿窗；ADS 终点同轴 |
 | 动作 | 连射后坐、移动、换弹、收枪、快速转视角、camera 动画 | 窗口随当前矩阵移动，无延迟旧窗、无内腔泄漏；换弹手臂/效果若遮窗单独记录 |
-| path | 使用现有渲染诊断分别设 path0/path1（查看 `/tacz rdebug` 现有参数），同姿态截图与 `[scope-window]` 日志 | 两路径形状/对中一致；记录每帧 affectedTriangles、uploads、reusedBuffers；不是只看 FPS |
+| path | 集成客户端用 `/tacz rdebug freeze 0`，分别 `/tacz rdebug path 0` 和 `/tacz rdebug path 1`，同姿态截图与 `[scope-window]` 日志（现有命令：src-server/server/ServerProbe.cpp:231、262） | 两路径形状/对中一致；记录每帧 affectedTriangles、uploads、reusedBuffers；不是只看 FPS |
 | 三后端 | 普通/deferred/RTX 分别进入上述步骤；切后端后再测；对照 Java 同分辨率、FOV、姿态截图 | 不崩、不严重花屏，ring 与窗边无明显裂缝；RTX 特别观察阴影与帧时；分别记结果 |
 | 回归 | 无瞄具；拆 ACOG 后机瞄；红点 sight_552/sight_t1；其它普通 scope、组合镜、热镜 | 非 ACOG 与 0.4.83 画面一致；红点不被黑面封住；未额外画分划 |
 | 生命周期 | 换枪、拆装、资源重载、切维度/世界、切后端、死亡/第三人称、HideHud、分辨率变化 | 不出现前一枪/前一世界的窗口；无 GPU 资源崩溃或明显跨帧残影 |
@@ -95,5 +95,16 @@
 | 初期 scope 相关测试 | 17/17，78,646 assertions，通过；后续 group rejection 测试计入最终全量 |
 | 最终 client/server/tests、符号、packet、时间戳、SHA256 | 构建中，最终提交前补齐 |
 | 字节检查 | 最终提交前核对新增文件 UTF-8 无 BOM、CRLF；git diff --check |
+
+改动文件清单（13 个）：
+
+| 类型 | 文件 |
+| --- | --- |
+| 实现 | src/model/ScopeWindow.h、src/model/ScopeWindow.cpp、src-client/client/render/GunRenderer.cpp |
+| 测试 | tests/ScopeWindowTests.cpp（17 个新增用例）、tests/ItemTooltipTests.cpp（版本字符串） |
+| 版本 | xmake.lua、tooth.json、packs/behavior_packs/tacz_bp/manifest.json、packs/resource_packs/tacz_rp/manifest.json |
+| 文档 | README.md（仅版本句）、CHANGELOG.md、docs/ROADMAP.md、docs/SCOPE-LENS-V1V2-0.4.85.md |
+
+`src/model/AttachmentPlacement.h` 保持不变，以 ACOG 专用访问函数修复 ocular0；ClientAim/AttachmentEffects 的 FOV 倍率路径未改。Java 参考、SDK、用户枪包、存档、主树未提交内容均未修改。
 
 未实机的项目均不能由源码推断为通过。特别是用户要求的 deferred/RTX 不崩/无严重花屏，只能在上述游戏验证完成后确认。
