@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | server 靶方块资格 | `holeTarget()` 精确比较 `block.getTypeName()=="minecraft:target"`；为规避旧 server MCAPI 链接缺失 | 正常路径比较实际 BlockType 主 vfptr 与 `TargetBlock::$vftable()`；旧表达式保留为 `holeTargetLegacyName` | 源码确定：`src/native/BulletHole.h:16`、`src/native/TargetBlockIdentity.cpp:74` |
 | client 靶方块资格 | `memcpy` 读取 BlockType 的 vfptr，比较 TargetBlock MCAPI 虚表 | 保持原 client 路径 | 源码确定：`src/native/BulletHole.h:26` |
-| 命中下游 | `AmmoHitBlockEvent` 取消先返回；爆炸路径先返回；靶方块只排除弹孔 | 顺序、包和资格公式不变；正常靶方块命中预期无弹孔 | 源码确定：`src-server/server/BulletSystem.cpp:471`、`:490`；`tests/TargetBlockTests.cpp:52`，实机外观待验 |
+| 命中下游 | `AmmoHitBlockEvent` 取消先返回；爆炸路径先返回；靶方块只排除弹孔 | 顺序、包和资格公式不变；正常靶方块命中预期无弹孔 | 源码确定：`src-server/server/BulletSystem.cpp:471`、`:490`；`tests/TargetBlockTests.cpp:53`，实机外观待验 |
 | 红石与钟回调 | 没有调用原生 `onProjectileHit`；当前 tacz:bullet 缺 ProjectileComponent，历史任务已搁置 | 继续搁置；恢复 vftable 不会绕开组件门禁 | 源码确定：`docs/PROJECTILE-BLOCK-26.60.md:7`、`:13`；实机应与旧版对照，不能宣称本版新增红石能力 |
 | 钩子、符号与网络 | 已有命中事件、弹孔包 | 无新增 hook、RVA、手写修饰名、MCNAPI 调用、网络包；仅恢复一个 MCAPI 引用并增加 Win32 可读性检查 | 源码确定；完整双端链接与扫描验收见下表 |
 
@@ -46,10 +46,11 @@ SDK 服务端根目录：`C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levila
 | --- | --- | --- |
 | 旧 server 数据 | `T/d0-link-probe-server`：TargetBlock 唯一引用 LNK2019，missing=1；历史详见 `docs/SCOPE-LENS-D0-SURVEY-0.4.84.md:181` | 历史实验 |
 | 用户更换 bedrock_runtime_data 后 | `T/d0-link-probe2-server/results.json:2`：target_vftable，expression=&TargetBlock::$vftable，status=positive-DLL-link-0 | 已读取实验结果 |
+| 完整 server 的附带阻塞 | 第三轮日志中 TargetBlock 已解析，唯一 LNK2019 为既有 4 个 NBT 文件引用的 `ItemStack()`；改为复制 `ItemStack::EMPTY_ITEM()`，两者由 SDK `mc/world/item/ItemStack.h:64`、`:112` 标为 MCAPI，保留空栈语义与后续 reinit/赋值流程 | 编译/链接问题已定位；附带修复后双端重验，空栈与库存实机回归待验 |
 | client / server 完整 Release | 待本 worktree 后台构建验收；日志 `T/feat-target-vftable-build.log` | 待构建 |
 | 缺失与 weak 符号 | 两端报告分别保存 `T/feat-target-vftable-artifacts/{client,server}/symbol_missing.json`，验收要求 missing=0 | 待构建 |
-| 单测 | `tests/TargetBlockTests.cpp:8` 起新增 6 个用例：匹配、不匹配、失败退路、空指针、防爆/取消/非方块门禁、诊断状态 | 待完整测试 |
-| 处理器检查 | `python scripts/check-packet-handlers.py`，要求 25 包、0 缺失 | 待执行 |
+| 单测 | `tests/TargetBlockTests.cpp:9` 起新增 6 个用例：匹配、不匹配、失败退路、空指针、防爆/取消/非方块门禁、诊断状态 | 待完整测试 |
+| 处理器检查 | `python scripts/check-packet-handlers.py`：25 包、0 缺失、0 错误 | 已执行通过 |
 | 文件编码与构建时间 | 新文件 CRLF / UTF-8 无 BOM；测试 EXE 时间须晚于最后源码修改；双端 DLL SHA256 存 artifacts/SHA256SUMS | 待最终核对 |
 
 ## 实机步骤（均待用户执行）
@@ -64,3 +65,16 @@ SDK 服务端根目录：`C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levila
 | 6 | 隔离测试环境后续可通过调试器验证失败来源；本轮不修改 SDK/游戏内存以强制造故障 | 单测验证退路选择；真实 null/unreadable/SEH 注入仍待实机，旧缺导出环境不等于可测的运行时 null |
 
 本轮独立构建配置复制自 merge-build，只在 feat-target-vftable 构建；`_reference` 为指向主树参考资源的只读 junction。merge-build 与并行 tooltip 分支未被修改。
+
+## 改动文件
+
+| 文件 | 用途 |
+| --- | --- |
+| `src/native/TargetBlockIdentity.cpp`、`src/native/TargetBlockIdentity.h` | 服务端一次性自检、缓存、主 vfptr 比较与诊断文本 |
+| `src/native/BulletHole.h` | 服务端转入新判定；保留原名称表达式为失败退路；client 路径沿用 |
+| `src/model/TargetBlockRules.h`、`tests/TargetBlockTests.cpp` | 无游戏依赖的来源选择与判定、6 个用例 |
+| `src-server/server/BulletSystem.cpp` | 启动初始化和只读 `/taczhole target`；命中分支不变 |
+| `src/nbt/AmmoItem.cpp:166`、`src/nbt/AttachmentItem.cpp:57`、`src/nbt/PackItem.cpp:53`、`src/nbt/StackLimitProbe.cpp:108` | 完整 server 验收发现既有 ItemStack() 缺失，空栈统一复制原生 EMPTY_ITEM；无新增 hook/RVA/MCNAPI |
+| `xmake.lua`、`tooth.json`、`packs/behavior_packs/tacz_bp/manifest.json`、`packs/resource_packs/tacz_rp/manifest.json`、`tests/ItemTooltipTests.cpp`、`README.md` | 0.4.89 版本同步，LL 26.60.7 断言保留 |
+| `CHANGELOG.md`、`docs/ROADMAP.md` | 记录恢复导出与类型判定；保留原状态符号及回调搁置 |
+| `docs/TARGET-BLOCK-VFTABLE-0.4.89-PLAN.md`、本文 | 首步计划提交与中文证据、退路矩阵、验收和实机步骤 |
