@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.89] - 2026-11-14
+
+### Fixed
+
+- Restore the original per-group, zero-offset scope Mesh submissions as the default while retaining CPU clipping optimizations and exact comparisons with 0.4.85. The merged nonzero-range experiment that produced spikes and fragments in 0.4.87 is disabled by default; `/taczscope perf 1` explicitly enables it with a warning, and `perf 0` restores safe submissions. Per-second scope timing fields remain available. No new hooks or packets. See `docs/SCOPE-PERF-0.4.89.md` for evidence, remaining range-semantic uncertainty and in-game checks.
+
 ## [0.4.86] - 2026-11-14
 
 ### Fixed
