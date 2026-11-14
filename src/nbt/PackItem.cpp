@@ -180,7 +180,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
             auto otherText=other.text();
             client::hud::rememberAttachmentTooltip(state.attachmentShift
                 ? pack::AttachmentTooltipVariants{otherText,text} : pack::AttachmentTooltipVariants{text,otherText});
-        } else client::hud::rememberStaticTooltip(identity->kind,text);
+        }
         static std::atomic<int> samples=0;
         if (samples.fetch_add(1)<12) TaczMod::getInstance().getSelf().getLogger().info(
             "[pack-items] hover id={} language={} lines={} ammo={} chamber={} ammoTagPresent={} chamberTagPresent={} hideFlags={}",
