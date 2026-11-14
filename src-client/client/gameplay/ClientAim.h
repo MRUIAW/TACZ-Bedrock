@@ -4,6 +4,7 @@
 #include <optional>
 #include "pack/GunData.h"
 #include "pack/GunDisplay.h"
+#include "gun/InstalledAttachments.h"
 
 class IClientInstance;
 class LocalPlayer;
@@ -18,6 +19,7 @@ struct Snapshot {
     pack::AdsPreset ads=pack::legacyAdsPreset();
     uint64_t resources=0;
     uint64_t resetSerial=0;
+    gun::InstalledAttachments attachments{};
 };
 void enable();
 void disable();

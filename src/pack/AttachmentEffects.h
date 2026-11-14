@@ -28,4 +28,43 @@ inline int attachmentMagLevel(GunPackRegistry const& packs,GunData const& data,g
     auto it=raw->find("extended_mag_level");
     return it!=raw->end() && it->is_number_integer() ? gun::extendedMagLevel(it->get<int>()) : 0;
 }
+inline std::vector<gun::StaticModifier> attachmentModifiers(GunPackRegistry const& packs,GunData const& data,
+    gun::InstalledAttachments const& installed,std::string_view key,std::string_view legacy={}) {
+    std::vector<gun::StaticModifier> result;
+    for (size_t i=0;i<installed.size();++i) if (!installed[i].empty())
+        if (auto raw=attachmentEffectData(packs,data,installed,i)) {
+            auto modifier=gun::propertyModifier(*raw,key,legacy);
+            // Inline scripts need Java's script engine; do not partially apply them.
+            if (!modifier.scripted) result.push_back(modifier);
+        }
+    return result;
+}
+inline double attachmentProperty(GunPackRegistry const& packs,GunData const& data,gun::InstalledAttachments const& installed,
+    double base,std::string_view key,std::string_view legacy={}) {
+    return gun::evaluateModifiers(base,attachmentModifiers(packs,data,installed,key,legacy));
+}
+inline std::vector<gun::StaticModifier> attachmentRecoil(GunPackRegistry const& packs,GunData const& data,
+    gun::InstalledAttachments const& installed,std::string_view axis) {
+    std::vector<gun::StaticModifier> result;
+    for (size_t i=0;i<installed.size();++i) if (!installed[i].empty())
+        if (auto raw=attachmentEffectData(packs,data,installed,i)) {
+            auto modern=gun::effectField(*raw,"recoil");
+            gun::StaticModifier modifier;
+            if (modern && !modern->is_null()) modifier=gun::staticModifier(gun::effectField(*modern,axis));
+            else if (auto legacy=gun::effectField(*raw,"recoil_modifier"))
+                modifier.percent=gun::effectNumber(gun::effectField(*legacy,axis),0);
+            if (!modifier.scripted) result.push_back(modifier);
+        }
+    return result;
+}
+inline float attachmentFlashScale(GunPackRegistry const& packs,GunData const& data,gun::InstalledAttachments const& installed) {
+    return gun::muzzleFlashScale(attachmentEffectData(packs,data,installed,1));
+}
+inline float attachmentInaccuracy(GunPackRegistry const& packs,GunData const& data,gun::InstalledAttachments const& installed,
+    InaccuracyType type,float base) {
+    auto key=type==InaccuracyType::Aim ? "aim_inaccuracy" : type==InaccuracyType::Sneak ? "sneak_inaccuracy"
+        : type==InaccuracyType::Lie ? "lie_inaccuracy" : "inaccuracy";
+    auto legacy=type==InaccuracyType::Aim || type==InaccuracyType::Sneak || type==InaccuracyType::Lie ? "" : "inaccuracy_addend";
+    return static_cast<float>(attachmentProperty(packs,data,installed,base,key,legacy));
+}
 } // namespace tacz::pack

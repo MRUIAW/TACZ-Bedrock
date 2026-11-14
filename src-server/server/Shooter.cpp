@@ -67,6 +67,7 @@
 #include "gun/TaskPump.h"
 #include "gun/ShooterCooldowns.h"
 #include "gun/ShooterInaccuracy.h"
+#include "pack/AttachmentEffects.h"
 #include "gun/HeatSync.h"
 #include "gun/RecoilPush.h"
 #include "gun/RecoilMotionPacket.h"
@@ -393,7 +394,9 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         // retain its result through burst callbacks; a later shootOnce prepares again.
         auto inaccuracy = gun::authInputInaccuracy(hitinput::snapshot(*p), *a.data, a.fireMode,
             model::fullyAimed(a.aimingProgress), p->isSneaking(), a.heat.amount,
-            gun::nativeCrawl(p->isCrawling(), p->isSwimming()));
+            gun::nativeCrawl(p->isCrawling(), p->isSwimming()),[&](auto type,float base) {
+                return pack::attachmentInaccuracy(TaczMod::getInstance().gunPacks(),*a.data,context->item.attachments,type,base);
+            });
         // Shared immutable registry object, as in Java (not a per-shot copy).
         // reloadGunPacks is called only by mod load, before shooter enable;
         // all tasks are destroyed on world end/disable. Runtime pack reload is
@@ -1187,7 +1190,7 @@ void tickAim(Player& player, ShooterState& s) {
     } else {
         s.aimingProgress = model::advanceAimProgress(s.aimingProgress, s.isAiming,
             s.aimingTimestamp < 0 ? 50 : std::max<int64_t>(0, now - s.aimingTimestamp),
-            model::effectiveAdsTime(entry->data.aimTime)); // ads cache base until attachments are implemented
+            model::effectiveAdsTime(nbt::adsTime(*item,entry->data)));
         applyMovement(player, model::movementModifier(entry->data.movementSpeed, s.isAiming, gun::isReloading(s.reloadState)));
     }
     applySprintPolicy(player, s); // includes valid held-trigger intent even without known gun data

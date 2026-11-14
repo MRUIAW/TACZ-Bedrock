@@ -347,7 +347,7 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     if (usable) toggleHandoffPending = false;
     setTarget(usable && (holdToAim ? rightDown.load() : toggled));
     tickValid = usable;
-    adsSeconds = data ? model::effectiveAdsTime(data->aimTime) : .2f; // unmodified ads cache; attachments deferred
+    adsSeconds = data ? model::effectiveAdsTime(held ? nbt::adsTime(*held,*data) : data->aimTime) : .2f;
     if (!usable) {
         previous = current = 0;
         view.reset();
@@ -394,6 +394,7 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
         next.ads=display->ads;
         next.resources=resources;
         next.resetSerial=aimResetSerial;
+        if (held) next.attachments=held->attachments;
     }
     std::lock_guard lock(publishMutex);
     published = std::move(next);

@@ -7,6 +7,47 @@
 #include "pack/GunData.h"
 
 namespace tacz::gun {
+inline nlohmann::json const* effectField(nlohmann::json const& raw,std::string_view key) {
+    if (!raw.is_object()) return nullptr;
+    auto it=raw.find(std::string(key)); return it==raw.end() ? nullptr : &*it;
+}
+inline double effectNumber(nlohmann::json const* raw,double fallback) {
+    if (!raw || !raw->is_number()) return fallback;
+    auto value=raw->get<double>(); return std::isfinite(value) ? value : fallback;
+}
+struct StaticModifier {
+    double addend=0,percent=0,multiplier=1;
+    bool scripted=false;
+};
+inline StaticModifier staticModifier(nlohmann::json const* raw) {
+    if (!raw || !raw->is_object()) return {};
+    auto function=effectField(*raw,"function");
+    return {effectNumber(effectField(*raw,"addend"),0),effectNumber(effectField(*raw,"percent"),0),
+        effectNumber(effectField(*raw,"multiplier"),1),function && function->is_string() && !function->get_ref<std::string const&>().empty()};
+}
+inline double evaluateModifiers(double base,std::vector<StaticModifier> const& modifiers) {
+    if (modifiers.empty()) return base; // preserve the old value bit-for-bit
+    double addend=base,percent=1,multiplier=1;
+    for (auto const& value:modifiers) {
+        addend+=value.addend; percent+=value.percent; multiplier*=std::max(value.multiplier,0.);
+    }
+    auto value=addend*std::max(percent,0.)*multiplier;
+    return std::isfinite(value) ? value : base;
+}
+// Legacy addend is used only when the modern object is absent/null.
+inline StaticModifier propertyModifier(nlohmann::json const& raw,std::string_view key,std::string_view legacy={}) {
+    auto modern=effectField(raw,key);
+    if (modern && !modern->is_null()) return staticModifier(modern);
+    return {legacy.empty() ? 0 : effectNumber(effectField(raw,legacy),0),0,1,false};
+}
+inline float muzzleFlashScale(nlohmann::json const* muzzle) {
+    if (!muzzle) return 1;
+    auto hider=effectField(*muzzle,"flash_hider");
+    if (hider && hider->is_number()) return static_cast<float>(std::max(0.,effectNumber(hider,1)));
+    auto silence=effectField(*muzzle,"silence");
+    auto use=silence ? effectField(*silence,"use_silence_sound") : nullptr;
+    return use && *use==true ? 0.f : 1.f;
+}
 struct ScopeView { float zoom=1,modelFov=70; };
 inline ScopeView scopeView(pack::AttachmentDisplay const* scope,float ironZoom,float gunFov) {
     if (!scope) return {ironZoom,gunFov};

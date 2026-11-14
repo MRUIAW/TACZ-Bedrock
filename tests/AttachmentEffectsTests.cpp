@@ -2,6 +2,9 @@
 #include "gun/AttachmentEffects.h"
 #include "gun/AttachmentCommand.h"
 #include "pack/AttachmentEffects.h"
+#include "model/Aiming.h"
+#include "model/CameraRecoil.h"
+#include "gun/ShooterInaccuracy.h"
 
 using namespace tacz;
 namespace {
@@ -81,4 +84,60 @@ TEST_CASE("attachment multi slot transaction restores all touched ammo and attac
         CHECK(result==(fail<0 ? gun::AttachmentCommit::Committed : gun::AttachmentCommit::RolledBack));
         CHECK(slots==(fail<0 ? std::array<int,4>{10,20,30,40} : std::array<int,4>{1,2,3,4}));
     }
+}
+TEST_CASE("attachment static modifiers aggregate addends percentages and clamped multipliers") {
+    struct Row { double base; std::vector<gun::StaticModifier> modifiers; double expected; };
+    for (auto const& row:std::vector<Row>{{10,{},10},{10,{{2,.2,2},{3,.3,.5}},22.5},
+        {10,{{0,-2,1}},0},{10,{{0,0,-1}},0},{10,{{0,-2,1},{0,1.5,1}},5},
+        {-10,{{2,.2,2},{3,.3,.5}},-7.5}})
+        CHECK(gun::evaluateModifiers(row.base,row.modifiers)==doctest::Approx(row.expected));
+    auto raw=nlohmann::json{{"ads",{{"addend",.1},{"percent",-.2},{"multiplier",2}}},{"ads_addend",99}};
+    CHECK(gun::evaluateModifiers(.2,{gun::propertyModifier(raw,"ads","ads_addend")})==doctest::Approx(.48));
+    raw.erase("ads"); CHECK(gun::evaluateModifiers(.2,{gun::propertyModifier(raw,"ads","ads_addend")})==doctest::Approx(99.2));
+    raw["ads"]={{"function","return value * 2"}}; CHECK(gun::propertyModifier(raw,"ads").scripted);
+    CHECK_FALSE(gun::staticModifier(nullptr).scripted);
+}
+TEST_CASE("muzzle silence suppresses flash unless explicit flash hider overrides") {
+    CHECK(gun::muzzleFlashScale(nullptr)==1);
+    for (auto const& [raw,expected]:std::vector<std::pair<nlohmann::json,float>>{
+        {nlohmann::json::object(),1},{{{"silence",{{"use_silence_sound",true}}}},0},
+        {{{"silence",{{"use_silence_sound",false}}}},1},{{{"show_muzzle",false}},1},
+        {{{"flash_hider",.5},{"silence",{{"use_silence_sound",true}}}},.5},{{{"flash_hider",0}},0}})
+        CHECK(gun::muzzleFlashScale(&raw)==expected);
+}
+TEST_CASE("attachment property integration preserves no-attachment FOV and recoil pointwise") {
+    pack::GunPackRegistry packs; pack::GunData data; gun::InstalledAttachments installed{};
+    for (auto key:{"ads","ammo_speed","weight_modifier","inaccuracy"}) for (double base:{0.,.2,10.,-2.})
+        CHECK(pack::attachmentProperty(packs,data,installed,base,key)==base);
+    for (int tick=0;tick<=100;++tick) {
+        float progress=tick/100.f;
+        auto scope=gun::scopeView(nullptr,1.4f,45);
+        CHECK(model::worldAimFov(70,scope.zoom,progress,{})==model::worldAimFov(70,1.4f,progress,{}));
+        CHECK(model::modelAimFov(70,scope.modelFov,progress,{})==model::modelAimFov(70,45,progress,{}));
+    }
+    std::vector<pack::RecoilKeyFrame> frames{{0,{-1,2}},{.1f,{-2,3}}}; std::mt19937 a{12},b{12},c{12};
+    auto before=model::buildRecoilCurve(frames,.75f,a);
+    auto after=model::buildRecoilCurve(frames,static_cast<float>(gun::evaluateModifiers(.75f,{})),b);
+    auto modified=model::buildRecoilCurve(frames,static_cast<float>(gun::evaluateModifiers(.75f,{{0,-.5,1}})),c);
+    REQUIRE(before.spline); REQUIRE(after.spline); REQUIRE(modified.spline);
+    for (int ms=0;ms<=130;++ms) {
+        CHECK(before.spline->evaluate(ms)==after.spline->evaluate(ms));
+        CHECK(modified.spline->evaluate(ms).value()==doctest::Approx(before.spline->evaluate(ms).value()*.5));
+    }
+}
+TEST_CASE("attachment data applies old recoil percent and distinct inaccuracy states") {
+    auto source=std::make_unique<EffectsPack>();
+    source->files["data/test/data/attachments/mag.json"]=R"({"ads_addend":0.1,"ammo_speed":{"percent":0.5},"weight":2,"recoil_modifier":{"pitch":-0.2,"yaw":-0.4},"inaccuracy_addend":-1,"aim_inaccuracy":{"multiplier":0.5},"sneak_inaccuracy":{"addend":-2}})";
+    std::vector<std::unique_ptr<pack::PackSource>> sources; sources.push_back(std::move(source));
+    pack::GunPackRegistry packs; packs.load(std::move(sources),[](auto const&){},[](auto const&){});
+    gun::InstalledAttachments installed{}; installed[5]="test:mag"; pack::GunData data;
+    CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads","ads_addend")==doctest::Approx(.3));
+    CHECK(pack::attachmentProperty(packs,data,installed,10,"ammo_speed")==15);
+    CHECK(pack::attachmentProperty(packs,data,installed,5,"weight_modifier","weight")==7);
+    CHECK(gun::evaluateModifiers(10,pack::attachmentRecoil(packs,data,installed,"pitch"))==8);
+    CHECK(gun::evaluateModifiers(10,pack::attachmentRecoil(packs,data,installed,"yaw"))==6);
+    for (auto [type,value]:std::vector<std::pair<pack::InaccuracyType,float>>{{pack::InaccuracyType::Stand,4},
+        {pack::InaccuracyType::Move,4},{pack::InaccuracyType::Aim,2.5f},{pack::InaccuracyType::Sneak,3},{pack::InaccuracyType::Lie,5}})
+        CHECK(pack::attachmentInaccuracy(packs,data,installed,type,5)==value);
+    installed={}; CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads","ads_addend")==.2);
 }

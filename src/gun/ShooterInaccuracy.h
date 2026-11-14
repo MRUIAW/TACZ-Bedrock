@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string_view>
+#include <functional>
 #include "gun/HitInput.h"
 #include "gun/NativeCrawl.h"
 #include "gun/ShootRules.h"
@@ -16,7 +17,8 @@ struct RoundInaccuracy {
 };
 
 inline RoundInaccuracy authInputInaccuracy(AuthInputRing const& input, pack::GunData const& data,
-    std::optional<pack::FireMode> mode, bool aiming, bool sneaking, float heat = 0, bool crawling = false) {
+    std::optional<pack::FireMode> mode, bool aiming, bool sneaking, float heat = 0, bool crawling = false,
+    std::function<float(InaccuracyType,float)> const& attachment = {}) {
     RoundInaccuracy result;
     result.samples = unsigned(input.latest.has_value()) + unsigned(input.previous.has_value());
     // User-chosen receipt-phase analogue of HitboxHelper.getPlayerVelocity.
@@ -24,6 +26,7 @@ inline RoundInaccuracy authInputInaccuracy(AuthInputRing const& input, pack::Gun
     if (input.latest && input.previous) result.movement = input.latest->pos - input.previous->pos;
     result.type = inaccuracyType(aiming, sneaking, glm::length(result.movement), crawling);
     result.value = inaccuracy(data, mode, result.type);
+    if (attachment) result.value=attachment(result.type,result.value);
     if (data.heat) result.value = std::max(0.f, result.value * heatInaccuracyMod(*data.heat, heat));
     return result;
 }

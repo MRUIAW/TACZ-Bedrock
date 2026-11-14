@@ -39,6 +39,7 @@ std::optional<pack::FireMode> parseFireModeName(std::string const& name);
 std::optional<GunItemState> readGun(ItemStack const& item);
 int magazineLevel(GunItemState const& state,pack::GunData const& data);
 int maxAmmoCount(GunItemState const& state,pack::GunData const& data);
+float adsTime(GunItemState const& state,pack::GunData const& data);
 
 // Read-only primitive/type view of item user data; also used by the animation VM.
 nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& path, std::string const& key, int mode);

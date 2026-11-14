@@ -23,7 +23,7 @@ inline float scale(float configured,double ageMs) {
 }
 // Stage 7 seam: replace with the muzzle attachment's SilenceModifier boolean.
 // Do not infer suppression from gun IDs, sound names or animation clips.
-inline bool suppressedByAttachment() { return false; }
+inline bool suppressedByAttachment(float scale=1.f) { return scale<=0; }
 inline bool available(std::optional<pack::MuzzleFlash> const& settings,int locator) {
     return settings && settings->texture && std::isfinite(settings->scale) && locator>=0;
 }

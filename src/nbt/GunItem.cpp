@@ -115,6 +115,10 @@ int magazineLevel(GunItemState const& state,pack::GunData const& data) {
 int maxAmmoCount(GunItemState const& state,pack::GunData const& data) {
     return gun::attachmentCapacity(data,magazineLevel(state,data));
 }
+float adsTime(GunItemState const& state,pack::GunData const& data) {
+    return static_cast<float>(pack::attachmentProperty(TaczMod::getInstance().gunPacks(),data,state.attachments,
+        data.aimTime,"ads","ads_addend"));
+}
 
 nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& path, std::string const& key, int mode) {
     if (path.size() > 64) return {};

@@ -410,6 +410,8 @@ void update() {
     published.cameraAllowed = session && session->cameraAllowed;
     published.cameraAim = session ? session->context.aimingProgress : 0;
     published.cameraZoom = session ? session->cameraZoom : 1;
+    published.muzzleFlashScale=session && session->itemState
+        ? pack::attachmentFlashScale(TaczMod::getInstance().gunPacks(),session->entry->data,session->itemState->attachments) : 1.f;
     if (debug::freezePose && currentGun == publishedGun && published.world == world) return;
     model::GunRenderState renderState;
     pack::RenderAttachments attachments{};

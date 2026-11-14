@@ -739,13 +739,13 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
     auto request=anim::takeMuzzleRequest(pose.world,pose.shellEpoch);
     bool available=model::muzzle::available(gun.muzzleSettings,gun.muzzleBone);
     if (request) {
-        state.trigger(*request,available && !model::muzzle::suppressedByAttachment());
+        state.trigger(*request,available && !model::muzzle::suppressedByAttachment(pose.muzzleFlashScale));
         if (!available && !gun.muzzleMissingLogged) {
             logger().info("[muzzle-unavailable] gun={} missing texture/locator or invalid scale; no substitute flash",pose.gun->toString());
             gun.muzzleMissingLogged=true;
         }
     }
-    if (!state.expire(shellWallMillis()) || !available) return;
+    if (!state.expire(shellWallMillis()) || !available || model::muzzle::suppressedByAttachment(pose.muzzleFlashScale)) return;
     int bone=gun.muzzleBone;
     // Functional locator cubes are hidden by gunVisibility; only ancestors gate it.
     if (!gun.frame.parentVisible[bone]) return;
@@ -811,7 +811,7 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
         auto matrix=screen.camera.worldMatrixStack->push(false);
         matrix.stack->_isDirty=true;
         matrix.mat->_m=base*correction*(*state.captured)
-            *model::muzzle::layerTransform(settings.scale,now-shot.at,shot.rotation,layer==1);
+            *model::muzzle::layerTransform(settings.scale*pose.muzzleFlashScale,now-shot.at,shot.rotation,layer==1);
         try {
             if (muzzleLayerDiagnostic.draws(layer==1)) {
                 auto* material=layer==1 ? energy : background;

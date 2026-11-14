@@ -111,7 +111,7 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
         if (decision.action==AttachmentExchangeAction::InstallAndReturnOldToSource) afterItem=old;
     }
     std::vector<AttachmentSlotChange<ItemStack>> changes;
-    int returned=0,capacity=entry->data.ammoAmount;
+    int returned=0,capacity=entry->data.ammoAmount,overflow=0;
     if (type=="EXTENDED_MAG") {
         auto installedNow=readInstalledAttachments(allowed,bridge.read);
         capacity=attachmentCapacity(entry->data,pack::attachmentMagLevel(packs,entry->data,installedNow));
@@ -150,7 +150,14 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
             else found->after=next;
             remaining-=add;
         }
-        if (remaining) return "Inventory has no room for all magazine ammo; no items changed (make room and retry)";
+        overflow=remaining;
+        if (overflow) {
+            // Keep undelivered rounds on the gun until giveAmmo acknowledges an
+            // inventory insert/drop, exactly like the existing unload path.
+            auto pending=changes.front().after.mUserData->clone();
+            (*pending)["GunCurrentAmmoCount"]=IntTag{overflow};
+            changes.front().after.setUserData(std::move(pending));
+        }
     }
     auto matches=[&](int slot,ItemStack const& expected) {
         return serialize(inventory.getItem(slot))->toSnbt(SnbtFormat::Minimize)==serialize(expected)->toSnbt(SnbtFormat::Minimize);
@@ -169,6 +176,18 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
         return "Attachment transaction rollback failed; inventory was resynchronized, check server log";
     }
     if (committed==AttachmentCommit::RolledBack) return "Attachment transaction failed; original items restored";
+    if (overflow) {
+        auto expected=serialize(player.getSelectedItem())->toSnbt(SnbtFormat::Minimize);
+        auto valid=[&] { return player.getSelectedItemSlot()==gunSlot
+            && serialize(player.getSelectedItem())->toSnbt(SnbtFormat::Minimize)==expected; };
+        int delivered=giveAmmo(player,*entry->data.ammoId,overflow,valid);
+        if (delivered>0 && valid()) {
+            auto pending=readGun(player.getSelectedItem());
+            if (pending) { pending->ammo=overflow-delivered; writeSelectedGun(player,*pending,"attachment-ammo-return"); }
+        }
+        if (delivered<overflow) player.sendMessage("[TACZ] Some magazine ammo could not be dropped; remaining rounds retained in gun");
+        returned-=overflow-delivered;
+    }
     if (type=="EXTENDED_MAG") player.sendMessage("[TACZ] Magazine capacity="+std::to_string(capacity)
         +", returned="+std::to_string(returned)+(player.isCreative() ? "; creative magazine filled, no ammo returned"
             : "; magazine unloaded, chamber retained"));

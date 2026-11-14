@@ -12,7 +12,7 @@
 | 瞄具倍率 | `api/item/nbt/GunItemDataAccessor.java:334` 优先安装瞄具，zoom[ZoomNumber % length]；缺省第一档；无瞄具使用 iron_zoom。`client/resource/index/ClientAttachmentIndex.java:130` zoom>=1 | `src-client/client/gameplay/ClientAim.cpp:344,388` 发布现有 Snapshot；`src/model/Aiming.cpp:174` 世界倍率 FOV 和现有灵敏度；`src-client/client/animation/GunAnimation.cpp:141` 相机动画缩放 | 客户端读手持栈，无需新增；本版固定第一档，不提供切换键 |
 | 模型 FOV / views | `client/event/CameraSetupEvent.java:123`：模型 idle 用枪 model_fov；ADS 用配件 views_fov，回退配件 fov（index 构造），无配件回退枪 zoom_model_fov；`:99` 世界 FOV 用 magnificationToFov；`client/event/FirstPersonRenderGunEvent.java:170` views 为 1 起始视点索引 | `src-client/client/render/GunRenderer.cpp:1121` 已预留；`ClientAim.cpp:388` Snapshot 的 model FOV 接入现有插值。views 模型视点与 stencil 放大镜留后续，倍率/FOV 不依赖它 | 无需新 hook/包；不实现 stencil、倍率键、变体与 builtin scope |
 | ADS 时间 | `resource/modifier/custom/AdsModifier.java:39`：ads Modifier，缺失用旧 ads_addend；初值 gun aim_time | `ClientAim.cpp:344` 与 `src-server/server/Shooter.cpp:1190` 现有进度推进前取值；两端相同纯函数，保留 effectiveAdsTime 安全处理 | 无需新增；客户端预测，服务端进度权威 |
-| 后坐力 | `resource/modifier/custom/RecoilModifier.java:46,83`：recoil.pitch/yaw Modifier；旧 recoil_modifier.pitch/yaw 是 percent，针对每次采样值求值，不是改动画数组 | `src-client/client/gameplay/ClientRecoil.cpp:93` 附近的采样/端点；`src/model/CameraRecoil.cpp:69` 姿态/倍率乘数保持原顺序 | 客户端已有读取点；仅在保持每次采样顺序清晰时接入；无需新 hook/包 |
+| 后坐力 | `resource/modifier/custom/RecoilModifier.java:46,83`：recoil.pitch/yaw Modifier；旧 recoil_modifier.pitch/yaw 是 percent；实际调用 `client/event/CameraSetupEvent.java:215` 对 ADS/趴下综合系数求值后传给随机曲线生成 | `src-client/client/gameplay/ClientRecoil.cpp:93` 系数计算后分轴求值，随后原随机曲线生成保持不变 | 客户端已有读取点；每次开火保存曲线，配件变化不改已有尾段；无需新 hook/包 |
 | 散布 | `resource/modifier/custom/InaccuracyModifier.java:45`：inaccuracy 影响普通姿态，不影响 AIM/SNEAK；aim_inaccuracy、sneak_inaccuracy、lie_inaccuracy 各自覆盖；旧 inaccuracy_addend 作普通加数 | `src-server/server/Shooter.cpp:394` 在 `authInputInaccuracy` 现有姿态/开火模式计算边界求值；纯函数可先提供和测试 | 服务端权威；若边界不清晰则延期，不加新包 |
 | 弹速/重量等 | `resource/modifier/custom/AmmoSpeedModifier.java:33` ammo_speed；`WeightModifier.java:38` weight_modifier，旧 weight 加数；其它 custom 各自读 damage、rpm、armor_ignore、effective_range 等 | 当前 GunData 已有初值，静态求值器支持通用三项；重量尚无统一移动语义，不冒充已接入；弹速在服务端弹道构造读取点可后续接入 | 无需新 hook 的纯函数可做；未接入项目逐项记录 |
 | 消音与火焰 | `resource/modifier/custom/SilenceModifier.java:34,54`：silence.distance Modifier（旧 distance_addend），use_silence_sound 为 OR；`client/particle/MuzzleParticleManager.java:497,537` 从枪口配件及 exclusive 取消音布尔/flash_hider；display.show_muzzle 是原枪口模型可见性，不是火焰开关 | `src/model/MuzzleFlash.h` suppressedByAttachment 已预留；`src-client/client/render/GunRenderer.cpp:742` 触发前接入 Snapshot 中枪口效果。`src/model/AttachmentRenderState.h:7` 已处理 show_muzzle，不重复混淆 | 仅客户端视觉，无需新 hook/包；音效另列 |
@@ -39,8 +39,10 @@
 | 1 设计 | 源码核对完成 | 本提交；未做游戏实测 |
 | 2 扩容 | 已实现，离线测试构建中 | `src/gun/AttachmentEffects.h` 容量/装卸纯函数；`src/pack/AttachmentEffects.h` exclusive 优先；`GunItem.cpp` 同 NBT 求值；服务端脚本/装弹、客户端预测/动画及 HUD 分母；`AttachmentItem.cpp` 多格事务含退弹回滚 |
 | 3 瞄具 | 已实现，待双端构建/实机 | `src/gun/AttachmentEffects.h` scopeView 固定第一档；`ClientAim.cpp` 同步世界倍率/灵敏度/模型 FOV Snapshot；`GunRenderer.cpp` 使用该模型 FOV；`GunAnimation.cpp` 相机动画缩放同倍率。未装瞄具原值返回 |
-| 4 消音/静态属性 | 待实现 | 接入方案如上 |
+| 4 消音/静态属性 | 已实现，待双端构建/实机 | 消音/flash_hider 接入现有火焰开关及比例；ADS 时间双端；后坐力系数客户端；散布服务端在热修正前。三项求值和旧字段兼容、无配件逐点回归均有离线测试 |
 
 所有 Java 行为结论均为源码确定；Bedrock 视觉、库存事务与跨帧同步效果仍待实机。stencil 镜内放大、内置/变体瞄具、倍率切换和 function 脚本不在本版范围。最终构建、用例数、符号和 SHA256 将在完成实现后补充。
 
-阶段 2 暂定边界：背包不足容纳整个退弹时拒绝换件并保留全部原状态，区别于 Java 背包满时落地。这样配件、枪弹药与所有退弹槽位可以复用 force-balance 写入和 tracked-slot 同步，任何写入失败都尝试完整回滚。dummy 返还遵循 MaxDummyAmmo 上限；燃料清空不返还；背包直读跳过；膛内弹 NBT 始终不动。创造优先填新容量，包含原弹匣为空的情况，遵循用户已决定语义。
+阶段 2 最终边界：配件、枪弹药与背包可容纳的退弹槽位先复用 force-balance / tracked-slot 多格事务，任何写入失败都尝试完整回滚。超出背包空间的弹药暂保留在枪内，事务成功后调用既有 `giveAmmo` 落地路径，仅扣除已确认返还的数量（与既有卸弹保护相同）。若落地失败，提示并保留未返还弹药，不丢弹；这种失败情况下可能临时超容，需实机覆盖。dummy 返还遵循 MaxDummyAmmo 上限；燃料清空不返还；背包直读跳过；膛内弹 NBT 始终不动。创造优先填新容量，包含原弹匣为空的情况，遵循用户已决定语义。
+
+阶段 4 延期项：silence 音效未接入，保持原声音；没有新增音频资源路径。重量、弹速以及 damage/rpm/armor 等仅通用纯函数可求值，未接入实际游戏消费点；movement/recoil_push 替换、function 脚本均不执行。带 function 的单项 Modifier 整体跳过，避免伪称 Java 脚本兼容。内置配件、变体与 exclusive-only 未注册 ID 留后续。以上均不需要本次新增 hook/包；未提出新 hook 请求。
