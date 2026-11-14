@@ -220,7 +220,8 @@ TEST_CASE("Scope upload batch coalesces only contiguous ranges sharing local fra
 }
 TEST_CASE("Scope optimized clipping matches frozen 0.4.85 reference table") {
     for (auto const& mask:std::vector<Window>{{},{square(-.5,.5)},{square(-2,2)},
-        {square(2,3)},{square(-.5,.5),square(-.5,.5)},{{{0,0},{0,0},{0,0}}}})
+        {square(2,3)},{square(-.5,.5),square(-.5,.5)},{{{0,0},{0,0},{0,0}}},
+        {{{-1,-1},{-1,1},{1,1},{1,-1}}}})
         for (int scenario=0;scenario<5;++scenario) {
             auto source=quad(); auto matrix=glm::mat4(1);
             if (scenario==1) source[0].pos.z=source[3].pos.z=-.5f;
@@ -303,6 +304,14 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
         for (auto const& g:rigid.groups) if (model::drawableRigidBone(gf,g.bone)) {
             auto clip=projection*mv*gf.world[g.bone];
             auto c=subtract(model::packedRepeatUVQuads(g.vertices),clip,w); gunRemaining+=c.stats.output;
+            auto old=reference::subtract(model::packedRepeatUVQuads(g.vertices),clip,w);
+            REQUIRE(c.untouched.size()==old.untouched.size()); REQUIRE(c.clipped.size()==old.clipped.size());
+            for (auto pair:{std::pair{&c.untouched,&old.untouched},std::pair{&c.clipped,&old.clipped}})
+                for (size_t j=0;j<pair.first->size();++j) {
+                    CHECK((*pair.first)[j].pos==(*pair.second)[j].pos);
+                    CHECK((*pair.first)[j].uv==(*pair.second)[j].uv);
+                    CHECK((*pair.first)[j].normal==(*pair.second)[j].normal);
+                }
             gunAffected+=c.stats.intersecting; gunTriangles+=c.stats.triangles;
             for (auto const* output:{&c.untouched,&c.clipped}) for (auto const& polygon:projectQuads(*output,clip))
                 for (auto const& mask:w) CHECK(area(intersect(polygon,mask))<2e-6);

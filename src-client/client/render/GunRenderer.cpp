@@ -269,7 +269,7 @@ struct RenderCounters {
     size_t warmFrames=0;
     double warmMs=0,warmMax=0,warmPrepare=0,warmDraw=0;
     size_t scopeFrames=0,scopeUploads=0,scopeMaxUploads=0;
-    std::array<double,4> scopeMs{},scopeMaxMs{};
+    std::array<double,6> scopeMs{},scopeMaxMs{};
 } counters;
 bool waitingForResources = false;
 uint64_t boundPackGeneration=0;
@@ -406,7 +406,7 @@ void inspectCachedMesh(mce::Mesh const& mesh,int bone,std::string const& name,gl
             bone,i,p.x,p.y,p.z,p.x+origin.x,p.y+origin.y,p.z+origin.z,slot==8 ? "half4" : "float3");
     }
 }
-mce::Mesh uploadMesh(ScreenContext& screen, std::span<model::Vertex const> vertices, bool twoSided,uint& uploadedCount,float* uploadDelta=nullptr) {
+mce::Mesh uploadMesh(ScreenContext& screen, std::span<model::Vertex const> vertices, bool twoSided,uint& uploadedCount,float* uploadDelta=nullptr,double* bufferedEndMs=nullptr) {
     // Gun-only upload/cache boundary; Java UVs stay untouched in GeoModel and
     // rigid groups. Arms have a separate uploader. No per-frame default rebuild.
     auto safeVertices=model::packedRepeatUVQuads(vertices);
@@ -438,7 +438,9 @@ mce::Mesh uploadMesh(ScreenContext& screen, std::span<model::Vertex const> verti
             for (int axis=0;axis<3;++axis) *uploadDelta=std::max(*uploadDelta,std::abs(positions[i][axis]-vertices[source].pos[axis]));
         }
     }
+    auto endStart=bufferedEndMs ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     auto mesh=batch.end(Tessellator::UploadMode::Buffered, "tacz gun", SupplementaryFieldAutoGenerationMode{});
+    if (bufferedEndMs) *bufferedEndMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-endStart).count();
     if (debug::meshDiagnostics) {
         // Read-only 1.26.51 layout evidence; never construct/mutate the SDK's
         // empty VertexLayout placeholder. Bounds-check before inspecting raw bytes.
@@ -877,7 +879,7 @@ struct ScopeFrame {
     glm::mat4 clipFromGun{1};
     model::scope::Stats stats;
     size_t uploads=0,groups=0,reused=0;
-    std::array<double,4> ms{}; // bounds, polygon clipping, Tessellator/Buffered, renderMesh
+    std::array<double,6> ms{}; // bounds, clipping, Tessellator/Buffered, renderMesh, Buffered end subset, batch preparation
 };
 using ScopeClock=std::chrono::steady_clock;
 double scopeElapsed(ScopeClock::time_point start) {
@@ -889,6 +891,7 @@ void appendWindowGroup(GunVisual& asset,size_t index,glm::mat4 const& clip,
     auto const& group=asset.rigid.groups[index];
     if (!model::drawableRigidBone(asset.frame,group.bone)) return;
     ++frame.groups;
+    auto prepareStart=ScopeClock::now();
     if (asset.windowSource.size()!=asset.rigid.groups.size()) {
         asset.windowSource.clear(); asset.windowSource.reserve(asset.rigid.groups.size());
         for (auto const& g:asset.rigid.groups) asset.windowSource.push_back(model::packedRepeatUVQuads(g.vertices));
@@ -904,6 +907,7 @@ void appendWindowGroup(GunVisual& asset,size_t index,glm::mat4 const& clip,
         }
     }
     auto localClip=clip*asset.frame.world[group.bone];
+    frame.ms[5]+=scopeElapsed(prepareStart);
     model::scope::Cut cut;
     auto boundsStart=ScopeClock::now();
     bool distant=model::scope::disjoint(asset.windowSource[index],localClip,window);
@@ -923,6 +927,7 @@ void appendWindowGroup(GunVisual& asset,size_t index,glm::mat4 const& clip,
     frame.stats.output+=cut.stats.output;
     // Preserve precisely the old per-piece local frame. Animated bone matrices
     // remain draw constants, never baked into half-precision vertex positions.
+    prepareStart=ScopeClock::now();
     for (auto const* piece:{&cut.untouched,&cut.clipped}) {
         if (piece->empty()) continue;
         auto first=batch.vertices.size(); auto origin=model::localMeshOrigin(*piece);
@@ -933,6 +938,7 @@ void appendWindowGroup(GunVisual& asset,size_t index,glm::mat4 const& clip,
             draws.back().range.count+=piece->size();
         else draws.push_back({{index,first,piece->size(),origin},false});
     }
+    frame.ms[5]+=scopeElapsed(prepareStart);
 }
 size_t drawWindowBatch(ScreenContext& screen,GunVisual& asset,model::scope::Batch batch,std::vector<WindowDraw> const& draws,bool twoSided,
     mce::MaterialPtr const& material,TextureVariant const& texture,ScopeFrame& frame) {
@@ -942,7 +948,7 @@ size_t drawWindowBatch(ScreenContext& screen,GunVisual& asset,model::scope::Batc
         entry.staticGpu.mesh.reset(); entry.staticGpu.count=0;
         if (!entry.staticBatch.vertices.empty()) {
             auto start=ScopeClock::now();
-            entry.staticGpu.mesh.emplace(uploadMesh(screen,entry.staticBatch.vertices,twoSided,entry.staticGpu.count));
+            entry.staticGpu.mesh.emplace(uploadMesh(screen,entry.staticBatch.vertices,twoSided,entry.staticGpu.count,nullptr,&frame.ms[4]));
             frame.ms[2]+=scopeElapsed(start); ++frame.uploads;
         }
         entry.staticReady=true;
@@ -953,7 +959,7 @@ size_t drawWindowBatch(ScreenContext& screen,GunVisual& asset,model::scope::Batc
         entry.gpu.mesh.reset(); entry.gpu.count=0;
         if (!batch.vertices.empty()) {
             auto start=ScopeClock::now();
-            entry.gpu.mesh.emplace(uploadMesh(screen,batch.vertices,twoSided,entry.gpu.count));
+            entry.gpu.mesh.emplace(uploadMesh(screen,batch.vertices,twoSided,entry.gpu.count,nullptr,&frame.ms[4]));
             frame.ms[2]+=scopeElapsed(start); ++frame.uploads;
         }
         entry.previous=std::move(batch); entry.twoSided=twoSided;
@@ -1493,12 +1499,13 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     auto elapsed=std::chrono::duration<double>(now-counters.start).count();
     if (elapsed>=1) {
-        if (scope) logger().info("[scope-window] world={} client={} gun={} attachment=tacz:scope_acog_ta31 packGeneration={} frame={} backend={} path={} p={} O={} W={} groups={} triangles={} affectedTriangles={} outputTriangles={} uploads={} reusedBuffers={} timedFrames={} uploadsMean={:.2f} uploadsMax={} boundsMean={:.4f} boundsMax={:.4f} clipMean={:.4f} clipMax={:.4f} uploadMean={:.4f} uploadMax={:.4f} submitMean={:.4f} submitMax={:.4f} ms CPU-only-current-frame=true GPU-not-timed",
+        if (scope) logger().info("[scope-window] world={} client={} gun={} attachment=tacz:scope_acog_ta31 packGeneration={} frame={} backend={} path={} p={} O={} W={} groups={} triangles={} affectedTriangles={} outputTriangles={} uploads={} reusedBuffers={} timedFrames={} uploadsMean={:.2f} uploadsMax={} boundsMean={:.4f} boundsMax={:.4f} clipMean={:.4f} clipMax={:.4f} uploadMean={:.4f} uploadMax={:.4f} submitMean={:.4f} submitMax={:.4f} bufferedEndMean={:.4f} bufferedEndMax={:.4f} batchMean={:.4f} batchMax={:.4f} ms geometry=current-frame timings=interval-per-frame GPU-not-timed",
             pose.world,pose.client,gunId->toString(),packGeneration,pose.frame,lighting,path,progress,scope->ocular.size(),scope->window.size(),
             scope->groups,scope->stats.triangles,scope->stats.intersecting,scope->stats.output,scope->uploads,scope->reused,
             counters.scopeFrames,double(counters.scopeUploads)/counters.scopeFrames,counters.scopeMaxUploads,
             counters.scopeMs[0]/counters.scopeFrames,counters.scopeMaxMs[0],counters.scopeMs[1]/counters.scopeFrames,counters.scopeMaxMs[1],
-            counters.scopeMs[2]/counters.scopeFrames,counters.scopeMaxMs[2],counters.scopeMs[3]/counters.scopeFrames,counters.scopeMaxMs[3]);
+            counters.scopeMs[2]/counters.scopeFrames,counters.scopeMaxMs[2],counters.scopeMs[3]/counters.scopeFrames,counters.scopeMaxMs[3],
+            counters.scopeMs[4]/counters.scopeFrames,counters.scopeMaxMs[4],counters.scopeMs[5]/counters.scopeFrames,counters.scopeMaxMs[5]);
         logger().info("[gun-render] path={} rtx={} deferred={} seconds={:.2f} frames={} hooks={} builds={} gunDrawCalls={} armDrawCalls={} gunCallsPerFrame={:.2f} lastGunCalls={} cacheHits={} cacheMisses={} CPUmean={:.3f} CPUmax={:.3f} prepareMean={:.3f} gunAndArmDrawMean={:.3f} ms poseChanges={} animFrame={} poseRev={} matrixRev={} invalidMeshes={} groups={} firstPerson={} meshDiagnostics={} trace=call-site-only GPU-not-timed",
             path,lighting==1,lighting==2,elapsed,counters.frames,counters.hooks,counters.builds,counters.draws,counters.armDraws,
             double(counters.draws)/counters.frames,gunCalls,counters.cacheHits,counters.cacheMisses,counters.totalMs/counters.frames,counters.maxMs,

@@ -217,6 +217,7 @@ Cut subtract(std::span<Vertex const> quads,glm::mat4 const& m,Window const& wind
         Polygon const* polygon;
         glm::dvec2 lo,hi;
         std::vector<glm::dvec3> edges;
+        bool certified=true;
     };
     std::vector<Mask> masks;
     for (auto const& polygon:window) {
@@ -225,7 +226,10 @@ Cut subtract(std::span<Vertex const> quads,glm::mat4 const& m,Window const& wind
         for (size_t i=0;i<polygon.size();++i) {
             mask.lo=glm::min(mask.lo,polygon[i]); mask.hi=glm::max(mask.hi,polygon[i]);
             mask.edges.push_back(line(polygon[i],polygon[(i+1)%polygon.size()]));
+            mask.certified&=cross(polygon[(i+1)%polygon.size()]-polygon[i],
+                polygon[(i+2)%polygon.size()]-polygon[(i+1)%polygon.size()])>=0;
         }
+        mask.certified&=area(polygon)>epsilon;
         masks.push_back(std::move(mask));
     }
     for (size_t q=0;q+4<=quads.size();q+=4) for (auto indices:{std::array<size_t,3>{0,1,2},{0,2,3}}) {
@@ -263,8 +267,8 @@ Cut subtract(std::span<Vertex const> quads,glm::mat4 const& m,Window const& wind
                 }
                 // Convex half-plane certificates avoid rebuilding a polygon
                 // intersection for the overwhelmingly common inside/outside case.
-                bool covered=true,separated=false;
-                for (auto l:cached.edges) {
+                bool covered=cached.certified,separated=false;
+                if (cached.certified) for (auto l:cached.edges) {
                     bool allOutside=true;
                     for (auto v:fp) {
                         double d=glm::dot(l,glm::dvec3(v,1));
