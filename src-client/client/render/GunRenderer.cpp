@@ -1051,7 +1051,7 @@ size_t drawWindowBatch(ScreenContext& screen,GunVisual& asset,model::scope::Batc
             auto nativeCount=gpu.mesh->mVertexCount.get();
             logger().warn("[scope-range] EXPERIMENTAL firstVertex={} vertexCount={} sides={} passedStart={} passedCount={} nativeMode={} nativeVertexCount={} CPUpositions={} CPUindices={} (CPU metadata only; does not prove GPU range units; /taczscope perf 0 restores safe submissions)",
                 range.first,range.count,sides,range.first*sides,range.count*sides,
-                static_cast<int>(gpu.mesh->mPrimitiveMode.get()),nativeCount.value_or(0),data.mPositions->size(),data.mIndices->size());
+                static_cast<int>(gpu.mesh->mPrimitiveMode),nativeCount.value_or(0),data.mPositions->size(),data.mIndices->size());
             entry.loggedRange=true;
         }
         auto const& group=asset.rigid.groups[range.group];
