@@ -105,7 +105,7 @@ void registerAmmoItem(uint64_t token) {
     // through a real temporary stack before inspecting any descriptor argument
     // in that global hook. Never insert, drop or spawn this temporary stack.
     Inspect guard;
-    ItemStack stack; stack.reinit("tacz:ammo",1,0);
+    ItemStack stack(ItemStack::EMPTY_ITEM()); stack.reinit("tacz:ammo",1,0);
     if (stack.isNull()) return;
     auto descriptor=stack.getDescriptor();
     auto item=descriptor.getItem();

@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.89] - 2026-11-14
+
+### Fixed
+
+- Restore server target-block identity through the MCAPI `TargetBlock::$vftable()` after the runtime data export repair. Check the table once at startup using readable-memory validation and guarded access; retain the exact `minecraft:target` workaround as a fallback, warning once per process. Add `/taczhole target` read-only diagnostics and offline identity/gate tests. Copy the native empty ItemStack in existing NBT paths to avoid the newly missing server default constructor. Bullet-hole gates and the deferred native projectile/redstone callback remain unchanged. Both Release builds pass with missing=0/weak=0; all 920 tests pass. No new hooks or packets; see `docs/TARGET-BLOCK-VFTABLE-0.4.89.md`. Version 0.4.88 is reserved for the parallel tooltip branch.
+
 ## [0.4.88] - 2026-11-14
 
 ### Fixed

@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.87**（2026-11-14）：配件数据加载与 give attachment（0.4.75），判定与装卸纯逻辑（0.4.76），提示对齐与 attach/detach 命令（0.4.77，待实机），曳光弹长度只读诊断（0.4.78，待实机采样），提示 Shift 修复（0.4.79，待实机），第一人称配件模型显示（0.4.80，待实机）；MC 1.26.60 / LL 26.60.7。经典皮肤绑定已回退，见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md)。；0.4.86 已实现回调单对象关联、析构失效与 VirtualQuery/SEH 加固，64×32 安全回退；待实机，见 [SKIN-ARMS-0.4.86](SKIN-ARMS-0.4.86.md)
+> 当前开发版本 **0.4.89**（2026-11-14）：服务端靶方块恢复 MCAPI vftable 判定，启动自检失败保留名称退路；待实机，见 [TARGET-BLOCK-VFTABLE-0.4.89](TARGET-BLOCK-VFTABLE-0.4.89.md)。配件数据加载与 give attachment（0.4.75），判定与装卸纯逻辑（0.4.76），提示对齐与 attach/detach 命令（0.4.77，待实机），曳光弹长度只读诊断（0.4.78，待实机采样），提示 Shift 修复（0.4.79，待实机），第一人称配件模型显示（0.4.80，待实机）；MC 1.26.60 / LL 26.60.7。经典皮肤绑定已回退，见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md)。；0.4.86 已实现回调单对象关联、析构失效与 VirtualQuery/SEH 加固，64×32 安全回退；待实机，见 [SKIN-ARMS-0.4.86](SKIN-ARMS-0.4.86.md)
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -280,7 +280,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 近战附件来源（M5） | Java 的 V 键附带打击除枪本体外还读附件的近战数据；本项目配件系统在阶段 7 | 并入阶段 7 与配件系统一起做，`bayonet_muzzle` 动画为 M5 预留 |
 | --- | --- | --- |
 | 子弹命中方块时调用原版 onProjectileHit（标靶红石、钟等） | ⬜ 搁置（2026-11-06） | **Bedrock TargetBlock 需要 ProjectileComponent，当前 tacz:bullet 没有该组件；按用户要求停止接入。** Java TACZ 在 AmmoHitBlockEvent 未取消后、爆炸/弹孔前调用原版行为。仅移动 actor 到命中点不能通过门禁；可选方案与资格/命中数据要求见 [PROJECTILE-BLOCK-26.60](PROJECTILE-BLOCK-26.60.md)。未改子弹组件/类型，未接入回调。 |
-| 升级到 LeviLamina 26.60 / MC 1.26.60 | 🔧 双端链接通过，待实机验收 | **用户新决定（2026-11-06）：server 临时按方块 ID 判断靶方块，client 保留 vftable，待 LL 修复 server 导出后恢复。** 0.4.26 双端 Release 编译/链接成功，缺失符号均为 0；484 用例 / 1,330,026 断言通过，双端产物与 BP/RP 已 stage。未部署/未发布；hi2 与 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60` 的 LL 由用户自行升到 26.60.3，本轮不操作实例。保留 overlay/helper/cursor 风险和原生手臂搁置状态，详见 [PORT-26.60](PORT-26.60.md) |
+| 升级到 LeviLamina 26.60 / MC 1.26.60 | 🔧 双端链接通过，待实机验收 | **2026-11-14 / 0.4.89：用户更新 bedrock_runtime_data 后 server TargetBlock::$vftable 正向 DLL 探针 link=0；已恢复类型判定，启动自检失败仅走原 ID 退路，待实机，见 [TARGET-BLOCK-VFTABLE-0.4.89](TARGET-BLOCK-VFTABLE-0.4.89.md)。** 0.4.26 的 484 用例 / 1,330,026 断言与双端 Release 成功属于历史验收；原生标靶红石/钟回调仍搁置。未部署，本轮不操作实例；升级历史与 overlay/helper/cursor 风险见 [PORT-26.60](PORT-26.60.md) |
 | 粒子后续（暂缓） | 等粒子 API 完善 | **用户决定（2026-11-05）：粒子相关等粒子 API 完善后再做。** 包含：爆炸粒子两个问题（0.4.29 实测，2026-11-07：约 32 格外不显示；RPG/M320 半透明，原因均未查）、campfire 尾迹碰撞（含碰撞组件的定义被引擎丢弃，原因未定位）、`smoke` / `mycelium` 迁移为自定义粒子（解决 AWP 距离与首段）、Java 任意粒子到 Bedrock 的映射（枪包扫描见下）、运行时直接注册粒子定义（TACZ 1.2.0 枪包可能自带粒子）、回收监控。**已完成的 campfire 尾迹保持现状。** 现有枪包实际用到的 Java 粒子：`mycelium` 17、`campfire_signal_smoke` 3、`lava` 4、`end_rod` 2、`crit` 2、`smoke` 1（另 11 处名字为空，模板未填，忽略）。SBM 2.6.2 SnowStorm 与枪口烟尘只读审计见 [SBM-2.6.2-SNOWSTORM-AUDIT](SBM-2.6.2-SNOWSTORM-AUDIT.md)。 |
 | 经典皮肤绑定 | ⏸ 0.4.73 实机崩溃，已回退，代码在分支 `shelved-skin-bind-0.4.73` | 崩溃详情见阶段 6。2026-11-14：LL 确认 ThreadOwner 只剩 mObject，0.4.72 内容探针实测支持直接读取；本版删除旧门、按经典几何名绑定引擎纹理，保留更新中/dirty/身份/发布检查，无新增 hook。此前等待 API 的决定已由本次任务更新；ClientSkin 同步与换肤并发仍待验。见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md)。 |
 | 原生手臂路线（引擎自己画带皮肤的手，TACZ 只控制姿态） | ⬜ 搁置（2026-11-06） | **D2 实测崩溃，用户决定搁置分支 `native-arm-d1`，优先做 26.60 升级。** D2（`89099b3`，在 D1 基础上再加 `Model::dataDrivenDraw`、`ModelPart::generateBoneTransformMatrices` 两个只读 hook，后者 vectorcall）部署到 hi2 后，用户空手执行 `/taczarm diag 30` 即崩溃；D1 单独运行时无崩溃，故疑点在 D2 新增的两个 hook 或其观察代码，**未分析转储、未定位原因**。之前的说明保留如下：| **用户决定（2026-11-06）：继续推进。** 理由：原生玩家渲染本身支持皮肤、宽细手臂、袖层、Persona 和自定义模型，可以绕开经典皮肤读取所需的、可能永远不会开放的 marketplace 相关 API。可行性调查见 `Temp/opencode/native-arm-feasibility.md`。分阶段：D1 只读观察（已完成）→ D2 观察矩阵最终被谁使用 → E1 有限姿态覆盖实验 → E2 复杂皮肤、生命周期与三后端 |
@@ -295,6 +295,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
 | 0.4.88 | 11-14 | 类型化 HoverTextRenderer update hook：原生框更新前文本选择、布局/绘制采用诊断与自绘退路；Shift 16 名上限保持，待实机，见 [TOOLTIP-NATIVE-0.4.88](TOOLTIP-NATIVE-0.4.88.md) |
+| 0.4.89 | 11-14 | 服务端恢复 TargetBlock::$vftable 类型判定，启动可读性自检与一次警告、名称退路、只读 /taczhole target；原生红石回调仍搁置，待实机，见 [TARGET-BLOCK-VFTABLE-0.4.89](TARGET-BLOCK-VFTABLE-0.4.89.md)；0.4.88 为并行分支预留 |
 | 0.4.86 | 11-14 | 第一人称经典皮肤手臂防崩恢复：回调单对象关联、析构失效、保护读取与诊断；64×32 回退默认臂；已实现/待实机，见 [SKIN-ARMS-0.4.86](SKIN-ARMS-0.4.86.md) |
 | 0.4.87 | 11-14 | 瞄具窗口性能优化：裁剪快速判定、上传合并与严格复用；实机性能待测，见 [SCOPE-PERF-0.4.87](SCOPE-PERF-0.4.87.md) |
 | 0.4.85 | 11-14 | 瞄具镜片 V1/V2：ACOG CPU 几何裁剪、黑镜面与 ADS 世界开窗；待实机，见 [SCOPE-LENS-V1V2-0.4.85](SCOPE-LENS-V1V2-0.4.85.md) |
