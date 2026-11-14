@@ -198,7 +198,7 @@ uint64_t tooltipWorld=0;
 thread_local bool tooltipRendering=false;
 thread_local std::string tooltipExpectedDraw;
 thread_local std::string tooltipDrawnKey;
-struct TooltipImage { float x,y; std::string path; };
+struct TooltipImage { float x,y; std::string path; float scale=1.f; };
 thread_local std::optional<TooltipImage> tooltipImage;
 
 class HitHandler final : public ll::network::PacketHandlerBase<HitHandler,net::HitFeedbackPacket> {
@@ -563,15 +563,15 @@ static_assert(std::is_same_v<decltype(std::declval<HoverRenderer&>().mFormattedC
 static_assert(sizeof(std::string)==32 && sizeof(decltype(HoverRenderer::mContent))==32);
 // Read bounded string bytes through the OS before hashing/copying an SDK field.
 // This checks lengths/capacities and readable storage, not the engine ABI itself.
+bool tooltipStringSnapshot(std::string const& from,std::string& to) {
+    if (!pack::nativeTooltipStorageValid(from.size(),from.capacity(),0,0)) return false;
+    to.resize(from.size()); if (to.empty()) return true;
+    SIZE_T read=0;
+    return ReadProcessMemory(GetCurrentProcess(),from.data(),to.data(),to.size(),&read) && read==to.size();
+}
 bool tooltipSnapshot(HoverRenderer const& renderer,std::string& content,std::string& formatted) {
-    auto const& source=renderer.mContent.get(); auto const& layout=renderer.mFormattedContent.get();
-    if (!pack::nativeTooltipStorageValid(source.size(),source.capacity(),layout.size(),layout.capacity())) return false;
-    auto copy=[](std::string const& from,std::string& to) {
-        to.resize(from.size()); if (to.empty()) return true;
-        SIZE_T read=0;
-        return ReadProcessMemory(GetCurrentProcess(),from.data(),to.data(),to.size(),&read) && read==to.size();
-    };
-    return copy(source,content) && copy(layout,formatted);
+    return tooltipStringSnapshot(renderer.mContent.get(),content)
+        && tooltipStringSnapshot(renderer.mFormattedContent.get(),formatted);
 }
 std::optional<pack::AttachmentTooltipVariants> matchedTooltip(std::string const& content) {
     std::lock_guard lock(cacheMutex);
@@ -640,7 +640,7 @@ void paintTooltipImage(MinecraftUIRenderContext& context,IClientInstance& client
     auto icon=std::move(*tooltipImage); tooltipImage.reset();
     context.flushText(0,std::nullopt);
     std::lock_guard lock(cacheMutex);
-    if (bindImages(context) && image(context,icon.path,{icon.x,icon.y},{16,16})) {
+    if (bindImages(context) && image(context,icon.path,{icon.x,icon.y},{16*icon.scale,16*icon.scale})) {
         if (iconDiagnostics.insert("tooltip:"+client.getScreenName()).second)
             logger().info("[item-icons] tooltip painted screen={} path={}",client.getScreenName(),icon.path);
     }
@@ -651,10 +651,11 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
     bool shift=shooter::tooltipShiftHeld();
     tooltipTrace("render",owner.mName.get(),shift,reinterpret_cast<uintptr_t>(&owner));
     std::string content,formatted;
-    if (!tooltipSnapshot(*this,content,formatted)) {
+    if (!tooltipStringSnapshot(mContent.get(),content)) {
         failNativeTooltip(pack::TooltipFallback::LayoutInvalid);
         origin(context,client,owner,pass); return;
     }
+    if (!tooltipStringSnapshot(mFormattedContent.get(),formatted)) failNativeTooltip(pack::TooltipFallback::LayoutInvalid);
     auto attachment=matchedTooltip(content);
     tooltipTrace(attachment ? "matched" : "native",
         owner.mName.get()+":contentBytes="+std::to_string(content.size())+":formattedBytes="+std::to_string(formatted.size()),
@@ -716,6 +717,14 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
                 auto cursor=mCursorPosition.get();
                 float x=std::clamp(cursor.x+12.f,4.f,viewport.x-width-8.f);
                 float y=std::clamp(cursor.y+8.f,4.f,viewport.y-height-8.f);
+                tooltipImage.reset();
+                {
+                    std::lock_guard lock(cacheMutex);
+                    auto icon=tooltipIcons.find(value);
+                    auto line=pack::tooltipAmmoIconLine(value,value);
+                    if (icon!=tooltipIcons.end() && line)
+                        tooltipImage=TooltipImage{x,y+*line*lineHeight*scale,icon->second,scale};
+                }
                 context.fillRectangle(RectangleArea{x-5,x+width+5,y-5,y+height+5},mce::Color{.06f,.02f,.09f,.95f},alpha);
                 mce::Color const border{.31f,0.f,1.f,.55f};
                 context.fillRectangle(RectangleArea{x-4,x+width+4,y-4,y-3},border,alpha);
@@ -730,6 +739,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
                     y+=lineHeight*scale;
                 }
                 context.flushText(0,std::nullopt);
+                paintTooltipImage(context,client);
                 return;
             }
         }
