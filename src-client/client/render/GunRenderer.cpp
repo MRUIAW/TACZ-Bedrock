@@ -145,11 +145,11 @@ int64_t shellWallMillis() {
 struct GunVisual {
     struct GroupMesh { std::optional<mce::Mesh> mesh; uint count=0; glm::vec3 origin{0}; };
     struct WindowMesh {
-        GroupMesh outside, changing;
-        std::vector<model::Vertex> outsideVertices, changingVertices;
+        GroupMesh gpu;
+        model::scope::Batch previous;
         bool twoSided=false;
     };
-    std::vector<std::unique_ptr<WindowMesh>> windowMeshes;
+    std::unique_ptr<WindowMesh> windowMeshes;
     std::vector<std::vector<model::Vertex>> windowSource;
     bool acog=false;
     bool                              failed = false; // logged once; retry after resource-scope refresh
@@ -284,7 +284,7 @@ void releaseVisual(GunVisual& visual) {
     if (visual.shellAsset) releaseVisual(*visual.shellAsset);
     visual.shellAsset.reset(); visual.shells.clear();
     visual.mesh.reset();
-    visual.windowMeshes.clear();
+    visual.windowMeshes.reset();
     visual.windowSource.clear();
     for (auto& variant:visual.rigidMeshes) variant.clear();
     visual.texture={}; visual.cutoutTexture={};
@@ -881,17 +881,11 @@ using ScopeClock=std::chrono::steady_clock;
 double scopeElapsed(ScopeClock::time_point start) {
     return std::chrono::duration<double,std::milli>(ScopeClock::now()-start).count();
 }
-bool sameVertices(std::vector<model::Vertex> const& a,std::vector<model::Vertex> const& b) {
-    if (a.size()!=b.size()) return false;
-    for (size_t i=0;i<a.size();++i) if (a[i].pos!=b[i].pos || a[i].uv!=b[i].uv || a[i].normal!=b[i].normal) return false;
-    return true;
-}
-size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::mat4 const& clip,
-    model::scope::Window const& window,bool twoSided,mce::MaterialPtr const& material,TextureVariant const& texture,ScopeFrame& frame) {
+void appendWindowGroup(GunVisual& asset,size_t index,glm::mat4 const& clip,
+    model::scope::Window const& window,ScopeFrame& frame,model::scope::Batch& batch) {
     auto const& group=asset.rigid.groups[index];
-    if (!model::drawableRigidBone(asset.frame,group.bone)) return 0;
+    if (!model::drawableRigidBone(asset.frame,group.bone)) return;
     ++frame.groups;
-    // Repeat UVs are split before clipping, while they still have parser rectangular topology.
     if (asset.windowSource.size()!=asset.rigid.groups.size()) {
         asset.windowSource.clear(); asset.windowSource.reserve(asset.rigid.groups.size());
         for (auto const& g:asset.rigid.groups) asset.windowSource.push_back(model::packedRepeatUVQuads(g.vertices));
@@ -911,34 +905,40 @@ size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::
     }
     frame.stats.triangles+=cut.stats.triangles; frame.stats.intersecting+=cut.stats.intersecting;
     frame.stats.output+=cut.stats.output;
-    if (asset.windowMeshes.size()!=asset.rigid.groups.size()) asset.windowMeshes.resize(asset.rigid.groups.size());
-    auto& entry=asset.windowMeshes[index];
-    if (!entry) entry=std::make_unique<GunVisual::WindowMesh>();
-    auto update=[&](GunVisual::GroupMesh& mesh,std::vector<model::Vertex>& old,std::vector<model::Vertex> const& vertices) {
-        if (entry->twoSided==twoSided && sameVertices(old,vertices) && (vertices.empty() || mesh.mesh)) { ++frame.reused; return; }
-        old=vertices; mesh.mesh.reset(); mesh.count=0;
-        if (vertices.empty()) return;
-        mesh.origin=model::localMeshOrigin(vertices);
-        auto local=vertices; for (auto& v:local) v.pos-=mesh.origin;
-        auto uploadStart=ScopeClock::now();
-        mesh.mesh.emplace(uploadMesh(screen,local,twoSided,mesh.count)); ++frame.uploads;
-        frame.ms[2]+=scopeElapsed(uploadStart);
-    };
-    update(entry->outside,entry->outsideVertices,cut.untouched);
-    update(entry->changing,entry->changingVertices,cut.clipped);
-    entry->twoSided=twoSided;
-    size_t calls=0;
-    for (auto const* mesh:{&entry->outside,&entry->changing}) {
-        if (!mesh->count) continue;
-        if (!mesh->mesh || !mesh->mesh->isValid()) throw std::runtime_error("scope CPU window mesh invalid");
-        auto matrix=screen.camera.worldMatrixStack->push(false); matrix.stack->_isDirty=true;
-        matrix.mat->_m=matrix.mat->_m.get()*model::localMeshMatrix(asset.frame.world[group.bone],mesh->origin);
-        try {
-            auto submitStart=ScopeClock::now();
-            mesh->mesh->renderMesh(screen,material,texture,0,mesh->count,OffscreenCaptureDescription{},nullptr);
-            frame.ms[3]+=scopeElapsed(submitStart); ++calls; ++counters.draws;
+    // Preserve precisely the old per-piece local frame. Animated bone matrices
+    // remain draw constants, never baked into half-precision vertex positions.
+    for (auto const* piece:{&cut.untouched,&cut.clipped})
+        batch.append(index,*piece,model::localMeshOrigin(*piece));
+}
+size_t drawWindowBatch(ScreenContext& screen,GunVisual& asset,model::scope::Batch batch,bool twoSided,
+    mce::MaterialPtr const& material,TextureVariant const& texture,ScopeFrame& frame) {
+    if (!asset.windowMeshes) asset.windowMeshes=std::make_unique<GunVisual::WindowMesh>();
+    auto& entry=*asset.windowMeshes;
+    if (entry.twoSided==twoSided && model::scope::reusable(entry.previous,batch)
+        && (batch.vertices.empty() || entry.gpu.mesh)) ++frame.reused;
+    else {
+        entry.gpu.mesh.reset(); entry.gpu.count=0;
+        if (!batch.vertices.empty()) {
+            auto start=ScopeClock::now();
+            entry.gpu.mesh.emplace(uploadMesh(screen,batch.vertices,twoSided,entry.gpu.count));
+            frame.ms[2]+=scopeElapsed(start); ++frame.uploads;
         }
-        catch (...) { pop(matrix); throw; }
+        entry.previous=std::move(batch); entry.twoSided=twoSided;
+    }
+    if (!entry.gpu.count) return 0;
+    if (!entry.gpu.mesh || !entry.gpu.mesh->isValid()) throw std::runtime_error("scope CPU window batch invalid");
+    size_t calls=0;
+    uint sides=twoSided ? 2 : 1;
+    for (auto const& range:entry.previous.ranges) {
+        auto const& group=asset.rigid.groups[range.group];
+        auto matrix=screen.camera.worldMatrixStack->push(false); matrix.stack->_isDirty=true;
+        matrix.mat->_m=matrix.mat->_m.get()*model::localMeshMatrix(asset.frame.world[group.bone],range.origin);
+        try {
+            auto start=ScopeClock::now();
+            entry.gpu.mesh->renderMesh(screen,material,texture,static_cast<uint>(range.first)*sides,
+                static_cast<uint>(range.count)*sides,OffscreenCaptureDescription{},nullptr);
+            frame.ms[3]+=scopeElapsed(start); ++calls; ++counters.draws;
+        } catch (...) { pop(matrix); throw; }
         pop(matrix);
     }
     return calls;
@@ -976,6 +976,7 @@ size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gu
     auto matrix=screen.camera.worldMatrixStack->push(false); matrix.stack->_isDirty=true;
     matrix.mat->_m=matrix.mat->_m.get()*mount;
     size_t calls=0;
+    model::scope::Batch batch;
     model::scope::Window const empty;
     try {
         // Ring is physical geometry and is never included in the subtraction mask.
@@ -983,8 +984,9 @@ size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gu
             for (size_t i=0;i<asset.rigid.groups.size();++i) if (model::scope::part(asset.model,asset.rigid.groups[i].bone)==phase) {
                 auto const& mask=phase==model::scope::Part::Body ? frame.ocular
                     : phase==model::scope::Part::Ocular ? frame.window : empty;
-                calls+=drawWindowGroup(screen,asset,i,frame.clipFromGun*mount,mask,twoSided,*material,texture,frame);
+                appendWindowGroup(asset,i,frame.clipFromGun*mount,mask,frame,batch);
             }
+        calls+=drawWindowBatch(screen,asset,std::move(batch),twoSided,*material,texture,frame);
     } catch (...) { pop(matrix); throw; }
     pop(matrix); return calls;
 }
@@ -1113,8 +1115,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     if (lastFovGun!=gunId) visual->modelFovAt.reset();
     if (lastFovGun!=gunId || lastWindowAttachments!=pose.attachments) {
-        for (auto& [id,v]:cache) v.windowMeshes.clear();
-        for (auto& [id,v]:attachmentCache) v.windowMeshes.clear();
+        for (auto& [id,v]:cache) v.windowMeshes.reset();
+        for (auto& [id,v]:attachmentCache) v.windowMeshes.reset();
     }
     lastWindowAttachments=pose.attachments;
     lastFovGun=gunId;
@@ -1382,13 +1384,15 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,progress);
         if (scope) {
             gunCalls+=drawScope(renderer,context,*visual,*scopeAsset,*scope,twoSided,materialIndex,alphaCompatibility);
+            model::scope::Batch batch;
             auto drawGroup=[&](size_t i) {
-                gunCalls+=drawWindowGroup(screen,*visual,i,scope->clipFromGun,scope->window,twoSided,*mat,texture,*scope);
+                appendWindowGroup(*visual,i,scope->clipFromGun,scope->window,*scope,batch);
             };
             if (blended) {
                 for (auto i:visual->opaqueGroups) drawGroup(i);
                 for (auto i:visual->alphaGroups) drawGroup(i);
             } else for (size_t i=0;i<visual->rigid.groups.size();++i) drawGroup(i);
+            gunCalls+=drawWindowBatch(screen,*visual,std::move(batch),twoSided,*mat,texture,*scope);
         } else if (path==0) {
             visual->mesh->renderMesh(screen, *mat, texture, 0, visual->vertexCount, OffscreenCaptureDescription{}, nullptr);
             ++gunCalls; ++counters.draws;

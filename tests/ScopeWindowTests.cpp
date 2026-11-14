@@ -13,6 +13,9 @@
 #include "pack/GunPackParser.h"
 
 using namespace tacz;
+namespace tacz::model::scope::reference {
+Cut subtract(std::span<Vertex const>,glm::mat4 const&,Window const&);
+}
 namespace {
 using namespace model::scope;
 Polygon square(double a,double b) { return {{a,a},{b,a},{b,b},{a,b}}; }
@@ -171,6 +174,75 @@ TEST_CASE("Scope conservative group rejection caches distant groups and clips ne
     CHECK_FALSE(disjoint(quad(),m,{}));
 }
 
+TEST_CASE("Scope upload batch preserves fragments attributes origins and range order table") {
+    for (auto const& mask:Window{Polygon{},square(-.5,.5),square(-2,2),square(2,3)})
+        for (bool nearCrossing:{false,true}) {
+            auto source=quad(); if (nearCrossing) source[0].pos.z=source[3].pos.z=-.5f;
+            auto cut=subtract(source,glm::mat4(1),mask.empty() ? Window{} : Window{mask});
+            Batch batch;
+            batch.append(3,cut.untouched,{.125f,0,0});
+            batch.append(3,cut.clipped,{0,.25f,0});
+            size_t cursor=0;
+            for (auto const& range:batch.ranges) {
+                CHECK(range.first==cursor); CHECK(range.group==3);
+                auto const& expected=range.origin.x!=0 ? cut.untouched : cut.clipped;
+                CHECK(range.count==expected.size());
+                for (size_t i=0;i<range.count;++i) {
+                    auto actual=batch.vertices[range.first+i]; actual.pos+=range.origin;
+                    CHECK(glm::length(actual.pos-expected[i].pos)<1e-7f);
+                    CHECK(actual.uv==expected[i].uv); CHECK(actual.normal==expected[i].normal);
+                }
+                cursor+=range.count;
+            }
+            CHECK(cursor==batch.vertices.size()); CHECK(reusable(batch,batch));
+        }
+}
+TEST_CASE("Scope upload reuse has zero tolerance even within a tenth pixel") {
+    Batch batch; batch.append(0,quad(),{0,0,0});
+    for (float pixels:{0.f,.025f,.099f,.101f,.25f,1.f}) {
+        auto changed=batch;
+        changed.vertices[0].pos.x+=pixels*2/1920;
+        CAPTURE(pixels);
+        CHECK(reusable(batch,changed)==(pixels==0));
+    }
+    auto changed=batch; changed.ranges[0].origin.x=.0625f;
+    CHECK_FALSE(reusable(batch,changed));
+    changed=batch; changed.vertices[0].uv.x+=.01f; CHECK_FALSE(reusable(batch,changed));
+    changed=batch; changed.vertices[0].normal.x+=.01f; CHECK_FALSE(reusable(batch,changed));
+}
+TEST_CASE("Scope upload batch coalesces only contiguous ranges sharing local frame") {
+    Batch batch;
+    batch.append(0,quad(),{0,0,0}); batch.append(0,quad(),{0,0,0});
+    batch.append(1,quad(),{0,0,0}); batch.append(1,quad(),{.0625f,0,0});
+    REQUIRE(batch.ranges.size()==3);
+    CHECK(batch.ranges[0].count==8); CHECK(batch.ranges[1].first==8); CHECK(batch.ranges[2].first==12);
+    batch.append(2,{},{}); CHECK(batch.ranges.size()==3);
+}
+TEST_CASE("Scope optimized clipping matches frozen 0.4.85 reference table") {
+    for (auto const& mask:std::vector<Window>{{},{square(-.5,.5)},{square(-2,2)},
+        {square(2,3)},{square(-.5,.5),square(-.5,.5)},{{{0,0},{0,0},{0,0}}}})
+        for (int scenario=0;scenario<5;++scenario) {
+            auto source=quad(); auto matrix=glm::mat4(1);
+            if (scenario==1) source[0].pos.z=source[3].pos.z=-.5f;
+            if (scenario==2) for (auto& v:source) v.pos={0,0,.5};
+            if (scenario==3) { matrix[0][3]=1; matrix[3][3]=.2; matrix[3][2]=.05; }
+            if (scenario==4) matrix[3][3]=-1;
+            auto expected=reference::subtract(source,matrix,mask),actual=subtract(source,matrix,mask);
+            CAPTURE(scenario);
+            CHECK(actual.stats.triangles==expected.stats.triangles);
+            CHECK(actual.stats.intersecting==expected.stats.intersecting);
+            CHECK(actual.affected==expected.affected);
+            for (auto pair:{std::pair{&actual.untouched,&expected.untouched},std::pair{&actual.clipped,&expected.clipped}}) {
+                REQUIRE(pair.first->size()==pair.second->size());
+                for (size_t i=0;i<pair.first->size();++i) {
+                    CHECK((*pair.first)[i].pos==(*pair.second)[i].pos);
+                    CHECK((*pair.first)[i].uv==(*pair.second)[i].uv);
+                    CHECK((*pair.first)[i].normal==(*pair.second)[i].normal);
+                }
+            }
+        }
+}
+
 TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external body through ADS") {
     auto root=std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
     std::vector<std::unique_ptr<pack::PackSource>> sources; sources.push_back(pack::openFolderPack(root));
@@ -210,6 +282,14 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
             if (kind!=Part::Body && kind!=Part::Ocular) continue;
             auto clip=projection*mv*mount*af.world[g.bone];
             auto c=subtract(model::packedRepeatUVQuads(g.vertices),clip,kind==Part::Body ? ocular : w);
+            auto old=reference::subtract(model::packedRepeatUVQuads(g.vertices),clip,kind==Part::Body ? ocular : w);
+            REQUIRE(c.untouched.size()==old.untouched.size()); REQUIRE(c.clipped.size()==old.clipped.size());
+            for (auto pair:{std::pair{&c.untouched,&old.untouched},std::pair{&c.clipped,&old.clipped}})
+                for (size_t j=0;j<pair.first->size();++j) {
+                    CHECK((*pair.first)[j].pos==(*pair.second)[j].pos);
+                    CHECK((*pair.first)[j].uv==(*pair.second)[j].uv);
+                    CHECK((*pair.first)[j].normal==(*pair.second)[j].normal);
+                }
             if (kind==Part::Body) { bodyAffected+=c.stats.intersecting; bodyRemaining+=c.stats.output; }
             else black+=c.stats.output;
             // Every emitted fragment lies outside all masks; no centroid/bone-only rejection.

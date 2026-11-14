@@ -15,15 +15,17 @@ double area(Polygon const& p) {
     return a*.5;
 }
 Polygon clean(Polygon p) {
-    Polygon out;
-    for (auto v:p) {
+    size_t count=0;
+    for (size_t i=0;i<p.size();++i) {
+        auto v=p[i];
         if (!std::isfinite(v.x) || !std::isfinite(v.y)) return {};
-        if (out.empty() || glm::length(v-out.back())>epsilon) out.push_back(v);
+        if (!count || glm::length(v-p[count-1])>epsilon) p[count++]=v;
     }
-    if (out.size()>1 && glm::length(out.front()-out.back())<=epsilon) out.pop_back();
-    if (out.size()<3 || std::abs(area(out))<=epsilon) return {};
-    if (area(out)<0) std::reverse(out.begin(),out.end());
-    return out;
+    p.resize(count);
+    if (p.size()>1 && glm::length(p.front()-p.back())<=epsilon) p.pop_back();
+    if (p.size()<3 || std::abs(area(p))<=epsilon) return {};
+    if (area(p)<0) std::reverse(p.begin(),p.end());
+    return p;
 }
 struct Point { Vertex v; glm::dvec4 clip; };
 using Face=std::vector<Point>;
@@ -35,6 +37,7 @@ Point mix(Point const& a,Point const& b,double t) {
 template<class Distance> Face half(Face const& p,Distance distance) {
     Face out;
     if (p.empty()) return out;
+    out.reserve(p.size()+1);
     auto a=p.back(); auto da=distance(a.clip);
     for (auto const& b:p) {
         auto db=distance(b.clip);
@@ -45,6 +48,9 @@ template<class Distance> Face half(Face const& p,Distance distance) {
     return out;
 }
 Face near(Face p) {
+    if (std::all_of(p.begin(),p.end(),[](auto const& v) {
+        return v.clip.w>=1e-6 && v.clip.z>=0 && v.clip.z<=v.clip.w;
+    })) return p;
     p=half(p,[](auto c) { return c.w-1e-6; });
     p=half(p,[](auto c) { return c.z; });
     return half(p,[](auto c) { return c.w-c.z; });
@@ -56,7 +62,7 @@ Face edge(Face const& p,glm::dvec3 l,bool inside) {
     return half(p,[&](auto c) { return (l.x*c.x+l.y*c.y+l.z*c.w)*(inside ? 1. : -1.); });
 }
 Polygon projected(Face const& p) {
-    Polygon out;
+    Polygon out; out.reserve(p.size());
     for (auto const& v:p) out.emplace_back(v.clip.x/v.clip.w,v.clip.y/v.clip.w);
     return clean(std::move(out));
 }
@@ -80,7 +86,7 @@ void emit(Face const& p,std::vector<Vertex>& out) {
     }
 }
 Face face(std::span<Vertex const> q,glm::mat4 const& m) {
-    Face p;
+    Face p; p.reserve(q.size());
     for (auto const& v:q) {
         auto c=glm::dmat4(m)*glm::dvec4(v.pos,1);
         for (int i=0;i<4;++i) if (!std::isfinite(c[i])) return {};
@@ -160,23 +166,69 @@ Window intersect(Window const& w,Polygon const& convex) {
 }
 Cut subtract(std::span<Vertex const> quads,glm::mat4 const& m,Window const& window) {
     Cut result;
+    struct Mask {
+        Polygon const* polygon;
+        glm::dvec2 lo,hi;
+        std::vector<glm::dvec3> edges;
+    };
+    std::vector<Mask> masks;
+    for (auto const& polygon:window) {
+        if (clean(polygon).empty()) continue;
+        Mask mask{&polygon,polygon.front(),polygon.front(),{}};
+        for (size_t i=0;i<polygon.size();++i) {
+            mask.lo=glm::min(mask.lo,polygon[i]); mask.hi=glm::max(mask.hi,polygon[i]);
+            mask.edges.push_back(line(polygon[i],polygon[(i+1)%polygon.size()]));
+        }
+        masks.push_back(std::move(mask));
+    }
     for (size_t q=0;q+4<=quads.size();q+=4) for (auto indices:{std::array<size_t,3>{0,1,2},{0,2,3}}) {
         ++result.stats.triangles;
         std::array<Vertex,3> triangle{quads[q+indices[0]],quads[q+indices[1]],quads[q+indices[2]]};
         auto source=face(triangle,m),p=near(source); auto projectedSource=projected(p);
         bool affected=p.size()!=3;
         if (!affected && source.size()==3) for (size_t i=0;i<3;++i) affected|=p[i].clip!=source[i].clip;
+        if (!affected && !projectedSource.empty()) {
+            auto lo=projectedSource.front(),hi=lo;
+            for (auto v:projectedSource) { lo=glm::min(lo,v); hi=glm::max(hi,v); }
+            bool distant=true;
+            for (auto const& mask:masks)
+                if (lo.x<mask.hi.x && mask.lo.x<hi.x && lo.y<mask.hi.y && mask.lo.y<hi.y) { distant=false; break; }
+            if (distant) {
+                result.affected.push_back(false);
+                emit(p,result.untouched);
+                continue;
+            }
+        }
         std::vector<Face> pending;
         if (!projectedSource.empty()) pending.push_back(std::move(p));
-        for (auto const& mask:window) {
+        for (auto const& cached:masks) {
+            auto const& mask=*cached.polygon;
             std::vector<Face> next;
             for (auto const& f:pending) {
                 auto fp=projected(f);
-                if (!overlap(fp,mask) || intersect(fp,mask).empty()) { next.push_back(f); continue; }
+                if (fp.empty()) { next.push_back(f); continue; }
+                auto lo=fp.front(),hi=lo;
+                for (auto v:fp) { lo=glm::min(lo,v); hi=glm::max(hi,v); }
+                if (!(lo.x<cached.hi.x && cached.lo.x<hi.x && lo.y<cached.hi.y && cached.lo.y<hi.y)) {
+                    next.push_back(f); continue;
+                }
+                // Convex half-plane certificates avoid rebuilding a polygon
+                // intersection for the overwhelmingly common inside/outside case.
+                bool covered=true,separated=false;
+                for (auto l:cached.edges) {
+                    bool allOutside=true;
+                    for (auto v:fp) {
+                        double d=glm::dot(l,glm::dvec3(v,1));
+                        covered&=d>=0; allOutside&=d<0;
+                    }
+                    if (allOutside) { separated=true; break; }
+                }
+                if (separated || (!covered && intersect(fp,mask).empty())) { next.push_back(f); continue; }
                 affected=true;
+                if (covered) continue;
                 auto inside=f;
                 for (size_t e=0;e<mask.size() && !inside.empty();++e) {
-                    auto l=line(mask[e],mask[(e+1)%mask.size()]);
+                    auto l=cached.edges[e];
                     auto outside=edge(inside,l,false);
                     if (!projected(outside).empty()) next.push_back(std::move(outside));
                     inside=edge(inside,l,true);
@@ -208,6 +260,23 @@ bool disjoint(std::span<Vertex const> vertices,glm::mat4 const& matrix,Window co
         glm::dvec2 ml=mask[0],mh=ml;
         for (auto p:mask) { ml=glm::min(ml,p); mh=glm::max(mh,p); }
         if (lo.x<mh.x && ml.x<hi.x && lo.y<mh.y && ml.y<hi.y) return false;
+    }
+    return true;
+}
+void Batch::append(size_t group,std::span<Vertex const> source,glm::vec3 origin) {
+    if (source.empty()) return;
+    size_t first=vertices.size();
+    vertices.reserve(first+source.size());
+    for (auto v:source) { v.pos-=origin; vertices.push_back(v); }
+    if (!ranges.empty() && ranges.back().group==group && ranges.back().origin==origin)
+        ranges.back().count+=source.size();
+    else ranges.push_back({group,first,source.size(),origin});
+}
+bool reusable(Batch const& a,Batch const& b) {
+    if (a.ranges!=b.ranges || a.vertices.size()!=b.vertices.size()) return false;
+    for (size_t i=0;i<a.vertices.size();++i) {
+        auto const& x=a.vertices[i]; auto const& y=b.vertices[i];
+        if (x.pos!=y.pos || x.uv!=y.uv || x.normal!=y.normal) return false;
     }
     return true;
 }
