@@ -120,6 +120,7 @@ TEST_CASE("Scope ACOG reference restores ocular0 and classifies body without del
 TEST_CASE("Scope scope_pos scope_view inverse matches independent attachment placement") {
     auto g=pack::parseJsonText(R"({"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"root","pivot":[1,2,3],"rotation":[0,20,0]},{"name":"scope_pos","parent":"root","pivot":[2,4,5]}]}]})");
     auto a=pack::parseJsonText(R"({"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"scope_view","pivot":[0,1.825,10]}]}]})");
+    g["format_version"]="1.12.0"; a["format_version"]="1.12.0";
     auto gun=model::parseGeoModel(g),attachment=model::parseGeoModel(a);
     glm::mat4 path(1); for (int i:gun.path(gun.find("scope_pos"))) path*=model::partTransform(gun.bones[i]);
     auto result=aimInverse(gun,attachment)*glm::translate(glm::mat4(1),{0,-1.5f,0})*path
