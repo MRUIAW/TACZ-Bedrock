@@ -29,7 +29,7 @@
 1. `/tacz give gun tacz:ak47`，记录无配件装弹上限、HUD 分母、ADS 和火焰。
 2. `/tacz give attachment tacz:extended_mag_1`，使用 `/tacz attach <背包格>`；创造弹匣应变新最大值且不退弹，卸下用 `/tacz detach EXTENDED_MAG`。生存应退整个弹匣并保留膛内弹，再装弹验证新上限。
 3. `/tacz give attachment tacz:scope_acog_ta31`，装/卸后比较 ADS 世界视角和模型 FOV，退出重进再确认；本版仅第一档倍率，无倍率键和 stencil 镜内独立放大。
-4. `/tacz give attachment tacz:muzzle_silencer_mirage`，装/卸后开火比较枪口火焰；普通/RTX/延迟三后端分别确认。声音仅按最终实现范围判断。
+4. `/tacz give attachment tacz:muzzle_silencer_mirage`，装/卸后开火比较枪口火焰；普通/RTX/延迟三后端分别确认。1.2.0 默认包 Mirage 的 `flash_hider=0.13` 显式覆盖消音默认隐藏，应看到缩小的火焰；没有 flash_hider 的消音配件才完全隐藏。音效本版不改。
 5. 无配件逐点回归；退弹时背包满、dummy、燃料/背包直读及多人库存同步单列测试。
 
 ## 进度与不确定之处
@@ -48,3 +48,23 @@
 阶段 4 延期项：silence 音效未接入，保持原声音；没有新增音频资源路径。重量、弹速以及 damage/rpm/armor 等仅通用纯函数可求值，未接入实际游戏消费点；movement/recoil_push 替换、function 脚本均不执行。带 function 的单项 Modifier 整体跳过，避免伪称 Java 脚本兼容。内置配件、变体与 exclusive-only 未注册 ID 留后续。以上均不需要本次新增 hook/包；未提出新 hook 请求。
 
 换件后延期任务保护：枪栈保存本地 `TaczAttachmentRevision` IntTag，现有服务端持枪任务凭据额外比较该值和已安装 ID；现有 tick 观察变化后取消旧装弹/连发/蓄力/拉栓任务。同 ID 换同 ID 配件也更新 revision。使用既有物品 NBT 同步，不新增网络字段或包；无配件且从未换件的枪 revision 缺省为 0，保持原行为。
+
+真实参考包源码值：`data/tacz/data/guns/ak47_data.json:11` 基础容量 30，`:13` 扩容数组 34/37/40；`assets/tacz/display/attachments/scope_acog_ta31_display.json` zoom[0]=2.5、fov=30；`data/tacz/data/attachments/muzzle_silencer_mirage_data.json` flash_hider=0.13。集成测试从只读参考包通过生产注册表解析这些值；用户实际枪包可覆盖，仍需实机确认。
+
+## 静态数据求值范围
+
+以下 Java 路径均相对 `resource/modifier/custom/`。通用纯函数不自动处理所有属性的初始化、取整和游戏消费语义。
+
+| 根字段 | Java 定义位置 | 本版范围 |
+|---|---|---|
+| ads / ads_addend | `AdsModifier.java:39` | 双端 ADS 时间，现代对象优先 |
+| recoil.pitch/yaw / recoil_modifier.pitch/yaw | `RecoilModifier.java:46`、`api/modifier/ParameterizedCache.java:46` | 分轴综合系数，旧值作 percent |
+| inaccuracy / aim_inaccuracy / sneak_inaccuracy / lie_inaccuracy | `InaccuracyModifier.java:52` | 服务端姿态散布；普通字段仅 STAND/MOVE，后乘热修正 |
+| weight_modifier / weight | `WeightModifier.java:38` | 纯函数与测试，未影响移动速度 |
+| ammo_speed | `AmmoSpeedModifier.java:117` | 纯函数与测试，未接弹道 |
+| damage / armor_ignore / head_shot / effective_range / knockback | `DamageModifier.java:153`、`ArmorIgnoreModifier.java:128`、`HeadShotModifier.java:128`、`EffectiveRangeModifier.java:120`、`KnockbackModifier.java:120` | 通用三项可以求值，未接伤害/弹道 |
+| rpm / pierce | `RpmModifier.java:51,111`、`PierceModifier.java:46,96` | Java 最后 Math.round；本版不声称已实现该整数属性消费 |
+| silence.distance / distance_addend / use_silence_sound | `SilenceModifier.java:34,54` | 火焰用枪口布尔，声音距离与音效分支未接 |
+| explosion / ignite / movement_speed / recoil_push | `ExplosionModifier.java:97`、`IgniteModifier.java:77`、`ExtraMovementModifier.java:71`、`RecoilPushModifier.java:39,56` | 含布尔/结构/替换语义，不能当单个数字 Modifier；留后续 |
+
+容错差异：空/坏倍率数组安全回退；无法有限求值时保留 base。容量数组值按 Java 原值替换，不私自限制为基础容量或正数。旧枪不带 `TaczAttachmentRevision` 时按 0；不存在任何配件时直接返回原数值。
