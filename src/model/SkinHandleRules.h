@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace tacz::model {
 
@@ -18,6 +20,11 @@ struct SkinHandleEvidence {
     bool resolvedHeaderRead = false, resolvedBlockPresent = false, resolvedBlockRetained = false, resolvedTrackerRead = false;
     bool resolvedResourceRead = false, resolvedResourcePresent = false;
     bool copySucceeded = false, copyIdentityMatches = false, handleConstructed = false;
+    // Diagnostic only: first bytes of the variant storage as the engine holds it.
+    static constexpr size_t rawBytes = 64;
+    bool rawRead = false;
+    uint16_t sdkVariantSize = 0;
+    uint8_t raw[rawBytes] = {};
     bool operator==(SkinHandleEvidence const&) const = default;
 };
 
@@ -64,6 +71,19 @@ constexpr char const* skinTextureResourceKindName(SkinTextureResourceKind kind) 
     case SkinTextureResourceKind::Invalid: return "invalid";
     }
     return "invalid";
+}
+
+// 8-byte groups, lowest address first, so the variant index slot is easy to spot.
+inline std::string skinRawBytesHex(uint8_t const* bytes, size_t count) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(count * 2 + count / 8);
+    for (size_t i = 0; i < count; ++i) {
+        if (i && i % 8 == 0) out += '.';
+        out += digits[bytes[i] >> 4];
+        out += digits[bytes[i] & 15];
+    }
+    return out;
 }
 
 } // namespace tacz::model

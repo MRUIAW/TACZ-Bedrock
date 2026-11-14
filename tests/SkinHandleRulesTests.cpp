@@ -98,3 +98,17 @@ TEST_CASE("Skin handle: failed publication is reevaluated without retaining an e
         CHECK_FALSE(selectArmSkin(arm).native);
     }
 }
+
+TEST_CASE("Skin handle: raw variant bytes are grouped by eight and never change the decision") {
+    uint8_t bytes[16] = {0x00, 0x01, 0xab, 0xff, 0x10, 0x20, 0x30, 0x40, 0x7f, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09};
+    CHECK(skinRawBytesHex(bytes, 16) == "0001abff10203040.7f80000000000009");
+    CHECK(skinRawBytesHex(bytes, 0).empty());
+    CHECK(skinRawBytesHex(bytes, 8) == "0001abff10203040");
+    SkinHandleEvidence a = ready(), b = ready();
+    b.rawRead = true; b.sdkVariantSize = 40; b.raw[0] = 0x7f;
+    CHECK(skinHandleRejection(a) == skinHandleRejection(b));
+    auto invalid = ready(SkinTextureResourceKind::Invalid);
+    invalid.rawRead = true;
+    CHECK(std::string_view(skinHandleRejection(invalid)) == "variant-invalid");
+    CHECK(SkinHandleEvidence::rawBytes == 64);
+}

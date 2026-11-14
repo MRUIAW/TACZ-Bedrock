@@ -240,6 +240,8 @@ bool textureHandle(BedrockTextureData const& data, RenderSkinTexture& out) {
     probe.resourceReadable = readable(reinterpret_cast<void const*>(resource), sizeof(TextureResource));
     if (!probe.resourceReadable) return false;
     mce::ClientResourcePointer<dragon::ResolvedTextureResource> const* resolved = nullptr;
+    probe.sdkVariantSize = static_cast<uint16_t>(sizeof(TextureResource));
+    probe.rawRead = copy(probe.raw, reinterpret_cast<void const*>(resource), sizeof(probe.raw));
     {
         skinmemory::ReadMeasurement measurement;
         probe.variantRead = resourceLeaf(reinterpret_cast<TextureResource const*>(resource), &resolved, &probe.resourceKind);
@@ -671,14 +673,16 @@ void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
         auto const& probe = skin.handleEvidence;
         auto handleStep = model::skinHandleRejection(probe);
         ++cache.metrics.formats;
-        auto handleText = fmt::format("step={} attempted={} textureObjectPresent={} dataRetained={} descriptorValid={} loaded={} missing={} loadRaw={} outerHeaderRead={} outerBlockPresent={} outerBlockRetained={} outerTrackerRead={} outerTrackerRaw={} resourcePointerRead={} resourcePresent={} resourceReadable={} variantRead={} resourceKind={} resolvedHeaderRead={} resolvedBlockPresent={} resolvedBlockRetained={} resolvedTrackerRead={} resolvedTrackerRaw={} resolvedResourceRead={} resolvedResourcePresent={} copySucceeded={} copyIdentityMatches={} handleConstructed={} retry=failure-500ms-or-invalidation bgfxHandleValid=unavailable",
+        auto handleText = fmt::format("step={} attempted={} textureObjectPresent={} dataRetained={} descriptorValid={} loaded={} missing={} loadRaw={} outerHeaderRead={} outerBlockPresent={} outerBlockRetained={} outerTrackerRead={} outerTrackerRaw={} resourcePointerRead={} resourcePresent={} resourceReadable={} variantRead={} resourceKind={} resolvedHeaderRead={} resolvedBlockPresent={} resolvedBlockRetained={} resolvedTrackerRead={} resolvedTrackerRaw={} resolvedResourceRead={} resolvedResourcePresent={} copySucceeded={} copyIdentityMatches={} handleConstructed={} retry=failure-500ms-or-invalidation bgfxHandleValid=unavailable sdkVariantSize={} sizeofTexture={} sizeofClientPtr={} rawRead={} raw={}",
             handleStep ? handleStep : "ready", probe.attempted, probe.textureObjectPresent, probe.dataRetained,
             probe.descriptorValid, probe.loaded, probe.missing, probe.loadRaw, probe.outerHeaderRead, probe.outerBlockPresent,
             probe.outerBlockRetained, probe.outerTrackerRead, probe.outerTrackerRaw, probe.resourcePointerRead, probe.resourcePresent,
             probe.resourceReadable, probe.variantRead, model::skinTextureResourceKindName(probe.resourceKind),
             probe.resolvedHeaderRead, probe.resolvedBlockPresent, probe.resolvedBlockRetained, probe.resolvedTrackerRead,
             probe.resolvedTrackerRaw, probe.resolvedResourceRead, probe.resolvedResourcePresent, probe.copySucceeded, probe.copyIdentityMatches,
-            probe.handleConstructed);
+            probe.handleConstructed, probe.sdkVariantSize, sizeof(mce::Texture),
+            sizeof(mce::ClientResourcePointer<dragon::ResolvedTextureResource>), probe.rawRead,
+            probe.rawRead ? model::skinRawBytesHex(probe.raw, probe.rawBytes) : std::string("unreadable"));
         ++cache.metrics.formats;
         auto metadataText = fmt::format("world={} reason={} size={}x{} strict={} widthSource={} armRaw={} slim={} geometry={} local=[{}] stored=[{}] handle=[{}]",
             world, skin.reason, skin.width, skin.height, skin.strict, skin.widthSource, skin.armRaw, skin.slim, skin.geometry,
