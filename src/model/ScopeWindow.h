@@ -17,6 +17,8 @@ Window difference(Polygon subject, Polygon const& convex);
 Window projectQuads(std::span<Vertex const>, glm::mat4 const& clipFromLocal);
 Polygon eyeBox(glm::vec3 ocularViewOrigin, glm::mat4 const& clipFromView, float progress);
 Window intersect(Window const&, Polygon const& convex);
+// Conservative group rejection. Near/w crossings always require triangle clipping.
+bool disjoint(std::span<Vertex const>, glm::mat4 const&, Window const&);
 // Positive-w and D3D [0,w] near/far clipping precede perspective division.
 // Intersections interpolate local attributes with the homogeneous edge parameter.
 Cut subtract(std::span<Vertex const> quads, glm::mat4 const& clipFromLocal, Window const&);

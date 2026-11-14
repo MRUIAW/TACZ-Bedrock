@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <limits>
 
 namespace tacz::model::scope {
 namespace {
@@ -192,6 +193,23 @@ Cut subtract(std::span<Vertex const> quads,glm::mat4 const& m,Window const& wind
     }
     result.stats.output=(result.untouched.size()+result.clipped.size())/4;
     return result;
+}
+bool disjoint(std::span<Vertex const> vertices,glm::mat4 const& matrix,Window const& window) {
+    if (vertices.empty()) return true;
+    glm::dvec2 lo(std::numeric_limits<double>::infinity()),hi(-std::numeric_limits<double>::infinity());
+    for (auto const& v:vertices) {
+        auto c=glm::dmat4(matrix)*glm::dvec4(v.pos,1);
+        for (int i=0;i<4;++i) if (!std::isfinite(c[i])) return false;
+        if (c.w<=1e-6 || c.z<0 || c.z>c.w) return false;
+        auto p=glm::dvec2(c)/c.w; lo=glm::min(lo,p); hi=glm::max(hi,p);
+    }
+    for (auto const& mask:window) {
+        if (mask.empty()) continue;
+        glm::dvec2 ml=mask[0],mh=ml;
+        for (auto p:mask) { ml=glm::min(ml,p); mh=glm::max(mh,p); }
+        if (lo.x<mh.x && ml.x<hi.x && lo.y<mh.y && ml.y<hi.y) return false;
+    }
+    return true;
 }
 Part part(GeoModel const& model,int bone) {
     for (int i=bone;i>=0;i=model.bones[i].parent) {

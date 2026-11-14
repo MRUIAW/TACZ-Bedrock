@@ -1,8 +1,13 @@
 #include <doctest/doctest.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <filesystem>
+#include <iostream>
 #include "model/ScopeWindow.h"
 #include "model/RigidGunModel.h"
+#include "model/AttachmentPlacement.h"
+#include "model/GunModelRules.h"
+#include "model/Aiming.h"
+#include "model/PackedUV.h"
 #include "pack/AttachmentAssets.h"
 #include "pack/GunPackParser.h"
 
@@ -127,4 +132,73 @@ TEST_CASE("Scope scope_pos scope_view inverse matches independent attachment pla
         *glm::translate(glm::mat4(1),{0,-1.5f,0})*model::partTransform(attachment.bones[0]);
     // Each positioning inverse maps its root-relative path to +1.5 before hand conjugation.
     for (int axis=0;axis<3;++axis) CHECK(result[3][axis]==doctest::Approx(0).epsilon(1e-5));
+}
+TEST_CASE("Scope conservative group rejection caches distant groups and clips near crossings") {
+    CHECK(disjoint(quad(),glm::mat4(1),{square(2,3)}));
+    CHECK(disjoint(quad(),glm::mat4(1),{}));
+    CHECK_FALSE(disjoint(quad(),glm::mat4(1),{square(-.25,.25)}));
+    CHECK_FALSE(disjoint(quad(-.5),glm::mat4(1),{}));
+    auto m=glm::mat4(1); m[3][3]=-1;
+    CHECK_FALSE(disjoint(quad(),m,{}));
+}
+
+TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external body through ADS") {
+    auto root=std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
+    std::vector<std::unique_ptr<pack::PackSource>> sources; sources.push_back(pack::openFolderPack(root));
+    pack::GunPackRegistry packs; packs.load(std::move(sources),[](auto const&){},[](auto const&){});
+    auto const* gunEntry=packs.gun({"tacz","ak47"}); REQUIRE(gunEntry); REQUIRE(gunEntry->index.display);
+    auto const* display=packs.gunDisplay(*gunEntry->index.display); REQUIRE(display); REQUIRE(display->model);
+    auto text=packs.readFile(pack::assetPath(*display->model,"geo_models",".json")); REQUIRE(text);
+    auto gun=model::parseGeoModel(pack::parseJsonText(*text));
+    auto asset=pack::loadAttachmentAssets(packs,{"tacz","scope_acog_ta31"});
+    auto rigid=model::compileRigidGunModel(gun),attachment=model::compileRigidGunModel(asset.model);
+    model::BoneFrame gf,af;
+    model::GunRenderState state; state.attachments[0]=true;
+    model::evaluateBoneFrame(gun,rigid,{},[&](auto const& b,auto const* p){return model::gunVisibility(b,p,state);},gf);
+    model::evaluateBoneFrame(asset.model,attachment,{},acogVisibility,af);
+    auto idle=model::positioningInverse(gun,gun.path(gun.find("idle_view")));
+    auto mount=model::attachmentPlacement(gf.world[gun.find("scope_pos")]);
+    auto projection=glm::perspectiveRH_ZO(glm::radians(30.f),16.f/9.f,.05f,1000.f);
+    for (float p:{0.f,.25f,.5f,1.f}) {
+        CAPTURE(p);
+        auto mv=model::firstPersonAimTransform(idle,aimInverse(gun,asset.model),p);
+        Window ocular;
+        for (auto const& g:attachment.groups) if (part(asset.model,g.bone)==Part::Ocular) {
+            auto o=projectQuads(g.vertices,projection*mv*mount*af.world[g.bone]);
+            ocular.insert(ocular.end(),o.begin(),o.end());
+        }
+        REQUIRE_FALSE(ocular.empty());
+        auto origin=mv*mount*af.world[asset.model.find("ocular")]*glm::vec4(0,0,0,1);
+        auto w=intersect(ocular,eyeBox(glm::vec3(origin),projection,p));
+        if (p==0) CHECK(w.empty());
+        if (p==1) { REQUIRE_FALSE(w.empty()); CHECK(area(w)==doctest::Approx(area(ocular)).epsilon(1e-4)); }
+        size_t bodyAffected=0,bodyRemaining=0,black=0,gunAffected=0,gunTriangles=0;
+        for (auto const& g:attachment.groups) {
+            auto kind=part(asset.model,g.bone);
+            if (kind!=Part::Body && kind!=Part::Ocular) continue;
+            auto clip=projection*mv*mount*af.world[g.bone];
+            auto c=subtract(model::packedRepeatUVQuads(g.vertices),clip,kind==Part::Body ? ocular : w);
+            if (kind==Part::Body) { bodyAffected+=c.stats.intersecting; bodyRemaining+=c.stats.output; }
+            else black+=c.stats.output;
+            // Every emitted fragment lies outside all masks; no centroid/bone-only rejection.
+            for (auto const* output:{&c.untouched,&c.clipped}) for (auto const& polygon:projectQuads(*output,clip))
+                for (auto const& mask:kind==Part::Body ? ocular : w) CHECK(area(intersect(polygon,mask))<2e-6);
+        }
+        CHECK(bodyAffected>0); CHECK(bodyRemaining>0);
+        if (p==0) CHECK(black>0);
+        if (p==1) CHECK(black==0);
+        size_t gunRemaining=0;
+        for (auto const& g:rigid.groups) if (model::drawableRigidBone(gf,g.bone)) {
+            auto clip=projection*mv*gf.world[g.bone];
+            auto c=subtract(model::packedRepeatUVQuads(g.vertices),clip,w); gunRemaining+=c.stats.output;
+            gunAffected+=c.stats.intersecting; gunTriangles+=c.stats.triangles;
+            for (auto const* output:{&c.untouched,&c.clipped}) for (auto const& polygon:projectQuads(*output,clip))
+                for (auto const& mask:w) CHECK(area(intersect(polygon,mask))<2e-6);
+        }
+        CHECK(gunRemaining>0);
+        std::cout << "[scope-offline] AK47 ACOG p=" << p << " ocularPolygons=" << ocular.size()
+            << " windowPolygons=" << w.size() << " bodyAffected=" << bodyAffected << " bodyOutput=" << bodyRemaining
+            << " blackOutput=" << black << " gunTriangles=" << gunTriangles << " gunAffected=" << gunAffected
+            << " gunOutput=" << gunRemaining << " (CPU reference only, not upload/GPU timing)\n";
+    }
 }

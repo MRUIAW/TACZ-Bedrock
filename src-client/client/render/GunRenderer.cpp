@@ -150,6 +150,7 @@ struct GunVisual {
         bool twoSided=false;
     };
     std::vector<std::unique_ptr<WindowMesh>> windowMeshes;
+    std::vector<std::vector<model::Vertex>> windowSource;
     bool acog=false;
     bool                              failed = false; // logged once; retry after resource-scope refresh
     glm::mat4                         transform{1.0f};
@@ -253,6 +254,7 @@ int   loggedRevision = -1;
 std::optional<model::RenderResourceKey> resourceKey;
 uint64_t resourceSerial = 0;
 std::optional<pack::ResourceId> lastFovGun;
+pack::RenderAttachments lastWindowAttachments{};
 uint64_t textureSerial = 0;
 int boundSampler=-1;
 struct RenderCounters {
@@ -281,6 +283,7 @@ void releaseVisual(GunVisual& visual) {
     visual.shellAsset.reset(); visual.shells.clear();
     visual.mesh.reset();
     visual.windowMeshes.clear();
+    visual.windowSource.clear();
     for (auto& variant:visual.rigidMeshes) variant.clear();
     visual.texture={}; visual.cutoutTexture={};
     auto owner=visual.textureOwner.lock();
@@ -302,6 +305,7 @@ void releaseResources(char const* reason) {
     cache.clear();
     for (auto& [id,visual]:attachmentCache) releaseVisual(visual);
     attachmentCache.clear();
+    lastWindowAttachments={};
     for (auto& slot : materials) slot.reset();
     resourceKey.reset();
     loggedRevision = -1;
@@ -881,8 +885,16 @@ size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::
     if (!model::drawableRigidBone(asset.frame,group.bone)) return 0;
     ++frame.groups;
     // Repeat UVs are split before clipping, while they still have parser rectangular topology.
-    auto source=model::packedRepeatUVQuads(group.vertices);
-    auto cut=model::scope::subtract(source,clip*asset.frame.world[group.bone],window);
+    if (asset.windowSource.size()!=asset.rigid.groups.size()) {
+        asset.windowSource.clear(); asset.windowSource.reserve(asset.rigid.groups.size());
+        for (auto const& g:asset.rigid.groups) asset.windowSource.push_back(model::packedRepeatUVQuads(g.vertices));
+    }
+    auto localClip=clip*asset.frame.world[group.bone];
+    model::scope::Cut cut;
+    if (model::scope::disjoint(asset.windowSource[index],localClip,window)) {
+        cut.untouched=asset.windowSource[index];
+        cut.stats.triangles=cut.stats.output=cut.untouched.size()/2;
+    } else cut=model::scope::subtract(asset.windowSource[index],localClip,window);
     frame.stats.triangles+=cut.stats.triangles; frame.stats.intersecting+=cut.stats.intersecting;
     frame.stats.output+=cut.stats.output;
     if (asset.windowMeshes.size()!=asset.rigid.groups.size()) asset.windowMeshes.resize(asset.rigid.groups.size());
@@ -944,12 +956,13 @@ size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gu
     auto matrix=screen.camera.worldMatrixStack->push(false); matrix.stack->_isDirty=true;
     matrix.mat->_m=matrix.mat->_m.get()*mount;
     size_t calls=0;
+    model::scope::Window const empty;
     try {
         // Ring is physical geometry and is never included in the subtraction mask.
         for (auto phase:{model::scope::Part::Ring,model::scope::Part::Body,model::scope::Part::Ocular,model::scope::Part::Physical})
             for (size_t i=0;i<asset.rigid.groups.size();++i) if (model::scope::part(asset.model,asset.rigid.groups[i].bone)==phase) {
                 auto const& mask=phase==model::scope::Part::Body ? frame.ocular
-                    : phase==model::scope::Part::Ocular ? frame.window : model::scope::Window{};
+                    : phase==model::scope::Part::Ocular ? frame.window : empty;
                 calls+=drawWindowGroup(screen,asset,i,frame.clipFromGun*mount,mask,twoSided,*material,texture,frame);
             }
     } catch (...) { pop(matrix); throw; }
@@ -1078,11 +1091,12 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         ++counters.invalidMeshes;
         return pose.puttingAway;
     }
-    if (lastFovGun!=gunId) {
+    if (lastFovGun!=gunId || lastWindowAttachments!=pose.attachments) {
         visual->modelFovAt.reset();
         for (auto& [id,v]:cache) v.windowMeshes.clear();
         for (auto& [id,v]:attachmentCache) v.windowMeshes.clear();
     }
+    lastWindowAttachments=pose.attachments;
     lastFovGun=gunId;
     auto turnSample=turn::sample(client,*player,context.mFrameAlpha);
     auto const& inertia=turnSample.frame;
@@ -1308,7 +1322,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             d.at=now; d.frames=d.changes=d.topologyChanges=0; d.maxDelta=d.maxClipDelta=0;
         }
     }
-    if (debug::meshDiagnostics && path==1) {
+    if (debug::meshDiagnostics && path==1 && !scopeAsset) {
         auto& d=visual->diagnostics;
         auto now=std::chrono::steady_clock::now();
         if (d.revision!=revision) { d.previousBones.clear(); d.maxDelta=0; d.revision=revision; d.at=now; }
