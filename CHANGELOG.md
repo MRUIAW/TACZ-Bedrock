@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.91] - 2026-11-15
+
+### Changed
+
+- Arm skins now use a bounded, protected RGBA8 copy from SerializedSkinImpl::mSkinImage and the existing owned uploadTexture/TexturePtr path. Engine ClientTexture variant interpretation is removed from the source path. Keep classic metadata relaxation, geometry-first arm width and legacy/Persona fallbacks. Cache successful owned pixels until identity/revision/dirty changes; failures retry every 500ms. Deduplicate uploads by identity/epoch/hash, release replaced textures and expose pixels copy/upload/release diagnostics. Added pure rules, protected memory and allocation checks. Skin appearance, lifecycle behavior and the ≤0.30ms steady gun-and-arm target await real-game validation; see `docs/SKIN-PIXELS-0.4.91.md`.
+
 ## [0.4.90] - 2026-11-15
 
 ### Changed
