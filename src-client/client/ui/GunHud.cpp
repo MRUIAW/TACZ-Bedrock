@@ -685,13 +685,14 @@ void draw(MinecraftUIRenderContext& context) {
     auto heat=shooter::syncedHeat(gun->gunId,player->getSelectedItemSlot(),gun->heat.value_or(gun::HeatState{}));
     bool overheated=data.heat && heat.locked;
     int amount=model::hud::currentAmmo(inventory ? reserve : gun->ammo,gun->barrel,data.bolt);
-    auto current=model::hud::ammoText(amount,data.ammoAmount,display->ammoPercent);
+    auto capacity=nbt::maxAmmoCount(*gun,data);
+    auto current=model::hud::ammoText(amount,capacity,display->ammoPercent);
     auto spare=model::hud::reserveText(reserve,player->isCreative(),data.reload.infinite,inventory);
     float currentWidth=static_cast<float>(context.getLineLength(font,current,fontUnit,false));
     auto hud=model::hud::layout(width,height,currentWidth);
     context.fillRectangle(RectangleArea{hud.line.x,hud.line.z,hud.line.y,hud.line.w},White,1);
     context.flushImages(White,1,HashedString{"ui_fillColor"});
-    text(context,font,current,hud.current,fontUnit*model::hud::Layout::CurrentScale,rgb(model::hud::currentColor(amount,data.ammoAmount,inventory,dummy,overheated)));
+    text(context,font,current,hud.current,fontUnit*model::hud::Layout::CurrentScale,rgb(model::hud::currentColor(amount,capacity,inventory,dummy,overheated)));
     text(context,font,spare,hud.reserve,fontUnit*model::hud::Layout::ReserveScale,rgb(model::hud::reserveColor(inventory,dummy)));
     auto gameVersion=std::to_string(SharedConstants::MajorVersion())+"."+std::to_string(SharedConstants::MinorVersion())
         +"."+std::to_string(SharedConstants::PatchVersion());

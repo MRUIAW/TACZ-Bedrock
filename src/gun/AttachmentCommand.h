@@ -29,6 +29,27 @@ inline char const* attachmentRejectionText(AttachmentRejection why) {
 // No network send occurs until both writes have succeeded. A second failure
 // during rollback is explicitly reported to the caller, never called atomic.
 enum class AttachmentCommit { Committed, RolledBack, RollbackFailed };
+template<class Stack> struct AttachmentSlotChange { int slot; Stack before,after; };
+template<class Stack,class Write,class Matches>
+AttachmentCommit commitAttachmentChanges(std::vector<AttachmentSlotChange<Stack>> const& changes,Write write,Matches matches) {
+    size_t touched=0;
+    try {
+        for (auto const& change:changes) {
+            ++touched;
+            write(change.slot,change.after);
+            if (!matches(change.slot,change.after)) throw false;
+        }
+        return AttachmentCommit::Committed;
+    } catch (...) {
+        bool restored=true;
+        while (touched) {
+            auto const& change=changes[--touched];
+            try { write(change.slot,change.before); restored=matches(change.slot,change.before) && restored; }
+            catch (...) { restored=false; }
+        }
+        return restored ? AttachmentCommit::RolledBack : AttachmentCommit::RollbackFailed;
+    }
+}
 template<class Stack,class Write,class Matches>
 AttachmentCommit commitAttachmentSlots(int gunSlot,Stack const& beforeGun,Stack const& afterGun,
     int itemSlot,Stack const& beforeItem,Stack const& afterItem,Write write,Matches matches) {

@@ -21,6 +21,8 @@
 #include "nbt/InventorySync.h"
 #include "model/InventorySlotSync.h"
 #include "gun/ShootRules.h"
+#include "pack/AttachmentEffects.h"
+#include "mod/TaczMod.h"
 
 namespace tacz::nbt {
 
@@ -100,7 +102,18 @@ std::optional<GunItemState> readGun(ItemStack const& item) {
     }
     if (tag->contains("DummyAmmo", Tag::Int)) state.dummyAmmo = std::max(0, static_cast<int>((*tag)["DummyAmmo"]));
     if (tag->contains("MaxDummyAmmo", Tag::Int)) state.maxDummyAmmo = std::max(0, static_cast<int>((*tag)["MaxDummyAmmo"]));
+    auto const& packs=TaczMod::getInstance().gunPacks();
+    auto entry=packs.gun(state.gunId);
+    if (entry) state.attachments=gun::readInstalledAttachments(&entry->data.allowAttachmentTypes,
+        [&](auto const& path,auto const& key,int mode) { return readNbt(tag.get(),path,key,mode); });
     return state;
+}
+
+int magazineLevel(GunItemState const& state,pack::GunData const& data) {
+    return pack::attachmentMagLevel(TaczMod::getInstance().gunPacks(),data,state.attachments);
+}
+int maxAmmoCount(GunItemState const& state,pack::GunData const& data) {
+    return gun::attachmentCapacity(data,magazineLevel(state,data));
 }
 
 nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& path, std::string const& key, int mode) {

@@ -284,8 +284,8 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     api.heat           = item.heat.value_or(gun::HeatState{});
     api.heatStored     = item.heat.has_value();
     api.dummyAmmo      = item.dummyAmmo;
-    api.maxAmmo        = entry.data.ammoAmount;
-    api.magExtentLevel = 0; // extended magazines come with attachments
+    api.maxAmmo        = nbt::maxAmmoCount(item,entry.data);
+    api.magExtentLevel = nbt::magazineLevel(item,entry.data);
     api.fireMode       = item.fireMode;
     api.needCheckAmmo  = !player.isCreative();
     api.consumesAmmo   = true; // TACZ GunConfig.CREATIVE_PLAYER_CONSUME_AMMO default
@@ -911,7 +911,7 @@ char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClient
 // AbstractGunItem.canReload: not full, and (outside creative) ammo in the inventory.
 bool canReload(Player& player, nbt::GunItemState const& item, pack::GunEntry const& entry) {
     auto const& data = entry.data;
-    if (item.ammo >= data.ammoAmount) return false;
+    if (item.ammo >= nbt::maxAmmoCount(item,data)) return false;
     if (data.reload.type == pack::FeedType::Inventory) return false;
     if (player.isCreative() || data.reload.infinite) return true;
     return nbt::gunReserve(player, item, data, true) > 0;
