@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.88] - 2026-11-14
+
+### Fixed
+
+- Preserve the 0.4.86 tooltip behavior after reverting the first native-box attempt: gun and ammo tooltips retain their original native path, while only attachments use the existing custom fallback. Add an observation-only typed HoverTextRenderer update hook with unconditional entry counts, explicit install return codes and per-window diagnostics. The previous update counter ran only after all matching/adoption guards and could not prove that the hook was never called. Native attachment layout remains unresolved pending reliable runtime evidence; see `docs/TOOLTIP-NATIVE-0.4.88.md`.
+
 ## [0.4.87] - 2026-11-14
 
 ### Fixed
