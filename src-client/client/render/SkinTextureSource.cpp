@@ -117,6 +117,13 @@ LL_TYPE_INSTANCE_HOOK(ObserveClientSkinTexture, ll::memory::HookPriority::Normal
     if (pending == observations.end()) return;
     Owner retained;
     // The callback supplies a live ref; retain only after the bounded ABI probe.
+    SharedHeader incoming{};
+    if (!copy(&incoming, &skin.mSkinImpl, sizeof(incoming))) { failLayout(); return; }
+    if (!incoming.object && !incoming.control) {
+        // A native empty/clearing update is a normal withdrawal, not ABI failure.
+        forget(this);
+        return;
+    }
     if (!owner(&skin, retained)) { failLayout(); return; }
     std::string updateId;
     if (!string(retained.get(), offsetof(SerializedSkinImpl, mFullId), updateId)) { failLayout(); return; }

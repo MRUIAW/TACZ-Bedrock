@@ -91,8 +91,16 @@ template <class T> bool retainChecked(std::shared_ptr<T>& destination,
     if (!sharedHeader(source, before) || !before.object) return false;
     if (!readable(reinterpret_cast<void const*>(before.object), objectBytes)) return false;
     if (!retain(&destination, source)) return false;
-    return copy(&after, source, sizeof(after)) && before == after
-        && destination.get() == reinterpret_cast<T*>(before.object);
+    SharedHeader acquired{};
+    std::memcpy(&acquired, &destination, sizeof(acquired));
+    if (!copy(&after, source, sizeof(after)) || before != after || before != acquired) {
+        // Do not release a control block whose identity changed during acquisition.
+        // The bounded failure path sacrifices this reference and disables binding.
+        std::memset(&destination, 0, sizeof(destination));
+        ++snapshotRejects;
+        return false;
+    }
+    return true;
 }
 
 template <class T> __declspec(noinline) bool retainTexture(void* destination, T const* source) noexcept {
