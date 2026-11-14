@@ -68,7 +68,7 @@ struct MagazineExchange {
     int magazine=0,returned=0;
     std::optional<int> dummy;
 };
-inline MagazineExchange exchangeMagazine(int current,int capacity,bool creative,pack::FeedType feed,
+inline MagazineExchange exchangeMagazine(int current,int capacity,bool creative,std::optional<pack::FeedType> feed,
     std::optional<int> dummy,std::optional<int> maxDummy={}) {
     MagazineExchange out{std::max(0,current),0,dummy};
     if (feed==pack::FeedType::Inventory) return out;
