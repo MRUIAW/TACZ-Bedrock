@@ -7,6 +7,8 @@
 
 #include "model/ArmSkinRules.h"
 #include "model/SkinMetadataRules.h"
+#include "model/SkinHandleRules.h"
+#include "model/SkinEvaluationCache.h"
 #include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
 
 class IClientInstance;
@@ -36,14 +38,24 @@ struct RenderSkinTexture {
     bool strict = false, metadataRead = false, storedMetadataRead = false;
     model::SkinMetadataFields metadata, storedMetadata;
     model::SkinMetadataDecision metadataDecision, storedMetadataDecision;
+    model::SkinHandleEvidence handleEvidence;
     char const* widthSource = "default-steve-unknown-geometry";
     char const* reason = "skin-ref-missing";
     char const* ownerState = "not-checked";
     char const* ownerScope = "none";
 };
 
+struct SkinEvaluationMetrics {
+    double totalMs = 0, callSiteMs = 0, metadataMs = 0, protectedReadMs = 0, diagnosticMs = 0, formatMs = 0, lockMs = 0;
+    uint64_t calls = 0, fullEvaluations = 0, cacheHits = 0, nativeChecks = 0;
+    uint64_t formats = 0, readCalls = 0, queryCalls = 0, lockAttempts = 0, lockBusy = 0;
+};
+SkinEvaluationMetrics skinEvaluationMetrics(); // render-thread cumulative POD counters
+void recordSkinEvaluationCallSite(double milliseconds);
+void releaseRenderSkinTexture(); // end of synchronous draw; cache never owns a previous GPU handle
+
 // Only called from the authorized owning renderFirstPerson/world pass. No global/menu queries.
-RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& player);
+RenderSkinTexture const& findRenderSkinTexture(IClientInstance& client, LocalPlayer& player);
 void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world);
 
 } // namespace tacz::client::render

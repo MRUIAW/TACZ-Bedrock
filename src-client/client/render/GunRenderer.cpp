@@ -265,6 +265,7 @@ struct RenderCounters {
     int path=-1;
     uint64_t cacheHits=0,cacheMisses=0,frames=0,armDraws=0;
     double totalMs=0,maxMs=0,prepareMs=0,drawMs=0;
+    SkinEvaluationMetrics skin;
     size_t warmFrames=0;
     double warmMs=0,warmMax=0,warmPrepare=0,warmDraw=0;
 } counters;
@@ -1403,8 +1404,26 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             drawShells(renderer,context,*visual,pose,selectedBase,projectionCorrection,materialIndex);
             drawMuzzle(renderer,context,*visual,pose,selectedBase,projectionCorrection);
         }
+        auto skinBefore = skinEvaluationMetrics();
         armCalls=drawPlayerArms(screen, client, *player, renderer, context, visual->model, visual->armPaths, visual->frame,
             session, resourceSerial, lighting);
+        auto skinAfter = skinEvaluationMetrics();
+        counters.skin.totalMs += skinAfter.totalMs - skinBefore.totalMs;
+        counters.skin.callSiteMs += skinAfter.callSiteMs - skinBefore.callSiteMs;
+        counters.skin.metadataMs += skinAfter.metadataMs - skinBefore.metadataMs;
+        counters.skin.protectedReadMs += skinAfter.protectedReadMs - skinBefore.protectedReadMs;
+        counters.skin.diagnosticMs += skinAfter.diagnosticMs - skinBefore.diagnosticMs;
+        counters.skin.formatMs += skinAfter.formatMs - skinBefore.formatMs;
+        counters.skin.lockMs += skinAfter.lockMs - skinBefore.lockMs;
+        counters.skin.calls += skinAfter.calls - skinBefore.calls;
+        counters.skin.fullEvaluations += skinAfter.fullEvaluations - skinBefore.fullEvaluations;
+        counters.skin.cacheHits += skinAfter.cacheHits - skinBefore.cacheHits;
+        counters.skin.nativeChecks += skinAfter.nativeChecks - skinBefore.nativeChecks;
+        counters.skin.formats += skinAfter.formats - skinBefore.formats;
+        counters.skin.readCalls += skinAfter.readCalls - skinBefore.readCalls;
+        counters.skin.queryCalls += skinAfter.queryCalls - skinBefore.queryCalls;
+        counters.skin.lockAttempts += skinAfter.lockAttempts - skinBefore.lockAttempts;
+        counters.skin.lockBusy += skinAfter.lockBusy - skinBefore.lockBusy;
     } catch (...) {
         pop(world);
         throw;
@@ -1429,15 +1448,21 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         if (scope) logger().info("[scope-window] world={} client={} gun={} attachment=tacz:scope_acog_ta31 packGeneration={} frame={} backend={} path={} p={} O={} W={} groups={} triangles={} affectedTriangles={} outputTriangles={} uploads={} reusedBuffers={} CPU-only-current-frame=true GPU-not-timed",
             pose.world,pose.client,gunId->toString(),packGeneration,pose.frame,lighting,path,progress,scope->ocular.size(),scope->window.size(),
             scope->groups,scope->stats.triangles,scope->stats.intersecting,scope->stats.output,scope->uploads,scope->reused);
-        logger().info("[gun-render] path={} rtx={} deferred={} seconds={:.2f} frames={} hooks={} builds={} gunDrawCalls={} armDrawCalls={} gunCallsPerFrame={:.2f} lastGunCalls={} cacheHits={} cacheMisses={} CPUmean={:.3f} CPUmax={:.3f} prepareMean={:.3f} gunAndArmDrawMean={:.3f} ms poseChanges={} animFrame={} poseRev={} matrixRev={} invalidMeshes={} groups={} firstPerson={} meshDiagnostics={} trace=call-site-only GPU-not-timed",
+        logger().info("[gun-render] path={} rtx={} deferred={} seconds={:.2f} frames={} hooks={} builds={} gunDrawCalls={} armDrawCalls={} gunCallsPerFrame={:.2f} lastGunCalls={} cacheHits={} cacheMisses={} CPUmean={:.3f} CPUmax={:.3f} prepareMean={:.3f} gunAndArmDrawMean={:.3f} ms poseChanges={} animFrame={} poseRev={} matrixRev={} invalidMeshes={} groups={} firstPerson={} meshDiagnostics={} skinEvalMean={:.6f} skinEvalCalls={} skinLookupMean={:.6f} skinMetadataMean={:.6f} skinProtectedReadMean={:.6f} skinDiagnosticMean={:.6f} skinFormatMean={:.6f} skinLockMean={:.6f} skinFullEvals={} skinCacheHits={} skinNativeChecks={} skinFormats={} skinReadCalls={} skinVQCalls={} skinLockAttempts={} skinLockBusy={} skinTiming=nested-ms-per-frame trace=call-site-only GPU-not-timed",
             path,lighting==1,lighting==2,elapsed,counters.frames,counters.hooks,counters.builds,counters.draws,counters.armDraws,
             double(counters.draws)/counters.frames,gunCalls,counters.cacheHits,counters.cacheMisses,counters.totalMs/counters.frames,counters.maxMs,
             counters.prepareMs/counters.frames,counters.drawMs/counters.frames,counters.poseChanges,counters.animationFrame,counters.lastPose,
-            counters.lastMesh,counters.invalidMeshes,visual->rigid.groups.size(),static_cast<bool>(screen.isDrawingFirstPersonObjects),debug::meshDiagnostics.load());
+            counters.lastMesh,counters.invalidMeshes,visual->rigid.groups.size(),static_cast<bool>(screen.isDrawingFirstPersonObjects),debug::meshDiagnostics.load(),
+            counters.skin.callSiteMs/counters.frames,counters.skin.calls,counters.skin.totalMs/counters.frames,
+            counters.skin.metadataMs/counters.frames,counters.skin.protectedReadMs/counters.frames,
+            counters.skin.diagnosticMs/counters.frames,counters.skin.formatMs/counters.frames,counters.skin.lockMs/counters.frames,
+            counters.skin.fullEvaluations,counters.skin.cacheHits,counters.skin.nativeChecks,counters.skin.formats,
+            counters.skin.readCalls,counters.skin.queryCalls,counters.skin.lockAttempts,counters.skin.lockBusy);
         counters.start=now;
         counters.hooks=counters.builds=counters.draws=counters.poseChanges=counters.invalidMeshes=0;
         counters.cacheHits=counters.cacheMisses=counters.frames=counters.armDraws=0;
         counters.totalMs=counters.maxMs=counters.prepareMs=counters.drawMs=0;
+        counters.skin = {};
     }
     return true;
 }

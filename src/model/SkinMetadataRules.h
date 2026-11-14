@@ -12,10 +12,12 @@ struct SkinMetadataFields {
     bool geometryEmpty = false, mutableEmpty = false;
     uint8_t geometryType = 255, mutableType = 255;
     uint32_t geometrySize = 0, mutableSize = 0;
+    bool operator==(SkinMetadataFields const&) const = default;
 };
 
 struct SkinMetadataDecision {
     bool allowed = false, relaxed = false;
+    bool operator==(SkinMetadataDecision const&) const = default;
 };
 
 inline SkinMetadataDecision classicSkinMetadata(SkinMetadataFields const& fields,
