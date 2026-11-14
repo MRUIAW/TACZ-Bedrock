@@ -83,35 +83,14 @@
 
 原生 update 的排版实现、静止时 callback 频率、原生边框/背景/Shift 的最终像素效果和普通/deferred/RTX 三后端都尚待实机。没有用 IDA 或声称反汇编确认引擎内部行为。
 
-## 构建证据（2026-11-14，UTC）
+## 构建证据（待填实际结果）
 
 | 项目 | 结果 |
 | --- | --- |
 | worktree | `C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-tooltip-native`，分支 feat-tooltip-native，基线 dev 3b6a781 |
 | 环境 | 只读复制 merge-build/.xmake、symbol_missing.exe；_reference junction 指向主树；独立后台脚本等待其它 xmake/tacz-tests |
-| 客户端 | configure/build 退出 0；产品 DLL 实际链接通过，新增 update hook 的导入已解析；安装/调用仍待实机 |
-| 全量测试 | **920/920 用例，16,964,593/16,964,593 断言，0 failed / 0 skipped**；新增 6 个独立用例，本次发现的基线为 914（旧性能文档的 906 是历史数字，不用来截断本次测试） |
-| 最新源码 | `tests/NativeTooltipTests.cpp`，`2026-11-14T14:14:20.480481+00:00`；之后只改文档 |
-| 测试 EXE | `2026-11-14T14:15:51.477560+00:00`，晚于最后源码修改，已脚本断言 |
-| 客户端 DLL | `2026-11-14T14:15:21.604033+00:00`；SHA256 `F442DCC5AD15D41FDF8375B947431E11B98B5F4A4BEDF4DE58ADAEE3EE9C88F3` |
-| 服务端 | configure 退出 0，build 退出 -1，LNK2019/LNK2001/LNK1120；唯一缺失是已有 `ItemStack::ItemStack()` 默认构造函数，引用来自 AmmoItem/AttachmentItem/PackItem/StackLimitProbe；不是新 hook（server 不编译 GunHud）；未生成本轮有效 server DLL，SHA256 不提供 |
-| 缺失符号证据 | worktree 的 `symbol_missing.json`、artifacts 的 `symbol_missing-server.json` 与完整链接日志；只读查看的 merge-build 报告也包含同一已有构造函数缺失；没有手写修饰名或新增实现来绕过它 |
-| symbol_missing | **client missing=0 / weak=0；server missing=1 / weak=0**。未达到双端 missing=0 的验收要求，需主代理处理 bedrockdata/SDK 默认构造函数导出后重跑 server |
-| 包检查 | `python scripts/check-packet-handlers.py`：25 packets，0 missing required receiving handlers，0 errors |
-| 收尾 | server 失败后单独执行 client reconfigure，退出 0；stage 客户端与 packs，保存失败证据；server 目录为空，不能误认为双端产物齐全 |
-| 字节/范围 | 15 个改动文件 UTF-8 无 BOM、CRLF；git diff dev --check 通过；新增 hook 恰好 PackTooltipUpdate；ROADMAP 状态符号数量不变 |
+| 构建与测试 | 等待独立脚本完成后填写；不得把“已启动”写成通过 |
 | 产物 | `C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-tooltip-native-artifacts`；不部署、不 push、不合并 dev |
-| 独立证据 | artifacts 的 `verification.json`、`build-and-tests.log`、`symbol_missing-client.json`、`symbol_missing-server.json`、`packet-handlers.txt`、`SHA256SUMS`；脚本为临时目录的 feat-tooltip-native-full.ps1 / tooltip-native-finish.ps1 / tooltip-native-verify.py |
-
-| 阶段提交 | 内容 |
-| --- | --- |
-| 3c1a1d1 | 先提交实现计划 |
-| 3210982 | 纯逻辑、表驱动测试 |
-| 036ff0f | update hook 与诊断/自绘接线 |
-| a4f55f6 | 0.4.88 版本与记录 |
-| 00d62c0 | 自绘小图及排版字段失效隔离 |
-| d73ea72 | 中文说明和升级核对清单 |
-| 最终 feat 提交 | 补实际构建结果与服务端既有导出阻塞，提交标题遵循任务指定 |
 
 ## Hook 清单与升级核对表
 
@@ -119,7 +98,7 @@
 
 | Hook ID | 源码文件/行 | 类+完整签名+重载选择 | SDK/MC版本及头SHA256 | 原声明MCAPI/虚/$thunk | 链接/安装结果 | CPU阶段/线程/重入 | GPU pass/target/格式/依赖 | 所有权及恢复 | 后端验收 | 升级动作/负责人 | 失败退路 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PackTooltipUpdate | `src-client/client/ui/GunHud.cpp:584` | `bool HoverTextRenderer::$update(IClientInstance&, UIControl&, UIScene const&)`；`LL_TYPE_INSTANCE_HOOK(PackTooltipUpdate, ll::memory::HookPriority::Normal, HoverTextRenderer, &HoverTextRenderer::$update, bool, IClientInstance& client, UIControl& owner, UIScene const& scene)` | LL 26.60.7 / MC 1.26.60；HoverTextRenderer.h SHA256 `20F3DCCDD55717E3395F0E57127E4C0F6E2F1B45964315365110B23745E4767A`；基类 HoverRenderer.h SHA256 `FE7683B85B00EBA2A583B3145FE8BB1A40D56A0CBB23B0298F2E641D283808DE` | 原 virtual update 的 $thunk，头仍 MCNAPI；仅获批取址 hook，无额外直接调用 | 新 bedrockdata 探针与 client 产品链接通过，client missing/weak=0；server 无此 hook，既有默认构造导出阻塞；安装/调用待实机 | UI update，线程由 diag 记录；锁不跨 origin；不保存原生对象，Font 观察用 thread_local scope 恢复 | 不添加 GPU pass/RT；原生排版与 render 继续使用原 UI 依赖 | 内容变化时设置文本/清缓存；成功保留对应缓存，异常恢复旧字符串和尺寸；切世界清值缓存，disable unhook | 普通/deferred/RTX 待实机 | 升级维护者核对头哈希、精确签名、TypedStorage、双端符号与安装调用；不沿用 RVA/槽号 | 运行时安装失败/布局/异常/采用超时转现有自绘，日志一次；链接失败阻止发布 |
+| PackTooltipUpdate | `src-client/client/ui/GunHud.cpp:584` | `bool HoverTextRenderer::$update(IClientInstance&, UIControl&, UIScene const&)`；`LL_TYPE_INSTANCE_HOOK(PackTooltipUpdate, ll::memory::HookPriority::Normal, HoverTextRenderer, &HoverTextRenderer::$update, bool, IClientInstance& client, UIControl& owner, UIScene const& scene)` | LL 26.60.7 / MC 1.26.60；HoverTextRenderer.h SHA256 `20F3DCCDD55717E3395F0E57127E4C0F6E2F1B45964315365110B23745E4767A`；基类 HoverRenderer.h SHA256 `FE7683B85B00EBA2A583B3145FE8BB1A40D56A0CBB23B0298F2E641D283808DE` | 原 virtual update 的 $thunk，头仍 MCNAPI；仅获批取址 hook，无额外直接调用 | 新 bedrockdata 独立链接探针成功；产品构建待填；安装/调用待实机 | UI update，线程由 diag 记录；锁不跨 origin；不保存原生对象，Font 观察用 thread_local scope 恢复 | 不添加 GPU pass/RT；原生排版与 render 继续使用原 UI 依赖 | 内容变化时设置文本/清缓存；成功保留对应缓存，异常恢复旧字符串和尺寸；切世界清值缓存，disable unhook | 普通/deferred/RTX 待实机 | 升级维护者核对头哈希、精确签名、TypedStorage、双端符号与安装调用；不沿用 RVA/槽号 | 运行时安装失败/布局/异常/采用超时转现有自绘，日志一次；链接失败阻止发布 |
 
 | 升级检查 | 完成标准 |
 | --- | --- |
