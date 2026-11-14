@@ -12,7 +12,7 @@
 | 真模型验证和缓存 | AK47+ACOG p=0/.25/.5/1 离线相交检查；远离窗口组缓存；资源/安装变化失效 | 32f91b6 |
 | 版本元数据 | 指定字符串升至 0.4.85，LL 26.60.7 断言不动；CHANGELOG/ROADMAP | f6f2bca |
 | 复核修正 | 保持原 FOV reset 行为、异常时恢复矩阵栈、视角变化与 mixed-w 测试、冻结模型沿用捕获投影 | b646500、93fe8c7、23be245 |
-| 最终复核、构建与交接 | 下文验证记录；最终提交信息按任务要求 | 待最终提交 |
+| 最终复核、构建与交接 | 全量 902/902、两端符号 0/0、packet 25/0/0；最终提交见 `git log` | `feat: scope lens V1/V2 CPU window for ACOG (0.4.85)` |
 
 ## 算法与窗口公式
 
@@ -93,8 +93,17 @@
 | --- | --- |
 | 首轮 client 编译/链接 | 通过，symbol_missing=0、weak=0；仅作早期接入验证 |
 | 初期 scope 相关测试 | 17/17，78,646 assertions，通过；后续 group rejection 测试计入最终全量 |
-| 最终 client/server/tests、符号、packet、时间戳、SHA256 | 构建中，最终提交前补齐 |
-| 字节检查 | 最终提交前核对新增文件 UTF-8 无 BOM、CRLF；git diff --check |
+| 最终 client | release x64 编译/链接成功；client→tests→server→恢复 client 配置→stage 全流程退出 0 |
+| 最终 tests | **902/902 用例，16,699,930/16,699,930 assertions，0 failed、0 skipped**；基线 885 + 新增 17 |
+| 时间戳 | 最后源码 tests/ScopeWindowTests.cpp：`2026-11-14T12:23:05.1484924Z`；测试 EXE：`2026-11-14T12:24:02.2919615Z`，后者更晚；该轮之后仅修改本文 |
+| 最终 server | release x64 编译/链接成功；无客户端渲染代码参与服务器执行；共享纯算法正常链接 |
+| symbol_missing / weak | client **0 / 0**；server **0 / 0**；分别保存 JSON/TXT 于 artifacts/client 和 artifacts/server |
+| packet | `python scripts/check-packet-handlers.py`：**25 packets; 0 missing required receiving handlers; 0 error(s).** |
+| client DLL SHA256 | `D16172166CB0B069EC9F579E07F270A86CD4921B78388A70A7D95307F216DE7D` |
+| server DLL SHA256 | `34608DA1AC053E7C949038F6BA5B758E98F3B7CF2041E7863307F19F93A028C9` |
+| stage | `C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-scope-window-artifacts`，包含 client/server DLL/PDB/manifest、packs、测试 EXE、SHA256SUMS、VALIDATION.txt、build.log；未部署 |
+| 首轮构建说明 | 首轮 client 与全量 900/900 测试、packet 已通过，但执行期间修改源码导致时间戳关卡退出；该轮不算最终验证。上述最终第二轮涵盖全部源码并通过时间戳检查 |
+| 字节检查 | 13 个改动文件均 UTF-8 无 BOM、CRLF；git diff --check 通过；BP/RP modules/dependencies 均 0.4.85；LL 26.60.7 断言及 ROADMAP 阶段状态符号保持 |
 
 改动文件清单（13 个）：
 
