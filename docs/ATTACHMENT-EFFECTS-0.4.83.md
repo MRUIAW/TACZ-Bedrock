@@ -1,0 +1,44 @@
+# 配件效果 0.4.83
+
+基线：dev `6059b73`（0.4.82）。Java 参考为 `_reference/TACZ-1.2.0/src/main/java/com/tacz/guns/`，只读。本文路径行号为设计时基线；实现后的行号可能移动。阶段 1 先提交；阶段 2/3/4 分别提交实现和验证记录。
+
+## 源码确定的规则
+
+| 效果 | Java 源码与规则 | Bedrock 数据与接入点 | 权威边界 / 新 hook、符号、包 |
+|---|---|---|---|
+| 通用数值 | `resource/modifier/AttachmentPropertyManager.java:79`：`(base + Σaddend) * max(1 + Σpercent, 0) * Πmax(multiplier, 0)`；最后依配件顺序执行 function。`resource/pojo/data/attachment/Modifier.java:13` 默认 0/0/1 | `src/pack/GunPackParser.cpp:350` 已保留完整根 JSON；新增纯函数求值器，不能逐件对 base 连续乘百分比 | 纯函数无需新增；function 脚本不在静态求值范围，不声称支持 |
+| 容量 | `util/AttachmentDataUtils.java:54`：等级 <=0 为 0，>3 截至 3，优先枪械 exclusive；`:79` 取枪械 `extended_mag_ammo_amount[level-1]`，不是加数，也不是通用 Modifier | `src/pack/GunData.h:144` 已解析数组；`src-server/server/Shooter.cpp:287,914` 脚本 getMaxAmmoCount / 满匣判定；`src-client/client/gameplay/ClientShooter.cpp:342` 预测；`src-client/client/animation/GunAnimation.cpp:154` 动画；`src-client/client/ui/GunHud.cpp:688,694` 仅弹药分母/颜色 | 服务端权威；客户端同 NBT 同算法。无需新增 |
+| 装卸弹匣 | 实际类名是 `network/message/ClientMessageRefitGun.java:68`、`ClientMessageUnloadAttachment.java:60`，服务端执行后调用 dropAllAmmo；`api/item/gun/AbstractGunItem.java:189` 退整个弹匣，膛内弹保留；背包直读跳过；dummy 退到备弹，燃料清空不退；创造填新容量不退实物（Java 有 ammo<=0 提前返回及 dummy 分支优先；本版依用户决定创造一律填新容量） | `src/nbt/AttachmentItem.cpp:93,118` 两格事务；`src/nbt/AmmoItem.cpp:160` 既有退弹/落地能力；`src/gun/AttachmentCommand.h:33` 可扩展同一事务的槽位计划，失败回滚，不能先退弹再失败换件 | 服务端。已有写格与同步可复用，无需新包；背包不足不调用未审查新符号，保守拒绝并保留原物品/弹药需在实现报告列明 |
+| 瞄具倍率 | `api/item/nbt/GunItemDataAccessor.java:334` 优先安装瞄具，zoom[ZoomNumber % length]；缺省第一档；无瞄具使用 iron_zoom。`client/resource/index/ClientAttachmentIndex.java:130` zoom>=1 | `src-client/client/gameplay/ClientAim.cpp:344,388` 发布现有 Snapshot；`src/model/Aiming.cpp:174` 世界倍率 FOV 和现有灵敏度；`src-client/client/animation/GunAnimation.cpp:141` 相机动画缩放 | 客户端读手持栈，无需新增；本版固定第一档，不提供切换键 |
+| 模型 FOV / views | `client/event/CameraSetupEvent.java:123`：模型 idle 用枪 model_fov；ADS 用配件 views_fov，回退配件 fov（index 构造），无配件回退枪 zoom_model_fov；`:99` 世界 FOV 用 magnificationToFov；`client/event/FirstPersonRenderGunEvent.java:170` views 为 1 起始视点索引 | `src-client/client/render/GunRenderer.cpp:1121` 已预留；`ClientAim.cpp:388` Snapshot 的 model FOV 接入现有插值。views 模型视点与 stencil 放大镜留后续，倍率/FOV 不依赖它 | 无需新 hook/包；不实现 stencil、倍率键、变体与 builtin scope |
+| ADS 时间 | `resource/modifier/custom/AdsModifier.java:39`：ads Modifier，缺失用旧 ads_addend；初值 gun aim_time | `ClientAim.cpp:344` 与 `src-server/server/Shooter.cpp:1190` 现有进度推进前取值；两端相同纯函数，保留 effectiveAdsTime 安全处理 | 无需新增；客户端预测，服务端进度权威 |
+| 后坐力 | `resource/modifier/custom/RecoilModifier.java:46,83`：recoil.pitch/yaw Modifier；旧 recoil_modifier.pitch/yaw 是 percent，针对每次采样值求值，不是改动画数组 | `src-client/client/gameplay/ClientRecoil.cpp:93` 附近的采样/端点；`src/model/CameraRecoil.cpp:69` 姿态/倍率乘数保持原顺序 | 客户端已有读取点；仅在保持每次采样顺序清晰时接入；无需新 hook/包 |
+| 散布 | `resource/modifier/custom/InaccuracyModifier.java:45`：inaccuracy 影响普通姿态，不影响 AIM/SNEAK；aim_inaccuracy、sneak_inaccuracy、lie_inaccuracy 各自覆盖；旧 inaccuracy_addend 作普通加数 | `src-server/server/Shooter.cpp:394` 在 `authInputInaccuracy` 现有姿态/开火模式计算边界求值；纯函数可先提供和测试 | 服务端权威；若边界不清晰则延期，不加新包 |
+| 弹速/重量等 | `resource/modifier/custom/AmmoSpeedModifier.java:33` ammo_speed；`WeightModifier.java:38` weight_modifier，旧 weight 加数；其它 custom 各自读 damage、rpm、armor_ignore、effective_range 等 | 当前 GunData 已有初值，静态求值器支持通用三项；重量尚无统一移动语义，不冒充已接入；弹速在服务端弹道构造读取点可后续接入 | 无需新 hook 的纯函数可做；未接入项目逐项记录 |
+| 消音与火焰 | `resource/modifier/custom/SilenceModifier.java:34,54`：silence.distance Modifier（旧 distance_addend），use_silence_sound 为 OR；`client/particle/MuzzleParticleManager.java:497,537` 从枪口配件及 exclusive 取消音布尔/flash_hider；display.show_muzzle 是原枪口模型可见性，不是火焰开关 | `src/model/MuzzleFlash.h` suppressedByAttachment 已预留；`src-client/client/render/GunRenderer.cpp:742` 触发前接入 Snapshot 中枪口效果。`src/model/AttachmentRenderState.h:7` 已处理 show_muzzle，不重复混淆 | 仅客户端视觉，无需新 hook/包；音效另列 |
+| 消音音效 | `client/gameplay/LocalPlayerShoot.java:329` 第一人称 silence 分支；`item/ModernKineticGunScriptAPI.java:208` 第三人称 silence_3p | 已有声音并发分类识别 silence（`src/sound/SoundConcurrency.h:29`）；需进一步核实本地资源分发及远端事件，未确认前只记录 | 不新增音频路径、hook 或包；若发现必须新增，停止该效果待用户批准 |
+
+## 实施边界与回归
+
+服务端从实际选中物品 NBT 读取配件，拒绝错槽/空栈/未知 ID；客户端复用 0.4.80 的手持栈及已安装配件数据。exclusive 数据优先；只支持已安装配件，builtin 和变体留后续。无配件分支必须原值返回，原 ADS 曲线、FOV 平滑、火焰及声音保持 0.4.82。禁止新增 hook/RVA/LL 符号/网络包/修饰名；任何效果若需要这些资源，停止该效果并单列需求。
+
+离线表驱动验证：容量等级、缺失数组、exclusive、装卸与创造/生存/dummy/燃料；三项求值顺序及负百分比/负乘数；瞄具默认档/FOV 回退；消音布尔与无配件逐点回归。沿用现有测试集合并运行双端构建及符号检查。
+
+## 用户实机步骤（待实机）
+
+1. `/tacz give gun tacz:ak47`，记录无配件装弹上限、HUD 分母、ADS 和火焰。
+2. `/tacz give attachment tacz:extended_mag_1`，使用 `/tacz attach <背包格>`；创造弹匣应变新最大值且不退弹，卸下用 `/tacz detach EXTENDED_MAG`。生存应退整个弹匣并保留膛内弹，再装弹验证新上限。
+3. `/tacz give attachment tacz:scope_acog_ta31`，装/卸后比较 ADS 世界视角和模型 FOV，退出重进再确认；本版仅第一档倍率，无倍率键和 stencil 镜内独立放大。
+4. `/tacz give attachment tacz:muzzle_silencer_mirage`，装/卸后开火比较枪口火焰；普通/RTX/延迟三后端分别确认。声音仅按最终实现范围判断。
+5. 无配件逐点回归；退弹时背包满、dummy、燃料/背包直读及多人库存同步单列测试。
+
+## 进度与不确定之处
+
+| 阶段 | 状态 | 证据 |
+|---|---|---|
+| 1 设计 | 源码核对完成 | 本提交；未做游戏实测 |
+| 2 扩容 | 待实现 | 接入方案如上 |
+| 3 瞄具 | 待实现 | 接入方案如上 |
+| 4 消音/静态属性 | 待实现 | 接入方案如上 |
+
+所有 Java 行为结论均为源码确定；Bedrock 视觉、库存事务与跨帧同步效果仍待实机。stencil 镜内放大、内置/变体瞄具、倍率切换和 function 脚本不在本版范围。最终构建、用例数、符号和 SHA256 将在完成实现后补充。
