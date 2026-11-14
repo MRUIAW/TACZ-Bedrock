@@ -5,6 +5,7 @@
 #include "model/Aiming.h"
 #include "model/CameraRecoil.h"
 #include "gun/ShooterInaccuracy.h"
+#include <filesystem>
 
 using namespace tacz;
 namespace {
@@ -155,4 +156,36 @@ TEST_CASE("attachment inaccuracy callback runs before heat and retains input pos
     CHECK(changed.value==3);
     data.heat=pack::GunHeatData{}; data.heat->max=10; data.heat->minInaccuracy=1; data.heat->maxInaccuracy=3;
     CHECK(gun::authInputInaccuracy(input,data,{},false,false,5,false,[](auto,float base) { return base-2; }).value==6);
+}
+TEST_CASE("Java 120 real AK47 magazine scope and Mirage effects resolve from pack") {
+    auto folder=std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
+    REQUIRE(std::filesystem::exists(folder));
+    std::vector<std::unique_ptr<pack::PackSource>> sources; sources.push_back(pack::openFolderPack(folder));
+    pack::GunPackRegistry packs; packs.load(std::move(sources),[](auto const&){},[](auto const&){});
+    auto gun=packs.gun({"tacz","ak47"}); REQUIRE(gun);
+    gun::InstalledAttachments installed{};
+    CHECK(gun::attachmentCapacity(gun->data,pack::attachmentMagLevel(packs,gun->data,installed))==30);
+    installed[5]="tacz:extended_mag_1";
+    CHECK(gun::attachmentCapacity(gun->data,pack::attachmentMagLevel(packs,gun->data,installed))==34);
+    installed[0]="tacz:scope_acog_ta31";
+    auto view=gun::scopeView(pack::installedScope(packs,installed),1,70);
+    CHECK(view.zoom==2.5f); CHECK(view.modelFov==30);
+    installed[1]="tacz:muzzle_silencer_mirage";
+    CHECK(pack::attachmentFlashScale(packs,gun->data,installed)==doctest::Approx(.13f));
+    installed[1].clear(); CHECK(pack::attachmentFlashScale(packs,gun->data,installed)==1);
+    installed={}; CHECK(pack::attachmentProperty(packs,gun->data,installed,gun->data.aimTime,"ads","ads_addend")==gun->data.aimTime);
+}
+TEST_CASE("installed modifiers aggregate across slots and skip unsupported scripted properties") {
+    auto source=std::make_unique<EffectsPack>();
+    source->files["data/test/data/attachments/mag.json"]=R"({"ads":{"addend":0.1,"percent":0.2,"multiplier":2}})";
+    source->files["data/test/index/attachments/grip.json"]=R"({"type":"grip","data":"test:grip"})";
+    source->files["data/test/data/attachments/grip.json"]=R"({"ads":{"addend":0.2,"percent":0.3,"multiplier":0.5}})";
+    std::vector<std::unique_ptr<pack::PackSource>> sources; sources.push_back(std::move(source));
+    pack::GunPackRegistry packs; packs.load(std::move(sources),[](auto const&){},[](auto const&){});
+    pack::GunData data; gun::InstalledAttachments installed{}; installed[3]="test:grip"; installed[5]="test:mag";
+    CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==doctest::Approx(.75));
+    data.exclusiveAttachments={{"test:grip",{{"ads",{{"addend",99},{"function","return value * 2"}}}}}};
+    CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==doctest::Approx(.72));
+    installed[5].clear(); CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==.2);
+    installed={}; CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==.2);
 }
