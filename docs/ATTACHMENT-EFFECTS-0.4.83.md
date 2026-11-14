@@ -11,7 +11,7 @@
 | 装卸弹匣 | 实际类名是 `network/message/ClientMessageRefitGun.java:68`、`ClientMessageUnloadAttachment.java:60`，服务端执行后调用 dropAllAmmo；`api/item/gun/AbstractGunItem.java:189` 退整个弹匣，膛内弹保留；背包直读跳过；dummy 退到备弹，燃料清空不退；创造填新容量不退实物（Java 有 ammo<=0 提前返回及 dummy 分支优先；本版依用户决定创造一律填新容量） | `src/nbt/AttachmentItem.cpp:113` 槽位计划与事务；`src/nbt/AmmoItem.cpp:160` 既有退弹/落地能力；`src/gun/AttachmentCommand.h:33` 多格事务含回滚 | 服务端。已有写格与同步可复用，无需新包；背包不足复用既有 giveAmmo，见下文失败保留规则 |
 | 瞄具倍率 | `api/item/nbt/GunItemDataAccessor.java:334` 优先安装瞄具，zoom[ZoomNumber % length]；缺省第一档；无瞄具使用 iron_zoom。`client/resource/index/ClientAttachmentIndex.java:130` zoom>=1 | `src-client/client/gameplay/ClientAim.cpp:344,388` 发布现有 Snapshot；`src/model/Aiming.cpp:174` 世界倍率 FOV 和现有灵敏度；`src-client/client/animation/GunAnimation.cpp:141` 相机动画缩放 | 客户端读手持栈，无需新增；本版固定第一档，不提供切换键 |
 | 模型 FOV / views | `client/event/CameraSetupEvent.java:123`：模型 idle 用枪 model_fov；ADS 用配件 views_fov，回退配件 fov（index 构造），无配件回退枪 zoom_model_fov；`:99` 世界 FOV 用 magnificationToFov；`client/event/FirstPersonRenderGunEvent.java:170` views 为 1 起始视点索引 | `src-client/client/render/GunRenderer.cpp:1121` 已预留；`ClientAim.cpp:388` Snapshot 的 model FOV 接入现有插值。views 模型视点与 stencil 放大镜留后续，倍率/FOV 不依赖它 | 无需新 hook/包；不实现 stencil、倍率键、变体与 builtin scope |
-| ADS 时间 | `resource/modifier/custom/AdsModifier.java:39`：ads Modifier，缺失用旧 ads_addend；初值 gun aim_time | `ClientAim.cpp:344` 与 `src-server/server/Shooter.cpp:1190` 现有进度推进前取值；两端相同纯函数，保留 effectiveAdsTime 安全处理 | 无需新增；客户端预测，服务端进度权威 |
+| ADS 时间 | `resource/modifier/custom/AdsModifier.java:39`：ads Modifier，缺失用旧 ads_addend；初值 gun aim_time；`client/gameplay/LocalPlayerAim.java:106` 从缓存取修改后时间推进进度 | `ClientAim.cpp:344` 与 `src-server/server/Shooter.cpp:1190` 现有进度推进前取值；两端相同纯函数，保留 effectiveAdsTime 安全处理 | 无需新增；客户端预测，服务端进度权威 |
 | 后坐力 | `resource/modifier/custom/RecoilModifier.java:46,83`：recoil.pitch/yaw Modifier；旧 recoil_modifier.pitch/yaw 是 percent；实际调用 `client/event/CameraSetupEvent.java:215` 对 ADS/趴下综合系数求值后传给随机曲线生成 | `src-client/client/gameplay/ClientRecoil.cpp:93` 系数计算后分轴求值，随后原随机曲线生成保持不变 | 客户端已有读取点；每次开火保存曲线，配件变化不改已有尾段；无需新 hook/包 |
 | 散布 | `resource/modifier/custom/InaccuracyModifier.java:45`：inaccuracy 影响普通姿态，不影响 AIM/SNEAK；aim_inaccuracy、sneak_inaccuracy、lie_inaccuracy 各自覆盖；旧 inaccuracy_addend 作普通加数 | `src-server/server/Shooter.cpp:394` 在 `authInputInaccuracy` 现有姿态/开火模式计算边界求值；纯函数可先提供和测试 | 服务端权威；若边界不清晰则延期，不加新包 |
 | 弹速/重量等 | `resource/modifier/custom/AmmoSpeedModifier.java:33` ammo_speed；`WeightModifier.java:38` weight_modifier，旧 weight 加数；其它 custom 各自读 damage、rpm、armor_ignore、effective_range 等 | 当前 GunData 已有初值，静态求值器支持通用三项；重量尚无统一移动语义，不冒充已接入；弹速在服务端弹道构造读取点可后续接入 | 无需新 hook 的纯函数可做；未接入项目逐项记录 |
@@ -37,9 +37,9 @@
 | 阶段 | 状态 | 证据 |
 |---|---|---|
 | 1 设计 | 源码核对完成 | 本提交；未做游戏实测 |
-| 2 扩容 | 已实现，离线测试构建中 | `src/gun/AttachmentEffects.h` 容量/装卸纯函数；`src/pack/AttachmentEffects.h` exclusive 优先；`GunItem.cpp` 同 NBT 求值；服务端脚本/装弹、客户端预测/动画及 HUD 分母；`AttachmentItem.cpp` 多格事务含退弹回滚 |
-| 3 瞄具 | 已实现，待双端构建/实机 | `src/gun/AttachmentEffects.h` scopeView 固定第一档；`ClientAim.cpp` 同步世界倍率/灵敏度/模型 FOV Snapshot；`GunRenderer.cpp` 使用该模型 FOV；`GunAnimation.cpp` 相机动画缩放同倍率。未装瞄具原值返回 |
-| 4 消音/静态属性 | 已实现，待双端构建/实机 | 消音/flash_hider 接入现有火焰开关及比例；ADS 时间双端；后坐力系数客户端；散布服务端在热修正前。三项求值和旧字段兼容、无配件逐点回归均有离线测试 |
+| 2 扩容 | 已实现，离线验证通过，待实机 | `src/gun/AttachmentEffects.h` 容量/装卸纯函数；`src/pack/AttachmentEffects.h` exclusive 优先；`GunItem.cpp` 同 NBT 求值；服务端脚本/装弹、客户端预测/动画及 HUD 分母；`AttachmentItem.cpp` 多格事务含退弹回滚 |
+| 3 瞄具 | 已实现，离线验证通过，待实机 | `src/gun/AttachmentEffects.h` scopeView 固定第一档；`ClientAim.cpp` 同步世界倍率/灵敏度/模型 FOV Snapshot；`GunRenderer.cpp` 使用该模型 FOV；`GunAnimation.cpp` 相机动画缩放同倍率。未装瞄具原值返回 |
+| 4 消音/静态属性 | 已实现，离线验证通过，待实机 | 消音/flash_hider 接入现有火焰开关及比例；ADS 时间双端；后坐力系数客户端；散布服务端在热修正前。三项求值和旧字段兼容、无配件逐点回归均有离线测试 |
 
 所有 Java 行为结论均为源码确定；Bedrock 视觉、库存事务与跨帧同步效果仍待实机。stencil 镜内放大、内置/变体瞄具、倍率切换和 function 脚本不在本版范围。最终构建、用例数、符号和 SHA256 将在完成实现后补充。
 
@@ -68,3 +68,59 @@
 | explosion / ignite / movement_speed / recoil_push | `ExplosionModifier.java:97`、`IgniteModifier.java:77`、`ExtraMovementModifier.java:71`、`RecoilPushModifier.java:39,56` | 含布尔/结构/替换语义，不能当单个数字 Modifier；留后续 |
 
 容错差异：空/坏倍率数组安全回退；无法有限求值时保留 base。容量数组值按 Java 原值替换，不私自限制为基础容量或正数。旧枪不带 `TaczAttachmentRevision` 时按 0；不存在任何配件时直接返回原数值。
+
+该 Java 参考树没有名为 `getTotalAmmoCount` 的方法；`item/ModernKineticGunScriptAPI.java:538` getNeededAmmoAmount 与 `:558` getMaxAmmoCount 均取配件容量，`api/item/gun/AbstractGunItem.java:149` 满匣检查同样取配件容量。本项目 Lua getMaxAmmoCount、getNeededAmmoAmount 和装弹脚本统一消费 ScriptApi.maxAmmo，故修改现有字段即覆盖上限。
+
+## 提交与改动清单
+
+| 阶段 | 独立提交 |
+|---|---|
+| 1 中文设计 | `58a2a28` |
+| 2 扩容容量/库存事务 | `e620c44` |
+| 3 默认档瞄具 | `e4748c5` |
+| 4 消音/ADS/后坐力/散布 | `fef2a9e` |
+| 可选装填类型修复 | `4a5dc87` |
+| 旧任务失效及 Java 边界 | `7d23700` |
+| 真包与跨槽求值测试 | `85401e7` |
+| 0.4.83 版本/文档 | `816cb40` |
+
+| 文件 | 用途 |
+|---|---|
+| `src/gun/AttachmentEffects.h` | 容量、装卸规则、静态 Modifier、瞄具与火焰纯函数 |
+| `src/pack/AttachmentEffects.h` | 注册表解析、exclusive 优先、多配件聚合 |
+| `src/gun/AttachmentCommand.h` | 多格提交/回滚 |
+| `src/gun/ShooterInaccuracy.h` | 热修正前静态散布接口 |
+| `src/nbt/GunItem.h/.cpp` | 手持配件和 revision、容量/ADS 读取 |
+| `src/nbt/AttachmentItem.cpp` | 装卸退弹/创造补满及批量事务、溢出落地 |
+| `src-server/server/Shooter.cpp` | 装弹/脚本容量、权威 ADS/散布、旧任务失效 |
+| `src-client/client/gameplay/ClientShooter.cpp` | 满匣预测 |
+| `src-client/client/gameplay/ClientAim.h/.cpp` | 现有 Snapshot 中瞄具 FOV/倍率和配件、ADS 时间 |
+| `src-client/client/gameplay/ClientRecoil.cpp` | 分轴静态后坐力系数 |
+| `src-client/client/animation/GunAnimation.h/.cpp` | 动画容量/等级/相机倍率与火焰快照 |
+| `src-client/client/render/GunRenderer.cpp` | 模型 FOV 和火焰抑制/比例 |
+| `src-client/client/ui/GunHud.cpp` | 仅 draw 内容量分母/颜色，提示框代码未动 |
+| `src/model/MuzzleFlash.h` | 原预留独立抑制开关参数 |
+| `tests/AttachmentEffectsTests.cpp` | 新增离线表格、事务回滚、逐点与真包测试 |
+| `tests/ItemTooltipTests.cpp` | 仅版本字符串/数组替换；26.60.7 断言保留 |
+| `xmake.lua`、`tooth.json`、BP/RP `manifest.json` | 仅版本号 0.4.83 |
+| `README.md`、`CHANGELOG.md`、`docs/ROADMAP.md` | 版本句、新增发布记录/阶段 7 备注（状态符号不变） |
+| 本文、`docs/ATTACHMENT-INSTALL-0.4.77.md` | 设计/验证和旧限制说明更新 |
+
+## 离线验证记录（2026-11-14）
+
+- 工作树：`C:\Users\MRUIAW\AppData\Local\Temp\opencode\feat-attachment-effects`，分支 `feat-attachment-effects`，从 `6059b73` 快进开始。主树后续由其它会话继续推进，本分支未合并 dev。
+- 最终测试：885 用例全部通过（基线 873，新增 12），16,620,292 断言全部通过，无失败/跳过。
+- 测试 EXE：`build/windows/x64/release/tacz-tests.exe` 本地时间 16:13:57（UTC 08:13:57）；最后源码修改 `tests/AttachmentEffectsTests.cpp` 16:12:22（UTC 08:12:22），EXE 更新较晚。之后仅修改本文。
+- 编码检查：28 个改动文件 UTF-8 无 BOM、bare LF=0，包含全部新文件；`git diff --check` 通过。
+- `python scripts/check-packet-handlers.py`：25 packets，0 missing required receiving handlers，0 errors；没有新增包。新增代码不包含 hook/RVA/LL 符号声明。
+- 构建/测试在独立 worktree 后台运行；构建前检查 xmake/tacz-tests 进程；只读复制 merge-build 的配置与 symbol_missing 工具，没有在 merge-build 内构建。
+- 产物 stage：`C:\Users\MRUIAW\AppData\Local\Temp\opencode\feat-attachment-effects-artifacts`；未部署、未启停游戏/BDS、未 push。
+- 最终 CLIENT CONFIGURE/BUILD、TESTS BUILD/RUN、SERVER CONFIGURE/BUILD、CLIENT RECONFIGURE 全部 exit 0；脚本最终 exit 0，已回 client 配置。
+- 客户端 DLL：2026-11-14 16:13:44；服务端 DLL：16:19:36（本地时间），均晚于最终实现源码。
+
+| 端 | symbol_missing | weak | DLL SHA256 |
+|---|---:|---:|---|
+| client | 0 | 0 | `5C4DD35565C94440857E9B4EA72A36CD1790DA646C6346BDAF48513108BA3A54` |
+| server | 0 | 0 | `E09BE95195BBBDABFFF394EA2A1F25BE821550542D9D53CAC56E044BE0225A84` |
+
+完整验证记录/包检查/构建日志、各端 `symbol_missing.json/.txt` 与 DLL/PDB、packs 均保存在上述 artifacts 目录。源码实现的提交为 `816cb40` 及其先前分阶段提交；最后的验证记录提交只改本文，不影响测试 EXE 时间戳有效性。
