@@ -1358,8 +1358,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     auto drawStart=std::chrono::steady_clock::now();
     size_t gunCalls=0,armCalls=0;
     std::optional<ScopeFrame> scope;
-    if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,projectionCorrection,progress);
     try {
+        if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,projectionCorrection,progress);
         if (scope) {
             gunCalls+=drawScope(renderer,context,*visual,*scopeAsset,*scope,twoSided,materialIndex,alphaCompatibility);
             auto drawGroup=[&](size_t i) {

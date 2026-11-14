@@ -90,6 +90,22 @@ TEST_CASE("Scope perspective intersections use homogeneous interpolation") {
         CHECK(p.pos.z==doctest::Approx(.5+.3*p.pos.x));
     }
 }
+TEST_CASE("Scope animated off-axis clipping keeps perspective UV across moving window") {
+    auto projection=glm::perspectiveRH_ZO(glm::radians(70.f),16.f/9.f,.05f,100.f);
+    for (float angle:{-.65f,0.f,.65f}) for (float x:{-.2f,0.f,.2f}) {
+        auto mv=glm::rotate(glm::translate(glm::mat4(1),{x,.1f,-2}),angle,glm::vec3(0,1,0));
+        auto clip=projection*mv;
+        auto mask=square(-.15,.15);
+        auto c=subtract(quad(0),clip,{mask});
+        for (auto const* output:{&c.untouched,&c.clipped}) {
+            for (auto const& v:*output) {
+                CHECK(v.uv.x==doctest::Approx((v.pos.x+1)*.5));
+                CHECK(v.uv.y==doctest::Approx((v.pos.y+1)*.5));
+            }
+            for (auto const& p:projectQuads(*output,clip)) CHECK(area(intersect(p,mask))<1e-7);
+        }
+    }
+}
 TEST_CASE("Scope eye box uses Java origin radius and ninety view-space segments") {
     auto projection=glm::mat4(1); projection[2][3]=-1; projection[3][3]=0;
     CHECK(eyeBox({0,0,0},projection,0).empty());
