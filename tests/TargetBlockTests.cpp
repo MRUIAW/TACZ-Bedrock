@@ -20,7 +20,7 @@ TEST_CASE("target identity mismatch is final and cannot consult the legacy name"
     CHECK_FALSE(*result);
     CHECK(hole::eligible(true, false, false, *result));
     // Even a legacy-name positive cannot override a healthy native mismatch.
-    CHECK_FALSE(result ? *result : true);
+    CHECK_FALSE((result ? *result : true));
 }
 
 TEST_CASE("target startup failures always request fallback for matching and different pointers") {
