@@ -117,6 +117,7 @@ struct ShellDiagnosticParams { int count; }; // external linkage for command ref
 struct MuzzleDiagnosticParams { int count; };
 struct MuzzleLayerParams { std::string layer; };
 struct SkinDiagnosticParams { int count; };
+struct SkinStrictParams { int value; };
 struct SkinThreadParams {};
 namespace {
 
@@ -1506,6 +1507,18 @@ bool bobHooked = false;
 void enable() {
     shellCommandListener=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
         auto& skin=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczskin","TACZ classic arm skin diagnostics");
+        skin.overload<SkinThreadParams>().text("diag")
+            .execute([](CommandOrigin const&,CommandOutput& output,SkinThreadParams const&) {
+                if (!shooter::worldToken()) return output.error("No world session");
+                armSkinDiagnostics(16);
+                output.success("Skin metadata snapshot logged; 16 decision changes armed for 30 seconds: [arm-skin]");
+            });
+        skin.overload<SkinStrictParams>().text("strict").required("value")
+            .execute([](CommandOrigin const&,CommandOutput& output,SkinStrictParams const& params) {
+                if (params.value!=0 && params.value!=1) return output.error("strict: 0=classic JSON relaxed; 1=JSON empty required");
+                setSkinMetadataStrict(params.value==1);
+                output.success("Skin metadata strict="+std::to_string(params.value));
+            });
         skin.overload<SkinDiagnosticParams>().text("diag").required("count")
             .execute([](CommandOrigin const&,CommandOutput& output,SkinDiagnosticParams const& params) {
                 if (!shooter::worldToken()) return output.error("No world session");
