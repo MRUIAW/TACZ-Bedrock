@@ -142,6 +142,10 @@ std::mutex tooltipDiagMutex;
 std::atomic<int64_t> tooltipDiagUntil{0};
 int64_t tooltipDiagStart=0,tooltipDiagLast=0;
 uint64_t tooltipBuildCalls=0,tooltipRenderCalls=0,tooltipFontCalls=0;
+std::atomic<uint64_t> tooltipUpdateCalls{0},tooltipSlotUpdateCalls{0};
+std::atomic<bool> tooltipUpdateHook{false};
+int tooltipUpdateHookCode=-1;
+uint64_t tooltipUpdateStart=0,tooltipSlotUpdateStart=0; // tooltipDiagMutex
 unsigned tooltipDiagLines=0;
 std::set<std::string> tooltipDiagEdges;
 void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t owner=0) {
@@ -157,18 +161,25 @@ void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t o
     // One summary per second plus a bounded set of edges, never per-frame logs.
     bool edge=std::string_view(phase)!="font" && tooltipDiagLines<16 && tooltipDiagEdges.insert(key).second;
     if (expired || now-tooltipDiagLast>=1000 || (edge && tooltipDiagLines<16)) {
-        if (tooltipDiagLines<62 || expired) {
-            logger().info("[tooltip-diag] elapsedMs={} phase={} id/control={} owner={} shift={} queueShift={} asyncShift={} generate={} render={} font={} thread={}{}",
+        if (tooltipDiagLines<60 || expired) { // reserve armed/END hook summaries within 64 total lines
+            logger().info("[tooltip-diag] elapsedMs={} phase={} id/control={} owner={} shift={} queueShift={} asyncShift={} generate={} render={} font={} update={} slotUpdate={} updateHook={} thread={}{}",
                 now-tooltipDiagStart,phase,id,owner,shift,
                 ((GetKeyState(VK_LSHIFT)|GetKeyState(VK_RSHIFT))&0x8000)!=0,
                 ((GetAsyncKeyState(VK_LSHIFT)|GetAsyncKeyState(VK_RSHIFT))&0x8000)!=0,
                 tooltipBuildCalls,tooltipRenderCalls,tooltipFontCalls,
+                tooltipUpdateCalls.load(std::memory_order_relaxed)-tooltipUpdateStart,
+                tooltipSlotUpdateCalls.load(std::memory_order_relaxed)-tooltipSlotUpdateStart,tooltipUpdateHook.load(),
                 GetCurrentThreadId(),expired ? " END" : "");
             ++tooltipDiagLines;
         }
         tooltipDiagLast=now;
     }
-    if (expired) tooltipDiagUntil=0;
+    if (expired) {
+        logger().info("[tooltip] hooks update={} calls={} windowCalls={} slotUpdateCalls={} code={} phase=end",
+            tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateCalls.load()-tooltipUpdateStart,
+            tooltipSlotUpdateCalls.load()-tooltipSlotUpdateStart,tooltipUpdateHookCode);
+        tooltipDiagUntil=0;
+    }
 }
 std::atomic<bool> nativeAttachmentTooltip{true};
 std::set<std::string> iconScreens;
@@ -430,6 +441,7 @@ LL_TYPE_INSTANCE_HOOK(PackSlotClone,ll::memory::HookPriority::Normal,InventoryIt
 }
 LL_TYPE_INSTANCE_HOOK(PackSlotUpdate,ll::memory::HookPriority::Normal,InventoryItemRenderer,&InventoryItemRenderer::$update,bool,
     IClientInstance& client,UIControl& owner,UIScene const& scene) {
+    ++tooltipSlotUpdateCalls; // comparison: raw entry count, independent of item matching
     bool changed=origin(client,owner,scene);
     bool identityChanged=refreshSlotIdentity(*this,client,owner,scene);
     // A drawImage/flushImages call is immediate, not persistent mesh content.
@@ -541,6 +553,16 @@ static_assert(std::is_same_v<decltype(&PackFlyingIcon::detour),NativeFlyingDraw>
 using TooltipFontSignature=void (Font::*)(ScreenContext&,std::string_view,float,float,mce::Color const&,bool,bool,bool,mce::MaterialPtr const*,int,bool,float,mce::Color const&,mce::Color const&,float,float,OffscreenCaptureDescription const&,bool);
 static_assert(std::is_same_v<decltype(&Font::$drawCached),TooltipFontSignature>);
 static_assert(std::is_same_v<decltype(&HoverTextRenderer::$render),void (HoverTextRenderer::*)(MinecraftUIRenderContext&,IClientInstance&,UIControl&,int)>);
+static_assert(std::is_same_v<decltype(&HoverTextRenderer::$update),bool (HoverTextRenderer::*)(IClientInstance&,UIControl&,UIScene const&)>);
+// Observation only. Count before every guard/match/origin, including when the
+// existing attachment renderer is using its fallback. Never mutate hover caches.
+LL_TYPE_INSTANCE_HOOK(PackTooltipUpdate,ll::memory::HookPriority::Normal,HoverTextRenderer,&HoverTextRenderer::$update,bool,
+    IClientInstance& client,UIControl& owner,UIScene const& scene) {
+    ++tooltipUpdateCalls;
+    if (tooltipDiagUntil.load(std::memory_order_relaxed))
+        tooltipTrace("update-entry",owner.mName.get(),shooter::tooltipShiftHeld(),reinterpret_cast<uintptr_t>(&owner));
+    return origin(client,owner,scene);
+}
 LL_TYPE_INSTANCE_HOOK(PackTooltipFont,ll::memory::HookPriority::Normal,Font,&Font::$drawCached,void,
     ScreenContext& screen,std::string_view str,float x,float y,mce::Color const& color,bool ignore,bool darken,bool symbol,
     mce::MaterialPtr const* material,int caret,bool shadow,float padding,mce::Color const& reset,mce::Color const& dark,
@@ -757,10 +779,14 @@ void enable() {
                 std::lock_guard lock(tooltipDiagMutex);
                 tooltipDiagUntil=0;
                 tooltipBuildCalls=tooltipRenderCalls=tooltipFontCalls=0;
+                tooltipUpdateStart=tooltipUpdateCalls.load();
+                tooltipSlotUpdateStart=tooltipSlotUpdateCalls.load();
                 tooltipDiagLines=0; tooltipDiagEdges.clear();
                 tooltipDiagStart=tooltipDiagLast=nowMs();
                 if (params.seconds) tooltipDiagUntil=tooltipDiagStart+params.seconds*1000;
                 logger().info("[tooltip-diag] armed seconds={} maxLines=64 (default off; read-only)",params.seconds);
+                logger().info("[tooltip] hooks update={} calls={} windowCalls=0 slotUpdateCalls=0 code={} phase={}",
+                    tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateHookCode,params.seconds ? "armed" : "stop");
                 output.success("TACZ tooltipdiag seconds="+std::to_string(params.seconds)+"; see [tooltip-diag] in client log");
             });
         command.overload<TooltipModeParams>().text("mode").required("native")
@@ -779,6 +805,10 @@ void enable() {
     cloneHook=PackSlotClone::hook()==0;
     tooltipFontHook=PackTooltipFont::hook()==0;
     tooltipPaintHook=PackTooltipPaint::hook()==0;
+    try { tooltipUpdateHookCode=PackTooltipUpdate::hook(); }
+    catch (...) { tooltipUpdateHookCode=-1; }
+    tooltipUpdateHook=tooltipUpdateHookCode==0;
+    logger().info("[tooltip] hooks update={} calls={} code={} observeOnly=true",tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateHookCode);
     logger().info("[item-icons] update={} render={} batchRoute={} tooltipFont={} tooltipPaint={} (actual screen draws logged separately)",slotUpdateHook,slotHook,batchHook,tooltipFontHook,tooltipPaintHook);
     logger().info("[item-icons] flatPasses={} flying={} clone={} cursor=controller-group-match",passesHook,flyingHook,cloneHook);
     listener=ll::event::EventBus::getInstance().emplaceListener<ll::event::AfterUIRenderEvent>([](ll::event::AfterUIRenderEvent& event) {
@@ -833,6 +863,10 @@ void disable() {
     if (cloneHook) PackSlotClone::unhook(); cloneHook=false;
     if (tooltipFontHook) PackTooltipFont::unhook(); tooltipFontHook=false;
     if (tooltipPaintHook) PackTooltipPaint::unhook(); tooltipPaintHook=false;
+    if (tooltipUpdateHook.exchange(false)) {
+        bool removed=PackTooltipUpdate::unhook();
+        logger().info("[tooltip] unhook update={} calls={}",removed,tooltipUpdateCalls.load());
+    }
     if (listener) ll::event::EventBus::getInstance().removeListener(listener);
     listener=nullptr;
     std::lock_guard lock(cacheMutex);
