@@ -171,7 +171,6 @@ void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t o
     if (expired) tooltipDiagUntil=0;
 }
 std::atomic<bool> nativeAttachmentTooltip{true};
-bool tooltipUpdateHook=false;
 std::set<std::string> iconScreens;
 std::set<std::string> iconDiagnostics;
 model::CursorIconDiagnostics cursorDiagnostics; // cacheMutex protects diagnostic quotas
@@ -559,31 +558,6 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipFont,ll::memory::HookPriority::Normal,Font,&Fon
     }
     origin(screen,str,x,y,color,ignore,darken,symbol,material,caret,shadow,padding,reset,dark,outline,caretY,capture,normals);
 }
-static_assert(std::is_same_v<decltype(&HoverTextRenderer::$update),bool (HoverTextRenderer::*)(IClientInstance&,UIControl&,UIScene const&)>);
-// Swap the cached source text before the native layout runs, so the native
-// renderer measures the Shift variant and paints its own box and border.
-LL_TYPE_INSTANCE_HOOK(PackTooltipUpdate,ll::memory::HookPriority::Normal,HoverTextRenderer,&HoverTextRenderer::$update,bool,
-    IClientInstance& client,UIControl& owner,UIScene const& scene) {
-    if (enabled && nativeAttachmentTooltip && shooter::worldToken() && shooter::ownsClient(&client)) {
-        std::optional<pack::AttachmentTooltipVariants> attachment;
-        {
-            std::lock_guard lock(cacheMutex);
-            if (tooltipWorld==shooter::worldToken()) {
-                auto it=attachmentTooltips.find(mContent.get());
-                if (it!=attachmentTooltips.end()) attachment=it->second;
-            }
-        }
-        if (attachment) {
-            bool shift=shooter::tooltipShiftHeld();
-            auto const& want=attachment->select(shift);
-            if (mContent.get()!=want) {
-                mContent.get()=want;
-                tooltipTrace("update-swap",owner.mName.get()+":bytes="+std::to_string(want.size()),shift,reinterpret_cast<uintptr_t>(&owner));
-            }
-        }
-    }
-    return origin(client,owner,scene);
-}
 LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTextRenderer,&HoverTextRenderer::$render,void,
     MinecraftUIRenderContext& context,IClientInstance& client,UIControl& owner,int pass) {
     if (!enabled || !shooter::worldToken() || !shooter::ownsClient(&client)) { origin(context,client,owner,pass); return; }
@@ -602,13 +576,20 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
     tooltipTrace(attachment ? "matched" : "native",
         owner.mName.get()+":contentBytes="+std::to_string(mContent->size())+":formattedBytes="+std::to_string(mFormattedContent->size()),
         shift,reinterpret_cast<uintptr_t>(&owner));
-    if (attachment && nativeAttachmentTooltip && tooltipUpdateHook) {
-        // The Shift variant was swapped into mContent by the $update hook, so
-        // the native renderer already laid out and paints its own box and border.
+    if (attachment && nativeAttachmentTooltip) {
+        // Let the native renderer lay out and paint the box: swap the cached
+        // source text for the Shift variant and drop the cached layout.
+        auto const& want=attachment->select(shift);
+        bool changed=mContent.get()!=want;
+        if (changed) { mContent.get()=want; mFormattedContent.get().clear(); mBoxDimensions.get()={0.f,0.f}; }
         tooltipImage.reset();
         origin(context,client,owner,pass);
-        tooltipTrace("native-box",owner.mName.get()+":formattedBytes="+std::to_string(mFormattedContent->size())
+        tooltipTrace("native-box",owner.mName.get()+":changed="+std::to_string(changed)+":formattedBytes="+std::to_string(mFormattedContent->size())
             +":box="+std::to_string(mBoxDimensions.get().x)+"x"+std::to_string(mBoxDimensions.get().y),shift,reinterpret_cast<uintptr_t>(&owner));
+        if (changed && mFormattedContent->empty()) {
+            nativeAttachmentTooltip=false;
+            logger().warn("[item-tooltip] native renderer did not re-layout swapped text; falling back to self-drawn attachment tooltip");
+        }
         return;
     }
     if (attachment) {
@@ -797,8 +778,7 @@ void enable() {
     cloneHook=PackSlotClone::hook()==0;
     tooltipFontHook=PackTooltipFont::hook()==0;
     tooltipPaintHook=PackTooltipPaint::hook()==0;
-    tooltipUpdateHook=PackTooltipUpdate::hook()==0;
-    logger().info("[item-icons] update={} render={} batchRoute={} tooltipFont={} tooltipPaint={} tooltipUpdate={} (actual screen draws logged separately)",slotUpdateHook,slotHook,batchHook,tooltipFontHook,tooltipPaintHook,tooltipUpdateHook);
+    logger().info("[item-icons] update={} render={} batchRoute={} tooltipFont={} tooltipPaint={} (actual screen draws logged separately)",slotUpdateHook,slotHook,batchHook,tooltipFontHook,tooltipPaintHook);
     logger().info("[item-icons] flatPasses={} flying={} clone={} cursor=controller-group-match",passesHook,flyingHook,cloneHook);
     listener=ll::event::EventBus::getInstance().emplaceListener<ll::event::AfterUIRenderEvent>([](ll::event::AfterUIRenderEvent& event) {
         if (tooltipDiagUntil.load(std::memory_order_relaxed)) tooltipTrace("frame","UI",shooter::tooltipShiftHeld());
@@ -852,7 +832,6 @@ void disable() {
     if (cloneHook) PackSlotClone::unhook(); cloneHook=false;
     if (tooltipFontHook) PackTooltipFont::unhook(); tooltipFontHook=false;
     if (tooltipPaintHook) PackTooltipPaint::unhook(); tooltipPaintHook=false;
-    if (tooltipUpdateHook) PackTooltipUpdate::unhook(); tooltipUpdateHook=false;
     if (listener) ll::event::EventBus::getInstance().removeListener(listener);
     listener=nullptr;
     std::lock_guard lock(cacheMutex);

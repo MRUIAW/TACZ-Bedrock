@@ -8,12 +8,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
-## [0.4.84] - 2026-11-14
-
-### Changed
-
-- Attachment tooltip: new typed hook on `HoverTextRenderer::$update` (user-approved) swaps the cached source text for the Shift variant before the native layout runs, so the native renderer measures and paints the box and border. The 0.4.82 attempt swapped text inside `$render`, which never re-laid out and always fell back to the self-drawn box. If the new hook cannot attach, the self-drawn box is kept.
-
 ## [0.4.82] - 2026-11-14
 
 ### Changed
