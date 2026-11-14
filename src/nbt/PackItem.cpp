@@ -140,6 +140,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
     try {
         auto locale=currentLanguage();
         pack::TooltipState state;
+        state.attachmentShift=client::shooter::tooltipShiftHeld();
         if (mUserData) {
             auto number=[&](std::string_view key,int fallback=0) {
                 if (!mUserData->contains(key)) return fallback;

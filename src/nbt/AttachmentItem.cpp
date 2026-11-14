@@ -1,0 +1,140 @@
+#include "nbt/AttachmentItem.h"
+#include "nbt/GunItem.h"
+#include "nbt/PackItem.h"
+#include "nbt/InventorySync.h"
+#include "debug/InventoryWatch.h"
+#include "gun/AttachmentCommand.h"
+#include "gun/AttachmentInstall.h"
+#include "model/InventorySlotSync.h"
+#include "pack/AttachmentCompatibility.h"
+#include "mod/TaczMod.h"
+#include "mc/deps/nbt/CompoundTag.h"
+#include "mc/deps/nbt/CompoundTagVariant.h"
+#include "mc/deps/nbt/ByteTag.h"
+#include "mc/deps/nbt/StringTag.h"
+#include "mc/world/item/ItemStack.h"
+#include "mc/world/item/SaveContext.h"
+#include "mc/world/actor/player/Player.h"
+#include "mc/world/actor/player/Inventory.h"
+#include <stdexcept>
+
+namespace tacz::nbt {
+namespace {
+// Keep native Bedrock serialization (Name, Damage, WasPickedUp, etc.) intact.
+// Add Java's id alongside Name so the shared NBT contract remains readable.
+std::unique_ptr<CompoundTag> serialize(ItemStack const& item) {
+    auto saved=item.isNull() ? std::make_unique<CompoundTag>() : item.save(SaveContext{});
+    if (!saved) throw std::runtime_error("ItemStack save failed");
+    (*saved)["id"]=StringTag{item.isNull() ? "minecraft:air" : item.getTypeName()};
+    (*saved)["Count"]=ByteTag{item.isNull() ? 0 : static_cast<schar>(item.mCount)};
+    return saved;
+}
+gun::AttachmentNbtAccess<CompoundTag> access(CompoundTag& root,CompoundTag const& empty) {
+    return {[&root](auto const& path,auto const& key,int mode) { return readNbt(&root,path,key,mode); },
+        [&root](std::string const& key,CompoundTag const& saved) { root[key]=saved; },
+        [&root](std::string const& key,std::int8_t value) { root[key]=ByteTag{value}; },empty};
+}
+ItemStack restore(CompoundTag const& saved) {
+    // Current writes carry native Name. Also accept the Java-shaped compound
+    // produced by earlier API callers without rebuilding/discarding its tag.
+    auto native=saved.clone();
+    if (!native->contains("Name",Tag::String) && native->contains("id",Tag::String))
+        (*native)["Name"]=(*native)["id"].get<StringTag>();
+    return ItemStack::fromTag(*native);
+}
+std::string change(Player& player,int sourceSlot,std::string const& requested,bool detach) {
+    using namespace gun;
+    auto& inventory=player.getInventory();
+    int size=inventory.getContainerSize(),gunSlot=player.getSelectedItemSlot();
+    auto const& packs=TaczMod::getInstance().gunPacks();
+    ItemStack beforeGun(player.getSelectedItem());
+    auto state=readGun(beforeGun);
+    auto entry=state ? packs.gun(state->gunId) : nullptr;
+    auto root=beforeGun.mUserData ? beforeGun.mUserData->clone() : std::make_unique<CompoundTag>();
+    ItemStack empty;
+    auto emptySaved=serialize(empty);
+    auto bridge=access(*root,*emptySaved);
+    AttachmentExchangeInput input;
+    input.inventorySize=size; input.gunSlot=gunSlot; input.isGun=entry && !beforeGun.isNull();
+    input.locked=hasAttachmentLock(bridge.read);
+    auto allowed=entry ? &entry->data.allowAttachmentTypes : nullptr;
+    std::string type=requested;
+    ItemStack source;
+    std::optional<pack::ResourceId> attachmentId;
+    if (!detach) {
+        if (attachmentInventorySlot(sourceSlot,size)) source=inventory.getItem(sourceSlot);
+        attachmentId=readAttachmentId(source);
+        auto attachment=attachmentId ? packs.attachment(*attachmentId) : nullptr;
+        type=attachment ? attachmentCommandType(attachment->index.type).value_or("") : "";
+        input.selected={sourceSlot,attachment && source.getTypeName()==pack::itemType(pack::ItemKind::Attachment),type};
+        if (entry && attachment) input.attachmentAllowed=allowAttachment(state->gunId.toString(),attachmentId->toString(),
+            type,pack::attachmentRuleTags(packs),allowed);
+    }
+    input.requestedType=type;
+    input.typeAllowed=allowAttachmentType(allowed,type);
+    std::string key="Attachment"+type;
+    CompoundTag const* installed=root->contains(key,Tag::Compound) ? &(*root)[key].get<CompoundTag>() : nullptr;
+    ItemStack old;
+    if (installed) old=restore(*installed);
+    input.current.present=!old.isNull();
+    // No virtual/OEM items are created in 0.4.77. Keep the pure decision's
+    // explicit ClearVirtual / InstallAndClearSource branches for future callers.
+    input.current.virtualMarked=false;
+    int freeSlot=-1;
+    if (detach) for (int slot=0;slot<size;++slot) if (slot!=gunSlot && inventory.getItem(slot).isNull()) {
+        freeSlot=slot; input.freeSlots=1; break;
+    }
+    auto decision=detach ? decideAttachmentUnload(input) : decideAttachmentRefit(input);
+    if (!decision.accepted()) return attachmentRejectionText(decision.rejection);
+    if (!detach && source.mCount!=1) return "Attachment stack count must be exactly one";
+    // A nonempty unreadable old compound must never be silently overwritten.
+    if (installed && old.isNull() && installed->contains("tag",Tag::Compound))
+        return "Installed attachment stack cannot be restored; no items changed";
+    ItemStack afterGun(beforeGun),afterItem;
+    int itemSlot=detach ? freeSlot : sourceSlot;
+    ItemStack beforeItem(itemSlot>=0 ? inventory.getItem(itemSlot) : empty);
+    if (detach) {
+        if (unloadAttachment(bridge,type,allowed)!=AttachmentWriteResult::Written) return "Cannot clear attachment NBT";
+        if (decision.action==AttachmentExchangeAction::UnloadToInventory) afterItem=old;
+        else itemSlot=-1;
+    } else {
+        auto saved=serialize(source);
+        auto roundTrip=restore(*saved);
+        if (roundTrip.isNull() || serialize(roundTrip)->toSnbt(SnbtFormat::Minimize)!=saved->toSnbt(SnbtFormat::Minimize))
+            return "Attachment serialization round trip failed; no items changed";
+        AttachmentItemInfo<CompoundTag> info{true,type,*saved};
+        if (installAttachment(bridge,type,info,input.attachmentAllowed)!=AttachmentWriteResult::Written)
+            return "Cannot write attachment NBT";
+        if (decision.action==AttachmentExchangeAction::InstallAndReturnOldToSource) afterItem=old;
+    }
+    afterGun.setUserData(std::move(root));
+    auto matches=[&](int slot,ItemStack const& expected) {
+        return serialize(inventory.getItem(slot))->toSnbt(SnbtFormat::Minimize)==serialize(expected)->toSnbt(SnbtFormat::Minimize);
+    };
+    auto write=[&](int slot,ItemStack const& value) {
+        debug::invwatch::ModWriteScope scope{detach ? "attachment-detach" : "attachment-attach",slot,&inventory};
+        model::writeServerInventorySlot(inventory,slot,value);
+    };
+    auto committed=commitAttachmentSlots(gunSlot,beforeGun,afterGun,itemSlot,beforeItem,afterItem,write,matches);
+    // Both full stack values are now committed (or restored). Same-slot tracked
+    // sync updates the transaction baseline even for equal-count NBT changes.
+    sendTrackedInventorySlot(player,gunSlot,beforeGun.mCount,"attachment/gun");
+    if (itemSlot>=0) sendTrackedInventorySlot(player,itemSlot,beforeItem.mCount,"attachment/item");
+    if (committed==AttachmentCommit::RollbackFailed) {
+        TaczMod::getInstance().getSelf().getLogger().error("[attachment] inventory rollback failed player={} gunSlot={} itemSlot={}",
+            player.getRealName(),gunSlot,itemSlot);
+        return "Attachment transaction rollback failed; inventory was resynchronized, check server log";
+    }
+    if (committed==AttachmentCommit::RolledBack) return "Attachment transaction failed; original items restored";
+    return {};
+}
+}
+std::string attachInventoryItem(Player& player,int sourceSlot) {
+    try { return change(player,sourceSlot,{},false); }
+    catch (std::exception const& e) { return std::string("Attachment operation failed: ")+e.what(); }
+}
+std::string detachInventoryItem(Player& player,std::string const& type) {
+    try { return change(player,-1,type,true); }
+    catch (std::exception const& e) { return std::string("Attachment operation failed: ")+e.what(); }
+}
+}

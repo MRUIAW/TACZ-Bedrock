@@ -23,9 +23,9 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
         auto path=std::string("assets/tacz/lang/")+locale+".json";
         auto embedded=pack::builtinAsset(path); REQUIRE(embedded);
         auto selected=pack::parseJsonText(std::string(*embedded));
-        std::ifstream input(std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.1.8/src/main/resources"/path);
+        std::ifstream input(std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.2.0/src/main/resources"/path);
         REQUIRE(input.good()); auto source=nlohmann::json::parse(input);
-        REQUIRE(selected.size()==19);
+        REQUIRE(selected.size()>=19);
         size_t tooltipCount=0;
         for (auto const& [key,value]:selected.items()) {
             if (key.starts_with("message.tacz.unload.")) {
@@ -38,7 +38,7 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
             REQUIRE(source.contains(key)); CHECK(value==source.at(key));
             CHECK(registry().localize(key,locale)==value.get<std::string>());
         }
-        CHECK(tooltipCount==16);
+        CHECK(tooltipCount==selected.size()-3);
     }
     CHECK(registry().localize("tooltip.tacz.gun.damage","fr_FR")=="Damage: ");
     CHECK(registry().packDisplayName(ak.id,"zh_CN")=="TAC Zero 默认枪械包");

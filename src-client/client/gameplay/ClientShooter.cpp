@@ -984,6 +984,14 @@ uint64_t worldToken() { return worldSession.current(); }
 bool ownsClient(IClientInstance const* client) { return worldSession.current() && client && joinedClient.load()==client; }
 void configureUnloadKey(std::string const& text) { unloadKey=gun::unload::parseKey(text).value_or(gun::unload::KeyBinding{}); }
 void configureMeleeKey(std::string const& text) { meleeKey=gun::melee::parseBinding(text,unloadKey).value_or(gun::melee::Binding{}); }
+bool tooltipShiftHeld() {
+    DWORD process=0;
+    auto foreground=GetForegroundWindow();
+    if (foreground) GetWindowThreadProcessId(foreground,&process);
+    return worldToken() && process==GetCurrentProcessId()
+        && ((GetKeyState(VK_LSHIFT)|GetKeyState(VK_RSHIFT))&0x8000)!=0;
+}
+
 void inputFocusLost() {
     std::lock_guard lock(inputhandoff::mutex());
     physicalLeft=false;

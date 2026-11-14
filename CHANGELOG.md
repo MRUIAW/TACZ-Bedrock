@@ -17,6 +17,17 @@ round, the minor number goes up by 1 for each finished feature or phase.
 - Chinese source analysis and two-layer appearance assessment in `docs/TRACER-LENGTH-0.4.78.md`.
   Java outer length equals our unit box length; no proven factor-of-two error, so beam math and appearance stay unchanged.
 
+## [0.4.77] - 2026-11-14
+
+### Added
+
+- Java attachment tooltip zoom, static modifier summaries and Shift support-gun
+  names using the existing input path. Remove the extra attachment-type line.
+- `/tacz attach <slot>` and `/tacz detach <type>` connect the 0.4.76 rules to
+  complete native item-stack NBT, force-balanced two-slot writes, rollback and
+  tracked inventory synchronization. Extended magazines do not change capacity.
+  See `docs/ATTACHMENT-INSTALL-0.4.77.md`; in-game verification pending.
+
 ## [0.4.76] - 2026-11-14
 
 ### Added

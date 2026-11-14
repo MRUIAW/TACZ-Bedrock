@@ -23,8 +23,7 @@ struct TooltipState {
     unsigned hideFlags=0;
     std::optional<int> dummy;
     std::optional<int> capacity; // effective attachment capacity, excluding chamber
-    // Attachment mechanics are not implemented yet. Values describe the
-    // effective, currently supported gun, not imaginary installed upgrades.
+    bool attachmentShift=false; // existing client input path; false for static callers
 };
 struct ItemTooltip {
     std::vector<std::string> lines;
