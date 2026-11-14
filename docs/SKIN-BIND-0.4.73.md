@@ -133,3 +133,14 @@ S 表示 `src-client/client/render/SkinTextureSource.cpp`；R 表示 `src/model/
 | 128×128 袖层 UV | 规范化经典 UV 与现有网格支持 128 方形，规则测试通过 | 尚未验证所有导入皮肤袖层与 0.4.25 收缩效果；不改袖层网格 |
 | alpha / 材质 | 沿用 `docs/SKIN-0.3.12.md:86`：借用纹理不重写 alpha；默认 PNG 仍基础层不透明/袖层 alpha | 不保证所有经典透明皮肤或所有后端与 Java 材质一致 |
 | 回退 | `src-client/client/render/PlayerArms.cpp:243` 任一拒绝继续默认路径，未改默认上传/外观/姿态 | 离线测试不能证明换肤过程中不会空白/闪烁/崩溃，必须执行上述实机清单 |
+
+## 实机结果（2026-11-14，hi2）：崩溃，已搁置
+
+| 项目 | 内容 |
+| --- | --- |
+| 现象 | 进世界持枪、第一人称绘制手臂时客户端崩溃，[arm-skin] 日志一行都没有 |
+| 异常 | 0xC0000005，读  x53EF00EBBC0；栈：std::operator==（string）← indRenderSkinTexture SkinTextureSource.cpp:267 ← drawPlayerArms PlayerArms.cpp:243 ← drawGun |
+| 位置含义 | 267 行是注册表循环里 stored->mFullId.get() == out.fullId，即读某个 ClientSkin 条目的 mSkinInfoData->mSkin->mSkinImpl->mObject.mFullId 时地址无效 |
+| 推断（未证实） | 旧线程门一直在循环之前拒绝，该循环在 26.60 上从未执行过；ClientSkin/ClientSkinInfoData 的 SDK 布局很可能与游戏不一致。minidump 不含堆内存，无法确认具体条目与偏移 |
+| 影响范围 | 只有走到注册表循环才会崩；Persona 在更早的位置被拒绝 |
+| 决定 | 用户决定先搁置。恢复时先做防崩（注册表循环读取前用 VirtualQuery+SEH 校验）和 ClientSkin 布局探针，再谈绑定；也可考虑不依赖注册表的路径 |

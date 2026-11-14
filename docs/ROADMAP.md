@@ -1,15 +1,15 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.73**（2026-11-14）。曳光弹（含第一人称）实测通过；经典皮肤绑定已实现、待实机：删除已失效的 ThreadOwner 线程门，按忽略大小写的经典几何名选宽细臂，借用引擎已发布纹理，Persona 仍默认，见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md)；LL 26.60.7 回归通过；C 键爬行仍搁置。MC 1.26.60 / LL 26.60.7。
+> 当前开发版本 **0.4.73**（2026-11-14）。曳光弹（含第一人称）已验收；**经典皮肤绑定 0.4.73 实机崩溃，已搁置**：绑定后第一人称绘制手臂时，遍历引擎 `ClientSkin` 注册表读到无效指针（`SkinTextureSource.cpp:267`），详见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md)；LL 26.60.7 回归通过；C 键爬行仍搁置。MC 1.26.60 / LL 26.60.7。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
 > - **新发现的小问题**：用户反馈 Java 版持枪离屏幕更近，我们略远（尚未调查，见阶段 5 条目）。
 >
 > - **近期进展**：阶段 4 的爆炸、过热、蓄力、背包供弹（0.4.29–0.4.32）验收；剩近战。参考源码已区分为 `_reference/TACZ-1.1.8`（我们移植的版本）和 `TACZ-1.2.0`，正在做只读差异审计，尚未决定是否跟进 1.2.0。26.60 移植验收通过，含网络包握手、子弹命中玩家（0.4.27，此前 26.51 上也打不到玩家）、鼠标拿起枪/弹药的图标（0.4.28）。子弹命中方块时调用原版方块回调（标靶红石、钟）因 Bedrock 标靶要求 ProjectileComponent 而搁置，见 [PORT-26.60](PORT-26.60.md) 与第四节。原生手臂 D2 仍搁置，D1 记录保留。0.4.25 袖层细线消失仅初步验收，见 [SLEEVE-INSET](SLEEVE-INSET.md)。
-> - **已知缺口**：烟遇墙无碰撞（含碰撞组件的粒子定义会被引擎丢弃，原因未定位）；经典皮肤 0.4.73 已实现、待实机，Persona 仍默认；右手袖层末端细线已初步消除（0.4.25），有袖层贴图的皮肤上是否正常待复查。
+> - **已知缺口**：烟遇墙无碰撞（含碰撞组件的粒子定义会被引擎丢弃，原因未定位）；经典皮肤绑定 0.4.73 实机崩溃、已搁置，手臂仍为默认；右手袖层末端细线已初步消除（0.4.25），有袖层贴图的皮肤上是否正常待复查。
 > - **烟能飘多远**：未装 UtilityRenderDistanceExpansion 时，约 80 格后随原生追踪范围停止（与 Java 的 80 格一致）；装了该模组（服务端 `actor_interest_chunks`、客户端 `entity_range`）后可延伸到很远，这是扩展，不是 Java 行为。
-> - **搁置项**：server 靶方块临时方案待 LL 修复导出后撤回；粒子后续工作、标靶红石仍暂缓，见第四节。经典皮肤绑定已恢复推进（0.4.73，待实机）。曳光弹 **0.4.69 三后端可见已验；0.4.71 第一人称已实现、待实机**，枪口对齐、FOV 与转向锁定待验证。
+> - **搁置项**：server 靶方块临时方案待 LL 修复导出后撤回；粒子后续工作、标靶红石仍暂缓，见第四节。经典皮肤绑定（0.4.73 实机崩溃）搁置。曳光弹（0.4.69–0.4.71）已验收。
 >
 > 本文件每个版本更新一次。逐版的详细改动见 [`CHANGELOG.md`](../CHANGELOG.md)，各项调查与设计见 `docs/` 下的专题文档。
 > TACZ 1.2.0 跟进评估见 [1.2.0 对 1.1.8 源码审计](TACZ-1.2.0-AUDIT.md)（只读审计，不改变本路线图阶段状态）。
@@ -27,8 +27,8 @@
 | 2 | 多枪包兼容 | ✅ | 5 个枪包 325 把枪全部可加载，同路径覆盖顺序对齐 Java；依赖未实现机制的枪移交阶段 4 |
 | 3 | 物品系统（真实物品、图标、名称、描述、堆叠） | ✅ | 拾取/容器/图标/地面补弹/飞行图标/堆叠上限/语言切换已验收；手持与掉落物外观并入阶段 7 第三人称 |
 | 4 | 机制补齐（拉栓、背包供弹、过热、蓄力、爆炸、近战、自带配件） | 🟡 | 0.4.8–0.4.11 拉栓及相关接口已验收，其余机制待实现 |
-| 5 | 效果（抛壳、枪口火焰、弹孔、弹药实体模型、飞行粒子） | 🟡 | 弹药模型三后端/移除/回归大体正常，方向难判、重进/换维度暂定；0.4.22c campfire轨迹连续/淡出已验，碰撞关闭；0.4.23c首段/不卡已验，d6000容量远距/连发待测；smoke/mycelium与AWP首段不改，其他后端/回收未验；曳光弹0.4.69三后端可见已验，0.4.71第一人称已实现、待实机 |
-| 6 | 皮肤（手臂显示玩家真实皮肤） | 🟡 | 0.4.73 已实现、待实机：根据 LL 确认及 0.4.72 实测直接读 mObject；经典几何名忽略大小写、以几何名为准选臂型，保留 registry 身份与发布检查，借用引擎纹理；Persona/动画仍默认。见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md) |
+| 5 | 效果（抛壳、枪口火焰、弹孔、弹药实体模型、飞行粒子） | 🟡 | 弹药模型三后端/移除/回归大体正常，方向难判、重进/换维度暂定；0.4.22c campfire轨迹连续/淡出已验，碰撞关闭；0.4.23c首段/不卡已验，d6000容量远距/连发待测；smoke/mycelium与AWP首段不改，其他后端/回收未验；曳光弹（0.4.69–0.4.71，含第一人称）已验收 |
+| 6 | 皮肤（手臂显示玩家真实皮肤） | 🟡 | 0.4.72 探针证实 `SerializedSkinImpl` 布局可读；0.4.73 绑定实机崩溃（遍历 `ClientSkin` 注册表读到无效指针），已搁置，Persona/动画仍默认。见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md) |
 | 7 | 后续里程碑（配件改装、枪械工作台、第三人称与手持/掉落物外观、热重载） | ⬜ | |
 | 8 | 服务端（BDS 联调、枪包数据同步、只装服务端时的提示、他人听到枪声） | ⬜ | 按用户决定放在阶段 0–7 之后 |
 | 9 | Arcana 扩展（扩展字段、Lua 接口、Arcana 兼容） | ⬜ | |
@@ -162,14 +162,14 @@
 | Campfire named 生产尾迹 | 🟡 c首发/不卡已验，d远距容量待复测 | 0.4.22c–0.4.23 | c首发第3格起烟且不卡；用户UtilityRenderDistanceExpansion0.1.6扩距后两发各200触顶、丢389/387，d改本地6000软限并加peakLive，不删保护；actor/100ms/map校验不变。远距依赖独立mod，超Java80格为扩展非一致；其他kind/AWP不改；见[首段规则](FIRST-SEGMENT-0.4.23.md) |
 | Windows 回收采样边界 | 🔘 🔧 已追链，同步阻塞 | 0.4.20 | [Windows调查](PARTICLE-WINDOWS-SAMPLING-0.4.20.md)：直接getter/tick、三层caller及render effects父边界已匹配，覆盖create/clear/析构的串行/job join未证；getter含缓存写入，paused也推进timestamp。未加native读取/hook/专项命令，8/64不变；仅文档，不构建、不重测已验样例 |
 | 恢复 Java 飞行粒子全计数与淘汰语义 | → | — | 按用户决定移交 UtilityRenderDistanceExpansion 项目，本项目不做；交接说明见 [HANDOFF-FLIGHT-PARTICLE-FULL-COUNT](HANDOFF-FLIGHT-PARTICLE-FULL-COUNT.md)。本项目继续保留原生容量限制，不新增 hook 或修改原生 maximum；RPG 烟距截断已确认为距离门 |
-| 曳光弹 | 🟡 | 0.4.71 | 第一步三后端实测可见，光追/灵动视效下看起来发光，AK47 淡红正确；第一人称（0.4.71）用户 BDS 实测全部通过：每发首次渲染锁定枪口/角度、Java 1.2.0 保 z 的 FOV 补偿、50 格汇入弹道、默认开启的 tracerfp 命令。仍有差异：光束为程序化六面长方体，无 Java 柔边双层模型；脚本 tracerSize/Color override 未实现；见 [TRACER-FP](TRACER-FP-0.4.71.md)、[TRACER](TRACER-0.4.69.md) |
+| 曳光弹 | ✅ | 0.4.71 | 第一步三后端实测可见，光追/灵动视效下看起来发光，AK47 淡红正确；第一人称（0.4.71）用户 BDS 实测全部通过：每发首次渲染锁定枪口/角度、Java 1.2.0 保 z 的 FOV 补偿、50 格汇入弹道、默认开启的 tracerfp 命令。仍有差异：光束为程序化六面长方体，无 Java 柔边双层模型；脚本 tracerSize/Color override 未实现；见 [TRACER-FP](TRACER-FP-0.4.71.md)、[TRACER](TRACER-0.4.69.md) |
 
 ### 阶段 6：皮肤 🟡
 
 | 项目 | 状态 | 说明 |
 | --- | :---: | --- |
 | 手臂跟随动画 | ✅ | 0.3.11 |
-| 读取玩家皮肤 / 经典皮肤绑定（宽/细手臂与袖层） | 🟡 0.4.73 已实现、待实机 | 去掉已删除字段的线程门；只接受 custom/customslim（ASCII 大小写不敏感）与 64/128 方形，臂枚举只诊断；非空 geometry JSON 可接受但 UV 风险待验；保留身份、dirty、更新 revision、GPU 发布检查，无新 hook。见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md) |
+| 读取玩家皮肤 / 经典皮肤绑定（宽/细手臂与袖层） | ⏸ 0.4.73 实机崩溃，搁置 | **2026-11-14 hi2：第一人称绘制手臂时崩溃（0xC0000005），栈 `std::string ==` ← `findRenderSkinTexture` `SkinTextureSource.cpp:267`（读注册表条目的 `mFullId`），日志无 `[arm-skin]`。推断：`ClientSkin`/`ClientSkinInfoData` 在 26.60 的布局与 SDK 头不一致，旧线程门此前一直挡在循环之前，循环从未在 26.60 上跑过；dump 不含堆，未证实。** 后续若恢复：注册表循环加 VirtualQuery/SEH 防护与布局探针，先防崩再绑定。设计： 去掉已删除字段的线程门；只接受 custom/customslim（ASCII 大小写不敏感）与 64/128 方形，臂枚举只诊断；非空 geometry JSON 可接受但 UV 风险待验；保留身份、dirty、更新 revision、GPU 发布检查，无新 hook。见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md) |
 | Persona 皮肤 | ⬜ | 新SDK皮肤/资源声明可供后续调查；不据“头文件已完整”宣称渲染绑定或Persona兼容已实现 |
 | 右手袖层末端细线（袖层 UV 向内收半个皮肤像素） | 🟡 初步验收通过 | 0.4.25（2026-11-05）：此前普通 / deferred / RTX 三个后端都有的肤色细线，部署后用户确认**细线看不到了**。**只算初步通过**：用户的默认手臂在根部袖层位置没有像素，因此看不出袖层有贴图时收缩后的实际表现（袖口色行位移、64 图 3/4/12 跨度保留约 66.64%/74.98%/91.66%、自定义皮肤棱边可能色差）。三个后端是否各自确认、普通 / deferred 是否也消失，用户未逐一说明。需待经典皮肤绑定后，用带袖层贴图的皮肤复查；收缩量由 `sleeveUVInsetTexels`（`src/model/PlayerArms.h`）控制，设 0 即恢复原样。见 [SLEEVE-INSET](SLEEVE-INSET.md) |
 
@@ -282,7 +282,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 子弹命中方块时调用原版 onProjectileHit（标靶红石、钟等） | ⬜ 搁置（2026-11-06） | **Bedrock TargetBlock 需要 ProjectileComponent，当前 tacz:bullet 没有该组件；按用户要求停止接入。** Java TACZ 在 AmmoHitBlockEvent 未取消后、爆炸/弹孔前调用原版行为。仅移动 actor 到命中点不能通过门禁；可选方案与资格/命中数据要求见 [PROJECTILE-BLOCK-26.60](PROJECTILE-BLOCK-26.60.md)。未改子弹组件/类型，未接入回调。 |
 | 升级到 LeviLamina 26.60 / MC 1.26.60 | 🔧 双端链接通过，待实机验收 | **用户新决定（2026-11-06）：server 临时按方块 ID 判断靶方块，client 保留 vftable，待 LL 修复 server 导出后恢复。** 0.4.26 双端 Release 编译/链接成功，缺失符号均为 0；484 用例 / 1,330,026 断言通过，双端产物与 BP/RP 已 stage。未部署/未发布；hi2 与 `F:/Games/Minecraft/BDS/LeviLamina-bedrock-server-1.26.60` 的 LL 由用户自行升到 26.60.3，本轮不操作实例。保留 overlay/helper/cursor 风险和原生手臂搁置状态，详见 [PORT-26.60](PORT-26.60.md) |
 | 粒子后续（暂缓） | 等粒子 API 完善 | **用户决定（2026-11-05）：粒子相关等粒子 API 完善后再做。** 包含：爆炸粒子两个问题（0.4.29 实测，2026-11-07：约 32 格外不显示；RPG/M320 半透明，原因均未查）、campfire 尾迹碰撞（含碰撞组件的定义被引擎丢弃，原因未定位）、`smoke` / `mycelium` 迁移为自定义粒子（解决 AWP 距离与首段）、Java 任意粒子到 Bedrock 的映射（枪包扫描见下）、运行时直接注册粒子定义（TACZ 1.2.0 枪包可能自带粒子）、回收监控。**已完成的 campfire 尾迹保持现状。** 现有枪包实际用到的 Java 粒子：`mycelium` 17、`campfire_signal_smoke` 3、`lava` 4、`end_rod` 2、`crit` 2、`smoke` 1（另 11 处名字为空，模板未填，忽略）。SBM 2.6.2 SnowStorm 与枪口烟尘只读审计见 [SBM-2.6.2-SNOWSTORM-AUDIT](SBM-2.6.2-SNOWSTORM-AUDIT.md)。 |
-| 经典皮肤绑定 | 🟡 0.4.73 已实现、待实机（恢复推进） | 2026-11-14：LL 确认 ThreadOwner 只剩 mObject，0.4.72 内容探针实测支持直接读取；本版删除旧门、按经典几何名绑定引擎纹理，保留更新中/dirty/身份/发布检查，无新增 hook。此前等待 API 的决定已由本次任务更新；ClientSkin 同步与换肤并发仍待验。见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md)。 |
+| 经典皮肤绑定 | ⏸ 0.4.73 实机崩溃，用户决定搁置 | 崩溃详情见阶段 6。2026-11-14：LL 确认 ThreadOwner 只剩 mObject，0.4.72 内容探针实测支持直接读取；本版删除旧门、按经典几何名绑定引擎纹理，保留更新中/dirty/身份/发布检查，无新增 hook。此前等待 API 的决定已由本次任务更新；ClientSkin 同步与换肤并发仍待验。见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md)。 |
 | 原生手臂路线（引擎自己画带皮肤的手，TACZ 只控制姿态） | ⬜ 搁置（2026-11-06） | **D2 实测崩溃，用户决定搁置分支 `native-arm-d1`，优先做 26.60 升级。** D2（`89099b3`，在 D1 基础上再加 `Model::dataDrivenDraw`、`ModelPart::generateBoneTransformMatrices` 两个只读 hook，后者 vectorcall）部署到 hi2 后，用户空手执行 `/taczarm diag 30` 即崩溃；D1 单独运行时无崩溃，故疑点在 D2 新增的两个 hook 或其观察代码，**未分析转储、未定位原因**。之前的说明保留如下：| **用户决定（2026-11-06）：继续推进。** 理由：原生玩家渲染本身支持皮肤、宽细手臂、袖层、Persona 和自定义模型，可以绕开经典皮肤读取所需的、可能永远不会开放的 marketplace 相关 API。可行性调查见 `Temp/opencode/native-arm-feasibility.md`。分阶段：D1 只读观察（已完成）→ D2 观察矩阵最终被谁使用 → E1 有限姿态覆盖实验 → E2 复杂皮肤、生命周期与三后端 |
 | 原生手臂 D1：只读诊断（分支 `native-arm-d1`，`21a222e`） | 🔘 ✅ 完成（2026-11-06，hi2 / deferred） | 恰好新增 2 个只读 hook：`DataDrivenRenderer::$render`、`ClientAnimationComponent::getBoneOrientationsFromGeometry`；命令 `/taczarm diag <N>`，见 `docs/NATIVE-ARM-D1.md`（在该分支）。用户实测 4 个窗口（空手、挥手、地图、持枪），无崩溃：① 第一人称 pass 里引擎画的是**本地玩家**（`actorLocal=true`、`owningClient=true`），渲染器为 `DataDrivenRenderer`；② `default` 几何 17 块骨骼中可读到 `leftarm`、`leftsleeve`、`rightarm`、`rightsleeve`，**袖层矩阵与对应手臂完全一致**；另有 48 块骨骼的 `layer` 几何，无手臂骨骼；③ 骨骼读取全部发生在**原生渲染过程中**（`during-origin`），每次渲染读 3 次；④ 手臂姿态实时变化（窗口内右臂 15 种、左臂 11 种矩阵，含挥手与地图姿态）；⑤ 持枪时 `scopeOpened=false`、`originPasses=0`、`gunSkipped=1`，与预期一致：持枪时 TACZ 接管渲染，原版画手路径不执行。**未验证**：修改骨骼矩阵能否改变屏幕上的手臂；持枪时如何放行原版画手又不画出原版物品；`variable.is_first_person` 未读；第一人称 pass 外还有大量其他 actor 渲染，需靠 `actorLocal` 区分 |
 
