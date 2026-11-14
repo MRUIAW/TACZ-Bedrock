@@ -1,6 +1,6 @@
 # 0.4.89 皮肤颜色句柄：texture-no-handle 分步诊断
 
-状态：诊断已实现，等待离线构建/实机；**尚未证明修复真实皮肤绑定**。2026-11-15，基线 dev/a51b5d8，独立分支 feat-skin-handle。计划先提交为 77a5527；每块独立提交。源码定稿后才构建，构建期间不改源码。
+状态：诊断已实现并通过双端构建和全量测试，待实机；**尚未证明修复真实皮肤绑定**。2026-11-15，基线 dev/a51b5d8，独立分支 feat-skin-handle。计划先提交为 77a5527；每块独立提交。源码定稿后才构建，构建期间源码未改，410 个源文件哈希与冻结记录一致。
 
 ## 证据与结论
 
@@ -101,7 +101,16 @@
 | 验收项 | 当前结果 |
 | --- | --- |
 | worktree | C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-skin-handle；git worktree list 已核对；dev 基线 a51b5d8 |
-| client/server/tests | 待后台构建；源码定稿后冻结 |
-| symbols/packet/SHA256/时间戳 | 待构建完成填写 |
-| CRLF UTF-8 无 BOM | 提交前按字节校验 |
+| 阶段提交 | 77a5527 计划；73f3aed 纯规则与测试；b0f3f5a 逐步诊断；f194bcf 版本与报告（构建时冻结提交）；最终提交仅定稿本文 |
+| client/server | Windows x64 Release 均通过；client configure/build、tests build/run、server configure/build、client reconfigure 共 7 阶段全部退出 0；最终恢复 client 配置 |
+| 全量测试 | 基线 915 + 新增 5 = 920 用例；16,700,584 断言；全部通过，0 failed / 0 skipped |
+| symbols | client missing=0 / weak=0；server missing=0 / weak=0；两端分别保存报告 |
+| packet | python scripts/check-packet-handlers.py：25 包、0 缺失、0 错误 |
+| 最后源码时间 | tests/ItemTooltipTests.cpp：2026-11-15 00:32:20.270701（本机时间） |
+| 测试 EXE 时间 | build/windows/x64/release/tacz-tests.exe：2026-11-15 00:36:30.828867，晚于最后源码修改 |
+| client DLL SHA256 | FCE821406D0E4C355427585AAE13A06D7605CB2BA47201608C7A8A50CE4AAEF3；DLL 时间 2026-11-15 00:36:05.733485 |
+| server DLL SHA256 | 3EAAB69523D392C8C795B499C21EE0A81CCB4B9B49AFB74F6E27661C6322FF5F；DLL 时间 2026-11-15 00:40:25.895738 |
+| 产物/证据 | C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-skin-handle-artifacts；双端 DLL/PDB/manifest、符号报告、packs、SHA256SUMS、verification.json、source-hashes.json、build-tests.log、packet-handlers.txt；两端产物 manifest 版本为 0.4.89 |
+| CRLF UTF-8 无 BOM | 13 个改动文件按字节校验全部通过；git diff --check 通过；LL 26.60.7 断言保留 |
+| 编译警告 | 未以 warning-free 作为结论；日志含既有 hook 宏 unused、shared_ptr 故障隔离 memset、原有 UI 函数指针类型和测试弃用 API 警告；相关源码本轮未调整 |
 | 部署/游戏/BDS/merge-build/IDA/push/dev 合并 | 未执行 |
