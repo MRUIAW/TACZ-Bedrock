@@ -2,6 +2,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <filesystem>
 #include <iostream>
+#include <chrono>
 #include "model/ScopeWindow.h"
 #include "model/RigidGunModel.h"
 #include "model/AttachmentPlacement.h"
@@ -187,6 +188,9 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
     auto idle=model::positioningInverse(gun,gun.path(gun.find("idle_view")));
     auto mount=model::attachmentPlacement(gf.world[gun.find("scope_pos")]);
     auto projection=glm::perspectiveRH_ZO(glm::radians(30.f),16.f/9.f,.05f,1000.f);
+    std::vector<std::vector<model::Vertex>> gunSource,attachmentSource;
+    for (auto const& g:rigid.groups) gunSource.push_back(model::packedRepeatUVQuads(g.vertices));
+    for (auto const& g:attachment.groups) attachmentSource.push_back(model::packedRepeatUVQuads(g.vertices));
     for (float p:{0.f,.25f,.5f,1.f}) {
         CAPTURE(p);
         auto mv=model::firstPersonAimTransform(idle,aimInverse(gun,asset.model),p);
@@ -227,6 +231,35 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
         std::cout << "[scope-offline] AK47 ACOG p=" << p << " ocularPolygons=" << ocular.size()
             << " windowPolygons=" << w.size() << " bodyAffected=" << bodyAffected << " bodyOutput=" << bodyRemaining
             << " blackOutput=" << black << " gunTriangles=" << gunTriangles << " gunAffected=" << gunAffected
-            << " gunOutput=" << gunRemaining << " (CPU reference only, not upload/GPU timing)\n";
+             << " gunOutput=" << gunRemaining << " (CPU reference only, not upload/GPU timing)\n";
+        // Timed section contains only the renderer's conservative bounds + pure clipping.
+        // Pack loading, UV splitting, test assertions and GPU work are deliberately outside it.
+        double boundsMs=0,clipMs=0,maxMs=0; size_t checksum=0;
+        constexpr int iterations=24;
+        for (int iteration=0;iteration<iterations;++iteration) {
+            auto frameStart=std::chrono::steady_clock::now();
+            auto measure=[&](auto const& groups,auto const& source,auto const& bones,bool isAttachment) {
+                for (size_t i=0;i<groups.size();++i) {
+                    auto const& g=groups[i];
+                    if (!model::drawableRigidBone(bones,g.bone)) continue;
+                    auto kind=isAttachment ? part(asset.model,g.bone) : Part::Physical;
+                    if (kind==Part::Hidden) continue;
+                    auto const& mask=kind==Part::Body ? ocular : isAttachment && kind!=Part::Ocular ? Window{} : w;
+                    auto matrix=projection*mv*(isAttachment ? mount : glm::mat4(1))*bones.world[g.bone];
+                    auto start=std::chrono::steady_clock::now();
+                    bool distant=disjoint(source[i],matrix,mask);
+                    boundsMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                    if (distant) { checksum+=source[i].size(); continue; }
+                    start=std::chrono::steady_clock::now();
+                    auto cut=subtract(source[i],matrix,mask);
+                    clipMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                    checksum+=cut.untouched.size()+cut.clipped.size();
+                }
+            };
+            measure(rigid.groups,gunSource,gf,false); measure(attachment.groups,attachmentSource,af,true);
+            maxMs=std::max(maxMs,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-frameStart).count());
+        }
+        std::cout << "[scope-bench] AK47 ACOG p=" << p << " N=" << iterations << " boundsMean=" << boundsMs/iterations
+            << " clipMean=" << clipMs/iterations << " frameMax=" << maxMs << " ms checksum=" << checksum << " GPU-unavailable\n";
     }
 }
