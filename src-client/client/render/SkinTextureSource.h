@@ -7,6 +7,7 @@
 
 #include "model/ArmSkinRules.h"
 #include "model/SkinMetadataRules.h"
+#include "model/SkinHandleRules.h"
 #include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
 
 class IClientInstance;
@@ -36,6 +37,7 @@ struct RenderSkinTexture {
     bool strict = false, metadataRead = false, storedMetadataRead = false;
     model::SkinMetadataFields metadata, storedMetadata;
     model::SkinMetadataDecision metadataDecision, storedMetadataDecision;
+    model::SkinHandleEvidence handleEvidence;
     char const* widthSource = "default-steve-unknown-geometry";
     char const* reason = "skin-ref-missing";
     char const* ownerState = "not-checked";

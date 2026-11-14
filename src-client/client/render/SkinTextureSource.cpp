@@ -155,10 +155,17 @@ LL_TYPE_INSTANCE_HOOK(ObserveClientSkinDestruction, ll::memory::HookPriority::No
 using TextureResource = std::variant<std::monostate, mce::Texture,
     mce::ClientResourcePointer<dragon::ResolvedTextureResource>>;
 __declspec(noinline) bool resourceLeaf(TextureResource const* resource,
-    mce::ClientResourcePointer<dragon::ResolvedTextureResource> const** resolved) noexcept {
+    mce::ClientResourcePointer<dragon::ResolvedTextureResource> const** resolved,
+    model::SkinTextureResourceKind* kind) noexcept {
     __try {
-        if (resource->valueless_by_exception() || std::holds_alternative<std::monostate>(*resource)) return false;
+        if (resource->valueless_by_exception()) { *kind = model::SkinTextureResourceKind::Invalid; return true; }
+        if (std::holds_alternative<std::monostate>(*resource)) { *kind = model::SkinTextureResourceKind::Empty; return true; }
+        if (std::holds_alternative<mce::Texture>(*resource)) {
+            *kind = model::SkinTextureResourceKind::Direct;
+            return true;
+        }
         *resolved = std::get_if<mce::ClientResourcePointer<dragon::ResolvedTextureResource>>(resource);
+        *kind = *resolved ? model::SkinTextureResourceKind::Resolved : model::SkinTextureResourceKind::Invalid;
         return true;
     } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
         || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
@@ -167,33 +174,57 @@ __declspec(noinline) bool resourceLeaf(TextureResource const* resource,
 }
 
 bool textureHandle(BedrockTextureData const& data, RenderSkinTexture& out) {
+    auto& probe = out.handleEvidence;
     using Block = mce::ResourceBlockTemplate<TextureResource>;
     std::shared_ptr<Block> block;
+    SharedHeader header{};
+    probe.outerHeaderRead = copy(&header, &data.mClientTexture->mResourcePointerBlock, sizeof(header));
+    if (!probe.outerHeaderRead) return false;
+    probe.outerBlockPresent = header.object && header.control;
+    if (!probe.outerBlockPresent) return false;
     if (!retainChecked(block, &data.mClientTexture->mResourcePointerBlock)) return false;
-    uint8_t valid = 0;
+    probe.outerBlockRetained = true;
     uintptr_t resource = 0;
-    if (!field(block.get(), offsetof(Block, mTrackingBlock) + offsetof(mce::PerFrameHandleTracker, mIsValid), valid)
-        || valid != 1 || !field(block.get(), offsetof(Block, mResource), resource)
-        || !readable(reinterpret_cast<void const*>(resource), sizeof(TextureResource))) return false;
+    probe.outerTrackerRead = field(block.get(), offsetof(Block, mTrackingBlock)
+        + offsetof(mce::PerFrameHandleTracker, mIsValid), probe.outerTrackerRaw);
+    if (!probe.outerTrackerRead || probe.outerTrackerRaw != 1) return false;
+    probe.resourcePointerRead = field(block.get(), offsetof(Block, mResource), resource);
+    if (!probe.resourcePointerRead) return false;
+    probe.resourcePresent = resource != 0;
+    if (!probe.resourcePresent) return false;
+    probe.resourceReadable = readable(reinterpret_cast<void const*>(resource), sizeof(TextureResource));
+    if (!probe.resourceReadable) return false;
     mce::ClientResourcePointer<dragon::ResolvedTextureResource> const* resolved = nullptr;
-    if (!resourceLeaf(reinterpret_cast<TextureResource const*>(resource), &resolved)) return false;
+    probe.variantRead = resourceLeaf(reinterpret_cast<TextureResource const*>(resource), &resolved, &probe.resourceKind);
+    if (!probe.variantRead || (probe.resourceKind != model::SkinTextureResourceKind::Direct
+        && probe.resourceKind != model::SkinTextureResourceKind::Resolved)) return false;
     if (resolved) {
         using ResolvedBlock = mce::ResourceBlockTemplate<dragon::ResolvedTextureResource>;
         std::shared_ptr<ResolvedBlock> resolvedBlock;
-        if (!retainChecked(resolvedBlock, &resolved->mResourcePointerBlock)
-            || !field(resolvedBlock.get(), offsetof(ResolvedBlock, mTrackingBlock)
-                + offsetof(mce::PerFrameHandleTracker, mIsValid), valid) || valid != 1
-            || !field(resolvedBlock.get(), offsetof(ResolvedBlock, mResource), resource) || !resource) return false;
+        probe.resolvedHeaderRead = copy(&header, &resolved->mResourcePointerBlock, sizeof(header));
+        if (!probe.resolvedHeaderRead) return false;
+        probe.resolvedBlockPresent = header.object && header.control;
+        if (!probe.resolvedBlockPresent || !retainChecked(resolvedBlock, &resolved->mResourcePointerBlock)) return false;
+        probe.resolvedBlockRetained = true;
+        probe.resolvedTrackerRead = field(resolvedBlock.get(), offsetof(ResolvedBlock, mTrackingBlock)
+            + offsetof(mce::PerFrameHandleTracker, mIsValid), probe.resolvedTrackerRaw);
+        if (!probe.resolvedTrackerRead || probe.resolvedTrackerRaw != 1) return false;
+        probe.resolvedResourceRead = field(resolvedBlock.get(), offsetof(ResolvedBlock, mResource), resource);
+        if (!probe.resolvedResourceRead) return false;
+        probe.resolvedResourcePresent = resource != 0;
+        if (!probe.resolvedResourcePresent) return false;
     }
     // Guard the typed native copy, then replace its block with the validated
     // retained block. No byte-cast object is allowed to reach renderMesh.
     alignas(mce::ClientTexture) unsigned char storage[sizeof(mce::ClientTexture)]{};
     auto held = reinterpret_cast<mce::ClientTexture*>(storage);
-    if (!retainTexture(storage, &data.mClientTexture.get())) return false;
+    probe.copySucceeded = retainTexture(storage, &data.mClientTexture.get());
+    if (!probe.copySucceeded) return false;
     SharedHeader copied{}, expected{};
     std::memcpy(&copied, &held->mResourcePointerBlock, sizeof(copied));
     std::memcpy(&expected, &block, sizeof(expected));
-    if (copied != expected) {
+    probe.copyIdentityMatches = copied == expected;
+    if (!probe.copyIdentityMatches) {
         // Native publication raced the copy. Do not destroy an unverified block;
         // quarantine this partial reference and disable binding via the fault gate.
         ++snapshotRejects;
@@ -202,7 +233,8 @@ bool textureHandle(BedrockTextureData const& data, RenderSkinTexture& out) {
     held->mResourcePointerBlock = std::move(block);
     out.handle.emplace(std::move(*held));
     held->~ClientTexture();
-    return true;
+    probe.handleConstructed = out.handle.has_value();
+    return model::skinHandleRejection(probe) == nullptr;
 }
 } // namespace
 
@@ -412,12 +444,16 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
         out.reason = model::selectArmSkin(evidence).reason; return out;
     }
     SharedHeader textureHeader{};
+    auto& handleProbe = out.handleEvidence;
+    handleProbe.attempted = true;
     auto textureSource = &info->mSkinTexture->mBedrockTextureData;
     if (!copy(&textureHeader, textureSource, sizeof(textureHeader))) {
         out.reason = "texture-owner-unreadable"; failLayout(); return out;
     }
+    handleProbe.textureObjectPresent = textureHeader.object != 0;
     if (!textureHeader.object) { out.reason = "texture-pending"; return out; }
     if (!retainChecked(data, textureSource)) { out.reason = "texture-owner-unreadable"; failLayout(); return out; }
+    handleProbe.dataRetained = true;
     uint8_t missing = 0, load = 0;
     if (!field(data.get(), offsetof(BedrockTextureData, mTextureDescription) + offsetof(mce::TextureDescription, mWidth), out.width)
         || !field(data.get(), offsetof(BedrockTextureData, mTextureDescription) + offsetof(mce::TextureDescription, mHeight), out.height)
@@ -428,8 +464,14 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     evidence.width = out.width; evidence.height = out.height;
     evidence.loaded = (load & static_cast<uint8_t>(TextureLoadState::LoadedBit)) != 0;
     evidence.missing = missing == static_cast<uint8_t>(IsMissingTexture::Yes);
+    handleProbe.loadRaw = load;
+    handleProbe.loaded = evidence.loaded; handleProbe.missing = evidence.missing;
+    handleProbe.descriptorValid = out.width == local.width && out.height == local.height
+        && model::classicSkinTextureSize(out.width, out.height);
     if (out.width != local.width || out.height != local.height) { out.reason = "texture-size-mismatch"; return out; }
     auto queryBefore = queryIntercepts.load(), sehBefore = sehIntercepts.load(), snapshotBefore = snapshotRejects.load();
+    // Reevaluate current color data on every owning draw. Pending/invalid handles
+    // never become a cached failure, and no previous native handle is reused.
     if (evidence.loaded && !evidence.missing) evidence.handle = textureHandle(*data, out);
     if (queryIntercepts.load() != queryBefore || sehIntercepts.load() != sehBefore || snapshotRejects.load() != snapshotBefore) {
         out.reason = "texture-handle-unreadable"; out.handle.reset(); failLayout(); return out;
@@ -447,10 +489,20 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
 void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     std::lock_guard lock(sourceMutex);
     auto now = Clock::now();
-    auto metadataText = fmt::format("world={} reason={} size={}x{} strict={} widthSource={} armRaw={} slim={} geometry={} local=[{}] stored=[{}]",
+    auto const& probe = skin.handleEvidence;
+    auto handleStep = model::skinHandleRejection(probe);
+    auto handleText = fmt::format("step={} attempted={} textureObjectPresent={} dataRetained={} descriptorValid={} loaded={} missing={} loadRaw={} outerHeaderRead={} outerBlockPresent={} outerBlockRetained={} outerTrackerRead={} outerTrackerRaw={} resourcePointerRead={} resourcePresent={} resourceReadable={} variantRead={} resourceKind={} resolvedHeaderRead={} resolvedBlockPresent={} resolvedBlockRetained={} resolvedTrackerRead={} resolvedTrackerRaw={} resolvedResourceRead={} resolvedResourcePresent={} copySucceeded={} copyIdentityMatches={} handleConstructed={} retry=next-owning-draw bgfxHandleValid=unavailable",
+        handleStep ? handleStep : "ready", probe.attempted, probe.textureObjectPresent, probe.dataRetained,
+        probe.descriptorValid, probe.loaded, probe.missing, probe.loadRaw, probe.outerHeaderRead, probe.outerBlockPresent,
+        probe.outerBlockRetained, probe.outerTrackerRead, probe.outerTrackerRaw, probe.resourcePointerRead, probe.resourcePresent,
+        probe.resourceReadable, probe.variantRead, model::skinTextureResourceKindName(probe.resourceKind),
+        probe.resolvedHeaderRead, probe.resolvedBlockPresent, probe.resolvedBlockRetained, probe.resolvedTrackerRead,
+        probe.resolvedTrackerRaw, probe.resolvedResourceRead, probe.resolvedResourcePresent, probe.copySucceeded, probe.copyIdentityMatches,
+        probe.handleConstructed);
+    auto metadataText = fmt::format("world={} reason={} size={}x{} strict={} widthSource={} armRaw={} slim={} geometry={} local=[{}] stored=[{}] handle=[{}]",
         world, skin.reason, skin.width, skin.height, skin.strict, skin.widthSource, skin.armRaw, skin.slim, skin.geometry,
         metadataDiagnostic(skin.metadata, skin.metadataRead, skin.metadataDecision),
-        metadataDiagnostic(skin.storedMetadata, skin.storedMetadataRead, skin.storedMetadataDecision));
+        metadataDiagnostic(skin.storedMetadata, skin.storedMetadataRead, skin.storedMetadataDecision), handleText);
     lastMetadataDiagnostic = metadataText;
     std::string key = std::to_string(world) + ':' + skin.fullId + ':' + skin.reason
         + ':' + std::to_string(skin.width) + 'x' + std::to_string(skin.height) + ':' + metadataText;
