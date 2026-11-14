@@ -4,6 +4,16 @@
 
 ## 证据与结论
 
+## 性能回归：追加实施计划（2026-11-15）
+
+| 阶段 | 工作 | 验收 |
+| --- | --- | --- |
+| 1 | 核实完整评估、fmt 和 sourceMutex 的调用频率；分段计时 | 区分源码确定与用户 FPS/CPU 实测；不把推断写成定量归因 |
+| 2 | 以本地 owner 身份、world/player/client、revision 建 render 线程缓存 | 失败最多每 500ms 重试；既有 update/dtor/clear/strict 修改 revision 后立即失效；成功缓存只保存元数据，GPU 句柄每 draw 重验 |
+| 3 | 日志生成移到状态变化/显式诊断分支，热路径无格式化和堆分配 | 计数与纯逻辑测试覆盖命中、失效、限频；render 使用非阻塞锁 |
+| 4 | 新增 gun-render 的 skinEvalMean/Calls 与 metadata/read/diag/lock 分段计时 | 实机无瞄具目标 gunAndArmDrawMean≤0.15ms、约500FPS，待实机 |
+| 5 | 源码重新冻结后后台双端构建/测试/符号/时间戳/packet/hash | 构建期间不改源码；更新最终验证结果 |
+
 | 项目 | 证据等级 | 结论 |
 | --- | --- | --- |
 | customslim、64×64，persona=false、images/pieces/animation 全空；geometry/mutable 为 type=7 size=2；relaxed allowed=true、strict allowed=false | 用户提供 2026-11-15 客户端日志摘要 | 0.4.87 的限定 JSON 放宽已实机生效；本轮不改放宽、尺寸或几何名粗细规则 |
