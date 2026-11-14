@@ -1,6 +1,6 @@
 # 0.4.89 皮肤颜色句柄：texture-no-handle 分步诊断
 
-状态：颜色句柄诊断与持枪性能修复已实现，待本轮重新冻结/双端构建；**FPS 目标与真实皮肤绑定均待实机**。2026-11-15，基线 dev/a51b5d8，独立分支 feat-skin-handle。初始计划 77a5527，性能追加计划 09d407f；用户授权解冻 f194bcf。旧诊断产物的 920 用例和哈希不代表本轮性能产物。
+状态：颜色句柄诊断与持枪性能修复已实现，本轮双端构建、926 用例及独立分配检查全部通过；**FPS 目标与真实皮肤绑定均待实机**。2026-11-15，基线 dev/a51b5d8，独立分支 feat-skin-handle。初始计划 77a5527，性能追加计划 09d407f；用户授权解冻 f194bcf，本轮冻结于 0860108。417 个源码文件哈希与冻结记录一致；构建后仅更新文档。旧诊断产物的 920 用例和哈希已由本轮记录替代。
 
 ## 证据与结论
 
@@ -121,7 +121,7 @@
 | 离线证明范围 | 方法 |
 | --- | --- |
 | 缓存/限频/失效 | tests/SkinEvaluationCacheTests.cpp 六用例：500ms边界、全部key字段、native复验/dirty失败转缓存、10000次绕过、diag请求、20000draw/2秒仅4次评估以及update/dtor/world/dimension/resource/strict revision事件 |
-| 真实 allocator 拦截 | scripts/skin-cache-allocation.cpp 独立 EXE 替换 operator new/new[]，先校准分配计数，再跑与生产相同的 evaluateSkinWhenNeeded/skinDiagnosticNeedsWork；10000次 steady 的 allocation/callback/format 应全0，500ms到期应各1 |
+| 真实 allocator 拦截 | scripts/skin-cache-allocation.cpp 独立 EXE 替换 operator new/new[]，先校准分配计数，再跑与生产相同的 evaluateSkinWhenNeeded/skinDiagnosticNeedsWork；10000次 steady 的 allocation/callback/模拟format计数实测全0，500ms到期各1，退出0。format字段计模拟昂贵回调，不是游戏fmt拦截；实际诊断fmt次数由skinFormats记录 |
 | 局限 | allocator harness 覆盖共享分派/诊断谓词，不链接游戏对象；不宣称已在游戏中拦截整个渲染堆。VQ/SEH与原生对象时序由源码审阅+实机计数验证；无GPU/FPS离线证明 |
 
 | 性能实机步骤（待主代理） | 判读 |
@@ -145,10 +145,18 @@
 | 验收项 | 当前结果 |
 | --- | --- |
 | worktree | C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-skin-handle；git worktree list 已核对；dev 基线 a51b5d8 |
-| 阶段提交 | 初始诊断 77a5527/73f3aed/b0f3f5a/f194bcf/a1aa4b8；性能计划09d407f，策略/测试36600c2，实现ae4d8c3；最终冻结提交见产物 verification.json |
-| client/server/tests | 待本轮后台完整流水线，旧920用例记录不适用于本轮 |
-| symbols/packet/时间戳/DLL SHA256 | 待本轮构建完成核验并填写 |
+| 阶段提交 | 初始诊断 77a5527/73f3aed/b0f3f5a/f194bcf/a1aa4b8；性能计划09d407f，策略/测试36600c2，实现ae4d8c3，报告0860108（构建冻结提交）；最终提交仅定稿本文 |
+| client/server | Windows x64 Release 均通过；client configure/build、tests build/run、allocation check、server configure/build、client reconfigure 共8阶段全部退出0；最终恢复client配置 |
+| 全量测试 | 926用例、16,700,622断言全部通过；0 failed / 0 skipped；比上轮新增6个缓存测试 |
+| 独立分配检查 | 10000次稳态分派 allocations=0 / callbacks=0 / formats=0；500ms到期各1；allocator校准通过；范围见上表 |
+| symbols | client missing=0 / weak=0；server missing=0 / weak=0；两端分别保存报告 |
+| packet | python scripts/check-packet-handlers.py：25包、0缺失、0错误 |
+| 最后源码时间 | src-client/client/render/SkinBindingMemory.h：2026-11-15 01:31:11.900158（本机时间） |
+| 测试EXE时间 | build/windows/x64/release/tacz-tests.exe：2026-11-15 01:34:59.374449，晚于最后源码修改 |
+| client DLL SHA256 | C72E5607A3E5E31787E024C1695B05DFC8AE745C30E5AE00BA3CE6E8F0AEF164；DLL时间2026-11-15 01:34:34.559962 |
+| server DLL SHA256 | 182C44BBE1D0C6810A4803CA1644FEFA051E8FA748CA5C80411E26CEB64A54F3；DLL时间2026-11-15 01:39:15.116805 |
+| 构建期间源码 | 0860108冻结后417个源码文件哈希逐项一致；git diff冻结提交的src/src-client/src-server/tests/scripts为空 |
 | 产物/证据 | C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-skin-handle-artifacts；双端 DLL/PDB/manifest、符号报告、packs、SHA256SUMS、verification.json、source-hashes.json、build-tests.log、packet-handlers.txt；两端产物 manifest 版本为 0.4.89 |
-| CRLF UTF-8 无 BOM | 本轮定稿后对全部改动文件按字节校验；git diff --check 通过；LL 26.60.7 断言保留 |
-| 编译警告 | 未以 warning-free 作为结论；日志含既有 hook 宏 unused、shared_ptr 故障隔离 memset、原有 UI 函数指针类型和测试弃用 API 警告；相关源码本轮未调整 |
+| CRLF UTF-8 无 BOM | 20个改动文件按字节校验通过；git diff --check通过；LL 26.60.7断言保留 |
+| 编译警告 | 未以warning-free作为结论；日志仍含hook宏unused、保留的shared_ptr故障隔离memset等警告。测试中sol2预期异常日志未造成用例失败 |
 | 部署/游戏/BDS/merge-build/IDA/push/dev 合并 | 未执行 |
