@@ -12,7 +12,11 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ### Added
 
-- Skin color texture handle diagnostics now identify the first failed resource step: data ownership, descriptor/load state, outer block/tracker, variant, resolved block/tracker/resource and typed copy. Each owning draw reevaluates current resources; failures are never cached. Existing metadata, arm width, lifetime and publication gates remain. The supplied texture-no-handle logs do not identify the failing internal gate; this release prepares runtime diagnosis and does not claim the binding is repaired. See `docs/SKIN-HANDLE-0.4.89.md` for evidence, SDK limitations and next steps.
+- Skin color texture handle diagnostics now identify the first failed resource step: data ownership, descriptor/load state, outer block/tracker, variant, resolved block/tracker/resource and typed copy. Failure results retry at most once every 500ms for a stable identity/revision; successful metadata is cached while current native resources are revalidated for each draw. Existing metadata, arm width, lifetime and publication gates remain. The supplied texture-no-handle logs do not identify the failing internal gate; this release prepares runtime diagnosis and does not claim the binding is repaired. See `docs/SKIN-HANDLE-0.4.89.md` for evidence, SDK limitations and next steps.
+
+### Fixed
+
+- Remove repeated full skin metadata evaluation and diagnostic formatting from every held-gun draw. Cache by local owner identity and lifecycle revision, invalidate on update/destruction/world/dimension/resource/strict changes, borrow cached strings, and use nonblocking render locks. Add nested skin evaluation/metadata/protected-read/diagnostic/format/lock timing and work counters to `[gun-render]`, six policy tests and a standalone allocator interception check. Real-game FPS recovery and the ≤0.15ms gun-and-arm target remain unverified.
 
 ## [0.4.88] - 2026-11-14
 
