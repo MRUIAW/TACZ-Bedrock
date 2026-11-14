@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.87] - 2026-11-14
+
+### Fixed
+
+- Classic arm skin metadata now logs each Persona/animation/geometry gate plus JSON type and size. Non-Persona classic names at supported square sizes may ignore nonempty geometry JSON; client `/taczskin strict 1` restores the JSON-empty gate (default 0). Logs show geometry-based arm width, including customslim with raw Wide. Persona, animation, legacy 64x32 and all identity/lifetime/GPU publication gates retain default-arm fallback. In-game validation remains pending; see `docs/SKIN-DIAG-0.4.87.md`.
+
 ## [0.4.86] - 2026-11-14
 
 ### Fixed
