@@ -14,6 +14,7 @@
 namespace tacz::client::render::skinmemory {
 
 inline std::atomic<uint64_t> queryIntercepts = 0, sehIntercepts = 0;
+inline std::atomic<uint64_t> snapshotRejects = 0;
 
 inline bool readable(void const* address, size_t bytes) noexcept {
     uintptr_t cursor = reinterpret_cast<uintptr_t>(address);

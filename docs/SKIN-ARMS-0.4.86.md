@@ -24,7 +24,7 @@
 | C：player.mSkin 直接取 GPU 纹理 | SerializedSkinRef/Impl 只有 serialized 元数据和 CPU 图像，没有当前 ClientTexture；重新上传违反任务 | 不采用 |
 | C：update 返回立即复制 GPU 句柄，之后只用 weak texture | update 的 valid+dirty 可能早于 frameUpdate 纹理发布；旧 weak texture 存活不证明属于新请求 | 不采用；每 draw 重新校验 dirty 和实际 GPU 资源 |
 
-源码文件简写 S=src-client/client/render/SkinTextureSource.cpp，M=src-client/client/render/SkinBindingMemory.h，P=src-client/client/render/SkinBindingSnapshot.h，R=src/model/SkinBindingRules.h。关键入口：S:84 update、S:117 dtor、S:142 textureHandle、S:173 diag、S:247 clear、S:254 enable、S:280 find、S:383 决策日志；符号名同时供升级后检索。
+源码文件简写 S=src-client/client/render/SkinTextureSource.cpp，M=src-client/client/render/SkinBindingMemory.h，P=src-client/client/render/SkinBindingSnapshot.h，R=src/model/SkinBindingRules.h。关键入口：S:91 update、S:127 dtor、S:152 textureHandle、S:192 diag、S:266 clear、S:274 enable、S:300 find、S:409 决策日志；符号名同时供升级后检索。
 
 | 步骤 | 源码 | 源码确定的行为 |
 | --- | --- | --- |
@@ -81,9 +81,11 @@ classicArmWidth 对 custom/customslim 做 ASCII 大小写不敏感比较，经�
 | 启动 [arm-skin] hooks / layout offsets | 两 hook 安装结果、ready、编译布局大小和关键字段偏移；threadFieldsRead=0 |
 | /taczskin diag N | 保留原 client 命令；立即输出两个 hook、selfcheck、lifecycle、dtorCalls、revocations、observations、selected、VirtualQuery/SEH 累计计数；随后 30 秒内至多 N 个不同决策 |
 | path=update-observer-single-info | 取纹理路径；source=native/default、reason/class、WxH、slim、ready、revision、geometry |
-| lifecycle/candidate/revocations | TACZ 世代、是否选中候选、选中候选被撤销次数；不是引擎 request ID |
+| lifecycle/candidateGeneration/candidate/revocations | TACZ 总世代、当前候选关联的 update ticket、是否选中候选、选中候选被撤销次数；不是引擎 request ID |
+| armRaw | 本地 SDK 原始臂枚举，用于与 geometry/slim 对照；不覆盖已验证的 customslim 名字 |
 | dtorCalls | 全局被观察到的析构次数，可能属于其它玩家/菜单；不能单凭该计数证明本地释放全部覆盖 |
 | vqIntercepts/sehIntercepts | 页检查拒绝/读取异常次数；SEH 仅捕获 AV/in-page error，不吞 native origin 的异常 |
+| snapshotRejects | 复制到本地的 typed handle 与已验证 block 身份不一致的拒绝次数；与真实 SEH 拦截分开统计 |
 | 自动日志 | 默认开启，决策变化去重、最多每两秒一行；显式 diag 额外输出不受该两秒间隔限制，不每帧刷日志 |
 
 ## 与 0.4.73 的差异
@@ -138,8 +140,8 @@ classicArmWidth 对 custom/customslim 做 ASCII 大小写不敏感比较，经�
 
 | Hook ID | 源码文件/行 | 类+完整签名+重载选择 | SDK/MC版本及头SHA256 | 原声明MCAPI/虚/$thunk | 链接/安装结果 | CPU阶段/线程/重入 | GPU pass/target/格式/依赖 | 所有权及恢复 | 后端验收 | 升级动作/负责人 | 失败退路 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ObserveClientSkinTexture（复用） | S:84 | void ClientSkinInfoData::$updateSkin(SerializedSkinRef const&, mce::Image const*, mce::Image const*)；成员指针 static_assert | LL26.60.7/MC1.26.60；上列头哈希 | MCAPI $thunk；虚业务声明 SDK :35、thunk :71 | 离线链接待填；安装看启动 update=；本轮未实机 | origin 前后更新计数/ticket，支持嵌套更新；origin 不持锁；选择只接受 observed/render 同线程 | 不推断 GPU pass，dirty+load+有效 block 才借当前 color；不插入 GPU pass | 保留 serialized owner；clear ticket 失效；draw 后释放 native 句柄 | 普通/deferred/RTX 均待实机 | 主代理：核签名、布局、实际调用次数、update 与 GPU 发布排序、A→B→A | 两 hook 任一失败全局默认；skin-lifetime-observer-unavailable |
-| ObserveClientSkinDestruction（新增，用户批准） | S:117 | MCAPI void ClientSkinInfoData::$dtor()；目标 &ClientSkinInfoData::$dtor；成员指针 static_assert | 同上；SDK ClientSkinInfoData.h:65 | MCAPI $dtor；虚析构业务声明 SDK :33 | 离线链接待填；安装看启动 dtor=；实际覆盖待实机 | origin 前删除同地址 ticket/目录、撤销候选、计数；锁只覆盖 TACZ 读取阶段，origin 不持锁 | 无 GPU 提交；不卸载或销毁引擎纹理 | info 不拥有；以回调撤销；draw 自持 texture/block，不持 raw info | 普通/deferred/RTX × 换肤/重进待实机 | 主代理：核 dtor 是否内联/绕开/搬移、计数与本地候选撤销，若不覆盖关闭绑定并重新报告 hook 需求 | 安装失败不保存候选，全局默认；selfcheck 异常清目录并禁用 |
+| ObserveClientSkinTexture（复用） | S:91 | void ClientSkinInfoData::$updateSkin(SerializedSkinRef const&, mce::Image const*, mce::Image const*)；成员指针 static_assert | LL26.60.7/MC1.26.60；上列头哈希 | MCAPI $thunk；虚业务声明 SDK :35、thunk :71 | 离线链接待填；安装看启动 update=；本轮未实机 | origin 前后更新计数/ticket，支持嵌套更新；origin 不持锁；选择只接受 observed/render 同线程 | 不推断 GPU pass，dirty+load+有效 block 才借当前 color；不插入 GPU pass | 保留 serialized owner；clear ticket 失效；draw 后释放 native 句柄 | 普通/deferred/RTX 均待实机 | 主代理：核签名、布局、实际调用次数、update 与 GPU 发布排序、A→B→A | 两 hook 任一失败全局默认；skin-lifetime-observer-unavailable |
+| ObserveClientSkinDestruction（新增，用户批准） | S:127 | MCAPI void ClientSkinInfoData::$dtor()；目标 &ClientSkinInfoData::$dtor；成员指针 static_assert | 同上；SDK ClientSkinInfoData.h:65 | MCAPI $dtor；虚析构业务声明 SDK :33 | 离线链接待填；安装看启动 dtor=；实际覆盖待实机 | origin 前删除同地址 ticket/目录、撤销候选、计数；锁只覆盖 TACZ 读取阶段，origin 不持锁 | 无 GPU 提交；不卸载或销毁引擎纹理 | info 不拥有；以回调撤销；draw 自持 texture/block，不持 raw info | 普通/deferred/RTX × 换肤/重进待实机 | 主代理：核 dtor 是否内联/绕开/搬移、计数与本地候选撤销，若不覆盖关闭绑定并重新报告 hook 需求 | 安装失败不保存候选，全局默认；selfcheck 异常清目录并禁用 |
 
 | 升级检查 | 完成标准 |
 | --- | --- |

@@ -179,7 +179,7 @@ bool textureHandle(BedrockTextureData const& data, RenderSkinTexture& out) {
     if (copied != expected) {
         // Native publication raced the copy. Do not destroy an unverified block;
         // quarantine this partial reference and disable binding via the fault gate.
-        ++sehIntercepts;
+        ++snapshotRejects;
         return false;
     }
     held->mResourcePointerBlock = std::move(block);
@@ -194,9 +194,9 @@ void armSkinDiagnostics(int count) {
     diagnosticRemaining = std::clamp(count, 0, 64);
     diagnosticUntil = Clock::now() + std::chrono::seconds(30);
     diagnosticKey.clear(); diagnosticOwner.reset();
-    logger().info("[arm-skin] diag hooks update={} dtor={} ready={} selfcheck={} lifecycle={} candidateGeneration={} dtorCalls={} revocations={} observations={} vqIntercepts={} sehIntercepts={} selected={}",
+    logger().info("[arm-skin] diag hooks update={} dtor={} ready={} selfcheck={} lifecycle={} candidateGeneration={} dtorCalls={} revocations={} observations={} vqIntercepts={} sehIntercepts={} snapshotRejects={} selected={}",
         hooked, lifetimeHooked, observersReady.load(), layoutHealthy, lifetimeGeneration,
-        candidateGeneration, destructorCalls, candidateRevocations, observations.size(), queryIntercepts.load(), sehIntercepts.load(), candidateInfo != nullptr);
+        candidateGeneration, destructorCalls, candidateRevocations, observations.size(), queryIntercepts.load(), sehIntercepts.load(), snapshotRejects.load(), candidateInfo != nullptr);
 }
 
 bool diagnoseSkinThreads() {
@@ -391,9 +391,9 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     evidence.loaded = (load & static_cast<uint8_t>(TextureLoadState::LoadedBit)) != 0;
     evidence.missing = missing == static_cast<uint8_t>(IsMissingTexture::Yes);
     if (out.width != local.width || out.height != local.height) { out.reason = "texture-size-mismatch"; return out; }
-    auto queryBefore = queryIntercepts.load(), sehBefore = sehIntercepts.load();
+    auto queryBefore = queryIntercepts.load(), sehBefore = sehIntercepts.load(), snapshotBefore = snapshotRejects.load();
     if (evidence.loaded && !evidence.missing) evidence.handle = textureHandle(*data, out);
-    if (queryIntercepts.load() != queryBefore || sehIntercepts.load() != sehBefore) {
+    if (queryIntercepts.load() != queryBefore || sehIntercepts.load() != sehBefore || snapshotRejects.load() != snapshotBefore) {
         out.reason = "texture-handle-unreadable"; out.handle.reset(); failLayout(); return out;
     }
     auto selection = model::selectArmSkin(evidence);
@@ -416,10 +416,10 @@ void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     if (!explicitLog && !automaticLog) return;
     if (explicitLog) { --diagnosticRemaining; diagnosticKey = key; }
     automaticKey = key; nextAutomaticLog = now + std::chrono::seconds(2);
-    logger().info("[arm-skin] path=update-observer-single-info world={} source={} reason={} class={} size={}x{} slim={} armRaw={} ready={} hooksUpdate={} hooksDtor={} selfcheck={} lifecycle={} candidateGeneration={} candidate={} revocations={} observations={} dtorCalls={} revision={} vqIntercepts={} sehIntercepts={} geometry={}",
+    logger().info("[arm-skin] path=update-observer-single-info world={} source={} reason={} class={} size={}x{} slim={} armRaw={} ready={} hooksUpdate={} hooksDtor={} selfcheck={} lifecycle={} candidateGeneration={} candidate={} revocations={} observations={} dtorCalls={} revision={} vqIntercepts={} sehIntercepts={} snapshotRejects={} geometry={}",
         world, skin.texture ? "native" : "default", skin.reason, model::skinFallbackClass(skin.reason),
         skin.width, skin.height, skin.slim, skin.armRaw, skin.handle.has_value(), hooked, lifetimeHooked, layoutHealthy,
         lifetimeGeneration, candidateGeneration, candidateInfo != nullptr, candidateRevocations, observations.size(), destructorCalls,
-        skin.revision, queryIntercepts.load(), sehIntercepts.load(), skin.geometry);
+        skin.revision, queryIntercepts.load(), sehIntercepts.load(), snapshotRejects.load(), skin.geometry);
 }
 } // namespace tacz::client::render
