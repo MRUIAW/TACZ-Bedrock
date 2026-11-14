@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.86] - 2026-11-14
+
+### Fixed
+
+- First-person classic arm skin selection uses callback-observed ClientSkinInfoData instead of scanning the ECS registry. Adds an approved typed destructor observer, guarded memory snapshots, publication gates and bounded diagnostics. Supports 64/128 square classic skins and lowercase customslim; legacy 64x32, Persona, animation and custom geometry fall back to default arms. Runtime lifetime coverage and normal/deferred/RTX appearance remain pending in-game validation. See `docs/SKIN-ARMS-0.4.86.md`.
+
 ## [0.4.85] - 2026-11-14
 
 ### Added
