@@ -51,3 +51,77 @@
 | `int UICustomRenderer::$getNumRenderPasses() const` | SDK UICustomRenderer.h:73，HoverTextRenderer 未声明自己的覆盖；不是排版证据 | 不同类且无法证明可触发排版，不新增 |
 
 如果修正入口计数后仍为零，本轮到上述报告与诊断为止。任何改挂（含运行时虚表目标）都先给精确声明和证据，再由用户决定；不凭“virtual/$”命名自行假设地址关系。
+
+## 改动与退路
+
+| 文件:行号 | 改动/保持范围 | 验证 |
+| --- | --- | --- |
+| `src-client/client/ui/GunHud.cpp:145` | 原子入口累计计数、slot update 比较计数、hook 安装状态与返回码 | 不读取或保留物品对象 |
+| `src-client/client/ui/GunHud.cpp:164`、`:178` | diag 窗口计数与最终 `[tooltip] hooks update=<bool> calls=<n>`；最多 64 行总预算 | 诊断默认关闭，窗口内有限输出 |
+| `src-client/client/ui/GunHud.cpp:444` | 已有 PackSlotUpdate 函数体首行计数，不新增第二个 hook | 可区分 UI 普遍不更新与 Hover 入口不覆盖 |
+| `src-client/client/ui/GunHud.cpp:559` | 唯一新增 PackTooltipUpdate，仅计数、诊断、原样 origin | 不写字段，不吞异常，不改返回值 |
+| `src-client/client/ui/GunHud.cpp:808`、`:866` | hook 返回码、启动日志、成对卸载与结果日志 | 安装失败不改变绘制路线 |
+| `src/nbt/PackItem.cpp:175`；`GunHud.cpp:583` | 和基线逐字相同：只缓存配件双态；原 render 文本和自绘路径未改 | 与 7c4ef1e 的函数体/文件比对 |
+| `xmake.lua:6`、`tooth.json:5`、BP/RP manifest、`tests/ItemTooltipTests.cpp:53`、`README.md:21` | 0.4.86 → 0.4.88，LL 依赖及断言 26.60.7 不改；0.4.87 保留给并行皮肤工作 | manifest/version 断言与全量测试 |
+| `CHANGELOG.md:11`、`docs/ROADMAP.md:3`、`:180`、`:297` | 明确第二轮只观察入口，原生配件排版待证据；状态符号不改 | 不把回退记录变成实机通过 |
+
+| 情况 | 本轮行为 | 证据界限 |
+| --- | --- | --- |
+| hook 安装失败/抛异常 | 显示 update=false/code，继续原有 render；不扩展自绘范围 | 启动返回码必须实机取得 |
+| hook 安装成功但 calls=0 | 继续基线绘制，不触发统一自绘，不再计采用帧 | 尚不能断定符号映射或 UI 路由哪一方有误 |
+| 进入 update | 先计数，再透传 origin；mode 0 和配件自绘也不停止计数 | hook/诊断开销有少量原子操作，实际频率待实机 |
+| origin 异常 | 保持原异常传播语义，没有字段修改需要还原 | 本轮不承诺解决引擎异常 |
+| 枪/弹药 | 原生 origin 与小图路径；不登记配件双态缓存 | 源码不变；最终外观仍待一次回归 |
+| 配件 | 0.4.86 的 native 尝试/既有自绘和 Shift；mode 1/0 含义不变 | 本轮未修复原生配件边框 |
+
+本轮没有新增纯算法，没有为计数器实现新增镜像单测；运行基线全量测试与版本断言，并以源码范围比对核对枪/弹药绘制路径保持。真正的 hook 覆盖需要游戏日志，纯单测不能证明。
+
+## 实机最小复现
+
+| 步骤 | 操作 | 需回传证据 |
+| --- | --- | --- |
+| 1 | 主代理/用户部署本轮产物后启动客户端；本代理不部署/启停 | 启动 `[tooltip] hooks update=... calls=... code=... observeOnly=true`，包含版本/LL/MC |
+| 2 | `/tacztooltip diag 5`，首次打开背包并悬停枪、弹药 | armed 和 end 两条 `[tooltip]`、完整 `[tooltip-diag]`；确认枪/弹药仍是原版风格且枪弹药小图正常 |
+| 3 | 新开一次 diag 5，悬停配件，鼠标静止按/放左右 Shift | update-entry 的 owner、windowCalls、slotUpdate、render=hover_text；配件 Shift 名单、16 名上限和省略行保持 |
+| 4 | `/tacztooltip mode 0`，diag 5，再 mode 1、diag 5 | update 计数与 mode/自绘无关；枪和弹药两种 mode 都保持原生；配件保持原有切换行为 |
+| 5 | 容器界面、移出移入、关闭重开背包分别取样 | 区分“首次进入/物品变更才 update”和“整个会话完全不进入” |
+
+| 字段 | 含义 |
+| --- | --- |
+| `[tooltip] hooks update` | bool 安装结果；code 为 hook 原返回码，catch 记 -1；不是调用次数 |
+| calls | 会话存活期间进入 hook 的总次数，在任何业务守卫和 origin 之前递增，diag 不重置 |
+| windowCalls / `[tooltip-diag] update` | 相对当前 diag 启动快照的入口次数，mode 不拦截 |
+| slotUpdateCalls / `[tooltip-diag] slotUpdate` | 已有 InventoryItemRenderer::$update 在当前窗口的入口次数；只作对照，不证明 Hover 必须同频 |
+| update-entry | 实际进入 Hover update，owner 为当次 UI 控件；其它 phase 不能替代该证据 |
+| generate/render/font | 基线诊断计数；render=hover_text 是绘制控件名，不足以单独证明引擎对象虚表目标 |
+| END / phase=end | 到期由下一次现有 UI/诊断回调输出；无回调时可能延迟；diag 0 停止时另有 phase=stop |
+
+## 构建证据
+
+| 项目 | 结果 |
+| --- | --- |
+| worktree/基线 | `C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-tooltip-native2`，feat-tooltip-native2，自 dev 7c4ef1e 创建，git worktree list 已核对 |
+| 计划提交 | 7cfcccb，创建后立即提交；没有合并旧分支 |
+| 观察提交 | c9c83cb，仅观察获批入口；a90c9c6，版本与记录 |
+| 构建环境 | 复制 merge-build/.xmake、symbol_missing.exe；_reference 为指向主树的 junction；未在 merge-build 构建/写入 |
+| 流程 | feat-tooltip-native2-full.ps1：等待已有 xmake/tacz-tests；client → tests → server → client 配置 → stage，后台运行 |
+| 当前结果 | 构建尚待完成；此行只在收到结束通知后写实际数据 |
+| 产物位置 | `C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-tooltip-native2-artifacts`；不部署、不 push、不合并 |
+
+## Hook 清单与升级核对表
+
+按 `docs/SCOPE-LENS-D0-SURVEY-0.4.84.md:286` 第 5.3 节模板。本轮仅新增下面一个已获准入口；已有 PackSlotUpdate 只加计数，没有改挂。
+
+| Hook ID | 源码文件/行 | 类+完整签名+重载选择 | SDK/MC版本及头SHA256 | 原声明MCAPI/虚/$thunk | 链接/安装结果 | CPU阶段/线程/重入 | GPU pass/target/格式/依赖 | 所有权及恢复 | 后端验收 | 升级动作/负责人 | 失败退路 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PackTooltipUpdate | `src-client/client/ui/GunHud.cpp:559` | `bool HoverTextRenderer::$update(IClientInstance&, UIControl&, UIScene const&)`，`LL_TYPE_INSTANCE_HOOK(PackTooltipUpdate, ll::memory::HookPriority::Normal, HoverTextRenderer, &HoverTextRenderer::$update, bool, IClientInstance& client, UIControl& owner, UIScene const& scene)` | LL 26.60.7 / MC 1.26.60；HoverTextRenderer.h SHA256 `20F3DCCDD55717E3395F0E57127E4C0F6E2F1B45964315365110B23745E4767A` | virtual update 的 $ 声明，头仍 MCNAPI；仅 hook 取址，不直接调用 | 上轮可链接但旧覆盖计数无效；本轮产品结果待填；安装与入口次数需实机 | 仅观察 UI update；thread/owner 由 diag 记录；原子入口计数，未持有锁跨 origin | 无新增 GPU pass/RT/材质，无绘制变化 | 不保留控件/物品对象，无文本写入，无恢复操作；disable 成对 unhook | 普通/deferred/RTX 外观回归待实机；只诊断不重做布局 | 升级维护者核对精确签名/头哈希、双端链接、返回码、无条件入口计数与 Inventory 对照；不猜虚槽 | 安装失败只报告，不改变基线 native/配件自绘；入口零时停在调查，不扩大自绘 |
+
+| 升级检查 | 完成标准 |
+| --- | --- |
+| 类型/布局 | SDK HoverTextRenderer.h:34/57 的参数、const 与返回值同成员指针 static_assert；无字段依赖新增 |
+| 双端导出 | client/server 产品链接及 symbol_missing 各自 missing=0/weak=0；server 不包含客户端 hook，仍独立核验 |
+| 安装与覆盖 | `[tooltip] hooks update=true code=0` 以及 calls/windowCalls；不得再将匹配后计数当入口；按首次打开/静止/切物品分类实测 |
+| 帧图/资源 | 无新增资源/pass；原有 render 路径逐字保持，确认枪/弹药 native 与图标 |
+| 状态寿命 | 只有原子统计，无原生对象缓存新增；disable 确认卸载日志 |
+| 视觉/性能 | 三类物品、Shift、mode 0/1、背包/容器；逐后端外观待实机，纯原子计数不代表零成本 |
+| 回归/失效 | 不复用旧三类登记或全局采用状态机；若需同类其它入口，先精确报告并停下，未经批准不改挂 |
