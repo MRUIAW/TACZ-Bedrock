@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.76] - 2026-11-14
+
+### Added
+
+- Game-independent attachment allow rules with bounded recursive tags, complete
+  typed item-stack install/unload callbacks, attachment locks and inventory exchange
+  decisions, with offline tests. No commands, packets, renderer or loader integration.
+  See `docs/ATTACHMENT-RULES-0.4.76.md`.
+
 ## [0.4.75] - 2026-11-14
 
 ### Added
