@@ -8,12 +8,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
-## [0.4.88] - 2026-11-14
-
-### Fixed
-
-- Add the approved typed `HoverTextRenderer::$update` hook to select TACZ gun, attachment and ammo tooltip text before native layout. Preserve native rendering when complete text/layout adoption is observed; retain the existing self-drawn box for hook failure, invalid storage, exceptions and an eight-frame adoption timeout. `/tacztooltip mode <1|0>` supports manual comparison/retry and `/tacztooltip diag <seconds>` reports update/layout/draw evidence. Shift support lists retain the 16-name limit and omitted count. Native layout and stationary hover cadence remain pending in-game validation; see `docs/TOOLTIP-NATIVE-0.4.88.md`.
-
 ## [0.4.87] - 2026-11-14
 
 ### Fixed
