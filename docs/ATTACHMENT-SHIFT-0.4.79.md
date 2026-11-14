@@ -23,8 +23,8 @@
 
 | 诊断命令 | 行为 |
 | --- | --- |
-| `/tacz tooltipdiag 30` | 客户端只读；允许 0..60 秒，默认关闭；正数重新计数；含 armed/END 在内最多 64 行 |
-| `/tacz tooltipdiag 0` | 停止；重开时清空预算/计数；非法秒数拒绝 |
+| `/tacztooltip diag 30` | 客户端只读；允许 0..60 秒，默认关闭；正数重新计数；含 armed/END 在内最多 64 行 |
+| `/tacztooltip diag 0` | 停止；重开时清空预算/计数；非法秒数拒绝 |
 | 输出位置 | 客户端 LeviLamina 的 TACZ 日志中搜索 `[tooltip-diag]`；不新增网络包，不发往 BDS |
 | 字段 | elapsedMs、phase、id/control、owner（地址仅作 id）、shift（最终守卫后）、queueShift（旧 GetKeyState）、asyncShift（物理高位）、generate/render/font 累计次数、thread |
 | 输出频率 | 每秒一次摘要 + 最多 16 个不同 phase/控件/键态边沿；到期一次 END；不是每帧写日志；绘制匹配时为 matched，否则 native |
@@ -35,13 +35,13 @@
 
 | 实机步骤 | 操作 | 预期与需要回传的证据 |
 | --- | --- | --- |
-| 1 | 使用 0.4.79 客户端进入单人/BDS；先确认既有 `/tacz give`/`attach`/`detach` 仍可用，再执行 `/tacz tooltipdiag 30`，打开背包，悬停 TA31 | 客户端诊断与原有服务端 `/tacz` 共名命令路由须回归；名称、倍率、红绿摘要、灰色 Shift、包名正常；提供生成与 matched/native 日志 |
+| 1 | 使用 0.4.79 客户端进入单人/BDS；先确认既有 `/tacz give`/`attach`/`detach` 仍可用，再执行 `/tacztooltip diag 30`，打开背包，悬停 TA31 | 客户端诊断与原有服务端 `/tacz` 共名命令路由须回归；名称、倍率、红绿摘要、灰色 Shift、包名正常；提供生成与 matched/native 日志 |
 | 2 | 鼠标不动，按住左 Shift 2 秒、松开 2 秒，重复右 Shift；再试左右同时按、只松一边 | 当前提示即时切换为支持枪械列表/还原提示；记录是否仍需移出再进入；提供 generate/render 与 queueShift/asyncShift 变化 |
 | 3 | 保持 Shift 切到另一配件，再松开 | 枪名对应当前配件；不串前一配件的名字、lore、支持列表或包名 |
 | 4 | 在背包、容器分别悬停；鼠标拿起配件后移到空位/其它物品 | 提示归属正确，无幽灵框/串物品；若引擎本就不显示拿起物品提示，保留其行为，不新增悬停源 |
 | 5 | 重复测试中文/英文、窗口边缘、小 GUI、大量支持枪、自定义名字/lore | 背景覆盖完整文本，最多 16 个枪名与正确省略数量；长文本缩放可读性待确认 |
 | 6 | 悬停时 Alt+Tab、放开 Shift、切回；退出重进 | 不把后台键态显示为 held，不保留上世界文本；检查新悬停仍能切换 |
-| 7 | 等待 END 或 `/tacz tooltipdiag 0` | 诊断停止；把本次 armed 到 END 的完整客户端日志（不要只摘一行）、版本号、操作顺序及异常截图交回主代理/用户；诊断本身不上传任何内容 |
+| 7 | 等待 END 或 `/tacztooltip diag 0` | 诊断停止；把本次 armed 到 END 的完整客户端日志（不要只摘一行）、版本号、操作顺序及异常截图交回主代理/用户；诊断本身不上传任何内容 |
 
 | 未确认/后续 | 处理 |
 | --- | --- |

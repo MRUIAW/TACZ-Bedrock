@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.81] - 2026-11-14
+
+### Fixed
+
+- Client tooltip diagnostics command renamed to `/tacztooltip diag <seconds>`; the 0.4.79 `/tacz tooltipdiag` was rejected by the client parser because the server owns the `tacz` command tree.
+- Self-drawn attachment tooltip now draws a purple border like the native tooltip box.
+
 ## [0.4.80] - 2026-11-14
 
 ### Added

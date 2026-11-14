@@ -595,7 +595,12 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
                 auto cursor=mCursorPosition.get();
                 float x=std::clamp(cursor.x+12.f,4.f,viewport.x-width-8.f);
                 float y=std::clamp(cursor.y+8.f,4.f,viewport.y-height-8.f);
-                context.fillRectangle(RectangleArea{x-4,x+width+4,y-4,y+height+4},mce::Color{.06f,.02f,.09f,.95f},alpha);
+                context.fillRectangle(RectangleArea{x-5,x+width+5,y-5,y+height+5},mce::Color{.06f,.02f,.09f,.95f},alpha);
+                mce::Color const border{.31f,0.f,1.f,.55f};
+                context.fillRectangle(RectangleArea{x-4,x+width+4,y-4,y-3},border,alpha);
+                context.fillRectangle(RectangleArea{x-4,x+width+4,y+height+3,y+height+4},border,alpha);
+                context.fillRectangle(RectangleArea{x-4,x-3,y-3,y+height+3},border,alpha);
+                context.fillRectangle(RectangleArea{x+width+3,x+width+4,y-3,y+height+3},border,alpha);
                 context.flushImages(White,alpha,HashedString{"ui_fillColor"});
                 TextMeasureData const measure{scale,0,false,false,false,ui::TextAlignment::Left};
                 CaretMeasureData const caret{-1,false};
@@ -726,8 +731,8 @@ void enable() {
     configure();
     enabled=true;
     tooltipCommand=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
-        auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("tacz","TACZ commands");
-        command.overload<TooltipDiagParams>().text("tooltipdiag").required("seconds")
+        auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("tacztooltip","TACZ tooltip diagnostics");
+        command.overload<TooltipDiagParams>().text("diag").required("seconds")
             .execute([](CommandOrigin const&,CommandOutput& output,TooltipDiagParams const& params) {
                 if (params.seconds<0 || params.seconds>60) return output.error("tooltipdiag: seconds must be 0..60 (0 stops; default off)");
                 std::lock_guard lock(tooltipDiagMutex);
