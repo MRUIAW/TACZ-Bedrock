@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.87] - 2026-11-14
+
+### Fixed
+
+- Reduce ACOG CPU window clipping allocations and merge per-group uploads into persistent static and shared dynamic buffers. Independent draw ranges retain the original bone matrices, local origins, attributes and draw order; exact reuse introduces no window tolerance. Add per-second bounds/clipping/upload/render submission timings and a real-model offline benchmark against the frozen 0.4.85 reference. No new hooks or packets. Final FPS, backend behavior and CPU targets require in-game validation; see `docs/SCOPE-PERF-0.4.87.md`.
+
 ## [0.4.85] - 2026-11-14
 
 ### Added
