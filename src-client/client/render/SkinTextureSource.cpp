@@ -7,7 +7,6 @@
 #include <mutex>
 #include <thread>
 #include <type_traits>
-#include <unordered_set>
 #include <utility>
 
 #include "ll/api/io/Logger.h"
@@ -40,7 +39,7 @@ static_assert(std::is_same_v<decltype(&ClientSkinInfoData::$updateSkin), UpdateS
 static_assert(entt::type_hash<ClientSkin>::value() == 0x83B213AB);
 static_assert(entt::component_traits<ClientSkin, EntityId>::page_size == 128);
 // These complete declarations already existed in the 0.4.20 investigation.
-// Keep the existing typed observer boundary; no additional native entry points.
+// ABI availability does not authorize reading the serialized owner on another thread.
 using FrameUpdateSignature = void (*)(FrameUpdateContext&, IClientInstance&);
 using CreateSkinSignature = void (*)(IClientInstance&, AnimationComponent&, SerializedSkinRef const&,
     mce::Image const*, mce::Image const*, bool, std::function<void()>);
@@ -66,8 +65,6 @@ int diagnosticRemaining = 0;
 Clock::time_point diagnosticUntil;
 std::string diagnosticKey;
 std::weak_ptr<void> diagnosticOwner;
-uint64_t boundWorld = 0;
-std::unordered_set<std::string> boundFullIds; // strings only, never engine resources
 
 LL_TYPE_INSTANCE_HOOK(ObserveClientSkinTexture, ll::memory::HookPriority::Normal, ClientSkinInfoData,
     &ClientSkinInfoData::$updateSkin, void, SerializedSkinRef const& skin,
@@ -89,22 +86,29 @@ auto const* readable(SerializedSkinRef const& ref, RenderSkinTexture& out, char 
     out.ownerScope = scope;
     out.ownerThreadHash = 0;
     auto const& owner = ref.mSkinImpl.get();
-    // LL confirmed the game wrapper only contains mObject at offset zero.
-    // SDK thread fields describe removed storage and must never be accessed.
+    // ThreadOwner is not a mutex. An unset/different owner marker is uncertainty, not permission.
     if (!owner) {
         out.ownerState = "missing";
         return static_cast<SerializedSkinImpl const*>(nullptr);
     }
-    out.ownerState = "mobject-direct";
+    if (!owner->mThreadIdInitialized) {
+        out.ownerState = "uninitialized";
+        return static_cast<SerializedSkinImpl const*>(nullptr);
+    }
+    auto const ownerThread = owner->mThreadId;
+    out.ownerThreadHash = std::hash<std::thread::id>{}(ownerThread);
+    if (ownerThread != std::this_thread::get_id()) {
+        out.ownerState = "different-thread";
+        return static_cast<SerializedSkinImpl const*>(nullptr);
+    }
+    out.ownerState = "current-thread";
     return &owner->mObject;
 }
 
 bool unsupported(SerializedSkinImpl const& skin) {
-    // Classic imports may carry geometry JSON. We use our own mesh and the engine's
-    // published atlas; accepting JSON does not prove custom geometry uses classic UVs.
+    // Do not accept arbitrary geometry just because it reuses a classic identifier.
     return skin.mIsPersona || !skin.mPersonaPieces->empty() || !skin.mSkinAnimatedImages->empty()
-        || !skin.mAnimationData->empty()
-        || !model::classicArmWidth(static_cast<model::SkinArmSize>(skin.mArmSizeType), skin.mDefaultGeometryName.get());
+        || !skin.mAnimationData->empty() || !skin.mGeometryData->empty() || !skin.mGeometryDataMutable->empty();
 }
 } // namespace
 
@@ -230,23 +234,13 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     if (!ref) return out;
     out.skinOwner = ref->mSkinImpl;
     auto const* local = readable(*ref, out, "local");
-    if (!local) { out.reason = "skin-owner-missing"; return out; }
+    if (!local) { out.reason = "skin-owner-thread-unverified"; return out; }
     out.fullId = local->mFullId.get();
     out.geometry = local->mDefaultGeometryName.get();
-    auto arm = out.arm = static_cast<model::SkinArmSize>(local->mArmSizeType);
+    auto arm = static_cast<model::SkinArmSize>(local->mArmSizeType);
     out.slim = model::classicArmWidth(arm, out.geometry).value_or(false);
-    out.width = local->mSkinImage->mWidth;
-    out.height = local->mSkinImage->mHeight;
     if (out.fullId.empty()) { out.reason = "skin-full-id-empty"; return out; }
     if (unsupported(*local)) { out.reason = "nonclassic-or-animated"; return out; }
-    if ((out.width != 64 && out.width != 128) || out.height != out.width) {
-        out.reason = "texture-layout-unsupported"; return out;
-    }
-    // Existing MCAPI empty() checks report membership only; JSON does not select our UVs.
-    out.geometryJsonType = static_cast<int>(local->mGeometryData->type());
-    out.mutableGeometryJsonType = static_cast<int>(local->mGeometryDataMutable->type());
-    out.geometryJsonEmpty = local->mGeometryData->empty();
-    out.mutableGeometryJsonEmpty = local->mGeometryDataMutable->empty();
 
     // Same typed registry route and full-ID key as native ClientSkinSystem::createOrUpdate.
     auto minecraft = std::as_const(client).getServerData();
@@ -260,7 +254,7 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     for (auto const [entity, entry] : registry.view<ClientSkin const>().each()) {
         (void)entity;
         auto const* stored = readable(entry.mSkinInfoData->mSkin.get(), out, "registry");
-        if (!stored) { out.reason = "registry-skin-owner-missing"; return out; }
+        if (!stored) { out.reason = "registry-skin-owner-thread-unverified"; return out; }
         auto const& storedOwner = entry.mSkinInfoData->mSkin->mSkinImpl;
         bool sameOwner = !ref->mSkinImpl.owner_before(storedOwner) && !storedOwner.owner_before(ref->mSkinImpl);
         bool sameId = stored->mFullId.get() == out.fullId;
@@ -327,15 +321,6 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
 
 void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     std::lock_guard lock(sourceMutex);
-    if (world != boundWorld) {
-        boundWorld = world;
-        boundFullIds.clear();
-    }
-    if (world && skin.texture && boundFullIds.insert(skin.fullId).second) {
-        TaczMod::getInstance().getSelf().getLogger().info(
-            "[arm-skin] bound native skin full-id={} geometry={} slim={} size={}x{}",
-            skin.fullId, skin.geometry, skin.slim, skin.width, skin.height);
-    }
     if (!diagnosticRemaining || Clock::now() > diagnosticUntil) return;
     std::thread::id updateThread;
     uint64_t updateCount;
@@ -347,10 +332,7 @@ void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     auto const renderHash = std::hash<std::thread::id>{}(std::this_thread::get_id());
     bool const updateObserved = updateThread != std::thread::id{};
     auto const updateHash = updateObserved ? std::hash<std::thread::id>{}(updateThread) : 0;
-    std::string key = std::to_string(world) + ':' + skin.fullId + ':' + skin.geometry
-        + ':' + std::to_string(static_cast<unsigned>(skin.arm))
-        + ':' + std::to_string(skin.geometryJsonType) + ':' + std::to_string(skin.geometryJsonEmpty)
-        + ':' + std::to_string(skin.mutableGeometryJsonType) + ':' + std::to_string(skin.mutableGeometryJsonEmpty)
+    std::string key = std::to_string(world) + ':' + skin.fullId
         + ':' + skin.reason + ':' + (skin.slim ? "slim:" : "wide:")
         + std::to_string(skin.width) + 'x' + std::to_string(skin.height)
         + ':' + skin.ownerScope + ':' + skin.ownerState + ':' + std::to_string(skin.ownerThreadHash)
@@ -362,12 +344,9 @@ void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     diagnosticOwner = skin.skinOwner;
     --diagnosticRemaining;
     TaczMod::getInstance().getSelf().getLogger().info(
-        "[arm-skin] world={} source={} layout={} size={}x{} reason={} fullId={} geometry={} slim={} armRaw={} armCheck={} geometryJsonType={} geometryJsonEmpty={} mutableGeometryJsonType={} mutableGeometryJsonEmpty={} revision={} ownerScope={} ownerState={} ownerThreadHash={} renderThreadHash={} updateObserved={} lastGlobalUpdateThreadHash={} lastGlobalUpdateSameRender={} observedUpdates={} (global update may belong to another skin; hashes are correlation only)",
+        "[arm-skin] world={} source={} layout={} size={}x{} reason={} revision={} ownerScope={} ownerState={} ownerThreadHash={} renderThreadHash={} updateObserved={} lastGlobalUpdateThreadHash={} lastGlobalUpdateSameRender={} observedUpdates={} (global update may belong to another skin; hashes are correlation only)",
         world, skin.texture ? "native" : "default", skin.slim ? "slim" : "wide",
-        skin.width, skin.height, skin.reason, skin.fullId, skin.geometry, skin.slim,
-        static_cast<unsigned>(skin.arm), model::armEnumMismatch(skin.arm, skin.geometry) ? "arm-enum-mismatch" : "none",
-        skin.geometryJsonType, skin.geometryJsonEmpty, skin.mutableGeometryJsonType, skin.mutableGeometryJsonEmpty,
-        skin.revision, skin.ownerScope, skin.ownerState,
+        skin.width, skin.height, skin.reason, skin.revision, skin.ownerScope, skin.ownerState,
         skin.ownerThreadHash, renderHash, updateObserved, updateHash,
         updateObserved && updateThread == std::this_thread::get_id(), updateCount);
 }
