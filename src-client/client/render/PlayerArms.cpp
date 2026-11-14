@@ -289,10 +289,16 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
     // A stale upload is dropped before fallback or replacement, including same
     // pixel bytes under a new lifecycle ticket. Never render a previous user.
     if (a.textureReady && ((!a.fallback && (!source.pixelCopyOk || a.upload.needsUpload(key)))
+        || (a.fallback && a.defaultSlim != source.slim)
         || a.upload.key.revision != skinTextureRevision())) dropTexture(a);
     bool uploaded = false;
-    if (source.pixelCopyOk && source.revision == skinTextureRevision())
-        uploaded = preparePixels(screen, client, source.rgba, key);
+    if (source.pixelCopyOk && source.revision == skinTextureRevision()) {
+        try { uploaded = preparePixels(screen, client, source.rgba, key); }
+        catch (std::exception const& error) {
+            setSkinPixelUploadReason("pixels-upload-failed");
+            logger().warn("[arm-gpu] pixel upload failed; retry in 500ms: {}", error.what());
+        }
+    }
     if (!uploaded) prepareDefault(screen, client, source.slim, world, resourceSerial);
     {
         auto diagnosticStart = Clock::now();

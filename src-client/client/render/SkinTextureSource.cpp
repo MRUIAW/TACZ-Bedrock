@@ -214,6 +214,8 @@ void armSkinDiagnostics(int count) {
         candidateGeneration, destructorCalls, candidateRevocations, observations.size(), queryIntercepts.load(), sehIntercepts.load(), snapshotRejects.load(), candidateInfo != nullptr);
     logger().info("[arm-skin] diag strict={} metadataSnapshot=last-render {}", metadataStrict,
         lastMetadataDiagnostic.empty() ? "unavailable (await owning render draw)" : lastMetadataDiagnostic);
+    logger().info("[arm-skin] pixels counters uploadCount={} releaseCount={} unloadCount={} live={} engineHandle=unused",
+        pixelUploads.load(), pixelReleases.load(), pixelUnloads.load(), pixelUploads.load() - pixelReleases.load());
 }
 
 void setSkinMetadataStrict(bool strict) {
