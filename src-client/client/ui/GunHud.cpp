@@ -78,6 +78,7 @@
 #include "mc/world/item/ItemGroup.h"
 #include "mc/deps/minecraft_renderer/resources/OffscreenCaptureDescription.h"
 #include "pack/ItemTooltip.h"
+#include "pack/NativeTooltip.h"
 #include "mc/client/gui/controls/UIControl.h"
 #include "model/GunHudLayout.h"
 #include "model/HeatHud.h"
@@ -141,7 +142,11 @@ ll::event::ListenerPtr tooltipCommand;
 std::mutex tooltipDiagMutex;
 std::atomic<int64_t> tooltipDiagUntil{0};
 int64_t tooltipDiagStart=0,tooltipDiagLast=0;
-uint64_t tooltipBuildCalls=0,tooltipRenderCalls=0,tooltipFontCalls=0;
+uint64_t tooltipBuildCalls=0,tooltipRenderCalls=0,tooltipFontCalls=0,tooltipUpdateCalls=0;
+std::atomic<uint64_t> tooltipFrame{0};
+std::atomic<bool> nativeAttachmentTooltip{true},tooltipFallbackLogged{false};
+bool tooltipUpdateHook=false;
+pack::NativeTooltipState nativeTooltipState; // cacheMutex; never held over origin
 unsigned tooltipDiagLines=0;
 std::set<std::string> tooltipDiagEdges;
 void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t owner=0) {
@@ -152,17 +157,18 @@ void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t o
     if (std::string_view(phase)=="generate") ++tooltipBuildCalls;
     if (std::string_view(phase)=="render") ++tooltipRenderCalls;
     if (std::string_view(phase)=="font") ++tooltipFontCalls;
+    if (std::string_view(phase)=="update") ++tooltipUpdateCalls;
     auto key=std::string(phase)+":"+id+":"+std::to_string(shift)+":"+std::to_string(owner);
     bool expired=now>=until;
     // One summary per second plus a bounded set of edges, never per-frame logs.
     bool edge=std::string_view(phase)!="font" && tooltipDiagLines<16 && tooltipDiagEdges.insert(key).second;
     if (expired || now-tooltipDiagLast>=1000 || (edge && tooltipDiagLines<16)) {
         if (tooltipDiagLines<62 || expired) {
-            logger().info("[tooltip-diag] elapsedMs={} phase={} id/control={} owner={} shift={} queueShift={} asyncShift={} generate={} render={} font={} thread={}{}",
+            logger().info("[tooltip-diag] elapsedMs={} phase={} id/control={} owner={} shift={} queueShift={} asyncShift={} generate={} render={} font={} update={} thread={}{}",
                 now-tooltipDiagStart,phase,id,owner,shift,
                 ((GetKeyState(VK_LSHIFT)|GetKeyState(VK_RSHIFT))&0x8000)!=0,
                 ((GetAsyncKeyState(VK_LSHIFT)|GetAsyncKeyState(VK_RSHIFT))&0x8000)!=0,
-                tooltipBuildCalls,tooltipRenderCalls,tooltipFontCalls,
+                tooltipBuildCalls,tooltipRenderCalls,tooltipFontCalls,tooltipUpdateCalls,
                 GetCurrentThreadId(),expired ? " END" : "");
             ++tooltipDiagLines;
         }
@@ -170,7 +176,15 @@ void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t o
     }
     if (expired) tooltipDiagUntil=0;
 }
-std::atomic<bool> nativeAttachmentTooltip{true};
+bool nativeTooltipAllowed() {
+    std::lock_guard lock(cacheMutex);
+    return nativeTooltipState.nativeAllowed(nativeAttachmentTooltip.load());
+}
+void failNativeTooltip(pack::TooltipFallback reason) {
+    { std::lock_guard lock(cacheMutex); nativeTooltipState.fail(reason); }
+    if (!tooltipFallbackLogged.exchange(true))
+        logger().warn("[item-tooltip] native fallback={} (self-drawn box; mode 1 retries)",pack::tooltipFallbackName(reason));
+}
 std::set<std::string> iconScreens;
 std::set<std::string> iconDiagnostics;
 model::CursorIconDiagnostics cursorDiagnostics; // cacheMutex protects diagnostic quotas
@@ -182,6 +196,8 @@ std::map<std::string,std::string> tooltipIcons;
 std::map<std::string,pack::AttachmentTooltipVariants> attachmentTooltips;
 uint64_t tooltipWorld=0;
 thread_local bool tooltipRendering=false;
+thread_local std::string tooltipExpectedDraw;
+thread_local std::string tooltipDrawnKey;
 struct TooltipImage { float x,y; std::string path; };
 thread_local std::optional<TooltipImage> tooltipImage;
 
@@ -541,10 +557,71 @@ static_assert(std::is_same_v<decltype(&PackFlyingIcon::detour),NativeFlyingDraw>
 using TooltipFontSignature=void (Font::*)(ScreenContext&,std::string_view,float,float,mce::Color const&,bool,bool,bool,mce::MaterialPtr const*,int,bool,float,mce::Color const&,mce::Color const&,float,float,OffscreenCaptureDescription const&,bool);
 static_assert(std::is_same_v<decltype(&Font::$drawCached),TooltipFontSignature>);
 static_assert(std::is_same_v<decltype(&HoverTextRenderer::$render),void (HoverTextRenderer::*)(MinecraftUIRenderContext&,IClientInstance&,UIControl&,int)>);
+static_assert(std::is_same_v<decltype(&HoverTextRenderer::$update),bool (HoverTextRenderer::*)(IClientInstance&,UIControl&,UIScene const&)>);
+static_assert(std::is_same_v<decltype(std::declval<HoverRenderer&>().mContent.get()),std::string&>);
+static_assert(std::is_same_v<decltype(std::declval<HoverRenderer&>().mFormattedContent.get()),std::string&>);
+static_assert(sizeof(std::string)==32 && sizeof(decltype(HoverRenderer::mContent))==32);
+// Read bounded string bytes through the OS before hashing/copying an SDK field.
+// This checks lengths/capacities and readable storage, not the engine ABI itself.
+bool tooltipSnapshot(HoverRenderer const& renderer,std::string& content,std::string& formatted) {
+    auto const& source=renderer.mContent.get(); auto const& layout=renderer.mFormattedContent.get();
+    if (!pack::nativeTooltipStorageValid(source.size(),source.capacity(),layout.size(),layout.capacity())) return false;
+    auto copy=[](std::string const& from,std::string& to) {
+        to.resize(from.size()); if (to.empty()) return true;
+        SIZE_T read=0;
+        return ReadProcessMemory(GetCurrentProcess(),from.data(),to.data(),to.size(),&read) && read==to.size();
+    };
+    return copy(source,content) && copy(layout,formatted);
+}
+std::optional<pack::AttachmentTooltipVariants> matchedTooltip(std::string const& content) {
+    std::lock_guard lock(cacheMutex);
+    if (tooltipWorld==shooter::worldToken()) {
+        auto it=attachmentTooltips.find(content);
+        if (it!=attachmentTooltips.end()) return it->second;
+    }
+    return std::nullopt;
+}
+LL_TYPE_INSTANCE_HOOK(PackTooltipUpdate,ll::memory::HookPriority::Normal,HoverTextRenderer,&HoverTextRenderer::$update,bool,
+    IClientInstance& client,UIControl& owner,UIScene const& scene) {
+    if (!enabled || !shooter::worldToken() || !shooter::ownsClient(&client) || !nativeTooltipAllowed())
+        return origin(client,owner,scene);
+    std::string content,formatted;
+    if (!tooltipSnapshot(*this,content,formatted)) {
+        failNativeTooltip(pack::TooltipFallback::LayoutInvalid);
+        return origin(client,owner,scene);
+    }
+    auto variants=matchedTooltip(content);
+    if (!variants) return origin(client,owner,scene); // only generated TACZ strings are registered
+    bool shift=shooter::tooltipShiftHeld(); auto const& want=variants->select(shift);
+    if (want.empty() || want.size()>pack::NativeTooltipByteLimit) {
+        failNativeTooltip(pack::TooltipFallback::LayoutInvalid);
+        return origin(client,owner,scene);
+    }
+    auto oldBox=mBoxDimensions.get();
+    bool changed=content!=want;
+    try {
+        // Keep the selected content and native caches together after origin.
+        // Never restore old text over a successful new native measurement.
+        if (changed) { mContent.get()=want; mFormattedContent.get().clear(); mBoxDimensions.get()={0.f,0.f}; }
+        bool result=origin(client,owner,scene);
+        std::string after,layout;
+        if (!tooltipSnapshot(*this,after,layout)) failNativeTooltip(pack::TooltipFallback::LayoutInvalid);
+        tooltipTrace("update",owner.mName.get()+":changed="+std::to_string(changed)+":source="+std::to_string(after==want)
+            +":formattedBytes="+std::to_string(layout.size()),shift,reinterpret_cast<uintptr_t>(&owner));
+        return result || changed; // propagate Shift dirtiness to the existing UI pipeline
+    } catch (...) {
+        failNativeTooltip(pack::TooltipFallback::OriginException);
+        // Best effort rollback to the validated pre-update cache, no second origin.
+        mContent.get().swap(content); mFormattedContent.get().swap(formatted); mBoxDimensions.get()=oldBox;
+        return true;
+    }
+}
 LL_TYPE_INSTANCE_HOOK(PackTooltipFont,ll::memory::HookPriority::Normal,Font,&Font::$drawCached,void,
     ScreenContext& screen,std::string_view str,float x,float y,mce::Color const& color,bool ignore,bool darken,bool symbol,
     mce::MaterialPtr const* material,int caret,bool shadow,float padding,mce::Color const& reset,mce::Color const& dark,
     float outline,float caretY,OffscreenCaptureDescription const& capture,bool normals) {
+    if (tooltipRendering && !tooltipExpectedDraw.empty() && tooltipDrawnKey.size()<pack::NativeTooltipByteLimit*4)
+        tooltipDrawnKey+=pack::nativeTooltipTextKey(str);
     if (tooltipRendering && tooltipDiagUntil.load(std::memory_order_relaxed)) tooltipTrace("font","drawCached",shooter::tooltipShiftHeld());
     if (tooltipRendering && !tooltipImage && shooter::worldToken()) {
         std::lock_guard lock(cacheMutex);
@@ -558,41 +635,67 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipFont,ll::memory::HookPriority::Normal,Font,&Fon
     }
     origin(screen,str,x,y,color,ignore,darken,symbol,material,caret,shadow,padding,reset,dark,outline,caretY,capture,normals);
 }
+void paintTooltipImage(MinecraftUIRenderContext& context,IClientInstance& client) {
+    if (!tooltipImage) return;
+    auto icon=std::move(*tooltipImage); tooltipImage.reset();
+    context.flushText(0,std::nullopt);
+    std::lock_guard lock(cacheMutex);
+    if (bindImages(context) && image(context,icon.path,{icon.x,icon.y},{16,16})) {
+        if (iconDiagnostics.insert("tooltip:"+client.getScreenName()).second)
+            logger().info("[item-icons] tooltip painted screen={} path={}",client.getScreenName(),icon.path);
+    }
+}
 LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTextRenderer,&HoverTextRenderer::$render,void,
     MinecraftUIRenderContext& context,IClientInstance& client,UIControl& owner,int pass) {
     if (!enabled || !shooter::worldToken() || !shooter::ownsClient(&client)) { origin(context,client,owner,pass); return; }
     bool shift=shooter::tooltipShiftHeld();
     tooltipTrace("render",owner.mName.get(),shift,reinterpret_cast<uintptr_t>(&owner));
-    // Resolve the original, unwrapped content before native cached formatting.
-    // Keep only value strings; never retain a stack, control or renderer pointer.
-    std::optional<pack::AttachmentTooltipVariants> attachment;
-    {
-        std::lock_guard lock(cacheMutex);
-        if (tooltipWorld==shooter::worldToken()) {
-            auto it=attachmentTooltips.find(mContent.get());
-            if (it!=attachmentTooltips.end()) attachment=it->second;
-        }
+    std::string content,formatted;
+    if (!tooltipSnapshot(*this,content,formatted)) {
+        failNativeTooltip(pack::TooltipFallback::LayoutInvalid);
+        origin(context,client,owner,pass); return;
     }
+    auto attachment=matchedTooltip(content);
     tooltipTrace(attachment ? "matched" : "native",
-        owner.mName.get()+":contentBytes="+std::to_string(mContent->size())+":formattedBytes="+std::to_string(mFormattedContent->size()),
+        owner.mName.get()+":contentBytes="+std::to_string(content.size())+":formattedBytes="+std::to_string(formatted.size()),
         shift,reinterpret_cast<uintptr_t>(&owner));
-    if (attachment && nativeAttachmentTooltip) {
-        // Let the native renderer lay out and paint the box: swap the cached
-        // source text for the Shift variant and drop the cached layout.
+    if (attachment && nativeTooltipAllowed()) {
         auto const& want=attachment->select(shift);
-        bool changed=mContent.get()!=want;
-        if (changed) { mContent.get()=want; mFormattedContent.get().clear(); mBoxDimensions.get()={0.f,0.f}; }
+        auto box=mBoxDimensions.get();
+        bool layout=pack::nativeTooltipLayoutAdopted(want,content,formatted,box.x,box.y);
+        bool drawn=false,paintFailed=false;
         tooltipImage.reset();
-        origin(context,client,owner,pass);
-        tooltipTrace("native-box",owner.mName.get()+":changed="+std::to_string(changed)+":formattedBytes="+std::to_string(mFormattedContent->size())
-            +":box="+std::to_string(mBoxDimensions.get().x)+"x"+std::to_string(mBoxDimensions.get().y),shift,reinterpret_cast<uintptr_t>(&owner));
-        if (changed && mFormattedContent->empty()) {
-            nativeAttachmentTooltip=false;
-            logger().warn("[item-tooltip] native renderer did not re-layout swapped text; falling back to self-drawn attachment tooltip");
+        if (layout) {
+            struct Scope {
+                bool previous=tooltipRendering;
+                std::string expected=std::move(tooltipExpectedDraw),drawn=std::move(tooltipDrawnKey);
+                Scope(std::string const& want) { tooltipRendering=true; tooltipExpectedDraw=pack::nativeTooltipTextKey(want); tooltipDrawnKey.clear(); }
+                ~Scope() { tooltipRendering=previous; tooltipExpectedDraw=std::move(expected); tooltipDrawnKey=std::move(drawn); }
+            } scope(want);
+            try {
+                origin(context,client,owner,pass);
+                drawn=tooltipDrawnKey.find(tooltipExpectedDraw)!=std::string::npos;
+            } catch (...) { failNativeTooltip(pack::TooltipFallback::OriginException); paintFailed=true; }
         }
-        return;
+        pack::NativeTooltipState status;
+        {
+            std::lock_guard lock(cacheMutex);
+            if (owner.mAlpha>0) nativeTooltipState.observe(tooltipFrame.load(),layout,drawn);
+            status=nativeTooltipState;
+        }
+        if (status.fallback!=pack::TooltipFallback::None) failNativeTooltip(status.fallback);
+        tooltipTrace("native-box",owner.mName.get()+":layout="+std::to_string(layout)+":drawn="+std::to_string(drawn)
+            +":pending="+std::to_string(status.pendingFrames)+":fallback="+std::string(pack::tooltipFallbackName(status.fallback))
+            +":box="+std::to_string(box.x)+"x"+std::to_string(box.y),shift,reinterpret_cast<uintptr_t>(&owner));
+        // Pending/mismatched layout uses the existing box immediately; the
+        // persistent circuit breaker trips after eight distinct visible frames.
+        if (layout && !paintFailed) { paintTooltipImage(context,client); return; }
     }
     if (attachment) {
+        pack::NativeTooltipState status;
+        { std::lock_guard lock(cacheMutex); status=nativeTooltipState; }
+        tooltipTrace("self-box",owner.mName.get()+":requested="+std::to_string(nativeAttachmentTooltip.load())
+            +":fallback="+std::string(pack::tooltipFallbackName(status.fallback)),shift,reinterpret_cast<uintptr_t>(&owner));
         float alpha=owner.mAlpha;
         if (!std::isfinite(alpha) || alpha<=0) return;
         auto repo=client.getMinecraftGame_DEPRECATED().getFontRepository();
@@ -634,14 +737,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
     tooltipImage.reset();
     struct Scope { Scope(){tooltipRendering=true;} ~Scope(){tooltipRendering=false;} } scope;
     origin(context,client,owner,pass);
-    if (!tooltipImage) return;
-    auto icon=std::move(*tooltipImage); tooltipImage.reset();
-    context.flushText(0,std::nullopt);
-    std::lock_guard lock(cacheMutex);
-    if (bindImages(context) && image(context,icon.path,{icon.x,icon.y},{16,16})) {
-        if (iconDiagnostics.insert("tooltip:"+client.getScreenName()).second)
-            logger().info("[item-icons] tooltip painted screen={} path={}",client.getScreenName(),icon.path);
-    }
+    paintTooltipImage(context,client);
 }
 bool slotHook=false,slotUpdateHook=false,batchHook=false,tooltipFontHook=false,tooltipPaintHook=false,passesHook=false,flyingHook=false,cloneHook=false;
 void draw(MinecraftUIRenderContext& context) {
@@ -756,7 +852,7 @@ void enable() {
                 if (params.seconds<0 || params.seconds>60) return output.error("tooltipdiag: seconds must be 0..60 (0 stops; default off)");
                 std::lock_guard lock(tooltipDiagMutex);
                 tooltipDiagUntil=0;
-                tooltipBuildCalls=tooltipRenderCalls=tooltipFontCalls=0;
+                tooltipBuildCalls=tooltipRenderCalls=tooltipFontCalls=tooltipUpdateCalls=0;
                 tooltipDiagLines=0; tooltipDiagEdges.clear();
                 tooltipDiagStart=tooltipDiagLast=nowMs();
                 if (params.seconds) tooltipDiagUntil=tooltipDiagStart+params.seconds*1000;
@@ -767,8 +863,11 @@ void enable() {
             .execute([](CommandOrigin const&,CommandOutput& output,TooltipModeParams const& params) {
                 if (params.native!=0 && params.native!=1) return output.error("mode: 1 = native box (default), 0 = self-drawn box");
                 nativeAttachmentTooltip=params.native==1;
-                logger().info("[item-tooltip] attachment tooltip mode native={}",params.native);
-                output.success(params.native ? "Attachment tooltip: native box" : "Attachment tooltip: self-drawn box");
+                { std::lock_guard lock(cacheMutex); nativeTooltipState.reset(tooltipUpdateHook); }
+                tooltipFallbackLogged=false;
+                if (params.native && !tooltipUpdateHook) failNativeTooltip(pack::TooltipFallback::HookUnavailable);
+                logger().info("[item-tooltip] tooltip mode native={} updateHook={}",params.native,tooltipUpdateHook);
+                output.success(params.native ? "TACZ tooltip: native box requested; diagnostics show adoption/fallback" : "TACZ tooltip: self-drawn box");
             });
     });
     slotHook=PackSlotIcon::hook()==0;
@@ -779,9 +878,14 @@ void enable() {
     cloneHook=PackSlotClone::hook()==0;
     tooltipFontHook=PackTooltipFont::hook()==0;
     tooltipPaintHook=PackTooltipPaint::hook()==0;
-    logger().info("[item-icons] update={} render={} batchRoute={} tooltipFont={} tooltipPaint={} (actual screen draws logged separately)",slotUpdateHook,slotHook,batchHook,tooltipFontHook,tooltipPaintHook);
+    try { tooltipUpdateHook=PackTooltipUpdate::hook()==0; }
+    catch (...) { tooltipUpdateHook=false; }
+    { std::lock_guard lock(cacheMutex); nativeTooltipState.reset(tooltipUpdateHook); }
+    if (!tooltipUpdateHook) failNativeTooltip(pack::TooltipFallback::HookUnavailable);
+    logger().info("[item-icons] update={} render={} batchRoute={} tooltipFont={} tooltipPaint={} tooltipUpdate={} (actual screen draws logged separately)",slotUpdateHook,slotHook,batchHook,tooltipFontHook,tooltipPaintHook,tooltipUpdateHook);
     logger().info("[item-icons] flatPasses={} flying={} clone={} cursor=controller-group-match",passesHook,flyingHook,cloneHook);
     listener=ll::event::EventBus::getInstance().emplaceListener<ll::event::AfterUIRenderEvent>([](ll::event::AfterUIRenderEvent& event) {
+        ++tooltipFrame;
         if (tooltipDiagUntil.load(std::memory_order_relaxed)) tooltipTrace("frame","UI",shooter::tooltipShiftHeld());
         if (!shooter::worldToken()) return;
         auto const& tree=event.screenView().mVisualTree;
@@ -819,6 +923,9 @@ void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants) {
     auto expanded=variants.expanded;
     attachmentTooltips[std::move(expanded)]=std::move(variants);
 }
+void rememberStaticTooltip(pack::ItemKind kind,std::string const& text) {
+    if (pack::nativeTooltipKind(kind)) rememberAttachmentTooltip({text,text});
+}
 void traceTooltipGeneration(std::string const& id,bool shift) { tooltipTrace("generate",id,shift); }
 void disable() {
     enabled=false;
@@ -833,6 +940,7 @@ void disable() {
     if (cloneHook) PackSlotClone::unhook(); cloneHook=false;
     if (tooltipFontHook) PackTooltipFont::unhook(); tooltipFontHook=false;
     if (tooltipPaintHook) PackTooltipPaint::unhook(); tooltipPaintHook=false;
+    if (tooltipUpdateHook) PackTooltipUpdate::unhook(); tooltipUpdateHook=false;
     if (listener) ll::event::EventBus::getInstance().removeListener(listener);
     listener=nullptr;
     std::lock_guard lock(cacheMutex);

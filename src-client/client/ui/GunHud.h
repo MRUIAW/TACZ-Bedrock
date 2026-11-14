@@ -9,4 +9,5 @@ void releaseWorld(IClientInstance const* client); // only cached owners, no serv
 void rememberTooltip(std::string text,std::string icon);
 void traceTooltipGeneration(std::string const& id,bool shift);
 void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants);
+void rememberStaticTooltip(pack::ItemKind kind,std::string const& text);
 } // namespace tacz::client::hud
