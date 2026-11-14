@@ -90,6 +90,8 @@
 #include "client/render/SkinTextureSource.h"
 #include "model/GeoModel.h"
 #include "model/GunModelRules.h"
+#include "model/AttachmentPlacement.h"
+#include "pack/AttachmentAssets.h"
 #include "model/HeldLighting.h"
 #include "model/RenderResourceKey.h"
 #include "model/Aiming.h"
@@ -203,6 +205,7 @@ struct GunVisual {
     model::muzzle::State muzzle;
     std::unique_ptr<GunVisual> muzzleAsset;
     bool muzzleAssetAttempted=false,muzzleMissingLogged=false,muzzleBackendWarning=false;
+    std::array<bool,gun::RenderAttachmentSlots> attachmentLocatorWarnings{};
 };
 
 // Render diagnostics (/tacz rdebug). Materials:
@@ -236,6 +239,7 @@ struct VisualKey {
     auto operator<=>(VisualKey const&) const = default;
 };
 auto& cache     = *new std::map<VisualKey, GunVisual>;
+auto& attachmentCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& materials = *new std::array<std::optional<mce::MaterialPtr>, MaterialCount>;
 int   loggedRevision = -1;
 std::optional<model::RenderResourceKey> resourceKey;
@@ -287,6 +291,8 @@ void releaseResources(char const* reason) {
             resourceKey ? resourceKey->world : 0,resourceSerial,reason);
     }
     cache.clear();
+    for (auto& [id,visual]:attachmentCache) releaseVisual(visual);
+    attachmentCache.clear();
     for (auto& slot : materials) slot.reset();
     resourceKey.reset();
     loggedRevision = -1;
@@ -823,6 +829,94 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
     }
 }
 
+GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& id) {
+    auto [it,inserted]=attachmentCache.try_emplace(id);
+    auto& asset=it->second;
+    if (!inserted) { ++counters.cacheHits; return asset.failed ? nullptr : &asset; }
+    ++counters.cacheMisses;
+    try {
+        auto loaded=pack::loadAttachmentAssets(TaczMod::getInstance().gunPacks(),id);
+        asset.model=std::move(loaded.model);
+        asset.rigid=model::compileRigidGunModel(asset.model);
+        model::evaluateBoneFrame(asset.model,asset.rigid,{},model::attachmentVisibility,asset.frame);
+        asset.vertices=model::bake(asset.model,model::attachmentVisibility);
+        if (asset.vertices.empty()) throw std::runtime_error("empty physical attachment mesh");
+        // Attachments use Java entityCutout, independently of gun display transparency.
+        if (!uploadTexture(client,loaded.png,"attachment/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset))
+            throw std::runtime_error("attachment texture upload failed");
+        return &asset;
+    } catch (std::exception const& e) {
+        logger().warn("[attachment-unavailable] id={} {}; no substitute model/texture (once per resource scope)",id.toString(),e.what());
+        asset.failed=true;
+        return nullptr;
+    }
+}
+
+size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& gun,
+    anim::Snapshot const& pose,int path,bool twoSided,int materialIndex,bool alphaCompatibility) {
+    auto& screen=context.mScreenContext;
+    size_t calls=0;
+    // Same held material resolver and actor-local lighting as the gun on all backends.
+    // Java AttachmentRender always requests cutout, including on a translucent gun.
+    auto cutout=materialIndex==7 ? 6 : materialIndex;
+    auto* material=gunMaterial(cutout,renderer,context.mClientInstance);
+    if (!material) return 0;
+    for (size_t slot=0;slot<pose.attachments.size();++slot) {
+        if (!pose.attachments[slot]) continue;
+        auto locator=std::string(gun::AttachmentTypes[slot].serialized)+"_pos";
+        int bone=gun.model.find(locator);
+        if (bone<0) {
+            if (!gun.attachmentLocatorWarnings[slot]) logger().warn("[attachment-unavailable] gun={} locator={} missing; no guessed placement",pose.gun->toString(),locator);
+            gun.attachmentLocatorWarnings[slot]=true;
+            continue;
+        }
+        if (!gun.frame.parentVisible[bone]) continue;
+        auto* asset=attachmentVisualFor(context.mClientInstance,*pose.attachments[slot]);
+        if (!asset) continue;
+        try {
+            if (path==0) {
+                if (!asset->mesh || asset->meshTwoSided!=twoSided) buildMesh(screen,*asset,twoSided);
+                if (!asset->mesh->isValid()) throw std::runtime_error("invalid attachment GPU mesh");
+            } else {
+                ensureRigidMeshes(screen,*asset,twoSided);
+                for (auto const& group:asset->rigidMeshes[twoSided ? 1 : 0])
+                    if (!group->mesh || !group->mesh->isValid()) throw std::runtime_error("invalid attachment GPU group");
+            }
+        } catch (std::exception const& e) {
+            asset->failed=true;
+            logger().warn("[attachment-unavailable] id={} {}; no substitute mesh (once per resource scope)",pose.attachments[slot]->toString(),e.what());
+            continue;
+        }
+        auto const& texture=(cutout==4 || cutout==5) ? TextureVariant{}
+            : alphaCompatibility ? asset->cutoutTexture : asset->texture;
+        auto matrix=screen.camera.worldMatrixStack->push(false);
+        matrix.stack->_isDirty=true;
+        matrix.mat->_m=matrix.mat->_m.get()*model::attachmentPlacement(gun.frame.world[bone]);
+        try {
+            if (path==0) {
+                asset->mesh->renderMesh(screen,*material,texture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr);
+                ++calls; ++counters.draws;
+            } else {
+                auto const& meshes=asset->rigidMeshes[twoSided ? 1 : 0];
+                for (size_t i=0;i<asset->rigid.groups.size();++i) {
+                    auto const& group=asset->rigid.groups[i];
+                    if (!model::drawableRigidBone(asset->frame,group.bone) || !meshes[i]->mesh->isValid()) continue;
+                    auto local=screen.camera.worldMatrixStack->push(false);
+                    local.stack->_isDirty=true;
+                    local.mat->_m=local.mat->_m.get()*model::localMeshMatrix(asset->frame.world[group.bone],meshes[i]->origin);
+                    try {
+                        meshes[i]->mesh->renderMesh(screen,*material,texture,0,meshes[i]->count,OffscreenCaptureDescription{},nullptr);
+                        ++calls; ++counters.draws;
+                    } catch (...) { pop(local); throw; }
+                    pop(local);
+                }
+            }
+        } catch (...) { pop(matrix); throw; }
+        pop(matrix);
+    }
+    return calls;
+}
+
 bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, HandTurnBase const& handBase) {
     auto callStart=std::chrono::steady_clock::now();
     auto session = shooter::worldToken();
@@ -1150,6 +1244,9 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
                 for (auto i:visual->alphaGroups) drawGroup(i);
             } else for (size_t i=0;i<visual->rigid.groups.size();++i) drawGroup(i);
         }
+        // Empty installations take the original draw path without asset work or draws.
+        if (std::any_of(pose.attachments.begin(),pose.attachments.end(),[](auto const& id) { return id.has_value(); }))
+            gunCalls+=drawAttachments(renderer,context,*visual,pose,path,twoSided,materialIndex,alphaCompatibility);
         // TACZ delegates skin draws until AFTER the gun's draw, on the same captured pose
         // stack. Arms keep their own texture/material and append only their bone matrices.
         if (pose.dimension==static_cast<int>(player->getDimensionId())) {

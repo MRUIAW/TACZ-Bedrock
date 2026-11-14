@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.80] - 2026-11-14
+
+### Added
+
+- Render installed scope, muzzle, stock, grip, laser and extended magazine models on
+  the local first-person gun using its animated attachment locators and existing
+  normal/deferred/RTX draw paths. Switch default bones, scope mounts, handguards and
+  magazine appearance; keep ammo capacity unchanged. Missing assets warn once and
+  draw no replacement. No new hooks or packets.
+- Offline attachment reading, resolution, visibility and matrix tests; see
+  `docs/ATTACHMENT-RENDER-0.4.80.md`. Scope lens/stencil/ADS changes and in-game
+  backend acceptance remain pending.
+
 ## [0.4.79] - 2026-11-14
 
 ### Fixed

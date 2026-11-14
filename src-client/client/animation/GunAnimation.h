@@ -11,6 +11,7 @@
 #include "pack/ResourceId.h"
 #include "gun/NativeCrawl.h"
 #include "gun/Melee.h"
+#include "pack/AttachmentAssets.h"
 
 // Client adapter for TACZ's Lua animation state machine. All VM/controller logic is shared.
 namespace tacz::client::anim {
@@ -49,6 +50,7 @@ struct Snapshot {
     float cameraAim = 0, cameraZoom = 1;
     animation::Pose pose;
     model::GunRenderState renderState;
+    pack::RenderAttachments attachments{};
     uint64_t        revision = 0;
     uint64_t shellEpoch=0; // changes even on switching slots with the same gun ID
     int dimension=0;

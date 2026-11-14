@@ -30,6 +30,7 @@
 #include "gun/DrawRules.h"
 #include "model/WalkDistance.h"
 #include "model/FunctionalBones.h"
+#include "model/AttachmentRenderState.h"
 #include "pack/GunPackParser.h"
 #include "debug/RenderDebug.h"
 #include "mod/TaczMod.h"
@@ -54,6 +55,8 @@ struct Session {
     // after MinecraftGame::update returns (0.3.7 world-join crash).
     std::optional<nbt::GunItemState> itemState;
     std::unique_ptr<CompoundTag> itemNbt;
+    pack::RenderAttachments attachments{};
+    uint64_t attachmentGeneration=0;
     lua::AnimationContext context;
     pack::GunEntry const* entry = nullptr;
     animation::AnimationFile const* clips = nullptr;
@@ -154,6 +157,28 @@ void refresh() {
     if (!hand.puttingAway) {
         session->itemState = gun;
         auto const& tag = player->getSelectedItem().mUserData;
+        // Native inventory writes replace/copy user data. Compare only the six compound
+        // values against our existing immutable snapshot: pointer identity is insufficient.
+        // No JSON traversal or resource lookup on unchanged frames, even when ammo changes.
+        auto generation=TaczMod::getInstance().gunPacks().generation();
+        bool changed=session->attachmentGeneration!=generation;
+        auto previous=session->itemNbt.get();
+        for (size_t i=0;!changed && i<gun::RenderAttachmentSlots;++i) {
+            auto key="Attachment"+std::string(gun::AttachmentTypes[i].constant);
+            bool before=previous && previous->contains(key,Tag::Compound);
+            bool after=tag && tag->contains(key,Tag::Compound);
+            changed=before!=after || (before && !(*previous)[key].get<CompoundTag>().equals((*tag)[key].get<CompoundTag>()));
+        }
+        if (changed) {
+            auto read=[&](auto const& path,auto const& key,int mode) { return nbt::readNbt(tag.get(),path,key,mode); };
+            auto installed=gun::readInstalledAttachments(&data.allowAttachmentTypes,read);
+            session->attachments=pack::resolveRenderAttachments(TaczMod::getInstance().gunPacks(),installed);
+            static std::set<std::string> warned;
+            for (size_t i=0;i<installed.size();++i) if (!installed[i].empty() && !session->attachments[i]
+                && warned.insert(installed[i]).second)
+                logger().warn("[attachment-unavailable] id={} unknown or wrong slot; retaining default geometry (once)",installed[i]);
+            session->attachmentGeneration=generation;
+        }
         session->itemNbt = tag ? tag->clone() : nullptr;
         auto timing = shooter::animationTiming();
         c.fireMode = timing.fireMode;
@@ -385,18 +410,22 @@ void update() {
     published.cameraZoom = session ? session->cameraZoom : 1;
     if (debug::freezePose && currentGun == publishedGun && published.world == world) return;
     model::GunRenderState renderState;
+    pack::RenderAttachments attachments{};
     if (session) {
         renderState.bulletInBarrel=session->context.barrel;
         renderState.ammoCount=session->context.ammo;
         renderState.extendedMagLevel=session->context.magExtent;
         renderState.additionalMagazine=model::additionalMagazineKeyed(pose);
+        attachments=session->attachments;
+        model::applyAttachmentRenderState(renderState,TaczMod::getInstance().gunPacks(),attachments);
     }
-    if (pose != published.pose || renderState != published.renderState || currentGun != publishedGun || hand.puttingAway != published.puttingAway || published.world != world) {
+    if (pose != published.pose || renderState != published.renderState || attachments != published.attachments || currentGun != publishedGun || hand.puttingAway != published.puttingAway || published.world != world) {
         published.world = world;
         published.gun = currentGun;
         published.puttingAway = hand.puttingAway;
         published.pose = std::move(pose);
         published.renderState=renderState;
+        published.attachments=std::move(attachments);
         ++published.revision;
         publishedGun = currentGun;
     }
