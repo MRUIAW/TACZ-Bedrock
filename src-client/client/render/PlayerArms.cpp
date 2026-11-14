@@ -187,16 +187,25 @@ void prepareDefault(ScreenContext& screen, IClientInstance& client, bool slim,
     a.frames = a.builds = a.draws = 0;
     a.totalMs = a.probeMs = a.buildMs = a.drawMs = a.maxMs = 0;
     auto start = Clock::now();
-    dropTexture(a);
     auto group = client.getTextureGroup(); // already authorized by the caller's resource key
-    if (!group) return;
+    if (!group) {
+        if (a.textureReady && a.fallback) {
+            a.slim = a.defaultSlim;
+            ensureArmMeshes(screen, a, {a.width, a.width});
+        }
+        return;
+    }
     auto location = std::make_unique<ResourceLocation>(Core::PathView(fmt::format(
         "tacz/runtime/{}/{}/arms/{}", world, resourceSerial, ++skinSerial)), ResourceFileSystem::Raw);
     mce::Image image(skin.width, skin.height, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
     image.mAlphaUsage = mce::AlphaUsage::Transparent;
     image.setRawImage(mce::Blob(skin.rgba.data(), skin.rgba.size()));
     auto& texture = group->uploadTexture(*location, cg::ImageBuffer(std::move(image)));
-    a.texture = mce::TexturePtr(texture, *location, cg::TextureSetLayerType::Color);
+    Texture replacement = mce::TexturePtr(texture, *location, cg::TextureSetLayerType::Color);
+    // Publish the replacement only after construction succeeds. Keep a ready
+    // default available throughout PNG I/O, group lookup and upload.
+    dropTexture(a);
+    a.texture = std::move(replacement);
     a.location = std::move(location);
     a.owner = group;
     a.hash = hash;

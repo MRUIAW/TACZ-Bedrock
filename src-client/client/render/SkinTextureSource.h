@@ -29,6 +29,7 @@ struct RenderSkinTexture {
     uint64_t revision = 0;
     uint64_t ownerThreadHash = 0;
     uint32_t width = 0, height = 0;
+    uint8_t armRaw = 3;
     bool slim = false;
     char const* reason = "skin-ref-missing";
     char const* ownerState = "not-checked";
