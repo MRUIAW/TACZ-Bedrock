@@ -79,6 +79,18 @@ TEST_CASE("Scope triangles crossing near plane retain finite UVs and valid depth
     CHECK(meshArea(c.clipped)==doctest::Approx(2));
     for (auto const& p:c.clipped) { CHECK(p.pos.z>=-1e-6); CHECK(std::isfinite(p.uv.x)); CHECK(p.uv.x==doctest::Approx((p.pos.x+1)*.5)); }
 }
+TEST_CASE("Scope mixed positive and negative w clips before perspective division") {
+    auto v=quad(0);
+    auto m=glm::mat4(1); m[0][3]=1; m[3][3]=.2; m[3][2]=.05;
+    auto c=subtract(v,m,{});
+    REQUIRE_FALSE(c.clipped.empty());
+    for (auto const& p:c.clipped) {
+        auto clip=m*glm::vec4(p.pos,1);
+        CHECK(clip.w>=.05f-1e-6f); CHECK(clip.z>=0);
+        CHECK(p.uv.x==doctest::Approx((p.pos.x+1)*.5));
+        CHECK(p.uv.y==doctest::Approx((p.pos.y+1)*.5));
+    }
+}
 TEST_CASE("Scope perspective intersections use homogeneous interpolation") {
     auto v=quad(); v[0].pos.z=v[3].pos.z=.2; v[1].pos.z=v[2].pos.z=.8;
     auto projection=glm::mat4(1); projection[2][3]=1;

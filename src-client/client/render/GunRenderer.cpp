@@ -923,8 +923,7 @@ size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::
     }
     return calls;
 }
-ScopeFrame scopeFrame(ScreenContext& screen,GunVisual const& gun,GunVisual const& asset,glm::mat4 const& selectedBase,
-    glm::mat4 const& correction,float progress) {
+ScopeFrame scopeFrame(ScreenContext& screen,GunVisual const& gun,GunVisual const& asset,glm::mat4 const& selectedBase,float progress) {
     ScopeFrame out;
     auto viewBase=screen.camera.viewMatrixStack->top()._m.get()*selectedBase;
     auto projection=screen.camera.projectionMatrixStack->top()._m.get();
@@ -939,7 +938,8 @@ ScopeFrame scopeFrame(ScreenContext& screen,GunVisual const& gun,GunVisual const
     auto origin=viewBase*gun.modelView*mount*asset.frame.world[asset.model.find("ocular")]*glm::vec4(0,0,0,1);
     // Transport per-draw projection correction into view space; eye-box vertices
     // themselves are already in view space, exactly as Java's z=-90 fan.
-    if (std::abs(glm::determinant(viewBase))>1e-10f) {
+    if (std::abs(glm::determinant(viewBase))>1e-10f && std::abs(glm::determinant(gun.modelView))>1e-10f) {
+        auto correction=gun.transform*glm::inverse(gun.modelView); // includes frozen model's captured correction
         auto viewProjection=projection*viewBase*correction*glm::inverse(viewBase);
         out.window=model::scope::intersect(out.ocular,model::scope::eyeBox(glm::vec3(origin),viewProjection,progress));
     }
@@ -1359,7 +1359,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     size_t gunCalls=0,armCalls=0;
     std::optional<ScopeFrame> scope;
     try {
-        if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,projectionCorrection,progress);
+        if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,progress);
         if (scope) {
             gunCalls+=drawScope(renderer,context,*visual,*scopeAsset,*scope,twoSided,materialIndex,alphaCompatibility);
             auto drawGroup=[&](size_t i) {
