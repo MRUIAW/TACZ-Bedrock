@@ -1,4 +1,5 @@
 #include "pack/ItemTooltip.h"
+#include "pack/AttachmentCompatibility.h"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -17,6 +18,103 @@ std::string decimal(double n,int digits) {
 std::string percent(double n,int digits=2) { return decimal(n*100,digits)+"%"; }
 std::string argument(std::string s,std::string const& arg) {
     auto at=s.find("%s"); if (at!=std::string::npos) s.replace(at,2,arg); return s;
+}
+using Json=nlohmann::json;
+Json field(Json const& data,char const* key) {
+    return data.is_object() ? data.value(key,Json{}) : Json{};
+}
+double number(Json const& data,char const* key,double fallback=0) {
+    auto value=field(data,key);
+    return value.is_number() && std::isfinite(value.get<double>()) ? value.get<double>() : fallback;
+}
+// Only a tooltip probe against Java's fixed sample value. Never evaluates a gun
+// property, custom modifier or Lua function. Scripted directions are unknown.
+int modifierDirection(Json const& value,double sample,bool rounded=false) {
+    if (!value.is_object() || field(value,"function").is_string()) return 0;
+    auto result=(sample+number(value,"addend"))*std::max(0.,1+number(value,"percent"))*std::max(0.,number(value,"multiplier",1));
+    if (!std::isfinite(result)) return 0;
+    if (rounded) result=std::floor(result+.5); // Java Math.round
+    return result>sample ? 1 : result<sample ? -1 : 0;
+}
+void attachmentDetails(ItemTooltip& out,AttachmentEntry const& entry,AttachmentDisplay const* display,
+                       GunPackRegistry const& packs,std::string const& locale,bool shift) {
+    auto line=[&](std::string const& color,std::string const& key) { out.lines.push_back(color+packs.localize(key,locale)+"§r"); };
+    auto const& data=entry.data;
+    auto const& raw=data.modifier;
+    auto signedLine=[&](std::string const& key,int direction,bool positivelyBetter) {
+        if (direction) line((direction>0)==positivelyBetter ? "§a" : "§c",
+            "tooltip.tacz.attachment."+key+(direction>0 ? ".increase" : ".decrease"));
+    };
+    auto probe=[&](char const* key,double sample,bool better,bool rounded=false) {
+        signedLine(key,modifierDirection(field(raw,key),sample,rounded),better);
+    };
+    if (field(raw,"recoil_push").is_object()) line("§b","tooltip.tacz.attachment.recoil_push");
+    if (data.flashHider && std::isfinite(*data.flashHider) && *data.flashHider>=0)
+        signedLine("flash_hider",*data.flashHider>1 ? 1 : *data.flashHider<1 ? -1 : 0,false);
+    if (data.smokeHider && std::isfinite(*data.smokeHider) && *data.smokeHider>=0)
+        signedLine("smoke_hider",*data.smokeHider>1 ? 1 : *data.smokeHider<1 ? -1 : 0,false);
+    if (entry.index.type=="scope" && display && display->zoom) {
+        std::string zoom;
+        for (float value:*display->zoom) {
+            if (!zoom.empty()) zoom+=", ";
+            auto text=decimal(value,6);
+            if (text.find('.')==std::string::npos) text+=".0"; // Float.toString, e.g. x2.0
+            zoom+="x"+text;
+        }
+        out.lines.push_back("§6"+argument(packs.localize("tooltip.tacz.attachment.zoom",locale),zoom)+"§r");
+    }
+    if (entry.index.type=="extended_mag" && data.extendedMagLevel>=1 && data.extendedMagLevel<=3)
+        line(data.extendedMagLevel==1 ? "§7" : data.extendedMagLevel==2 ? "§9" : "§d",
+             "tooltip.tacz.attachment.extended_mag_level_"+std::to_string(data.extendedMagLevel));
+    // AttachmentPropertyManager registration order, including deprecated fields.
+    auto ads=field(raw,"ads");
+    if (ads.is_null()) ads=Json{{"addend",number(raw,"ads_addend")}};
+    signedLine("ads",modifierDirection(ads,.2),false);
+    probe("ammo_speed",300,true); probe("armor_ignore",.5,true); probe("damage",9,true);
+    probe("effective_range",25,true);
+    if (field(field(raw,"explosion"),"explode")==true) line("§6","tooltip.tacz.attachment.explosion");
+    probe("head_shot",2,true);
+    for (auto key:{"entity","block"}) if (field(field(raw,"ignite"),key)==true)
+        line("§a",std::string("tooltip.tacz.attachment.ignite.")+key);
+    auto inaccuracy=field(raw,"inaccuracy");
+    if (inaccuracy.is_null()) inaccuracy=Json{{"addend",number(raw,"inaccuracy_addend")}};
+    // Dispersion increase means accuracy decrease: Java deliberately reverses
+    // the translation suffix as well as the green/red direction here.
+    signedLine("inaccuracy",-modifierDirection(inaccuracy,5),true);
+    for (auto key:{"aim_inaccuracy","sneak_inaccuracy","lie_inaccuracy"})
+        signedLine(key,-modifierDirection(field(raw,key),5),true);
+    probe("knockback",.2,true); probe("pierce",5,true,true);
+    for (auto key:{"pitch","yaw"}) {
+        auto recoil=field(raw,"recoil");
+        auto value=field(recoil,key);
+        if (recoil.is_null()) value=Json{{"percent",number(field(raw,"recoil_modifier"),key)}};
+        signedLine(key,modifierDirection(value,1),false);
+    }
+    probe("rpm",300,true,true);
+    auto silence=field(raw,"silence"),distance=field(silence,"distance");
+    if (distance.is_null()) distance=Json{{"addend",number(silence,"distance_addend")}};
+    auto soundDirection=modifierDirection(distance,64,true); // Java default configuration (GunConfig:21)
+    // Java 1.2.0 uses .increase in both branches (SilenceModifier:80-82).
+    if (soundDirection) line(soundDirection>0 ? "§c" : "§a","tooltip.tacz.attachment.sound_distance.increase");
+    if (field(silence,"use_silence_sound")==true) line("§a","tooltip.tacz.attachment.silence");
+    auto weight=field(raw,"weight_modifier");
+    if (weight.is_null()) weight=Json{{"addend",number(raw,"weight")}};
+    signedLine("weight",modifierDirection(weight,.2),false);
+    auto movement=field(raw,"movement_speed");
+    for (auto const& [fieldName,key]:std::vector<std::pair<char const*,char const*>>{
+        {"base","movement_speed"},{"aim","aim_speed"},{"reload","reload_speed"}}) {
+        auto amount=number(movement,fieldName); signedLine(key,amount>0 ? 1 : amount<0 ? -1 : 0,true);
+    }
+    if (!shift) line("§7","tooltip.tacz.attachment.yaw.shift");
+    else {
+        line("§7","tooltip.tacz.attachment.yaw.support");
+        auto tags=attachmentRuleTags(packs);
+        std::string type=entry.index.type;
+        for (auto const& names:gun::AttachmentTypes) if (names.serialized==type) { type=names.constant; break; }
+        for (auto const& [id,gun]:packs.guns())
+            if (gun::allowAttachment(id.toString(),entry.id.toString(),type,tags,&gun.data.allowAttachmentTypes))
+                out.lines.push_back("§7"+itemName(packs,{ItemKind::Gun,id},locale)+"§r");
+    }
 }
 }
 std::string ItemTooltip::text() const {
@@ -51,7 +149,8 @@ ItemTooltip buildItemTooltip(GunPackRegistry const& packs,ItemIdentity const& id
                 std::istringstream text(tr(attachment->index.tooltip)); std::string part;
                 while (std::getline(text,part)) line("§7"+part);
             }
-            line("§9"+tr("tooltip.tacz.attachment."+attachment->index.type));
+            auto display=attachment->index.display ? packs.attachmentDisplay(*attachment->index.display) : nullptr;
+            attachmentDetails(out,*attachment,display,packs,locale,state.attachmentShift);
             if (!packName.empty()) line("§9§o"+packName);
         }
         return out;

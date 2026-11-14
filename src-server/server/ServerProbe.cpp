@@ -39,6 +39,8 @@
 #include "nbt/AmmoItem.h"
 #include "nbt/GunItem.h"
 #include "nbt/PackItem.h"
+#include "nbt/AttachmentItem.h"
+#include "gun/AttachmentCommand.h"
 #include "net/DebugPackets.h"
 #include "server/HitDiagnostic.h"
 #include "server/BulletSystem.h"
@@ -82,6 +84,8 @@ struct AmmoParams {
 };
 struct GiveAmmoParams { CommandRawText ammoIdAndCount; };
 struct GiveAttachmentParams { CommandRawText attachmentId; };
+struct AttachParams { int slot; };
+struct DetachParams { std::string type; };
 struct AdminGunParams { CommandSelector<Actor> target; int value; };
 
 struct AnimationParams {
@@ -97,6 +101,24 @@ void registerCommands() {
         CommandPermissionLevel::GameDirectors
     );
     // /tacz nbt : dump the selected item's user data
+    command.overload<AttachParams>().text("attach").required("slot").execute(
+        [](CommandOrigin const& origin,CommandOutput& output,AttachParams const& args) {
+            auto* player=originPlayer(origin); if (!player) return output.error("Player only");
+            auto error=nbt::attachInventoryItem(*player,args.slot);
+            if (!error.empty()) { player->sendMessage("[TACZ] "+error); return output.error(error); }
+            auto message="[TACZ] Attachment installed from inventory slot "+std::to_string(args.slot);
+            player->sendMessage(message); output.success(message);
+        });
+    command.overload<DetachParams>().text("detach").required("type").execute(
+        [](CommandOrigin const& origin,CommandOutput& output,DetachParams const& args) {
+            auto* player=originPlayer(origin); if (!player) return output.error("Player only");
+            auto type=gun::attachmentCommandType(args.type);
+            auto error=type ? nbt::detachInventoryItem(*player,*type)
+                : "Unknown attachment type; use SCOPE/MUZZLE/STOCK/GRIP/LASER/EXTENDED_MAG";
+            if (!error.empty()) { player->sendMessage("[TACZ] "+error); return output.error(error); }
+            auto message="[TACZ] Attachment detached: "+*type;
+            player->sendMessage(message); output.success(message);
+        });
     command.overload().text("nbt").execute([](CommandOrigin const& origin, CommandOutput& output) {
         auto* player = originPlayer(origin);
         if (!player) return output.error("Player only");

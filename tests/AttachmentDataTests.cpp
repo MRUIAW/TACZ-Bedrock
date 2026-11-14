@@ -140,8 +140,10 @@ TEST_CASE("Attachment names icons tooltips and missing data fallbacks share the 
     CHECK(itemName(packs,identity,"fr_FR")=="First");
     CHECK(itemIcon(packs,identity)=="assets/demo/textures/attachment/slot/scope.png");
     auto tooltip=buildItemTooltip(packs,identity,"en_us");
-    CHECK(tooltip.lines==std::vector<std::string>{"§r§fFirst§r","§7First line§r","§7Second line§r","§9Scope§r"});
-    CHECK(buildItemTooltip(packs,identity,"zh_cn").text().find("§9瞄具")!=std::string::npos);
+    CHECK(tooltip.lines==std::vector<std::string>{"§r§fFirst§r","§7First line§r","§7Second line§r",
+        "§a+ Reduce Muzzle Flash§r","§a+ Reduce Muzzle Smoke§r","§6Zoom: x1.0, x4.0§r",
+        "§c+ Weight§r","§7Press [Shift] to see the support guns§r"});
+    CHECK(buildItemTooltip(packs,identity,"zh_cn").text().find("§9瞄具")==std::string::npos);
     CHECK(buildItemTooltip(packs,identity,"en_us",{},"Custom").lines.front()=="§r§fCustom§r");
     CHECK(itemUserData(identity)==nlohmann::json{{"AttachmentId","demo:nested/scope"}});
     for (auto kind:{ItemKind::Gun,ItemKind::Ammo,ItemKind::Attachment}) {

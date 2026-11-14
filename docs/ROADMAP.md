@@ -1,6 +1,6 @@
 # TACZ-Bedrock 路线图
 
-> 当前开发版本 **0.4.76**（2026-11-14）：配件数据加载与 give attachment（0.4.75，待实机），配件判定与安装/卸载纯逻辑（0.4.76，仅离线测试）；MC 1.26.60 / LL 26.60.7。经典皮肤绑定已回退，见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md)。
+> 当前开发版本 **0.4.77**（2026-11-14）：配件数据加载与 give attachment（0.4.75），判定与装卸纯逻辑（0.4.76），提示对齐与 attach/detach 命令（0.4.77，待实机）；MC 1.26.60 / LL 26.60.7。经典皮肤绑定已回退，见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md)。
 >
 > - **1.2.0 兼容修复实机验收（2026-11-07，使用 1.2.0 默认枪包）**：0.4.33（getBoltByInt、unloadAmmo API、对象声音、constraint 绝对值）空仓换弹与旧包回归正常；0.4.34/0.4.35 Taurus 943 逐发装填按开火键可打断、M1014 疾跑打断换弹的两种顺序与 Java 一致；0.4.36 AK-12 枪身侧面、PKM 弹鼓 z-fighting 已消失，回归通过，性能几乎无下降。**注意**：Taurus 943 的逐发装填脚本只存在于 1.2.0 默认包，使用 1.1.8 默认包时它仍是普通弹匣换弹、打不断。
 > - **z-fighting 的真实根因未取证**：实际顶点位置格式是 half4 还是 float3 没有读数（日志无 `[gun-packed-cache]`）；用户决定修好即可，不再追查。方案与回归数据见 [ZFIGHT-FIX-0.4.36](ZFIGHT-FIX-0.4.36.md)。
@@ -177,7 +177,7 @@
 
 | 项目 | 状态 | 版本 | 备注 |
 | --- | :---: | --- | --- |
-| 配件与改装界面 | ⬜ | — | 含消音器枪口火焰抑制（阶段 5 移交的独立开关接口）；消音器音效仍未接；0.4.75 配件数据加载与 give attachment，见 [ATTACHMENT-DATA-0.4.75](ATTACHMENT-DATA-0.4.75.md)；0.4.76 判定与安装/卸载纯逻辑，见 [ATTACHMENT-RULES-0.4.76](ATTACHMENT-RULES-0.4.76.md) |
+| 配件与改装界面 | ⬜ | — | 含消音器枪口火焰抑制（阶段 5 移交的独立开关接口）；消音器音效仍未接；0.4.75 配件数据加载与 give attachment，见 [ATTACHMENT-DATA-0.4.75](ATTACHMENT-DATA-0.4.75.md)；0.4.76 判定与安装/卸载纯逻辑，见 [ATTACHMENT-RULES-0.4.76](ATTACHMENT-RULES-0.4.76.md)；0.4.77 提示对齐与 attach/detach 命令，见 [ATTACHMENT-INSTALL-0.4.77](ATTACHMENT-INSTALL-0.4.77.md) |
 | 枪械工作台 | ⬜ | — | 后续里程碑 |
 | 第三人称持枪、手持与掉落物外观 | ⬜ | — | 0.4.0 从阶段 3 并入；TACZ 部分弹药在物品栏是 2D 图标，手持/掉落时是 3D 模型 |
 | 自己的第三人称抛壳与枪口火焰 | ⬜ | — | 阶段 5 移交；其他玩家效果见阶段 8 |
@@ -294,6 +294,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| 0.4.77 | 11-14 | 配件 Java 静态提示与 Shift 支持列表、attach/detach 命令、完整 NBT 与背包交换；待实机，见 [ATTACHMENT-INSTALL-0.4.77](ATTACHMENT-INSTALL-0.4.77.md) |
 | 0.4.76 | 11-14 | 配件允许表、安装/卸载 NBT、锁定与背包交换纯逻辑及离线测试；无游戏入口，见 [ATTACHMENT-RULES-0.4.76](ATTACHMENT-RULES-0.4.76.md) |
 | 0.4.75 | 11-14 | 配件 index/data/display 与原始标签加载、give attachment、名称/slot 图标/基础提示；见 [ATTACHMENT-DATA-0.4.75](ATTACHMENT-DATA-0.4.75.md)，待实机 |
 | 0.4.74 | 11-14 | 回退 0.4.73 经典皮肤绑定：hi2 第一人称绘制手臂时在 `findRenderSkinTexture` 读 `ClientSkin` 注册表条目崩溃（`SkinTextureSource.cpp:267`）；手臂回到默认 Steve/Alex，代码保留在分支 `shelved-skin-bind-0.4.73`；见 [SKIN-BIND-0.4.73](SKIN-BIND-0.4.73.md) |

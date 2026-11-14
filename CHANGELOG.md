@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.77] - 2026-11-14
+
+### Added
+
+- Java attachment tooltip zoom, static modifier summaries and Shift support-gun
+  names using the existing input path. Remove the extra attachment-type line.
+- `/tacz attach <slot>` and `/tacz detach <type>` connect the 0.4.76 rules to
+  complete native item-stack NBT, force-balanced two-slot writes, rollback and
+  tracked inventory synchronization. Extended magazines do not change capacity.
+  See `docs/ATTACHMENT-INSTALL-0.4.77.md`; in-game verification pending.
+
 ## [0.4.76] - 2026-11-14
 
 ### Added
