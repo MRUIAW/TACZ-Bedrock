@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.78] - 2026-11-14
+
+### Added
+- Table-driven Java tracer geometry comparison and opt-in client `/taczammo tracerdiag N`
+  (up to 16 new tracers, first submitted frame then every five render frames, six lines per bullet).
+  Logs speed, owner distances, beam geometry, first-person lock, fallback and tick-normalized displacement.
+- Chinese source analysis and two-layer appearance assessment in `docs/TRACER-LENGTH-0.4.78.md`.
+  Java outer length equals our unit box length; no proven factor-of-two error, so beam math and appearance stay unchanged.
+
 ## [0.4.76] - 2026-11-14
 
 ### Added

@@ -70,6 +70,7 @@
 #include "model/AmmoVisual.h"
 #include "gun/TracerCounter.h"
 #include "model/AmmoDiagnostic.h"
+#include "model/TracerDiagnostic.h"
 #include "model/FirstSegment.h"
 #include "model/BulletHole.h"
 #include "model/PackedUV.h"
@@ -177,6 +178,8 @@ struct Visual {
     bool driven=false,diagnostic=false,drawLogged=false;
     f::CaptureGate firstGate;
     gun::tracer::FirstPersonLock firstTracer;
+    model::tracerdiag::Shot tracerDiagnostic;
+    bool velocityFallback=true;
 };
 struct Asset {
     bool failed=false,tracer=false;
@@ -201,6 +204,8 @@ struct State {
     uint64_t world=0,tick=0,pack=0,textureSerial=0;
     int dimension=0;
     a::DiagnosticShots diagnostic;
+    model::tracerdiag::Budget tracerDiagnostic;
+    std::chrono::steady_clock::time_point tracerDeadline{};
     std::chrono::steady_clock::time_point deadline{},rearm{};
     bool enabled=false,failed=false;
     bool tracerForce=false,tracerFailed=false,tracerFirstPerson=true;
@@ -271,6 +276,7 @@ void clearLocked() {
     finishDiagnostics("scope-clear");
     release(); state.visuals.clear(); state.inbox.clear(); state.reservations.clear();
     state.diagnostics.clear(); state.world=0; state.failed=false; state.tracerForce=false; state.tracerFirstPerson=true;
+    state.tracerDiagnostic.arm(0); state.tracerDeadline={};
 }
 void sync(int dimension) {
     auto world=shooter::worldToken(); auto generation=TaczMod::getInstance().gunPacks().generation();
@@ -489,6 +495,7 @@ void observeStep(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,
 }
 void step(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age,char const* source) {
     v.velocity=velocity;
+    v.velocityFallback=std::string_view(source)=="fallback";
     observeStep(v,actor,position,velocity,age,source);
     if (v.rotationAge<age) { v.rotation.tick(velocity); v.rotationAge=age; }
     if (actor) particles(v,*actor,position,velocity,age);
@@ -582,6 +589,8 @@ void beginTick(ClientLevel& level) {
         }
         if (created) {
             v.velocity=m.velocity;
+            if ((m.tracer || state.tracerForce) && std::chrono::steady_clock::now()<state.tracerDeadline)
+                v.tracerDiagnostic.active=state.tracerDiagnostic.take();
             v.rotation.launch(m.velocity);
             try { v.assets=pack::ammoVisualAssets(TaczMod::getInstance().gunPacks(),m); }
             catch (std::exception const& e) { diagnosticOnce("display:"+m.ammo+":"+m.display,e.what()); }
@@ -719,6 +728,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                     glm::length(vector(position)-head),state.tracerFirstPerson);
                 // A missing current muzzle sample is retried on the next draw;
                 // do not permanently lock a fabricated zero offset.
+                bool submitted=false;
                 if (beam.visible && (!first || v.firstTracer.locked)) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
                     auto& mesh=meshFor(*tracer,screen,15);
                     BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
@@ -735,7 +745,18 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                     model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
                     Texture texture=*tracer->texture;
                     mesh.renderMesh(screen,material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
+                    submitted=true;
                     diagnosticOnce("tracer-backend:"+std::to_string(lighting),"tracer submitted backend="+std::to_string(lighting)+" full-light=15; glow/transparency require live verification");
+                }
+                if (v.tracerDiagnostic.active && std::chrono::steady_clock::now()<state.tracerDeadline && firstActorValid(v,actor,client)) {
+                    // Interpolated position spans previous/current simulation ticks.
+                    // The constant -1 cancels in deltas; never divide by frame count or wall-clock FPS.
+                    auto sample=v.tracerDiagnostic.observe(submitted,double(state.tick)-1+double(context.mFrameAlpha),vector(position));
+                    if (sample.emit) log().info("[tracer-diag] serial={} age={} tick={} alpha={} line={} speedPerTick={} eyeDistance={} headDistance={} length={} width={} visible={} first={} locked={} fallback={} submitted={} deltaValid={} deltaTicks={} delta=({},{},{}) deltaDistance={} displacementPerTick={} backend={}",
+                        serial,std::max(v.rotationAge,v.message.age),state.tick,context.mFrameAlpha,v.tracerDiagnostic.lines,
+                        glm::length(v.velocity),glm::length(vector(position)-eye),glm::length(vector(position)-head),beam.length,beam.width,beam.visible,
+                        first,v.firstTracer.locked,v.velocityFallback,submitted,sample.deltaValid,sample.deltaTicks,sample.delta.x,sample.delta.y,sample.delta.z,
+                        sample.deltaDistance,sample.speedPerTick,lighting);
                 }
             }
         } catch (std::exception const& e) {
@@ -775,6 +796,16 @@ void enable() {
     if (!state.enabled) log().error("[ammo-client] particle initialization hook unavailable; ammo effects disabled");
     command=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
         auto& cmd=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczammo","TACZ ammo model/particle diagnostics");
+        cmd.overload<DiagnosticParams>().text("tracerdiag").required("count").execute([](CommandOrigin const&,CommandOutput& out,DiagnosticParams const& p) {
+            if (!shooter::worldToken()) return out.error("No world session");
+            if (p.count<0 || p.count>16) return out.error("tracerdiag: 0 stops; 1..16 new tracer bullets for 20 seconds");
+            std::lock_guard lock(mutex);
+            for (auto& [serial,v]:state.visuals) v.tracerDiagnostic={};
+            state.tracerDiagnostic.arm(unsigned(p.count));
+            state.tracerDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(p.count ? 20 : 0);
+            log().info("[ammo-tracer-control] diag={} seconds=20 maxShots=16 maxLinesPerShot=6 frameInterval=5 clientOnly=true",p.count);
+            out.success("Tracer diagnostics armed: "+std::to_string(p.count));
+        });
         cmd.overload<TracerParams>().text("tracerforce").required("enabled").execute([](CommandOrigin const&,CommandOutput& out,TracerParams const& p) {
             if (p.enabled!=0 && p.enabled!=1) return out.error("tracerforce: 0 or 1");
             std::lock_guard lock(mutex); state.tracerForce=p.enabled!=0;
