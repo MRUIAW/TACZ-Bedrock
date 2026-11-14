@@ -1,120 +1,140 @@
-# 第一人称真实皮肤手臂 0.4.86：防崩设计与新增 hook 报告
+# 第一人称真实皮肤手臂 0.4.86
 
-2026-11-14。基线 dev/a524c72，独立分支 feat-skin-arms；本文仅设计，**未实现、未升版本、未实机验收**。按任务的“若需要新增 hook，先停下来，在报告里写清精确 C++ 声明、用途、失效退路，不要提交实现”要求，在生命周期 hook 审阅点停止。
-
-## 工作记录
-
-| 阶段 | 内容 | 状态 |
-| --- | --- | --- |
-| 计划落盘 | 指定 C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-skin-arms，从 dev/a524c72 建立；先提交计划 | 完成，99778d3 |
-| 根因调查 | 阅读五份历史文档、实际崩溃记录、4127242 源码及 26.60.7 SDK | 完成；结论区分如下 |
-| 选路 | 选择 A 的单对象关联方向；发现必须补生命周期观察 | 完成设计，待新增 hook 审阅 |
-| 实现、版本与测试 | 绑定、保护、诊断、纯规则、64x32 UV、版本文档、双端构建 | 未执行，遵循任务暂停条件 |
+状态：**已实现 / 待实机**。MC 1.26.60 / LeviLamina 26.60.7，2026-11-14；基线 dev/a524c72，分支 feat-skin-arms。只在独立 worktree 构建，不部署或启停游戏/BDS。本文“源码确定”描述程序行为；不把离线检查当作 native 对象寿命、渲染时序或画面验收。
 
 ## 崩溃根因与证据
 
-| 证据 | 来源（文件:行） | 确定性与结论 |
+| 证据 | 文件:行 | 结论与等级 |
 | --- | --- | --- |
-| 0xC0000005，读取 0x53ef00ebbc0；RCX=0x53ef00ebbb0；指令 mov rax,[rcx+0x10] | hi2/logs/crash/trace_2026-11-14_02-35-01.log:18、:25、:37 | 日志确定：读取字符串 size 所在位置失败；不是普通“不匹配” |
-| std::operator== → findRenderSkinTexture → drawPlayerArms | 同一日志:40、:41、:42 | 日志确定：异常来自纹理选择中的字符串相等比较，发生在绘制前 |
-| 4127242 的 registry 循环与 fullId 比较 | git show 4127242:src-client/client/render/SkinTextureSource.cpp:260、:262、:266；日志把调用点归在 :267 | 源码确定：该提交 :266 是 stored->mFullId.get()==out.fullId，:267 是 association；geometry 比较在 :272。不能把调试行号 :267 精确断言为 geometry 比较；优化可能改变行号映射 |
-| 当前 dev 同一路径会先读过时线程字段 | src-client/client/render/SkinTextureSource.cpp:85、:94、:98、:237 | 源码确定：旧门位于 registry 循环之前。移除门后暴露后续不安全访问；线程门本身不是有效修复 |
-| 本地/列表路径 10 组 firstInvalidField=none，直到 persona 偏移 490 | docs/SKIN-PROBE-0.4.72.md:72、:74、:83 | 历史实机证据：本地 SerializedSkinImpl 已采样字段可信度高于任意 registry 条目；不能推广到 ClientSkinInfoData 或全部字段 |
-| 实测 customslim、小写 s，armRaw=Wide 但用户看到细臂 | docs/SKIN-PROBE-0.4.72.md:79、:84 | 历史实机证据：当前严格 enum+大小写规则会误拒绝经典细臂 |
-| SDK 中 mSkinInfoData 按值嵌入 ClientSkin，并非 shared_ptr | SDK mc/client/components/ClientSkin.h:23 | 源码确定：不能从该字段制造 weak_ptr<ClientSkinInfoData>；sizeof 通过仅证明本机 SDK 编译布局 |
-| 最可能原因 | 当前 src-client/client/render/SkinTextureSource.cpp:254、:256、:260、:265 | 推断：全量遍历中取到了无效或布局不符的 stored SerializedSkinImpl。可能是失效/并发条目，也可能是 ClientSkin/Info 布局差异；现有栈不含足够堆证据，不能区分，也不能证明必然是其它玩家 |
+| 0xC0000005，读取 0x53ef00ebbc0，RCX=0x53ef00ebbb0，mov rax,[rcx+0x10] | hi2/logs/crash/trace_2026-11-14_02-35-01.log:18、:25、:37 | 日志确定：字符串 size 的读取失败，非普通“不匹配” |
+| std::operator== → findRenderSkinTexture → drawPlayerArms | 同日志:40、:41、:42 | 日志确定：纹理选择阶段比较字符串时崩溃 |
+| 4127242 的 registry 循环直接读 stored fullId | git show 4127242:src-client/client/render/SkinTextureSource.cpp:260、:262、:266；崩溃调试行号 :267 | 源码确定：:266 比较 mFullId，:267 为 association；geometry 比较在 :272。不能根据优化后的行号认定崩的是 geometry 字符串 |
+| 本地/列表路径 10 组 firstInvalidField=none，直到 mIsPersona 偏移 490 | docs/SKIN-PROBE-0.4.72.md:72、:74、:83 | 历史实机：本地 SerializedSkinImpl 已采字段布局有证据；不能推广到任意 ClientSkin/Info |
+| customslim，小写 s；armRaw=Wide，用户看到细臂 | docs/SKIN-PROBE-0.4.72.md:79、:84 | 历史实机：严格 enum+名字必须一致会误拒绝，应以已验证的经典几何名判臂宽 |
+| 最可能原因 | 0.4.73 registry 全量遍历及直接 string 比较 | 推断：某个 stored SerializedSkinImpl 无效，可能失效/并发条目或 ClientSkin/Info 布局差异；无足够堆数据区分原因，也不能证明必然是其它玩家 |
 
-SDK 根为只读 C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levilamina/26.60.7/0c9d6a56b95f499d8db5504863d8baba/include；下文 SDK 路径相对此目录。历史 SKIN-BIND-0.4.73.md 末段存在 NUL/控制字符及多余 CR，读取时仅在输出中替换控制字符，未改历史文件。
+已读 SKIN-BIND-0.4.73、SKIN-PROBE-0.4.72、SKIN-THREADS-0.4.70、SKIN-26.60、SKIN-0.4.24。旧 ThreadOwner 线程尾部已删除的结论来自用户转述的 LL 开发者确认及历史异常值，见 SKIN-THREADS-0.4.70.md:17；本版不再依赖这些字段。
 
-## 路径比较与选择
+## 取纹理路径与候选比较
 
-| 候选 | 已有证据 | 风险/缺口 | 选择 |
-| --- | --- | --- | --- |
-| A：updateSkin 回调关联本地玩家，只轮询一个 info | 既有 ObserveClientSkinTexture，src-client/client/render/SkinTextureSource.cpp:69；SDK mc/client/persona/ClientSkinInfoData.h:35、:71 | update 设置 valid+dirty 早于独立 frameUpdate 上传，docs/SKIN-0.4.24.md:53、:54 是旧版本证据；26.60 时序仍待实机。info 无 owner，回调后的 this 不自带寿命保证 | 优选方向；需要下面的析构失效 hook，尚不实现 |
-| B：保留 registry，逐步 VirtualQuery+SEH 并缓存 | 已有 POD 读取先例 src-client/client/render/SkinObjectProbe.cpp:33、:50 | 检查页面不证明对象存活；遍历器自身仍可能遇并发修改/布局差异；复制 shared_ptr 还会访问控制块。修补字符串不足以保护整条链；不应在崩溃版本上继续全表猜测 | 不采用 |
-| C：player.mSkin 直接定位纹理 | SDK mc/world/actor/player/SerializedSkinRef.h:34；mc/world/actor/player/SerializedSkinImpl.h:28 | 这里有 CPU 元数据/图像，没有 BedrockTexture/ClientTexture；重新上传违反本任务。当前 Player/Actor 渲染上下文也没有已证明的当前 GPU 快照，docs/SKIN-26.60.md:40、:46、:63 | 未找到可替代 A 的已证实路径 |
-| C：update 返回时复制纹理，之后只用 weak texture | SDK mc/client/persona/ClientSkinInfoData.h:21；mc/deps/minecraft_renderer/renderer/BedrockTexture.h:25 | 此时可能仍为旧纹理或空；旧资源存活不证明它是新 fullId 的发布结果，之后无法取得新句柄。不能在 dirty 时“等一下再用同一快照” | 不采用 |
+| 候选 | 证据、取舍 | 本版 |
+| --- | --- | --- |
+| A：复用 updateSkin，记录回调对象，render 只读本地匹配对象 | SDK ClientSkinInfoData.h:35、:71；已有 ObserveClientSkinTexture；dtor 为 :65。避免接触任意 ECS 条目；需要 dtor 失效和运行时保护 | 采用，已有 update hook + 用户批准的 typed dtor hook |
+| B：registry 每条 VirtualQuery+SEH，revision 缓存 | 能拦截访问错误，但不证明可读页仍属于活对象；遍历器自身也可能并发失效，扩大追踪范围 | 不采用；源码不再调用 registry.view/storage |
+| C：player.mSkin 直接取 GPU 纹理 | SerializedSkinRef/Impl 只有 serialized 元数据和 CPU 图像，没有当前 ClientTexture；重新上传违反任务 | 不采用 |
+| C：update 返回立即复制 GPU 句柄，之后只用 weak texture | update 的 valid+dirty 可能早于 frameUpdate 纹理发布；旧 weak texture 存活不证明属于新请求 | 不采用；每 draw 重新校验 dirty 和实际 GPU 资源 |
 
-选择 A 不代表 SDK 已证明并发安全。明确目标是消除全 registry 查找，限定为已有回调提供的对象，保留可审阅的失效与保护层；若这一方向仍不能证明读取窗口，继续默认臂。
+源码文件简写 S=src-client/client/render/SkinTextureSource.cpp，M=src-client/client/render/SkinBindingMemory.h，P=src-client/client/render/SkinBindingSnapshot.h，R=src/model/SkinBindingRules.h。准确定位可按下表符号检索；最终行号在验证后更新。
 
-## 为什么需要新 hook，精确声明及退路
+| 步骤 | 源码 | 源码确定的行为 |
+| --- | --- | --- |
+| 安装门禁 | S:enableSkinTextureSource | 先安装 dtor、再 update，二者均成功才 observersReady。失败全局默认，启动日志 skin-lifetime-observer-unavailable |
+| 回调目录 | S:ObserveClientSkinTexture | 开始时删旧同地址项、分配 ticket；origin 不持锁，结束时 ticket/clear 世代仍一致才保留经过保护的 serialized owner。最多 128 个回调对象，超过禁用绑定 |
+| 析构 | S:ObserveClientSkinDestruction | origin 前计数、递增 lifecycle/revision，删除对应目录项，撤销当前候选；origin 不持锁。销毁与 TACZ 借句柄阶段共享 sourceMutex |
+| 本地身份 | S:findRenderSkinTexture；P:owner/metadata | owning client/world/local player，保护读取 player.mSkin，再保护 shared owner/mObject；有界快照 fullId、geometry、图像/Persona/动画/JSON |
+| 选择目录项 | S:findRenderSkinTexture；R:skinBindingMatches | 先只比较本地和目录的 object+control 身份；只对唯一命中的 info 读元数据，并要求完整 fullId、geometry、尺寸及 subclient 相同。不同 owner 但同 ID 不放行 |
+| 发布状态 | S:findRenderSkinTexture/textureHandle | valid、!dirty、无 animated textures；真实 CPU/GPU 尺寸一致；LoadedBit、非 missing、tracking valid、非空 variant；resolved 路径也检查底层资源 |
+| 提交 | S:findRenderSkinTexture；PlayerArms.cpp:drawPlayerArms | ClientTexture 和 BedrockTextureData 拥有副本保活到同步绘制结束；纹理直接用于现有 renderMesh，按真实 WxH ensureArmMeshes；不重新上传皮肤像素 |
 
-| 项目 | 内容 |
+目录不是 ECS 查找，也不是保存一个未验证的任意 this。它记录已穿过现有 update 回调的最多 128 个对象，render 遍历的是 TACZ 自己拥有的 serialized identity，**只有本地 owner 命中后才读取一个 info**。目录强引用只保活 serialized owner，不宣称拥有 info。
+
+## 生命周期和保护层
+
+| 层 | 实现与退路 | 限制/待实机 |
+| --- | --- | --- |
+| 对象读取 | M:readable/copy/field：VirtualQuery 跨区间，MEM_COMMIT 且可读，拒绝 GUARD/NOACCESS/溢出；独立 POD leaf 用 SEH 捕获 AV/in-page error | 页面可读不证明类型/寿命；SEH 不冻结内容 |
+| shared_ptr 获取 | M:sharedHeader/retainChecked：MSVC x64 元数据、强弱计数、vtable 指向可执行页自检，保护复制到空 shared_ptr，再核前后身份 | ABI 假设明确；copy 故障抹零部分结果，不析构伪对象，极端故障路径可能漏一个引用；保护不等于引擎 writer 同步契约 |
+| mObject | P:owner/metadata：仅检查 sizeof(SerializedSkinImpl)，offset(mObject)=0；不读或 sizeof(ThreadOwner) 的 SDK 旧线程尾部 | 不读 mThreadIdInitialized/mThreadId；本地 metadata 也只是受保护快照 |
+| string/vector/image | P:string/emptyVector/metadata：SSO capacity、size/capacity 上限、缓冲页、两次 header 一致；vector 只三指针，不读元素；图片只 POD 头 | 不比较 native std::string、不读像素；并发写仍可能生成语义不一致但合理的快照 |
+| geometry JSON | P:emptyJson/jsonEmptyLeaf：验证 type、值对象页面，SEH leaf 调用已有 MCAPI empty；非空即拒绝 | 不猜 JSON 内部 map 布局。部分标准导入如带非空 JSON 也会保守默认；尚无证据安全区分它和自定义 UV，不能照搬 0.4.73 的放宽 |
+| info 布局自检 | 编译 sizeof ClientSkin=384/Info=328/ClientTexture=16；启动打印字段偏移；选中活回调对象再检查 owner、subclient、bool、vector、纹理字段 | 静态大小不证明游戏布局；异常时 layoutHealthy=false，撤销目录与候选，持续默认直到下次进程加载 |
+| 更新排他 | update 前递增 updatesInProgress/revision；render 检查更新中、同一 observed update/render thread、结束再次核 revision/world | sourceMutex 只协调 TACZ hook，不能锁住未经过 hook 的 engine writer；不能根据线程相同承诺绝无并发 |
+| 换世界/维度/资源 | clear 撤销当前候选、递增 clear/lifecycle/revision，拒绝清理前开始的晚到回调；每次选择重核 player/world | 保留 dtor 跟踪的目录，重进/后端切换无 update 时可重新关联；依赖 dtor 覆盖率，未当作 weak owner |
+| 借用寿命 | retain texture data 和 typed block/ClientTexture 到本 draw 结束；不留上一帧 native 纹理在 ArmCache | GPU 跟踪状态、卸载与 draw 的 engine 同步仍需实机；data owner 存活不保证仍属于本次请求 |
+
+**析构覆盖率不确定**：声明和安装成功不代表所有释放/搬移/内联析构都经过 $dtor。`dtorCalls`、`revocations`、`observations`、`candidate`、`lifecycle` 专供实机换肤/重进前后对比；计数不增长也可能是引擎缓存未释放，不能直接归为 hook 失效。若出现旧候选复活、悬空地址或稳定期自检异常，禁用真实绑定并回传日志；本轮未擅自增加 unload、frameUpdate 或其它 hook。
+
+## 回退矩阵与格式规则
+
+| 条件 | 原因 | 行为 |
+| --- | --- | --- |
+| 任一 hook 失败 | skin-lifetime-observer-unavailable | 全局默认；不保存目录候选 |
+| 自检/读取故障 | local/info/texture-layout-selfcheck-failed、*-unreadable | info/texture 自检失败全局禁用并清目录；本地 owner 暂不可读撤销候选；默认臂 |
+| update 中、dirty | skin-observer-updating / skin-publication-pending | 默认臂，不复用上一帧 native |
+| 不在本地 draw、线程不一致 | inactive-or-other-player / render-thread-changed / skin-update-thread-unverified | 默认臂 |
+| 目录无本地身份或不唯一 | skin-update-not-observed / skin-association-ambiguous | 默认臂；不退到 fullId-only 任取匹配 |
+| owner/ID/metadata/subclient 不同 | skin-owner-id-metadata-mismatch / skin-subclient-mismatch | 撤销候选，默认臂 |
+| Persona、pieces、动画、非空 geometry JSON | nonclassic-or-animated-or-custom-geometry | 默认臂；不支持 Persona/任意自定义 UV |
+| CPU 64×32 | legacy-skin-default-arms | **选择用户允许的“直接默认臂”方案**，不采样旧 atlas。现代左臂/袖层岛超出旧图，不能仅放宽尺寸检查 |
+| 64×64、128×128 经典 | 所有门禁通过才 native | 左右现代 UV、按实际像素尺寸做袖层 inset；借引擎当前句柄 |
+| 大小不符、未加载、缺失、无有效 handle | texture-layout-unsupported / texture-size-mismatch / texture-pending / texture-missing / texture-no-handle | 默认臂 |
+| 任意 native 失败 | selectArmSkin 拒绝 | 已确认 customslim 用 Alex，custom 用 Steve，未知用 Steve |
+
+classicArmWidth 对 custom/customslim 做 ASCII 大小写不敏感比较，经典几何名优先于 arm enum，修复实测 Wide+customslim 的细臂。Count/Unknown 也不会覆盖已验证的名字；未经验证的 `.slim`/`.humanoid` 等别名仍拒绝。原始 enum 字节仍做范围检查。
+
+默认纹理在首次 native 选择前准备；瞬时默认 PNG 读取失败会保留已准备默认纹理和相应宽度，避免清掉可用默认。完全没有游戏默认 PNG 或 TextureGroup 时仍可能无法画臂，不能宣称在缺失默认资源环境下绝无空白；正常换肤/换世界/三后端的无闪烁验收仍需实机。
+
+## 诊断
+
+| 入口/字段 | 语义 |
 | --- | --- |
-| 已有 hook | void ClientSkinInfoData::$updateSkin(SerializedSkinRef const&, mce::Image const*, mce::Image const*)，SDK mc/client/persona/ClientSkinInfoData.h:71；继续复用 ObserveClientSkinTexture |
-| 最小新增候选 | **MCAPI void ClientSkinInfoData::$dtor();**，SDK mc/client/persona/ClientSkinInfoData.h:65；原 C++ 虚析构声明 virtual ~ClientSkinInfoData() override，:33 |
-| 类型化目标 | LL_TYPE_INSTANCE_HOOK，ClientSkinInfoData，成员函数指针 &ClientSkinInfoData::$dtor，返回 void、无参数；不手写修饰名/RVA，不调用 MCNAPI |
-| 用途 | 在 origin() 之前按 this 地址撤销候选，递增 TACZ 自有生命周期世代。轮询与析构入口使用同一 TACZ 锁，防止已观察到的析构穿过正在进行的句柄借用；native origin 不持锁执行 |
-| 必要性 | update 只有更新通知，没有释放通知。world/resource clear 不覆盖同世界独立资源 remove；update 世代不能识别未 update 的析构或地址复用。weak_ptr<SerializedSkinImpl> 也不会延长按值 info 的寿命 |
-| 安装失败 | 不保留任何 info 地址，关闭真实皮肤绑定，默认 Steve/Alex；记录 skin-lifetime-observer-unavailable。必须在允许保存候选之前确认两个 hook 均安装成功 |
-| 自检失败 | sizeof/字段合理性/控制块或页面检查异常时撤销缓存并全局禁用本轮绑定，记录字段名、偏移、拦截计数和 fallback 原因；不能继续尝试下一个条目 |
-| 仍需验证 | native 析构是否确实经此 MCAPI thunk 目标、更新/卸载/纹理 writer 的全部路径、hook 返回后 info 尚在构造搬移的情况。声明存在不等于所有释放都可见；不能承诺单加 dtor 就已解决全部生命周期问题 |
-| 暂停边界 | 此提交只有文档；没有定义/安装/调用新增 hook，也没有绑定实现。主代理审阅并取得授权后再继续；若还需要 unload/其它 hook，仍须先报告 |
+| 启动 [arm-skin] hooks / layout offsets | 两 hook 安装结果、ready、编译布局大小和关键字段偏移；threadFieldsRead=0 |
+| /taczskin diag N | 保留原 client 命令；立即输出两个 hook、selfcheck、lifecycle、dtorCalls、revocations、observations、selected、VirtualQuery/SEH 累计计数；随后 30 秒内至多 N 个不同决策 |
+| path=update-observer-single-info | 取纹理路径；source=native/default、reason/class、WxH、slim、ready、revision、geometry |
+| lifecycle/candidate/revocations | TACZ 世代、是否选中候选、选中候选被撤销次数；不是引擎 request ID |
+| dtorCalls | 全局被观察到的析构次数，可能属于其它玩家/菜单；不能单凭该计数证明本地释放全部覆盖 |
+| vqIntercepts/sehIntercepts | 页检查拒绝/读取异常次数；SEH 仅捕获 AV/in-page error，不吞 native origin 的异常 |
+| 自动日志 | 默认开启，决策变化去重、最多每两秒一行；显式 diag 额外输出不受该两秒间隔限制，不每帧刷日志 |
 
-## 拟实施的保护层（未实现）
+## 与 0.4.73 的差异
 
-| 层 | 设计 | 边界 |
+| 项目 | 0.4.73 | 0.4.86 |
 | --- | --- | --- |
-| 入口身份 | world token、owning client、当前 local player、subclient、资源世代；更新前后重新核验 | token 不是引擎对象锁 |
-| 安全读取 | 复用 SkinProbeRules 地址/页权限规则；VirtualQuery 跨 region，MEM_COMMIT 且可读，拒绝 GUARD/NOACCESS/溢出。仅 POD 的独立 __try/__except 小函数读取；C++ 对象留在外层 | 页面检查有 TOCTOU，SEH 只防访问异常，不证明对象语义 |
-| 本地 mObject | 先保护 player.mSkin/ref/owner 读取，再保护 mObject 起址与字段范围；不读/复制/sizeof 旧 ThreadOwner 线程尾部 | shared_ptr 的控制块获取也必须保护；不能对可能伪造的控制块直接 .lock()/复制后任由析构执行 |
-| 元数据快照 | 有界复制字符串元数据/缓冲到 POD；验证 SSO/size/capacity、图像尺寸、vector 三指针、persona/arm 原始字节；只读合格经典本地对象 | 不调用 native std::string 比较，不遍历未知 vector 元素 |
-| 回调关联 | 只在本地 owner/fullId 能对应本次 skin 时保存 this+世代，拒绝冲突；render 只读取该对象，核对关联身份与 dirty | 允许仅 fullId 的条件尚须确定；A→B→A 不能仅凭同字符串复活旧候选 |
-| 布局自检 | 现有 SDK sizeof(ClientSkin)=384、sizeof(ClientSkinInfoData)=328 是编译证据；回调活对象上另核对 mSkin、subclient、bool、vector、texture 字段合理性 | 不通过全局禁用；无需对任意 registry ClientSkin 做运行时追踪。合理值也不能单独证明布局 |
-| GPU 发布 | valid、!dirty、动画纹理为空、LoadedBit、非 missing、尺寸匹配、tracking valid、variant/底层资源有效；取得类型化 ClientTexture owner，借用到同步 draw 结束 | 不自行上传皮肤像素；共享所有权不证明纹理属于当前请求 |
-| 失效 | 换世界/玩家/皮肤/维度/资源世代、更新开始、析构入口均撤销；失效前开始的回调不得晚到恢复旧世代 | 资源清理后若没有新的 update，可能持续默认；必须设计重新关联，不能留旧 raw 指针冒充弱引用 |
-| 日志 | /taczskin diag 保留；[arm-skin] 带 path=update-observer-single-info、reason、WxH、slim、ready、revision、VirtualQuery/SEH 拦截总数；按决策变化去重并限频 | 默认回退原因同样限流；无需每帧输出 |
+| 来源 | 全 registry + stored native string 直接比较 | 自有 callback 目录 + 本地 owner 身份先筛选，仅保护读取唯一 info |
+| 生命周期 | 未观察 info 析构 | 新增已批准 dtor hook、ticket/clear/lifecycle 世代、撤销与计数 |
+| 保护 | shared owner 保活但字段未逐步检查 | VirtualQuery、独立 POD SEH、bounded STL 快照、自检失败全局默认 |
+| ThreadOwner | 去旧门后直接 mObject | 去旧门但保护整条 owner/mObject 读取链 |
+| 自定义 JSON | 经典名下可非空 | 非空继续拒绝，可能更保守；不冒充支持任意自定义 geometry |
+| 64×32 | 尺寸拒绝 | 明确默认臂方案与原因；不采样越界 UV |
+| 用户命令 | diag 主要决策 | 加两 hook 状态、析构计数、候选世代/撤销、自检、VQ/SEH |
 
-现有失效入口：src-client/client/render/PlayerArms.cpp:216、:235；GunRenderer.cpp:296、:1071、:1579；ClientShooter.cpp:959。它们可以处理 TACZ 世界与资源变化，但不能证明原生同世界 info 析构一定先执行这些入口。
+## 实机步骤（主代理执行，尚未执行）
 
-## 拟实施的回退矩阵（未实现）
-
-| 条件 | 动作 | 原因/证据要求 |
+| 步骤 | 操作 | 验收/日志 |
 | --- | --- | --- |
-| 两 hook 任一缺失 | 全局禁用本轮绑定，默认臂 | observer/lifetime-observer-unavailable |
-| 页面/SEH/布局自检失败 | 撤销候选、计数、禁用异常路径，默认臂 | pointer-unreadable / seh-intercepted / layout-selfcheck-failed |
-| 世界/玩家/资源世代变化、析构 | 清候选，默认臂；不复用上一帧 native | identity-or-generation-changed |
-| update 进行中、dirty、加载未完成 | 默认臂，等待可验证的本次发布 | skin-updating / skin-publication-pending / texture-pending |
-| 没有本地匹配、owner/fullId 冲突 | 默认臂 | association-unverified / owner-id-conflict |
-| Persona/pieces/动画/自定义 geometry | 默认臂 | nonclassic-or-animated / custom-geometry；不能照搬 0.4.73 允许非空 JSON 的放宽策略 |
-| 宽高异常或 CPU/GPU 不一致 | 默认臂 | texture-layout-unsupported / texture-size-mismatch |
-| 确认经典细臂/粗臂但 native 未就绪 | Alex/Steve；未知宽度用 Steve | 几何名需兼容实测 customslim；枚举矛盾需诊断 |
-| 任意 native 失败且默认资源可用 | 始终提交默认纹理和对应网格 | 不能出空白；现有 prepareDefault 在默认 PNG/textureGroup 失败时会不绘制，PlayerArms.cpp:168、:184，绝对无空白仍需补默认缓存/资源策略并实机验证 |
+| 1 | 经典粗臂/细臂，64×64、128×128；另测 64×32（若可得）；/taczskin diag 16 | 方形经典应 native 且双手图案正确；customslim 应细臂；64×32 应默认且 reason=legacy-skin-default-arms，无错位 |
+| 2 | 设置换肤 A→B→A，每次稳定后 diag | 及时更新，不复活旧候选、无空白/闪烁；记录 lifecycle/revocations/dtorCalls |
+| 3 | 换维度、退出重进、资源重载、普通/deferred/RTX 切换 | 无崩溃；clear 后候选重新关联；对比 dtorCalls/observations 是否符合实际释放 |
+| 4 | Persona、动画、自定义 geometry | 默认 Steve/Alex，无崩溃，不串用上一张经典纹理 |
+| 5 | 连续开火、换弹、收放枪、转视角 | 手臂继续跟随 TACZ 左右骨骼，贴图及袖层稳定 |
 
-## 与 0.4.73 的差异及待实施规则
+## 离线验证
 
-| 项目 | 0.4.73 | 本设计 |
-| --- | --- | --- |
-| 来源 | 遍历所有 ClientSkin，直接解引用 stored 字符串 | 回调关联一个 info；禁止 registry 全量遍历 |
-| 寿命 | serialized shared owner 防释放，但 info 来源未加固 | 独立 info 失效观察与世代；新增 hook 未获本阶段实现授权 |
-| 指针保护 | 无逐步 VirtualQuery/SEH | POD 小函数、页检查、字符串边界、运行时布局自检，异常关闭 |
-| ThreadOwner | 删除旧门后直接 mObject | 同样删除旧字段依赖，但保护读取链每一步 |
-| 自定义 JSON | 可非空 | 本任务明确要求自定义 geometry 回退；标准导入是否带非空原生 JSON、如何区分仍需明确证据，不能直接认为 object=custom 或一律放行 |
-| 64x32 | 拒绝 | 需要新增 legacy UV：左右臂共享旧右臂岛并镜像左侧，无袖层；当前 PlayerArms.cpp:18 使用现代左臂岛，不能仅放宽尺寸规则 |
-| 128 | 经典归一化 UV | 继续按实际尺寸控制 inset；需确认像素尺寸与归一化 UV，不重复上传 |
-| 测试 | 历史 828 用例通过但实机崩溃 | 待基线 902+新增；表驱动覆盖生命周期策略、dirty/A→B→A、保护分类、宽细臂和 legacy UV。纯规则测试不能证明游戏原生寿命 |
-
-## 主代理实机步骤
-
-| 步骤 | 操作 | 验收 |
-| --- | --- | --- |
-| 1 | 经典粗臂/细臂，64x64/64x32 各一（若可得），另测 128；/taczskin diag | source=native、选中路径明确，左右手与本人皮肤一致；legacy 无越界/虚构袖层 |
-| 2 | 游戏设置换肤 A→B→A | 本次发布后及时更新，无旧候选复活，无空白/闪烁 |
-| 3 | 换维度、退出重进、资源重载、普通/deferred/RTX | 无崩溃；失效后重新关联或明确默认原因 |
-| 4 | Persona、动画与自定义几何 | 默认 Steve/Alex，不崩溃，不串用上一个经典皮肤 |
-| 5 | 连续开火、换弹、收放枪、转视角 | 骨骼动画及贴图稳定 |
-
-## 验证记录与明确未完成项
-
-| 项目 | 本轮结果 |
+| 项目 | 结果 |
 | --- | --- |
-| 文件范围 | 仅 docs/SKIN-ARMS-0.4.86.md；未动主树/merge-build、游戏/BDS、SDK、参考源、枪包、存档 |
-| 文本 | 新文档统一 CRLF、UTF-8 无 BOM，提交前按字节核对 |
-| 实现/版本 | 未实现；xmake/tooth/BP/RP/测试/README 仍 0.4.85，LL 26.60.7 不变；未添加 CHANGELOG/ROADMAP 的功能交付声明 |
-| client/server/test 构建 | 未执行，只有文档；无 0.4.86 DLL，不提供旧 DLL 哈希冒充新产物 |
-| 测试数/断言/EXE 时间戳 | 未运行、未核验；902+新增验收未完成 |
-| symbol_missing/weak、双端 SHA256 | 未产生新构建报告或 DLL，不能声称 0 |
-| packet 检查 | python scripts/check-packet-handlers.py：25 包、0 缺失、0 错误；无新包 |
-| 部署/实机/push/merge | 均未执行 |
+| 已提交阶段 | 99778d3 计划；73e4321 根因/设计；b4b466e 批准 dtor 与门禁；c53d2a3 取纹理与规则；8c33142 版本同步 |
+| 版本 | xmake/tooth/BP/RP header/modules/dependencies/ItemTooltipTests/README 已 0.4.86；LL 26.60.7 断言未变 |
+| 规则测试 | 新增 SkinBindingRulesTests 8 用例；既有 ArmSkinRulesTests 更新几何名优先规则；全量结果待后台构建完成填写 |
+| client/server | 后台构建中；最终回 client 配置，产物独立 stage 至 feat-skin-arms-artifacts |
+| packet | python scripts/check-packet-handlers.py：25 包、0 缺失、0 错误 |
+| symbol_missing/weak、SHA256、EXE 时间戳 | 待双端构建完成填写，不采用旧产物冒充 |
+| 源码搜索 | SkinTextureSource.cpp 无旧 ThreadOwner 字段读取、无 registry.view/storage；无新增包/MCNAPI/RVA/手写修饰名 |
+| 实机/部署 | 未执行 |
 
-下一步所需审阅是上述 **ClientSkinInfoData::$dtor() 新 hook**，以及是否有足够证据覆盖原生释放/卸载路径；不是请求采用 B 绕开生命周期问题。此报告不把“类型声明存在”或“SEH 能拦截”当成已经恢复真实皮肤的证据。
+## Hook 清单与升级核对表
+
+按 docs/SCOPE-LENS-D0-SURVEY-0.4.84.md:286 的 5.3 模板登记实际两个入口。SDK 头 SHA256 为 ClientSkinInfoData.h 的 `8B825433263FC20DE83E93E4688543C122A81CB5951B5F145A50DDBAC18FB9D4`；SDK 根：C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levilamina/26.60.7/0c9d6a56b95f499d8db5504863d8baba/include/mc。
+
+| Hook ID | 源码文件/行 | 类+完整签名+重载选择 | SDK/MC版本及头SHA256 | 原声明MCAPI/虚/$thunk | 链接/安装结果 | CPU阶段/线程/重入 | GPU pass/target/格式/依赖 | 所有权及恢复 | 后端验收 | 升级动作/负责人 | 失败退路 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ObserveClientSkinTexture（复用） | S:84 | void ClientSkinInfoData::$updateSkin(SerializedSkinRef const&, mce::Image const*, mce::Image const*)；成员指针 static_assert | LL26.60.7/MC1.26.60；上列头哈希 | MCAPI $thunk；虚业务声明 SDK :35、thunk :71 | 离线链接待填；安装看启动 update=；本轮未实机 | origin 前后更新计数/ticket，支持嵌套更新；origin 不持锁；选择只接受 observed/render 同线程 | 不推断 GPU pass，dirty+load+有效 block 才借当前 color；不插入 GPU pass | 保留 serialized owner；clear ticket 失效；draw 后释放 native 句柄 | 普通/deferred/RTX 均待实机 | 主代理：核签名、布局、实际调用次数、update 与 GPU 发布排序、A→B→A | 两 hook 任一失败全局默认；skin-lifetime-observer-unavailable |
+| ObserveClientSkinDestruction（新增，用户批准） | S:117 | MCAPI void ClientSkinInfoData::$dtor()；目标 &ClientSkinInfoData::$dtor；成员指针 static_assert | 同上；SDK ClientSkinInfoData.h:65 | MCAPI $dtor；虚析构业务声明 SDK :33 | 离线链接待填；安装看启动 dtor=；实际覆盖待实机 | origin 前删除同地址 ticket/目录、撤销候选、计数；锁只覆盖 TACZ 读取阶段，origin 不持锁 | 无 GPU 提交；不卸载或销毁引擎纹理 | info 不拥有；以回调撤销；draw 自持 texture/block，不持 raw info | 普通/deferred/RTX × 换肤/重进待实机 | 主代理：核 dtor 是否内联/绕开/搬移、计数与本地候选撤销，若不覆盖关闭绑定并重新报告 hook 需求 | 安装失败不保存候选，全局默认；selfcheck 异常清目录并禁用 |
+
+| 升级检查 | 完成标准 |
+| --- | --- |
+| 类型/布局 | 对比新 SDK 签名、虚/thunk、TypedStorage/sizeof/offsetof、STL/shared control ABI；不延用旧线程尾部，不改 SDK，不写槽号/RVA |
+| 双端导出 | client 真链接、prelink+symbol_missing=0；server 不引入 client hook；两端分别保存报告 |
+| 安装/覆盖 | 启动两 hook 均成功；换肤/重进/移除后采 diag 对比 dtorCalls、observations、revocations；确认内联/搬移路径不能绕开撤销 |
+| 资源/状态 | dirty 与本次 GPU color 发布排序、reload/backend/世界/玩家变化后的候选身份；不能用 loaded 旧纹理代替新请求 |
+| 视觉 | 普通/deferred/RTX × 粗细臂 × 方形经典/旧格式/Persona/动画/自定义 × 开火/换弹；无闪烁/空白/串肤 |
+| 失败 | 任一 hook 安装/布局/内存异常只关闭真实绑定并继续默认，日志限流；若还需新增 hook 必须再次报告后再实现 |

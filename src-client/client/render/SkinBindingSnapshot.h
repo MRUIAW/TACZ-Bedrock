@@ -71,7 +71,7 @@ inline bool emptyJson(void const* object, size_t offset, bool& empty) {
 inline bool owner(SerializedSkinRef const* ref, Owner& out) {
     if (!ref || !readable(ref, sizeof(*ref))) return false;
     // Do not use sizeof(ThreadOwner): its SDK tail describes removed fields.
-    return retainChecked(out, &ref->mSkinImpl.get(), sizeof(SerializedSkinImpl));
+    return retainChecked(out, &ref->mSkinImpl, sizeof(SerializedSkinImpl));
 }
 
 inline model::SkinOwnerIdentity identity(Owner const& owner) {

@@ -352,7 +352,7 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
         out.reason = model::selectArmSkin(evidence).reason; return out;
     }
     SharedHeader textureHeader{};
-    auto textureSource = &info->mSkinTexture->mBedrockTextureData.get();
+    auto textureSource = &info->mSkinTexture->mBedrockTextureData;
     if (!copy(&textureHeader, textureSource, sizeof(textureHeader))) {
         out.reason = "texture-owner-unreadable"; failLayout(); return out;
     }
