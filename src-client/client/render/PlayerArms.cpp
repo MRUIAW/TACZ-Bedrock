@@ -257,10 +257,20 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
     // can switch to a ready default without removing the previous GPU texture.
     if (!cache->textureReady) prepareDefault(screen, client, false, world, resourceSerial);
     auto probeStart = Clock::now();
-    // Every invocation selects from current resources. No old native texture lives in ArmCache,
-    // so a failed lookup/skin switch cannot reuse one through a throttle or failure branch.
-    auto source = findRenderSkinTexture(client, player);
-    diagnoseArmSkin(source, world);
+    // Borrow cached metadata; release all engine ownership after this synchronous
+    // draw, including early returns and exceptions.
+    struct ReleaseSkin { ~ReleaseSkin() { releaseRenderSkinTexture(); } } releaseSkin;
+    RenderSkinTexture const* selectedSource;
+    {
+        auto evaluationStart = Clock::now();
+        struct EvaluationTimer {
+            Clock::time_point start;
+            ~EvaluationTimer() { recordSkinEvaluationCallSite(msSince(start)); }
+        } timer{evaluationStart};
+        selectedSource = &findRenderSkinTexture(client, player);
+        diagnoseArmSkin(*selectedSource, world);
+    }
+    auto const& source = *selectedSource;
     auto& a = *cache;
     Texture nativeTexture;
     if (source.texture) {

@@ -18,6 +18,7 @@ struct SkinHandleEvidence {
     bool resolvedHeaderRead = false, resolvedBlockPresent = false, resolvedBlockRetained = false, resolvedTrackerRead = false;
     bool resolvedResourceRead = false, resolvedResourcePresent = false;
     bool copySucceeded = false, copyIdentityMatches = false, handleConstructed = false;
+    bool operator==(SkinHandleEvidence const&) const = default;
 };
 
 constexpr char const* skinHandleRejection(SkinHandleEvidence const& e) {

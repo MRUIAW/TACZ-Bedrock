@@ -2,6 +2,7 @@
 
 #include <Windows.h>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -15,13 +16,34 @@ namespace tacz::client::render::skinmemory {
 
 inline std::atomic<uint64_t> queryIntercepts = 0, sehIntercepts = 0;
 inline std::atomic<uint64_t> snapshotRejects = 0;
+inline thread_local bool measureReads = false;
+inline thread_local uint64_t readCalls = 0;
+inline thread_local uint64_t queryCalls = 0;
+inline thread_local unsigned readDepth = 0;
+inline thread_local double readMilliseconds = 0;
+struct ReadMeasurement {
+    bool active = measureReads;
+    bool enabled = false;
+    std::chrono::steady_clock::time_point start;
+    ReadMeasurement() noexcept {
+        if (active) enabled = readDepth++ == 0;
+        if (enabled) { start = std::chrono::steady_clock::now(); ++readCalls; }
+    }
+    ~ReadMeasurement() {
+        if (enabled) readMilliseconds += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        if (active) --readDepth;
+    }
+};
 
 inline bool readable(void const* address, size_t bytes) noexcept {
+    ReadMeasurement measurement;
     uintptr_t cursor = reinterpret_cast<uintptr_t>(address);
     if (!model::addressRangeLooksValid(cursor, bytes)) { ++queryIntercepts; return false; }
     auto end = cursor + bytes;
     while (cursor < end) {
         MEMORY_BASIC_INFORMATION region{};
+        if (measureReads) ++queryCalls;
         if (!VirtualQuery(reinterpret_cast<void const*>(cursor), &region, sizeof(region))
             || !model::regionLooksReadable(region.State, region.Protect)) { ++queryIntercepts; return false; }
         auto base = reinterpret_cast<uintptr_t>(region.BaseAddress);
@@ -34,13 +56,18 @@ inline bool readable(void const* address, size_t bytes) noexcept {
 
 // Leaf functions contain no C++ objects requiring unwinding. SEH never surrounds
 // a render operation or native origin; it only guards this bounded read/copy.
-__declspec(noinline) inline bool copy(void* destination, void const* source, size_t bytes) noexcept {
+__declspec(noinline) inline bool copyLeaf(void* destination, void const* source, size_t bytes) noexcept {
     if (!readable(source, bytes)) return false;
     __try { if (bytes) std::memcpy(destination, source, bytes); return true; }
     __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
         || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
         ++sehIntercepts; return false;
     }
+}
+
+inline bool copy(void* destination, void const* source, size_t bytes) noexcept {
+    ReadMeasurement measurement;
+    return copyLeaf(destination, source, bytes);
 }
 
 template <class T> bool field(void const* object, size_t offset, T& out) noexcept {
@@ -56,6 +83,7 @@ static_assert(sizeof(SharedHeader) == sizeof(std::shared_ptr<void>));
 static_assert(sizeof(ControlHeader) == 16);
 
 inline bool sharedHeader(void const* source, SharedHeader& out) noexcept {
+    ReadMeasurement measurement;
     if (!copy(&out, source, sizeof(out))) return false;
     if (!out.object || !out.control) return !out.object && !out.control;
     ControlHeader control{};
@@ -64,10 +92,12 @@ inline bool sharedHeader(void const* source, SharedHeader& out) noexcept {
     // MSVC x64 release shared_ptr ABI; validate counts and a mapped executable
     // virtual dispatch target before acquiring ownership. This is a layout probe,
     // not a claim that VirtualQuery proves a C++ object's lifetime.
-    return copy(&control, reinterpret_cast<void const*>(out.control), sizeof(control))
+    bool valid = copy(&control, reinterpret_cast<void const*>(out.control), sizeof(control))
         && model::skinReferenceCountsValid(control.strong, control.weak)
-        && copy(&destroy, reinterpret_cast<void const*>(control.vtable), sizeof(destroy))
-        && VirtualQuery(reinterpret_cast<void const*>(destroy), &code, sizeof(code))
+        && copy(&destroy, reinterpret_cast<void const*>(control.vtable), sizeof(destroy));
+    if (!valid) return false;
+    if (measureReads) ++queryCalls;
+    return VirtualQuery(reinterpret_cast<void const*>(destroy), &code, sizeof(code))
         && code.State == MEM_COMMIT && !(code.Protect & (PAGE_GUARD | PAGE_NOACCESS))
         && ((code.Protect & 0xff) == PAGE_EXECUTE || (code.Protect & 0xff) == PAGE_EXECUTE_READ
             || (code.Protect & 0xff) == PAGE_EXECUTE_READWRITE || (code.Protect & 0xff) == PAGE_EXECUTE_WRITECOPY);
@@ -87,6 +117,7 @@ template <class T> __declspec(noinline) bool retain(std::shared_ptr<T>* destinat
 
 template <class T> bool retainChecked(std::shared_ptr<T>& destination,
     std::shared_ptr<T> const* source, size_t objectBytes = sizeof(T)) noexcept {
+    ReadMeasurement measurement;
     SharedHeader before{}, after{};
     if (!sharedHeader(source, before) || !before.object) return false;
     if (!readable(reinterpret_cast<void const*>(before.object), objectBytes)) return false;
