@@ -16,7 +16,7 @@ namespace tacz::client::render {
 
 void enableSkinTextureSource();
 void disableSkinTextureSource();
-void clearSkinTextureSource(); // world/dimension/resource lifecycle; holds no engine resource
+void clearSkinTextureSource(); // revoke selected candidate; callback catalog stays dtor-tracked
 void armSkinDiagnostics(int count); // 0 stops; at most 64 decision changes, 30 seconds
 bool diagnoseSkinThreads(); // explicit command only; one read-only snapshot, false without a local world
 bool probeSkinObject(); // explicit command only; independent field validation, no rendering changes

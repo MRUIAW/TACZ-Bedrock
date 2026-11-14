@@ -15,9 +15,19 @@ inline SkinAssociation armSkinAssociation(bool sameOwner, bool sameFullId) {
     return sameOwner ? SkinAssociation::Match : SkinAssociation::Unrelated;
 }
 
+inline bool skinNameEqual(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + ('a' - 'A')) : c; };
+        if (lower(a[i]) != lower(b[i])) return false;
+    }
+    return true;
+}
+
 inline std::optional<bool> classicArmWidth(SkinArmSize arm, std::string_view geometry) {
-    if (arm == SkinArmSize::Slim && geometry == "geometry.humanoid.customSlim") return true;
-    if (arm == SkinArmSize::Wide && geometry == "geometry.humanoid.custom") return false;
+    (void)arm; // Imported classic customslim was observed with Wide; geometry wins.
+    if (skinNameEqual(geometry, "geometry.humanoid.customslim")) return true;
+    if (skinNameEqual(geometry, "geometry.humanoid.custom")) return false;
     return {};
 }
 

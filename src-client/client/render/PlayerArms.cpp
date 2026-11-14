@@ -166,6 +166,13 @@ void prepareDefault(ScreenContext& screen, IClientInstance& client, bool slim,
         return; // unchanged fallback needs neither PNG I/O nor another upload
     }
     if (skin.rgba.empty() && !readDefault(skin)) {
+        // Keep an already prepared default alive if disk access fails transiently.
+        // Its mesh width must continue to match that default's layout.
+        if (a.textureReady && a.fallback && a.location) {
+            a.slim = a.defaultSlim;
+            ensureArmMeshes(screen, a, {a.width, a.width});
+            return;
+        }
         // Do not retain a previous user's skin if both current and default are unavailable.
         dropTexture(a);
         if (!a.missingLogged) logger().warn("[arm-gpu] skin/default unavailable; arms deferred ({})", skin.reason);
@@ -237,6 +244,9 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
         cache = std::make_unique<ArmCache>();
     }
     cache->dimension = dimension;
+    // Prepare the fallback before native selection, so a later publication gate
+    // can switch to a ready default without removing the previous GPU texture.
+    if (!cache->textureReady) prepareDefault(screen, client, false, world, resourceSerial);
     auto probeStart = Clock::now();
     // Every invocation selects from current resources. No old native texture lives in ArmCache,
     // so a failed lookup/skin switch cannot reuse one through a throttle or failure branch.

@@ -1,29 +1,23 @@
 #include "client/render/SkinTextureSource.h"
+#include "client/render/SkinBindingSnapshot.h"
 
-#include <chrono>
 #include <algorithm>
 #include <atomic>
-#include <functional>
+#include <chrono>
 #include <mutex>
 #include <thread>
 #include <type_traits>
 #include <utility>
-
+#include <vector>
 #include "ll/api/io/Logger.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/components/ClientSkin.h"
-#include "mc/client/components/ClientSkinSystem.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/multiplayer/ClientLevel.h"
 #include "mc/client/player/LocalPlayer.h"
-#include "mc/deps/ecs/gamerefs_entity/EntityRegistry.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
-#include "mc/world/Minecraft.h"
-#include "mc/world/actor/player/AnimatedImageData.h"
-#include "mc/world/actor/player/SerializedPersonaPieceHandle.h"
-#include "mc/world/actor/player/SerializedSkinImpl.h"
 #include "mc/world/actor/player/PlayerListEntry.h"
 #include "mc/world/level/Level.h"
 #include "client/gameplay/ClientShooter.h"
@@ -33,104 +27,146 @@
 namespace tacz::client::render {
 namespace {
 using Clock = std::chrono::steady_clock;
+using namespace skinsnapshot;
 using UpdateSkinSignature = void (ClientSkinInfoData::*)(SerializedSkinRef const&, mce::Image const*, mce::Image const*);
-static_assert(std::is_same_v<decltype(&ClientSkinInfoData::updateSkin), UpdateSkinSignature>);
 static_assert(std::is_same_v<decltype(&ClientSkinInfoData::$updateSkin), UpdateSkinSignature>);
-static_assert(entt::type_hash<ClientSkin>::value() == 0x83B213AB);
-static_assert(entt::component_traits<ClientSkin, EntityId>::page_size == 128);
-// These complete declarations already existed in the 0.4.20 investigation.
-// ABI availability does not authorize reading the serialized owner on another thread.
-using FrameUpdateSignature = void (*)(FrameUpdateContext&, IClientInstance&);
-using CreateSkinSignature = void (*)(IClientInstance&, AnimationComponent&, SerializedSkinRef const&,
-    mce::Image const*, mce::Image const*, bool, std::function<void()>);
-static_assert(std::is_same_v<decltype(&ClientSkinSystem::frameUpdate), FrameUpdateSignature>);
-static_assert(std::is_same_v<decltype(&ClientSkinSystem::createOrUpdate), CreateSkinSignature>);
-static_assert(sizeof(ClientSkin) == 0x180); // 26.60.1 SDK: clang reports 384 bytes.
-static_assert(sizeof(ClientSkinInfoData) == 328);
-using Arm = SharedTypes::persona::ArmSizeType;
-static_assert(static_cast<unsigned>(Arm::Slim) == static_cast<unsigned>(model::SkinArmSize::Slim));
-static_assert(static_cast<unsigned>(Arm::Wide) == static_cast<unsigned>(model::SkinArmSize::Wide));
+static_assert(std::is_same_v<decltype(&ClientSkinInfoData::$dtor), void (ClientSkinInfoData::*)()>);
+static_assert(sizeof(ClientSkin) == 384 && sizeof(ClientSkinInfoData) == 328);
+static_assert(sizeof(mce::ClientTexture) == 16);
 
-// Observer supplies invalidation and TACZ-owned thread diagnostics only.
-// Never retain native info/texture pointers or read guarded metadata from a menu update.
-std::mutex sourceMutex;
-std::mutex observerDiagnosticMutex; // Never held during native calls or logging.
+std::mutex sourceMutex, observerDiagnosticMutex;
 std::atomic<uint64_t> revision = 0;
 std::atomic<unsigned> updatesInProgress = 0;
-bool hooked = false;
-bool lifetimeHooked = false;
 std::atomic<bool> observersReady = false;
-uint64_t lifetimeGeneration = 0, destructorCalls = 0, candidateRevocations = 0;
-ClientSkinInfoData const* candidateInfo = nullptr; // guarded by sourceMutex; never an owning pointer
-
-void revokeCandidate() {
-    if (candidateInfo) ++candidateRevocations;
-    candidateInfo = nullptr;
-    ++lifetimeGeneration;
-}
-std::thread::id renderThread;
-std::thread::id lastUpdateThread;
+bool hooked = false, lifetimeHooked = false, layoutHealthy = true;
+uint64_t lifetimeGeneration = 0, destructorCalls = 0, candidateRevocations = 0, clearGeneration = 0;
+std::thread::id renderThread, lastUpdateThread;
 uint64_t observedUpdates = 0;
 int diagnosticRemaining = 0;
-Clock::time_point diagnosticUntil;
-std::string diagnosticKey;
+Clock::time_point diagnosticUntil, nextAutomaticLog;
+std::string diagnosticKey, automaticKey;
 std::weak_ptr<void> diagnosticOwner;
+ClientSkinInfoData const* candidateInfo = nullptr;
+uintptr_t candidatePlayer = 0;
+uint64_t candidateWorld = 0;
+
+// A bounded callback catalog, not an ECS search. No native info is dereferenced
+// until its retained serialized owner matches the current local player exactly.
+// Entries are removed by update/dtor and mod disable. Resource clears revoke the
+// selected candidate but retain observed live addresses so re-entry/reload does
+// not depend on a redundant native updateSkin callback.
+struct Observation {
+    ClientSkinInfoData const* info;
+    Owner owner;
+    std::thread::id thread;
+    uint64_t generation;
+};
+std::vector<Observation> observations;
+
+auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
+void revokeCandidate() {
+    if (!candidateInfo) return;
+    ++candidateRevocations;
+    candidateInfo = nullptr;
+    candidatePlayer = 0; candidateWorld = 0;
+    ++lifetimeGeneration;
+}
+void forget(ClientSkinInfoData const* info) {
+    if (candidateInfo == info) revokeCandidate();
+    std::erase_if(observations, [info](auto const& item) { return item.info == info; });
+}
+void failLayout() {
+    layoutHealthy = false;
+    revokeCandidate();
+    observations.clear();
+}
 
 LL_TYPE_INSTANCE_HOOK(ObserveClientSkinTexture, ll::memory::HookPriority::Normal, ClientSkinInfoData,
     &ClientSkinInfoData::$updateSkin, void, SerializedSkinRef const& skin,
     mce::Image const* image, mce::Image const* cape) {
-    ++revision; // Invalidates even if the native update fails/throws.
-    ++updatesInProgress;
-    struct EndUpdate {
-        ~EndUpdate() { ++revision; --updatesInProgress; }
-    } endUpdate;
+    ++updatesInProgress; ++revision;
+    uint64_t began = 0, generation = 0;
+    {
+        std::lock_guard lock(sourceMutex);
+        forget(this); began = clearGeneration; generation = ++lifetimeGeneration;
+        if (observersReady.load() && layoutHealthy) {
+            if (observations.size() >= 128) failLayout();
+            else observations.push_back({this, {}, std::this_thread::get_id(), generation});
+        }
+    }
+    struct EndUpdate { ~EndUpdate() { ++revision; --updatesInProgress; } } endUpdate;
     {
         std::lock_guard lock(observerDiagnosticMutex);
-        lastUpdateThread = std::this_thread::get_id();
-        ++observedUpdates; // Global observer, not an association with the rendered player.
+        lastUpdateThread = std::this_thread::get_id(); ++observedUpdates;
     }
-    origin(skin, image, cape); // never hold a TACZ lock across native engine work
+    origin(skin, image, cape);
+    std::lock_guard lock(sourceMutex);
+    if (!observersReady.load() || !layoutHealthy
+        || !model::canPublishSkinObservation(hooked, lifetimeHooked, began, clearGeneration, false)) return;
+    auto pending = std::find_if(observations.begin(), observations.end(), [&](auto const& item) {
+        return item.info == this && item.generation == generation;
+    });
+    // An intervening dtor or recursive/newer update removes this exact ticket.
+    if (pending == observations.end()) return;
+    Owner retained;
+    // The callback supplies a live ref; retain only after the bounded ABI probe.
+    if (!owner(&skin, retained)) { failLayout(); return; }
+    pending->owner = std::move(retained);
 }
 
-using DestroySkinSignature = void (ClientSkinInfoData::*)();
-static_assert(std::is_same_v<decltype(&ClientSkinInfoData::$dtor), DestroySkinSignature>);
 LL_TYPE_INSTANCE_HOOK(ObserveClientSkinDestruction, ll::memory::HookPriority::Normal,
     ClientSkinInfoData, &ClientSkinInfoData::$dtor, void) {
     {
         std::lock_guard lock(sourceMutex);
-        ++destructorCalls;
-        if (candidateInfo == this) revokeCandidate();
+        ++destructorCalls; ++lifetimeGeneration; ++revision;
+        forget(this);
     }
-    origin(); // never hold TACZ locks during native destruction
+    origin();
 }
 
-auto const* readable(SerializedSkinRef const& ref, RenderSkinTexture& out, char const* scope) {
-    out.ownerScope = scope;
-    out.ownerThreadHash = 0;
-    auto const& owner = ref.mSkinImpl.get();
-    // ThreadOwner is not a mutex. An unset/different owner marker is uncertainty, not permission.
-    if (!owner) {
-        out.ownerState = "missing";
-        return static_cast<SerializedSkinImpl const*>(nullptr);
+// Variant access is confined to a POD leaf after the block/resource page probes.
+using TextureResource = std::variant<std::monostate, mce::Texture,
+    mce::ClientResourcePointer<dragon::ResolvedTextureResource>>;
+__declspec(noinline) bool resourceLeaf(TextureResource const* resource,
+    mce::ClientResourcePointer<dragon::ResolvedTextureResource> const** resolved) noexcept {
+    __try {
+        if (resource->valueless_by_exception() || std::holds_alternative<std::monostate>(*resource)) return false;
+        *resolved = std::get_if<mce::ClientResourcePointer<dragon::ResolvedTextureResource>>(resource);
+        return true;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
+        || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        ++sehIntercepts; return false;
     }
-    if (!owner->mThreadIdInitialized) {
-        out.ownerState = "uninitialized";
-        return static_cast<SerializedSkinImpl const*>(nullptr);
-    }
-    auto const ownerThread = owner->mThreadId;
-    out.ownerThreadHash = std::hash<std::thread::id>{}(ownerThread);
-    if (ownerThread != std::this_thread::get_id()) {
-        out.ownerState = "different-thread";
-        return static_cast<SerializedSkinImpl const*>(nullptr);
-    }
-    out.ownerState = "current-thread";
-    return &owner->mObject;
 }
 
-bool unsupported(SerializedSkinImpl const& skin) {
-    // Do not accept arbitrary geometry just because it reuses a classic identifier.
-    return skin.mIsPersona || !skin.mPersonaPieces->empty() || !skin.mSkinAnimatedImages->empty()
-        || !skin.mAnimationData->empty() || !skin.mGeometryData->empty() || !skin.mGeometryDataMutable->empty();
+bool textureHandle(BedrockTextureData const& data, RenderSkinTexture& out) {
+    using Block = mce::ResourceBlockTemplate<TextureResource>;
+    std::shared_ptr<Block> block;
+    if (!retainChecked(block, &data.mClientTexture->mResourcePointerBlock)) return false;
+    uint8_t valid = 0;
+    uintptr_t resource = 0;
+    if (!field(block.get(), offsetof(Block, mTrackingBlock) + offsetof(mce::PerFrameHandleTracker, mIsValid), valid)
+        || valid != 1 || !field(block.get(), offsetof(Block, mResource), resource)
+        || !readable(reinterpret_cast<void const*>(resource), sizeof(TextureResource))) return false;
+    mce::ClientResourcePointer<dragon::ResolvedTextureResource> const* resolved = nullptr;
+    if (!resourceLeaf(reinterpret_cast<TextureResource const*>(resource), &resolved)) return false;
+    if (resolved) {
+        using ResolvedBlock = mce::ResourceBlockTemplate<dragon::ResolvedTextureResource>;
+        std::shared_ptr<ResolvedBlock> resolvedBlock;
+        if (!retainChecked(resolvedBlock, &resolved->mResourcePointerBlock)
+            || !field(resolvedBlock.get(), offsetof(ResolvedBlock, mTrackingBlock)
+                + offsetof(mce::PerFrameHandleTracker, mIsValid), valid) || valid != 1
+            || !field(resolvedBlock.get(), offsetof(ResolvedBlock, mResource), resource) || !resource) return false;
+    }
+    // Copy from the already validated, locally retained block rather than copying
+    // a racing native ClientTexture. ClientTexture's inherited block is public.
+    alignas(mce::ClientTexture) unsigned char storage[sizeof(mce::ClientTexture)]{};
+    auto held = reinterpret_cast<mce::ClientTexture*>(storage);
+    if (!retainTexture(storage, &data.mClientTexture.get())) return false;
+    held->mResourcePointerBlock = std::move(block);
+    out.handle.emplace(std::move(*held));
+    held->~ClientTexture();
+    return true;
 }
 } // namespace
 
@@ -138,8 +174,10 @@ void armSkinDiagnostics(int count) {
     std::lock_guard lock(sourceMutex);
     diagnosticRemaining = std::clamp(count, 0, 64);
     diagnosticUntil = Clock::now() + std::chrono::seconds(30);
-    diagnosticKey.clear();
-    diagnosticOwner.reset();
+    diagnosticKey.clear(); diagnosticOwner.reset();
+    logger().info("[arm-skin] diag hooks update={} dtor={} ready={} selfcheck={} lifecycle={} dtorCalls={} revocations={} observations={} vqIntercepts={} sehIntercepts={} selected={}",
+        hooked, lifetimeHooked, observersReady.load(), layoutHealthy, lifetimeGeneration,
+        destructorCalls, candidateRevocations, observations.size(), queryIntercepts.load(), sehIntercepts.load(), candidateInfo != nullptr);
 }
 
 bool diagnoseSkinThreads() {
@@ -208,16 +246,9 @@ bool diagnoseSkinThreads() {
 
 void clearSkinTextureSource() {
     std::lock_guard lock(sourceMutex);
-    revokeCandidate();
-    ++revision;
-    renderThread = {};
-    {
-        std::lock_guard observerLock(observerDiagnosticMutex);
-        lastUpdateThread = {};
-    }
-    diagnosticKey.clear();
-    diagnosticOwner.reset();
-    diagnosticRemaining = 0;
+    ++revision; ++clearGeneration; ++lifetimeGeneration; revokeCandidate(); renderThread = {};
+    // Keep the explicit diagnostic window alive across a resource/dimension clear.
+    diagnosticKey.clear(); automaticKey.clear();
 }
 
 void enableSkinTextureSource() {
@@ -225,9 +256,15 @@ void enableSkinTextureSource() {
     lifetimeHooked = ObserveClientSkinDestruction::hook() == 0;
     hooked = ObserveClientSkinTexture::hook() == 0;
     observersReady.store(hooked && lifetimeHooked);
-    TaczMod::getInstance().getSelf().getLogger().info(
-        "[arm-skin] hooks update={} dtor={} ready={} reason={}", hooked, lifetimeHooked,
-        observersReady.load(), observersReady.load() ? "observers-installed" : "skin-lifetime-observer-unavailable");
+    logger().info("[arm-skin] hooks update={} dtor={} ready={} sizeofClientSkin={} sizeofInfo={} reason={}",
+        hooked, lifetimeHooked, observersReady.load(), sizeof(ClientSkin), sizeof(ClientSkinInfoData),
+        observersReady.load() ? "layout-probe-pending" : "skin-lifetime-observer-unavailable");
+    logger().info("[arm-skin] layout offsets infoSkin={} subclient={} texture={} dirty={} valid={} fullId={} geometry={} arm={} persona={} sharedPtrBytes={} threadFieldsRead=0",
+        offsetof(ClientSkinInfoData, mSkin), offsetof(ClientSkinInfoData, mSubClientId),
+        offsetof(ClientSkinInfoData, mSkinTexture), offsetof(ClientSkinInfoData, mIsDirty),
+        offsetof(ClientSkinInfoData, mValid), offsetof(SerializedSkinImpl, mFullId),
+        offsetof(SerializedSkinImpl, mDefaultGeometryName), offsetof(SerializedSkinImpl, mArmSizeType),
+        offsetof(SerializedSkinImpl, mIsPersona), sizeof(SharedHeader));
 }
 
 void disableSkinTextureSource() {
@@ -235,151 +272,128 @@ void disableSkinTextureSource() {
     if (hooked) ObserveClientSkinTexture::unhook();
     if (lifetimeHooked) ObserveClientSkinDestruction::unhook();
     std::lock_guard lock(sourceMutex);
-    hooked = false;
-    lifetimeHooked = false;
-    revokeCandidate();
-    ++revision;
-    renderThread = {};
-    {
-        std::lock_guard observerLock(observerDiagnosticMutex);
-        lastUpdateThread = {};
-    }
-    diagnosticRemaining = 0;
-    diagnosticKey.clear();
-    diagnosticOwner.reset();
+    hooked = lifetimeHooked = false;
+    ++revision; ++clearGeneration; revokeCandidate(); observations.clear(); renderThread = {};
+    diagnosticRemaining = 0; diagnosticKey.clear(); automaticKey.clear();
 }
 
 RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& player) {
     RenderSkinTexture out;
-    if (!shooter::worldToken() || !shooter::ownsClient(&client) || client.getLocalPlayer() != &player) {
+    auto world = shooter::worldToken();
+    if (!world || !shooter::ownsClient(&client) || client.getLocalPlayer() != &player) {
         out.reason = "inactive-or-other-player"; return out;
     }
     std::lock_guard lock(sourceMutex);
-    out.revision = revision;
-    if (!observersReady.load()) { out.reason = "skin-lifetime-observer-unavailable"; return out; }
-    if (updatesInProgress.load()) { out.reason = "skin-observer-updating"; return out; }
-    auto currentThread = std::this_thread::get_id();
-    if (renderThread == std::thread::id{}) renderThread = currentThread;
-    if (renderThread != currentThread) { out.reason = "render-thread-changed"; return out; }
-    auto const& ref = player.mSkin.get();
-    if (!ref) return out;
-    out.skinOwner = ref->mSkinImpl;
-    auto const* local = readable(*ref, out, "local");
-    if (!local) { out.reason = "skin-owner-thread-unverified"; return out; }
-    out.fullId = local->mFullId.get();
-    out.geometry = local->mDefaultGeometryName.get();
-    auto arm = static_cast<model::SkinArmSize>(local->mArmSizeType);
-    out.slim = model::classicArmWidth(arm, out.geometry).value_or(false);
-    if (out.fullId.empty()) { out.reason = "skin-full-id-empty"; return out; }
-    if (unsupported(*local)) { out.reason = "nonclassic-or-animated"; return out; }
-
-    // Same typed registry route and full-ID key as native ClientSkinSystem::createOrUpdate.
-    auto minecraft = std::as_const(client).getServerData();
-    auto registryOwner = minecraft->getEntityRegistry();
-    if (!registryOwner) { out.reason = "skin-registry-missing"; return out; }
-    auto const& registry = std::as_const(registryOwner->mRegistry.get());
-    auto const* storage = registry.storage<ClientSkin>(); // const lookup: cannot emplace storage
-    if (!storage) { out.reason = "skin-storage-missing"; return out; }
-    ClientSkin const* match = nullptr;
-    // The const view also skips tombstones if the SDK component has in-place deletion.
-    for (auto const [entity, entry] : registry.view<ClientSkin const>().each()) {
-        (void)entity;
-        auto const* stored = readable(entry.mSkinInfoData->mSkin.get(), out, "registry");
-        if (!stored) { out.reason = "registry-skin-owner-thread-unverified"; return out; }
-        auto const& storedOwner = entry.mSkinInfoData->mSkin->mSkinImpl;
-        bool sameOwner = !ref->mSkinImpl.owner_before(storedOwner) && !storedOwner.owner_before(ref->mSkinImpl);
-        bool sameId = stored->mFullId.get() == out.fullId;
-        auto association = model::armSkinAssociation(sameOwner, sameId);
-        if (association == model::SkinAssociation::Conflict) { out.reason = "skin-owner-id-mismatch"; return out; }
-        if (association == model::SkinAssociation::Unrelated) continue;
-        if (match) { out.reason = "skin-association-ambiguous"; return out; }
-        if (unsupported(*stored) || stored->mArmSizeType != local->mArmSizeType
-            || stored->mDefaultGeometryName.get() != out.geometry) {
-            out.reason = "skin-metadata-mismatch"; return out;
-        }
-        match = &entry;
+    out.revision = revision.load();
+    auto thread = std::this_thread::get_id();
+    if (renderThread == std::thread::id{}) renderThread = thread;
+    if (auto reason = model::skinBindingGate(observersReady.load(), layoutHealthy,
+        updatesInProgress.load() != 0, renderThread == thread)) { out.reason = reason; return out; }
+    out.ownerScope = "local"; out.ownerState = "protected-mobject";
+    uintptr_t refAddress = 0;
+    Owner localOwner;
+    if (!field(&player, offsetof(Player, mSkin), refAddress)
+        || !owner(reinterpret_cast<SerializedSkinRef const*>(refAddress), localOwner)) {
+        out.reason = "local-owner-unreadable"; revokeCandidate(); return out;
     }
-    if (!match) { out.reason = "skin-resource-not-found"; return out; }
-    if (match->mReferenceCount <= 0) { out.reason = "skin-resource-unreferenced"; return out; }
-    auto const& info = match->mSkinInfoData.get();
-    if (info.mSubClientId != client.getClientSubId()) {
-        out.reason = "skin-subclient-mismatch"; return out;
+    out.skinOwner = localOwner;
+    Metadata local;
+    if (!metadata(localOwner, local)) { out.reason = "local-layout-selfcheck-failed"; failLayout(); return out; }
+    out.fullId = local.id; out.geometry = local.geometry;
+    out.slim = model::classicArmWidth(static_cast<model::SkinArmSize>(local.arm), local.geometry).value_or(false);
+    if (local.unsupported) { out.reason = "nonclassic-or-animated-or-custom-geometry"; revokeCandidate(); return out; }
+    if (!model::classicSkinTextureSize(local.width, local.height)) {
+        out.width = local.width; out.height = local.height;
+        out.reason = local.width == 64 && local.height == 32 ? "legacy-skin-default-arms" : "texture-layout-unsupported";
+        revokeCandidate(); return out;
     }
-    auto data = info.mSkinTexture->mBedrockTextureData;
+    Observation const* match = nullptr;
+    auto localIdentity = identity(localOwner);
+    for (auto const& observed : observations) {
+        if (identity(observed.owner) != localIdentity) continue; // no unknown info dereference
+        if (match) { out.reason = "skin-association-ambiguous"; revokeCandidate(); return out; }
+        match = &observed;
+    }
+    if (!match) { out.reason = "skin-update-not-observed"; revokeCandidate(); return out; }
+    if (match->thread != thread) { out.reason = "skin-update-thread-unverified"; revokeCandidate(); return out; }
+    auto info = match->info;
+    Owner storedOwner;
+    Metadata stored;
+    uint8_t valid = 0, dirty = 0, subclient = 0;
+    bool animatedEmpty = false;
+    if (!readable(info, sizeof(ClientSkinInfoData))
+        || !owner(&info->mSkin.get(), storedOwner) || !metadata(storedOwner, stored)
+        || !field(info, offsetof(ClientSkinInfoData, mValid), valid) || !model::boolLooksValid(valid)
+        || !field(info, offsetof(ClientSkinInfoData, mIsDirty), dirty) || !model::boolLooksValid(dirty)
+        || !field(info, offsetof(ClientSkinInfoData, mSubClientId), subclient)
+        || !emptyVector(info, offsetof(ClientSkinInfoData, mSkinAnimatedTextures), sizeof(BedrockTexture), animatedEmpty)) {
+        out.reason = "info-layout-selfcheck-failed"; failLayout(); return out;
+    }
+    if (!model::skinBindingMatches(localIdentity, identity(storedOwner), local.id, stored.id)
+        || stored.geometry != local.geometry || stored.unsupported || stored.width != local.width || stored.height != local.height) {
+        out.reason = "skin-owner-id-metadata-mismatch"; revokeCandidate(); return out;
+    }
+    if (subclient != static_cast<uint8_t>(client.getClientSubId())) {
+        out.reason = "skin-subclient-mismatch"; revokeCandidate(); return out;
+    }
+    if (candidateInfo != info || candidatePlayer != reinterpret_cast<uintptr_t>(&player) || candidateWorld != world) {
+        revokeCandidate(); candidateInfo = info; candidatePlayer = reinterpret_cast<uintptr_t>(&player); candidateWorld = world;
+    }
     model::ArmSkinEvidence evidence;
     evidence.associated = true;
-    evidence.initialized = match->mInitialized;
-    evidence.loadingGeometry = match->mIsLoadingGeometry;
-    evidence.geometryPresent = bool(match->mClientSkinGeometryGroup.get());
-    evidence.valid = info.mValid;
-    evidence.dirty = info.mIsDirty;
-    evidence.unsupported = !info.mSkinAnimatedTextures->empty();
-    evidence.arm = arm;
+    // Our classic mesh needs no native geometry resource; publication is gated by
+    // the info's valid/dirty flags and the actual color texture below.
+    evidence.initialized = evidence.geometryPresent = true; evidence.loadingGeometry = false;
+    evidence.valid = valid != 0; evidence.dirty = dirty != 0;
+    evidence.unsupported = !animatedEmpty; evidence.arm = static_cast<model::SkinArmSize>(local.arm);
     evidence.geometry = out.geometry;
-    if (data) {
-        out.width = evidence.width = data->mTextureDescription->mWidth;
-        out.height = evidence.height = data->mTextureDescription->mHeight;
-        evidence.loaded = (static_cast<unsigned>(data->mTextureLoadState)
-            & static_cast<unsigned>(TextureLoadState::LoadedBit)) != 0;
-        evidence.missing = data->mIsMissingTexture == IsMissingTexture::Yes;
-        auto const& block = data->mClientTexture->mResourcePointerBlock;
-        // ResourceBlockTemplate::get() is declared without a linkable definition in this SDK.
-        // Use its complete typed resource member; never add an ABI shim or inspect raw storage.
-        auto const* handle = block ? block->mResource.get() : nullptr;
-        evidence.handle = block && block->mTrackingBlock.mIsValid.load()
-            && handle && !std::holds_alternative<std::monostate>(*handle);
-        if (evidence.handle) {
-            if (auto const* resolved = std::get_if<mce::ClientResourcePointer<dragon::ResolvedTextureResource>>(handle)) {
-                auto const& resolvedBlock = resolved->mResourcePointerBlock;
-                evidence.handle = resolvedBlock && resolvedBlock->mTrackingBlock.mIsValid.load()
-                    && bool(resolvedBlock->mResource);
-            }
-        }
+    std::shared_ptr<BedrockTextureData> data;
+    if (!evidence.valid || evidence.dirty || evidence.unsupported) {
+        out.reason = model::selectArmSkin(evidence).reason; return out;
     }
+    SharedHeader textureHeader{};
+    auto textureSource = &info->mSkinTexture->mBedrockTextureData.get();
+    if (!copy(&textureHeader, textureSource, sizeof(textureHeader))) {
+        out.reason = "texture-owner-unreadable"; failLayout(); return out;
+    }
+    if (!textureHeader.object) { out.reason = "texture-pending"; return out; }
+    if (!retainChecked(data, textureSource)) { out.reason = "texture-owner-unreadable"; failLayout(); return out; }
+    uint8_t missing = 0, load = 0;
+    if (!field(data.get(), offsetof(BedrockTextureData, mTextureDescription) + offsetof(mce::TextureDescription, mWidth), out.width)
+        || !field(data.get(), offsetof(BedrockTextureData, mTextureDescription) + offsetof(mce::TextureDescription, mHeight), out.height)
+        || !field(data.get(), offsetof(BedrockTextureData, mIsMissingTexture), missing)
+        || !field(data.get(), offsetof(BedrockTextureData, mTextureLoadState), load) || missing > 1) {
+        out.reason = "texture-layout-selfcheck-failed"; failLayout(); return out;
+    }
+    evidence.width = out.width; evidence.height = out.height;
+    evidence.loaded = (load & static_cast<uint8_t>(TextureLoadState::LoadedBit)) != 0;
+    evidence.missing = missing == static_cast<uint8_t>(IsMissingTexture::Yes);
+    if (out.width != local.width || out.height != local.height) { out.reason = "texture-size-mismatch"; return out; }
+    if (evidence.loaded && !evidence.missing) evidence.handle = textureHandle(*data, out);
     auto selection = model::selectArmSkin(evidence);
-    out.slim = selection.slim;
     out.reason = selection.reason;
-    if (updatesInProgress.load() || revision.load() != out.revision) {
-        out.reason = "skin-update-during-selection";
-        return out;
+    if (updatesInProgress.load() || revision.load() != out.revision || shooter::worldToken() != world) {
+        out.reason = "skin-update-during-selection"; out.handle.reset(); return out;
     }
-    if (selection.native) {
-        out.handle.emplace(data->mClientTexture.get());
-        out.texture = std::move(data);
-    }
+    if (selection.native) out.texture = std::move(data);
+    else out.handle.reset();
     return out;
 }
 
 void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     std::lock_guard lock(sourceMutex);
-    if (!diagnosticRemaining || Clock::now() > diagnosticUntil) return;
-    std::thread::id updateThread;
-    uint64_t updateCount;
-    {
-        std::lock_guard observerLock(observerDiagnosticMutex);
-        updateThread = lastUpdateThread;
-        updateCount = observedUpdates;
-    }
-    auto const renderHash = std::hash<std::thread::id>{}(std::this_thread::get_id());
-    bool const updateObserved = updateThread != std::thread::id{};
-    auto const updateHash = updateObserved ? std::hash<std::thread::id>{}(updateThread) : 0;
-    std::string key = std::to_string(world) + ':' + skin.fullId
-        + ':' + skin.reason + ':' + (skin.slim ? "slim:" : "wide:")
-        + std::to_string(skin.width) + 'x' + std::to_string(skin.height)
-        + ':' + skin.ownerScope + ':' + skin.ownerState + ':' + std::to_string(skin.ownerThreadHash)
-        + ':' + std::to_string(renderHash) + ':' + std::to_string(updateObserved)
-        + ':' + std::to_string(updateHash);
-    bool sameOwner = !diagnosticOwner.owner_before(skin.skinOwner) && !skin.skinOwner.owner_before(diagnosticOwner);
-    if (key == diagnosticKey && sameOwner) return;
-    diagnosticKey = std::move(key);
-    diagnosticOwner = skin.skinOwner;
-    --diagnosticRemaining;
-    TaczMod::getInstance().getSelf().getLogger().info(
-        "[arm-skin] world={} source={} layout={} size={}x{} reason={} revision={} ownerScope={} ownerState={} ownerThreadHash={} renderThreadHash={} updateObserved={} lastGlobalUpdateThreadHash={} lastGlobalUpdateSameRender={} observedUpdates={} (global update may belong to another skin; hashes are correlation only)",
-        world, skin.texture ? "native" : "default", skin.slim ? "slim" : "wide",
-        skin.width, skin.height, skin.reason, skin.revision, skin.ownerScope, skin.ownerState,
-        skin.ownerThreadHash, renderHash, updateObserved, updateHash,
-        updateObserved && updateThread == std::this_thread::get_id(), updateCount);
+    auto now = Clock::now();
+    std::string key = std::to_string(world) + ':' + skin.fullId + ':' + skin.reason
+        + ':' + std::to_string(skin.width) + 'x' + std::to_string(skin.height) + ':' + std::to_string(skin.slim);
+    bool explicitLog = diagnosticRemaining && now <= diagnosticUntil && key != diagnosticKey;
+    bool automaticLog = key != automaticKey && now >= nextAutomaticLog;
+    if (!explicitLog && !automaticLog) return;
+    if (explicitLog) { --diagnosticRemaining; diagnosticKey = key; }
+    automaticKey = key; nextAutomaticLog = now + std::chrono::seconds(2);
+    logger().info("[arm-skin] path=update-observer-single-info world={} source={} reason={} class={} size={}x{} slim={} ready={} hooksUpdate={} hooksDtor={} selfcheck={} lifecycle={} candidate={} revocations={} observations={} dtorCalls={} revision={} vqIntercepts={} sehIntercepts={} geometry={}",
+        world, skin.texture ? "native" : "default", skin.reason, model::skinFallbackClass(skin.reason),
+        skin.width, skin.height, skin.slim, skin.handle.has_value(), hooked, lifetimeHooked, layoutHealthy,
+        lifetimeGeneration, candidateInfo != nullptr, candidateRevocations, observations.size(), destructorCalls,
+        skin.revision, queryIntercepts.load(), sehIntercepts.load(), skin.geometry);
 }
-
 } // namespace tacz::client::render
