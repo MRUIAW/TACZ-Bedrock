@@ -90,6 +90,7 @@
 
 namespace tacz::client::hud {
 struct TooltipDiagParams { int seconds; };
+struct TooltipModeParams { int native; };
 namespace {
 using Clock=std::chrono::steady_clock;
 int64_t nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
@@ -169,6 +170,7 @@ void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t o
     }
     if (expired) tooltipDiagUntil=0;
 }
+std::atomic<bool> nativeAttachmentTooltip{true};
 std::set<std::string> iconScreens;
 std::set<std::string> iconDiagnostics;
 model::CursorIconDiagnostics cursorDiagnostics; // cacheMutex protects diagnostic quotas
@@ -574,6 +576,22 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
     tooltipTrace(attachment ? "matched" : "native",
         owner.mName.get()+":contentBytes="+std::to_string(mContent->size())+":formattedBytes="+std::to_string(mFormattedContent->size()),
         shift,reinterpret_cast<uintptr_t>(&owner));
+    if (attachment && nativeAttachmentTooltip) {
+        // Let the native renderer lay out and paint the box: swap the cached
+        // source text for the Shift variant and drop the cached layout.
+        auto const& want=attachment->select(shift);
+        bool changed=mContent.get()!=want;
+        if (changed) { mContent.get()=want; mFormattedContent.get().clear(); mBoxDimensions.get()={0.f,0.f}; }
+        tooltipImage.reset();
+        origin(context,client,owner,pass);
+        tooltipTrace("native-box",owner.mName.get()+":changed="+std::to_string(changed)+":formattedBytes="+std::to_string(mFormattedContent->size())
+            +":box="+std::to_string(mBoxDimensions.get().x)+"x"+std::to_string(mBoxDimensions.get().y),shift,reinterpret_cast<uintptr_t>(&owner));
+        if (changed && mFormattedContent->empty()) {
+            nativeAttachmentTooltip=false;
+            logger().warn("[item-tooltip] native renderer did not re-layout swapped text; falling back to self-drawn attachment tooltip");
+        }
+        return;
+    }
     if (attachment) {
         float alpha=owner.mAlpha;
         if (!std::isfinite(alpha) || alpha<=0) return;
@@ -743,6 +761,13 @@ void enable() {
                 if (params.seconds) tooltipDiagUntil=tooltipDiagStart+params.seconds*1000;
                 logger().info("[tooltip-diag] armed seconds={} maxLines=64 (default off; read-only)",params.seconds);
                 output.success("TACZ tooltipdiag seconds="+std::to_string(params.seconds)+"; see [tooltip-diag] in client log");
+            });
+        command.overload<TooltipModeParams>().text("mode").required("native")
+            .execute([](CommandOrigin const&,CommandOutput& output,TooltipModeParams const& params) {
+                if (params.native!=0 && params.native!=1) return output.error("mode: 1 = native box (default), 0 = self-drawn box");
+                nativeAttachmentTooltip=params.native==1;
+                logger().info("[item-tooltip] attachment tooltip mode native={}",params.native);
+                output.success(params.native ? "Attachment tooltip: native box" : "Attachment tooltip: self-drawn box");
             });
     });
     slotHook=PackSlotIcon::hook()==0;

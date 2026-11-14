@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.82] - 2026-11-14
+
+### Changed
+
+- Attachment tooltip now lets the native hover renderer lay out and paint the box: the Shift variant is swapped into the cached source text and the cached layout is cleared, so the native border is used. If the native renderer does not re-layout, it falls back to the 0.4.81 self-drawn box once, with a warning. `/tacztooltip mode <1|0>` switches native or self-drawn box for comparison.
+
 ## [0.4.81] - 2026-11-14
 
 ### Fixed
