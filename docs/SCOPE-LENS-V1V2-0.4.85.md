@@ -11,6 +11,7 @@
 | V1/V2 渲染接入与定位 | ACOG ring→body−O→ocular−W→gun−W；scope_pos+scope_view 对中 | 56fcd7d |
 | 真模型验证和缓存 | AK47+ACOG p=0/.25/.5/1 离线相交检查；远离窗口组缓存；资源/安装变化失效 | 32f91b6 |
 | 版本元数据 | 指定字符串升至 0.4.85，LL 26.60.7 断言不动；CHANGELOG/ROADMAP | f6f2bca |
+| 复核修正 | 保持原 FOV reset 行为、异常时恢复矩阵栈、视角变化与 mixed-w 测试、冻结模型沿用捕获投影 | b646500、93fe8c7、23be245 |
 | 最终复核、构建与交接 | 下文验证记录；最终提交信息按任务要求 | 待最终提交 |
 
 ## 算法与窗口公式
@@ -41,7 +42,16 @@
 | 上传次数 | group 最多两个非空 buffer；仅属性/双面状态变化时重传，空输出不上传。p=0 枪体空窗并仍在近裁面内的组可复用，静止同帧矩阵/窗口重复也复用。初次资源建立仍有纹理和普通 rigid 缓存初始化成本 | `[scope-window]` 每秒记录当前帧 triangles/affectedTriangles/outputTriangles/uploads/reusedBuffers，uploads 为本帧 CPU 提交次数，不是 GPU 帧时 |
 | 复杂度 | ACOG 限定 8 个 ocular 多边形、90 段 eye-box；组 bounds 每帧 O(V)，交窗片段按边数裁剪。没有每帧重读模型/PNG/包，也没有第二次世界渲染 | CPU/GPU FPS、RTX AS 更新/阴影成本未测，不提供帧时承诺 |
 
-离线 AK47+ACOG 几何计数见最终验证记录。受测矩阵是无相机动画的模型空间参考投影，不可冒充实机计数或 GPU 上传次数。
+离线 AK47+ACOG 几何计数如下。受测矩阵是无相机动画的模型空间参考投影，模型 FOV 固定 30°、宽高比 16:9、near=.05；不可冒充实机计数或 GPU 上传次数。p=.25/.5 时该参考姿态的 eye-box 尚未碰到偏轴 ocular，因此 W 为空，这符合公式，不把早期过渡强行居中开窗。
+
+| p | O / W 多边形数 | body 受影响 / 输出三角形 | 黑面输出 | 枪输入 / 受影响 / 输出三角形 |
+| --- | --- | --- | --- | --- |
+| 0 | 8 / 0 | 286 / 1459 | 16 | 4024 / 0 / 4024 |
+| .25 | 8 / 0 | 398 / 1487 | 16 | 4024 / 0 / 4024 |
+| .5 | 8 / 0 | 446 / 1538 | 16 | 4024 / 0 / 4024 |
+| 1 | 8 / 8 | 573 / 1330 | 0 | 4024 / 118 / 3948 |
+
+“受影响”还包含近裁面裁剪/退化剔除，日志字段 affectedTriangles 不应全部解读为窗口交叉。输出统计忽略退化 quad 的重复末顶点；GPU 顶点上传仍为每输出三角形四顶点（双面再乘二）。
 
 ## 三后端与 Java 差距
 
@@ -56,7 +66,7 @@
 | 原生 stencil 与 ring 深度 | CPU O 没有完整模拟 Java “ring 深度先写→ocular 模板深度测试”产生的逐像素遮挡。ring 自身保留且先绘制，ADS 近同轴作为最小验收范围；大偏轴/穿镜、复杂前景遮挡可能过裁镜身。未把所有 ring 投影简单相减（会把环背后的世界误当有效镜片边界）。需用户偏轴截图决定后续精确 depth-aware mask；不将此标为像素等价 |
 | alpha/采样 | ACOG 原面小 UV 区 opaque；O 由几何并集，未逐 texel 重建 GPU alpha/filter coverage；边缘过滤可能与 Java 有像素差。其它模型不套用此近似 |
 | 动画、特殊 pose | 使用同一帧 gun BoneFrame 和 native 矩阵，附件沿现有静态 frame。极少见空名 animation channel 原 path0 可 bake，但 ACOG 窗口按 rigid group，匿名 helper 的该类动画尚未专门支持；默认 ACOG/AK47 参考测试不覆盖任意包 |
-| freezePose 诊断 | 模型可冻结而 camera/当前 projection 继续变；debug freeze 下 eye-box 的 correction 来源为当前参数，可能与冻结模型不完全一致。正式实机验收先关闭 freezePose |
+| freezePose 诊断 | eye-box correction 从捕获的 gunTransform × inverse(modelView) 恢复，避免冻结模型与当前 FOV 参数混用；camera/native projection 仍继续变化，冻结不等于冻结整个场景。正式实机验收先关闭 freezePose |
 | mount/variant | 现有移植没有 variant mount offset 解析和切档路径；当前实现只组合已有 attachmentPlacement 与首个 scope_view。默认 ACOG 无额外 mount offset；其它枪与覆盖包待验，不扩展成所有 scope 支持 |
 | 其它配件/效果/手臂 | 保留旧附件、弹壳/枪焰、手臂绘制顺序；仅主枪体去 W。后续手臂/特效若实际覆盖窗口，本阶段没有按 Java delegate stencil 做通用排除 |
 | 分划与实验效果 | 不画 division/division2/illuminated，不做暗角、染色、畸变、色差、夜视、热成像；Java 默认实验镜片效果未完整移植 |
