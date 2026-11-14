@@ -28,7 +28,44 @@ Polygon clean(Polygon p) {
     return p;
 }
 struct Point { Vertex v; glm::dvec4 clip; };
-using Face=std::vector<Point>;
+// Most clipped triangles have <= 7 corners. An overflow vector preserves the
+// unbounded convex-polygon contract for arbitrary input masks.
+class Face {
+    std::array<Point,12> small;
+    std::vector<Point> large;
+    size_t count=0;
+public:
+    Face()=default;
+    Face(Face const& other) : large(other.large),count(other.count) {
+        if (large.empty()) std::copy_n(other.small.begin(),count,small.begin());
+    }
+    Face(Face&& other) noexcept : large(std::move(other.large)),count(other.count) {
+        if (large.empty()) std::copy_n(other.small.begin(),count,small.begin());
+    }
+    Face& operator=(Face&& other) noexcept {
+        count=other.count; large=std::move(other.large);
+        if (large.empty()) std::copy_n(other.small.begin(),count,small.begin());
+        return *this;
+    }
+    Face& operator=(Face const& other) { Face copy(other); *this=std::move(copy); return *this; }
+    bool empty() const { return count==0; }
+    size_t size() const { return count; }
+    void reserve(size_t n) {
+        if (n<=small.size() || !large.empty()) return;
+        large.reserve(n); large.insert(large.end(),small.begin(),small.begin()+count);
+    }
+    Point const* begin() const { return large.empty() ? small.data() : large.data(); }
+    Point const* end() const { return begin()+count; }
+    Point const& operator[](size_t i) const { return begin()[i]; }
+    Point const& back() const { return (*this)[count-1]; }
+    void push_back(Point const& point) {
+        if (large.empty() && count<small.size()) small[count++]=point;
+        else {
+            if (large.empty()) { large.reserve(count*2); large.insert(large.end(),small.begin(),small.end()); }
+            large.push_back(point); ++count;
+        }
+    }
+};
 Point mix(Point const& a,Point const& b,double t) {
     return {{glm::vec3(glm::mix(glm::dvec3(a.v.pos),glm::dvec3(b.v.pos),t)),
         glm::vec2(glm::mix(glm::dvec2(a.v.uv),glm::dvec2(b.v.uv),t)),
@@ -81,7 +118,17 @@ void emit(Face const& p,std::vector<Vertex>& out) {
     for (size_t i=1;i+1<p.size();++i) {
         auto a=p[0].v,b=p[i].v,c=p[i+1].v;
         auto n=glm::cross(b.pos-a.pos,c.pos-a.pos);
-        if (glm::dot(n,n)<1e-20f || projected({p[0],p[i],p[i+1]}).empty()) continue;
+        if (glm::dot(n,n)<1e-20f) continue;
+        std::array<glm::dvec2,3> projectedTriangle;
+        bool finite=true;
+        for (size_t k=0;k<3;++k) {
+            auto const& v=p[k==0 ? 0 : k==1 ? i : i+1];
+            projectedTriangle[k]={v.clip.x/v.clip.w,v.clip.y/v.clip.w};
+            finite&=std::isfinite(projectedTriangle[k].x) && std::isfinite(projectedTriangle[k].y);
+        }
+        auto x=projectedTriangle[0],y=projectedTriangle[1],z=projectedTriangle[2];
+        if (!finite || glm::length(x-y)<=epsilon || glm::length(y-z)<=epsilon || glm::length(z-x)<=epsilon
+            || std::abs((cross(x,y)+cross(y,z)+cross(z,x))*.5)<=epsilon) continue;
         out.insert(out.end(),{a,b,c,c});
     }
 }
@@ -199,18 +246,20 @@ Cut subtract(std::span<Vertex const> quads,glm::mat4 const& m,Window const& wind
                 continue;
             }
         }
-        std::vector<Face> pending;
-        if (!projectedSource.empty()) pending.push_back(std::move(p));
+        struct Fragment { Face face; Polygon projection; };
+        std::vector<Fragment> pending;
+        if (!projectedSource.empty()) pending.push_back({std::move(p),std::move(projectedSource)});
         for (auto const& cached:masks) {
             auto const& mask=*cached.polygon;
-            std::vector<Face> next;
-            for (auto const& f:pending) {
-                auto fp=projected(f);
-                if (fp.empty()) { next.push_back(f); continue; }
+            std::vector<Fragment> next; next.reserve(pending.size()+4);
+            for (auto& fragment:pending) {
+                auto const& f=fragment.face;
+                auto const& fp=fragment.projection;
+                if (fp.empty()) { next.push_back(std::move(fragment)); continue; }
                 auto lo=fp.front(),hi=lo;
                 for (auto v:fp) { lo=glm::min(lo,v); hi=glm::max(hi,v); }
                 if (!(lo.x<cached.hi.x && cached.lo.x<hi.x && lo.y<cached.hi.y && cached.lo.y<hi.y)) {
-                    next.push_back(f); continue;
+                    next.push_back(std::move(fragment)); continue;
                 }
                 // Convex half-plane certificates avoid rebuilding a polygon
                 // intersection for the overwhelmingly common inside/outside case.
@@ -223,14 +272,15 @@ Cut subtract(std::span<Vertex const> quads,glm::mat4 const& m,Window const& wind
                     }
                     if (allOutside) { separated=true; break; }
                 }
-                if (separated || (!covered && intersect(fp,mask).empty())) { next.push_back(f); continue; }
+                if (separated || (!covered && intersect(fp,mask).empty())) { next.push_back(std::move(fragment)); continue; }
                 affected=true;
                 if (covered) continue;
                 auto inside=f;
                 for (size_t e=0;e<mask.size() && !inside.empty();++e) {
                     auto l=cached.edges[e];
                     auto outside=edge(inside,l,false);
-                    if (!projected(outside).empty()) next.push_back(std::move(outside));
+                    auto projection=projected(outside);
+                    if (!projection.empty()) next.push_back({std::move(outside),std::move(projection)});
                     inside=edge(inside,l,true);
                 }
             }
@@ -241,7 +291,7 @@ Cut subtract(std::span<Vertex const> quads,glm::mat4 const& m,Window const& wind
         result.affected.push_back(affected);
         if (affected) ++result.stats.intersecting;
         auto& output=affected ? result.clipped : result.untouched;
-        for (auto const& f:pending) emit(f,output);
+        for (auto const& f:pending) emit(f.face,output);
     }
     result.stats.output=(result.untouched.size()+result.clipped.size())/4;
     return result;
