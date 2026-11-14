@@ -46,12 +46,21 @@ SDK 服务端根目录：`C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levila
 | --- | --- | --- |
 | 旧 server 数据 | `T/d0-link-probe-server`：TargetBlock 唯一引用 LNK2019，missing=1；历史详见 `docs/SCOPE-LENS-D0-SURVEY-0.4.84.md:181` | 历史实验 |
 | 用户更换 bedrock_runtime_data 后 | `T/d0-link-probe2-server/results.json:2`：target_vftable，expression=&TargetBlock::$vftable，status=positive-DLL-link-0 | 已读取实验结果 |
-| 完整 server 的附带阻塞 | 第三轮日志中 TargetBlock 已解析，唯一 LNK2019 为既有 4 个 NBT 文件引用的 `ItemStack()`；改为复制 `ItemStack::EMPTY_ITEM()`，两者由 SDK `mc/world/item/ItemStack.h:64`、`:112` 标为 MCAPI，保留空栈语义与后续 reinit/赋值流程 | 编译/链接问题已定位；附带修复后双端重验，空栈与库存实机回归待验 |
-| client / server 完整 Release | 待本 worktree 后台构建验收；日志 `T/feat-target-vftable-build.log` | 待构建 |
-| 缺失与 weak 符号 | 两端报告分别保存 `T/feat-target-vftable-artifacts/{client,server}/symbol_missing.json`，验收要求 missing=0 | 待构建 |
-| 单测 | `tests/TargetBlockTests.cpp:9` 起新增 6 个用例：匹配、不匹配、失败退路、空指针、防爆/取消/非方块门禁、诊断状态 | 待完整测试 |
+| 完整 server 的附带阻塞 | 第三轮唯一 LNK2019 为既有 4 个 NBT 文件引用的 `ItemStack()`；改为复制 `ItemStack::EMPTY_ITEM()`，两者由 SDK `mc/world/item/ItemStack.h:64`、`:112` 标为 MCAPI，保留空栈语义与后续 reinit/赋值流程 | 附带修复后完整双端链接成功；空栈与库存实机回归待验 |
+| client / server 完整 Release | `T/feat-target-vftable-build.log:125`、`:597`：BUILD EXIT 0；`:603` 恢复 client 配置 EXIT 0；产物在 `T/feat-target-vftable-artifacts` | 已构建通过，未部署 |
+| 缺失与 weak 符号 | `artifacts/client/symbol_missing.json`：missing=0 / weak=0；`artifacts/server/symbol_missing.json`：missing=0 / weak=0 | 完整对象/依赖扫描通过；server 对象包含真实 TargetBlock MCAPI 工厂引用，链接已解析 |
+| 单测 | `tests/TargetBlockTests.cpp:9` 起新增 6 个用例；第四轮强制重建后 **920/920 用例、16,964,549/16,964,549 断言，0 failed、0 skipped**；日志 `T/feat-target-vftable-build.log:477` | 完整测试通过 |
 | 处理器检查 | `python scripts/check-packet-handlers.py`：25 包、0 缺失、0 错误 | 已执行通过 |
-| 文件编码与构建时间 | 新文件 CRLF / UTF-8 无 BOM；测试 EXE 时间须晚于最后源码修改；双端 DLL SHA256 存 artifacts/SHA256SUMS | 待最终核对 |
+| 文件编码与构建时间 | 6 个新文件均为 CRLF / UTF-8 无 BOM；最后源码 `src/nbt/StackLimitProbe.cpp`：2026-11-14 **14:28:37.097646 UTC**；测试 EXE：**14:30:08.006766 UTC**，较源码新；`git diff --check` 通过 | 字节与时间戳检查通过，机器记录见 `artifacts/validation.json` |
+
+用例数口径：旧性能文档的 906 是历史构建结果；当前 `3b6a781` 源码有 905 条 TEST_CASE/TEST_CASE_TEMPLATE 声明，其中 `tests/InputHandoffTests.cpp:42` 起 9 个模板各实例化 LeftButton/RightButton 两类，即 914 个运行用例；本任务新增 6 个，完整实跑 920 个。附带 ItemStack 修复后第四轮强制重建与重跑全部通过。
+
+| 产物 | SHA256 | 文件时间（UTC，2026-11-14） |
+| --- | --- | --- |
+| `artifacts/client/tacz/tacz.dll` | `2740BEC43DD58C3A4135494BA907F21653E43C8DB9C58FAC6EECD7C08F9DA1F4` | 14:29:41.991694 |
+| `artifacts/server/tacz/tacz.dll` | `63F68BBE7EAFA137C0EDE6F8D2C6924FC30BE2D357262F6129F78F70D85FF0E7` | 14:35:07.176457 |
+
+本节 `artifacts/` 均指 `T/feat-target-vftable-artifacts/`。源码验收提交为 `1d29c31`；最终文档提交只补验收记录，不改变构建源码。完整工作树位置：`C:/Users/MRUIAW/AppData/Local/Temp/opencode/feat-target-vftable`。前两轮仅测试编译失败（doctest 条件表达式括号及 ostream 头）；第三轮测试全过但 server 缺既有 ItemStack 默认构造；证据保存在独立 attempt1/2/3 日志/目录，第四轮为最终产物。
 
 ## 实机步骤（均待用户执行）
 

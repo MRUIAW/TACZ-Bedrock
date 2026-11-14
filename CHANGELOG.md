@@ -12,7 +12,7 @@ round, the minor number goes up by 1 for each finished feature or phase.
 
 ### Fixed
 
-- Restore server target-block identity through the MCAPI `TargetBlock::$vftable()` after the runtime data export repair. Check the table once at startup using readable-memory validation and guarded access; retain the exact `minecraft:target` workaround as a fallback, warning once per process. Add `/taczhole target` read-only diagnostics and offline identity/gate tests. Bullet-hole gates and the deferred native projectile/redstone callback remain unchanged. No new hooks or packets; see `docs/TARGET-BLOCK-VFTABLE-0.4.89.md`. Version 0.4.88 is reserved for the parallel tooltip branch.
+- Restore server target-block identity through the MCAPI `TargetBlock::$vftable()` after the runtime data export repair. Check the table once at startup using readable-memory validation and guarded access; retain the exact `minecraft:target` workaround as a fallback, warning once per process. Add `/taczhole target` read-only diagnostics and offline identity/gate tests. Copy the native empty ItemStack in existing NBT paths to avoid the newly missing server default constructor. Bullet-hole gates and the deferred native projectile/redstone callback remain unchanged. Both Release builds pass with missing=0/weak=0; all 920 tests pass. No new hooks or packets; see `docs/TARGET-BLOCK-VFTABLE-0.4.89.md`. Version 0.4.88 is reserved for the parallel tooltip branch.
 
 ## [0.4.87] - 2026-11-14
 
