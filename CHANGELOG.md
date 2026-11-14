@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.85] - 2026-11-14
+
+### Added
+
+- ACOG scope lens V1/V2: CPU homogeneous polygon clipping removes scope-body geometry inside the actual ocular footprint, preserves a flat black hip-fire lens, and opens the Java eye-box during ADS so the existing magnified world remains visible. Gun triangles are excluded from the window; ocular0 physical geometry and ocular_ring are preserved. ADS placement uses scope_pos + scope_view. Both render paths use cached rigid groups plus dynamic clipped fragments through existing Mesh/Tessellator calls. Other attachments retain their previous path. No new hooks or packets; reticles and experimental optical effects are deferred. See `docs/SCOPE-LENS-V1V2-0.4.85.md` for backend and in-game validation limits.
+
 ## [0.4.83] - 2026-11-14
 
 ### Added
