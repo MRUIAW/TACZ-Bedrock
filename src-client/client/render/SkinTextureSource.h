@@ -6,6 +6,7 @@
 #include <string>
 
 #include "model/ArmSkinRules.h"
+#include "model/SkinMetadataRules.h"
 #include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
 
 class IClientInstance;
@@ -18,6 +19,7 @@ void enableSkinTextureSource();
 void disableSkinTextureSource();
 void clearSkinTextureSource(); // revoke selected candidate; callback catalog stays dtor-tracked
 void armSkinDiagnostics(int count); // 0 stops; at most 64 decision changes, 30 seconds
+void setSkinMetadataStrict(bool strict); // client-only, process-local; default relaxed
 bool diagnoseSkinThreads(); // explicit command only; one read-only snapshot, false without a local world
 bool probeSkinObject(); // explicit command only; independent field validation, no rendering changes
 
@@ -31,6 +33,10 @@ struct RenderSkinTexture {
     uint32_t width = 0, height = 0;
     uint8_t armRaw = 3;
     bool slim = false;
+    bool strict = false, metadataRead = false, storedMetadataRead = false;
+    model::SkinMetadataFields metadata, storedMetadata;
+    model::SkinMetadataDecision metadataDecision, storedMetadataDecision;
+    char const* widthSource = "default-steve-unknown-geometry";
     char const* reason = "skin-ref-missing";
     char const* ownerState = "not-checked";
     char const* ownerScope = "none";

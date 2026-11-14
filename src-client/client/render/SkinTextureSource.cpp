@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <fmt/format.h>
 #include "ll/api/io/Logger.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/service/TargetedBedrock.h"
@@ -43,6 +44,8 @@ std::atomic<uint64_t> revision = 0;
 std::atomic<unsigned> updatesInProgress = 0;
 std::atomic<bool> observersReady = false;
 bool hooked = false, lifetimeHooked = false, layoutHealthy = true;
+bool metadataStrict = false;
+std::string lastMetadataDiagnostic;
 uint64_t lifetimeGeneration = 0, destructorCalls = 0, candidateRevocations = 0, clearGeneration = 0;
 std::thread::id renderThread, lastUpdateThread;
 uint64_t observedUpdates = 0;
@@ -70,6 +73,13 @@ struct Observation {
 std::vector<Observation> observations;
 
 auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
+std::string metadataDiagnostic(model::SkinMetadataFields const& fields, bool read,
+    model::SkinMetadataDecision decision) {
+    return fmt::format("read={} persona={} imagesEmpty={} piecesEmpty={} animationEmpty={} geometryEmpty={} mutableEmpty={} geometryType={} geometrySize={} mutableType={} mutableSize={} allowed={} relaxed={}",
+        read, fields.persona, fields.imagesEmpty, fields.piecesEmpty, fields.animationEmpty,
+        fields.geometryEmpty, fields.mutableEmpty, fields.geometryType, fields.geometrySize,
+        fields.mutableType, fields.mutableSize, decision.allowed, model::skinMetadataRelaxation(decision));
+}
 void revokeCandidate() {
     if (!candidateInfo) return;
     ++candidateRevocations;
@@ -204,6 +214,18 @@ void armSkinDiagnostics(int count) {
     logger().info("[arm-skin] diag hooks update={} dtor={} ready={} selfcheck={} lifecycle={} candidateGeneration={} dtorCalls={} revocations={} observations={} vqIntercepts={} sehIntercepts={} snapshotRejects={} selected={}",
         hooked, lifetimeHooked, observersReady.load(), layoutHealthy, lifetimeGeneration,
         candidateGeneration, destructorCalls, candidateRevocations, observations.size(), queryIntercepts.load(), sehIntercepts.load(), snapshotRejects.load(), candidateInfo != nullptr);
+    logger().info("[arm-skin] diag strict={} metadataSnapshot=last-render {}", metadataStrict,
+        lastMetadataDiagnostic.empty() ? "unavailable (await owning render draw)" : lastMetadataDiagnostic);
+}
+
+void setSkinMetadataStrict(bool strict) {
+    std::lock_guard lock(sourceMutex);
+    metadataStrict = strict;
+    ++revision;
+    revokeCandidate();
+    diagnosticKey.clear(); automaticKey.clear(); lastMetadataDiagnostic.clear();
+    nextAutomaticLog = {};
+    logger().info("[arm-skin] strict={} policy={}", strict, strict ? "json-empty-required" : "classic-json-relaxed");
 }
 
 bool diagnoseSkinThreads() {
@@ -273,6 +295,7 @@ bool diagnoseSkinThreads() {
 void clearSkinTextureSource() {
     std::lock_guard lock(sourceMutex);
     ++revision; ++clearGeneration; ++lifetimeGeneration; revokeCandidate(); renderThread = {};
+    lastMetadataDiagnostic.clear();
     std::erase_if(observations, [](auto const& observed) { return !observed.owner; });
     // Keep the explicit diagnostic window alive across a resource/dimension clear.
     diagnosticKey.clear(); automaticKey.clear();
@@ -302,6 +325,7 @@ void disableSkinTextureSource() {
     hooked = lifetimeHooked = false;
     ++revision; ++clearGeneration; revokeCandidate(); observations.clear(); renderThread = {};
     diagnosticRemaining = 0; diagnosticKey.clear(); automaticKey.clear();
+    lastMetadataDiagnostic.clear();
 }
 
 RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& player) {
@@ -312,6 +336,7 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     }
     std::lock_guard lock(sourceMutex);
     out.revision = revision.load();
+    out.strict = metadataStrict;
     auto thread = std::this_thread::get_id();
     if (renderThread == std::thread::id{}) renderThread = thread;
     if (auto reason = model::skinBindingGate(observersReady.load(), layoutHealthy,
@@ -328,13 +353,17 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     if (!metadata(localOwner, local)) { out.reason = "local-layout-selfcheck-failed"; failLayout(); return out; }
     out.fullId = local.id; out.geometry = local.geometry;
     out.armRaw = local.arm;
+    out.width = local.width; out.height = local.height;
+    out.metadata = local; out.metadataRead = true;
+    out.metadataDecision = model::classicSkinMetadata(local, local.geometry, local.width, local.height, out.strict);
+    out.widthSource = model::classicSkinWidthSource(local.geometry);
     out.slim = model::classicArmWidth(static_cast<model::SkinArmSize>(local.arm), local.geometry).value_or(false);
-    if (local.unsupported) { out.reason = "nonclassic-or-animated-or-custom-geometry"; revokeCandidate(); return out; }
     if (!model::classicSkinTextureSize(local.width, local.height)) {
         out.width = local.width; out.height = local.height;
         out.reason = local.width == 64 && local.height == 32 ? "legacy-skin-default-arms" : "texture-layout-unsupported";
         revokeCandidate(); return out;
     }
+    if (!out.metadataDecision.allowed) { out.reason = "nonclassic-or-animated-or-custom-geometry"; revokeCandidate(); return out; }
     Observation const* match = nullptr;
     auto localIdentity = identity(localOwner);
     for (auto const& observed : observations) {
@@ -357,8 +386,10 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
         || !emptyVector(info, offsetof(ClientSkinInfoData, mSkinAnimatedTextures), sizeof(BedrockTexture), animatedEmpty)) {
         out.reason = "info-layout-selfcheck-failed"; failLayout(); return out;
     }
+    out.storedMetadata = stored; out.storedMetadataRead = true;
+    out.storedMetadataDecision = model::classicSkinMetadata(stored, stored.geometry, stored.width, stored.height, out.strict);
     if (!model::skinBindingMatches(localIdentity, identity(storedOwner), local.id, stored.id)
-        || stored.geometry != local.geometry || stored.unsupported || stored.width != local.width || stored.height != local.height) {
+        || stored.geometry != local.geometry || !out.storedMetadataDecision.allowed || stored.width != local.width || stored.height != local.height) {
         out.reason = "skin-owner-id-metadata-mismatch"; revokeCandidate(); return out;
     }
     if (subclient != static_cast<uint8_t>(client.getClientSubId())) {
@@ -416,17 +447,22 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
 void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     std::lock_guard lock(sourceMutex);
     auto now = Clock::now();
+    auto metadataText = fmt::format("world={} reason={} size={}x{} strict={} widthSource={} armRaw={} slim={} geometry={} local=[{}] stored=[{}]",
+        world, skin.reason, skin.width, skin.height, skin.strict, skin.widthSource, skin.armRaw, skin.slim, skin.geometry,
+        metadataDiagnostic(skin.metadata, skin.metadataRead, skin.metadataDecision),
+        metadataDiagnostic(skin.storedMetadata, skin.storedMetadataRead, skin.storedMetadataDecision));
+    lastMetadataDiagnostic = metadataText;
     std::string key = std::to_string(world) + ':' + skin.fullId + ':' + skin.reason
-        + ':' + std::to_string(skin.width) + 'x' + std::to_string(skin.height) + ':' + std::to_string(skin.slim);
+        + ':' + std::to_string(skin.width) + 'x' + std::to_string(skin.height) + ':' + metadataText;
     bool explicitLog = diagnosticRemaining && now <= diagnosticUntil && key != diagnosticKey;
     bool automaticLog = key != automaticKey && now >= nextAutomaticLog;
     if (!explicitLog && !automaticLog) return;
     if (explicitLog) { --diagnosticRemaining; diagnosticKey = key; }
     automaticKey = key; nextAutomaticLog = now + std::chrono::seconds(2);
-    logger().info("[arm-skin] path=update-observer-single-info world={} source={} reason={} class={} size={}x{} slim={} armRaw={} ready={} hooksUpdate={} hooksDtor={} selfcheck={} lifecycle={} candidateGeneration={} candidate={} revocations={} observations={} dtorCalls={} revision={} vqIntercepts={} sehIntercepts={} snapshotRejects={} geometry={}",
+    logger().info("[arm-skin] path=update-observer-single-info world={} source={} reason={} class={} size={}x{} slim={} armRaw={} ready={} hooksUpdate={} hooksDtor={} selfcheck={} lifecycle={} candidateGeneration={} candidate={} revocations={} observations={} dtorCalls={} revision={} vqIntercepts={} sehIntercepts={} snapshotRejects={} geometry={} {}",
         world, skin.texture ? "native" : "default", skin.reason, model::skinFallbackClass(skin.reason),
         skin.width, skin.height, skin.slim, skin.armRaw, skin.handle.has_value(), hooked, lifetimeHooked, layoutHealthy,
         lifetimeGeneration, candidateGeneration, candidateInfo != nullptr, candidateRevocations, observations.size(), destructorCalls,
-        skin.revision, queryIntercepts.load(), sehIntercepts.load(), snapshotRejects.load(), skin.geometry);
+        skin.revision, queryIntercepts.load(), sehIntercepts.load(), snapshotRejects.load(), skin.geometry, metadataText);
 }
 } // namespace tacz::client::render

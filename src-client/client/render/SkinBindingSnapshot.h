@@ -3,6 +3,7 @@
 #include <array>
 #include <string>
 #include "client/render/SkinBindingMemory.h"
+#include "model/SkinMetadataRules.h"
 #include "mc/world/actor/player/AnimatedImageData.h"
 #include "mc/world/actor/player/SerializedPersonaPieceHandle.h"
 #include "mc/world/actor/player/SerializedSkinImpl.h"
@@ -52,20 +53,19 @@ inline bool emptyVector(void const* object, size_t offset, size_t stride, bool& 
 
 // Invoke only after the entire native Json::Value passed the page check. Calling
 // the existing MCAPI is preferable to reverse engineering Json's map internals.
-__declspec(noinline) inline bool jsonEmptyLeaf(Json::Value const* value, bool* empty) noexcept {
-    __try { *empty = value->empty(); return true; }
+__declspec(noinline) inline bool jsonMetadataLeaf(Json::Value const* value, bool* empty, uint32_t* size) noexcept {
+    __try { *empty = value->empty(); *size = value->size(); return true; }
     __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
         || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
         ++sehIntercepts; return false;
     }
 }
 
-inline bool emptyJson(void const* object, size_t offset, bool& empty) {
-    uint8_t type = 0;
+inline bool jsonMetadata(void const* object, size_t offset, bool& empty, uint8_t& type, uint32_t& size) {
     auto address = reinterpret_cast<uintptr_t>(object) + offset;
     return field(object, offset + offsetof(Json::Value, type_), type)
         && model::jsonTypeLooksValid(type) && readable(reinterpret_cast<void const*>(address), sizeof(Json::Value))
-        && jsonEmptyLeaf(reinterpret_cast<Json::Value const*>(address), &empty);
+        && jsonMetadataLeaf(reinterpret_cast<Json::Value const*>(address), &empty, &size);
 }
 
 inline bool owner(SerializedSkinRef const* ref, Owner& out) {
@@ -80,36 +80,37 @@ inline model::SkinOwnerIdentity identity(Owner const& owner) {
     return {header.object, header.control};
 }
 
-struct Metadata {
+struct Metadata : model::SkinMetadataFields {
     std::string id, geometry;
     uint32_t width = 0, height = 0;
     uint8_t arm = 3;
-    bool unsupported = true;
 };
 
 inline bool metadata(Owner const& owner, Metadata& out) {
     auto object = static_cast<void const*>(owner.get()); // mObject offset zero, no stale tail
     uint8_t persona = 0;
-    bool imagesEmpty = false, piecesEmpty = false, geometryEmpty = false, mutableEmpty = false;
-    std::string animation;
+    StringHeader animation{}, animationAfter{};
     ImageHeader image{};
     if (!readable(object, sizeof(SerializedSkinImpl))
         || !string(object, offsetof(SerializedSkinImpl, mFullId), out.id)
         || !string(object, offsetof(SerializedSkinImpl, mDefaultGeometryName), out.geometry)
-        || !string(object, offsetof(SerializedSkinImpl, mAnimationData), animation)
+        || !field(object, offsetof(SerializedSkinImpl, mAnimationData), animation)
+        || !model::stringLooksValid(animation.size, animation.capacity)
+        || !field(object, offsetof(SerializedSkinImpl, mAnimationData), animationAfter)
+        || std::memcmp(&animation, &animationAfter, sizeof(animation))
         || !field(object, offsetof(SerializedSkinImpl, mSkinImage), image)
         || !model::imageLooksValid(image.width, image.height, image.bytes)
         || !model::imageScalarsLookValid(image.format, image.depth, image.usage, image.alpha)
         || !field(object, offsetof(SerializedSkinImpl, mArmSizeType), out.arm)
         || out.arm > 3 || !field(object, offsetof(SerializedSkinImpl, mIsPersona), persona)
         || !model::boolLooksValid(persona)
-        || !emptyVector(object, offsetof(SerializedSkinImpl, mSkinAnimatedImages), sizeof(AnimatedImageData), imagesEmpty)
-        || !emptyVector(object, offsetof(SerializedSkinImpl, mPersonaPieces), sizeof(SerializedPersonaPieceHandle), piecesEmpty)
-        || !emptyJson(object, offsetof(SerializedSkinImpl, mGeometryData), geometryEmpty)
-        || !emptyJson(object, offsetof(SerializedSkinImpl, mGeometryDataMutable), mutableEmpty)) return false;
+        || !emptyVector(object, offsetof(SerializedSkinImpl, mSkinAnimatedImages), sizeof(AnimatedImageData), out.imagesEmpty)
+        || !emptyVector(object, offsetof(SerializedSkinImpl, mPersonaPieces), sizeof(SerializedPersonaPieceHandle), out.piecesEmpty)
+        || !jsonMetadata(object, offsetof(SerializedSkinImpl, mGeometryData), out.geometryEmpty, out.geometryType, out.geometrySize)
+        || !jsonMetadata(object, offsetof(SerializedSkinImpl, mGeometryDataMutable), out.mutableEmpty, out.mutableType, out.mutableSize)) return false;
     out.width = image.width; out.height = image.height;
-    out.unsupported = persona || !imagesEmpty || !piecesEmpty || !animation.empty()
-        || !geometryEmpty || !mutableEmpty;
+    out.persona = persona != 0;
+    out.animationEmpty = animation.size == 0;
     return true;
 }
 } // namespace tacz::client::render::skinsnapshot
