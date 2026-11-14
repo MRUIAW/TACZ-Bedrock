@@ -16,7 +16,7 @@ namespace tacz::client::render {
 
 void enableSkinTextureSource();
 void disableSkinTextureSource();
-void clearSkinTextureSource(); // world/dimension/resource lifecycle; holds no engine resource
+void clearSkinTextureSource(); // revoke selected candidate; callback catalog stays dtor-tracked
 void armSkinDiagnostics(int count); // 0 stops; at most 64 decision changes, 30 seconds
 bool diagnoseSkinThreads(); // explicit command only; one read-only snapshot, false without a local world
 bool probeSkinObject(); // explicit command only; independent field validation, no rendering changes
@@ -29,6 +29,7 @@ struct RenderSkinTexture {
     uint64_t revision = 0;
     uint64_t ownerThreadHash = 0;
     uint32_t width = 0, height = 0;
+    uint8_t armRaw = 3;
     bool slim = false;
     char const* reason = "skin-ref-missing";
     char const* ownerState = "not-checked";

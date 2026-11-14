@@ -28,7 +28,7 @@ TEST_CASE("Skin: matching requires current shared owner and exact full ID to agr
     CHECK(armSkinAssociation(sameOwner(a, alias), true) == SkinAssociation::Match);
 }
 
-TEST_CASE("Skin: width requires authoritative enum and agreeing classic geometry") {
+TEST_CASE("Skin: observed classic geometry determines width even when enum disagrees") {
     CHECK(classicArmWidth(SkinArmSize::Slim, "geometry.humanoid.customSlim") == true);
     CHECK(classicArmWidth(SkinArmSize::Wide, "geometry.humanoid.custom") == false);
     for (auto arm : {SkinArmSize::Slim, SkinArmSize::Wide, SkinArmSize::Count, SkinArmSize::Unknown}) {
@@ -36,9 +36,9 @@ TEST_CASE("Skin: width requires authoritative enum and agreeing classic geometry
         CHECK_FALSE(classicArmWidth(arm, "geometry.persona"));
         CHECK_FALSE(classicArmWidth(arm, "geometry.humanoid"));
     }
-    CHECK_FALSE(classicArmWidth(SkinArmSize::Slim, "geometry.humanoid.custom"));
-    CHECK_FALSE(classicArmWidth(SkinArmSize::Wide, "geometry.humanoid.customSlim"));
-    CHECK_FALSE(classicArmWidth(SkinArmSize::Unknown, "geometry.humanoid.customSlim"));
+    CHECK(classicArmWidth(SkinArmSize::Slim, "geometry.humanoid.custom") == false);
+    CHECK(classicArmWidth(SkinArmSize::Wide, "geometry.humanoid.customSlim") == true);
+    CHECK(classicArmWidth(SkinArmSize::Unknown, "geometry.humanoid.customslim") == true);
 }
 
 TEST_CASE("Skin: every association geometry and texture gate fails closed independently") {
@@ -58,7 +58,7 @@ TEST_CASE("Skin: every association geometry and texture gate fails closed indepe
     }
     for (auto arm : {SkinArmSize::Count, SkinArmSize::Unknown, static_cast<SkinArmSize>(255)}) {
         auto bad = good; bad.arm = arm;
-        CHECK_FALSE(selectArmSkin(bad).native);
+        CHECK(selectArmSkin(bad).native); // geometry is authoritative; enum is diagnostic
     }
 }
 
