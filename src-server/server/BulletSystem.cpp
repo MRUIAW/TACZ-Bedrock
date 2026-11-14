@@ -702,9 +702,17 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
 }
 
 void enable() {
+#ifdef TACZ_SERVER
+    native::initializeTargetBlockIdentity();
+#endif
     auto& bus    = ll::event::EventBus::getInstance();
     listeners[2]=bus.emplaceListener<ll::event::ServerCommandRegisterEvent>([](auto&) {
         auto& cmd=ll::command::CommandRegistrar::getServerInstance().getOrCreateCommand("taczhole","TACZ bullet-hole diagnostics");
+#ifdef TACZ_SERVER
+        cmd.overload().text("target").execute([](CommandOrigin const&,CommandOutput& out) {
+            out.success(native::targetBlockIdentityDiagnostic());
+        });
+#endif
         cmd.overload<HoleDiagnosticParams>().text("diag").required("count").execute([](CommandOrigin const&,CommandOutput& out,HoleDiagnosticParams const& p) {
             if (p.count<0 || p.count>64) return out.error("diag: 0 stops; 1..64 hits, 20 seconds");
             std::lock_guard lock(mutex); holeDiagnostic=p.count;

@@ -3,16 +3,24 @@
 #include "model/BulletHole.h"
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/block/Block.h"
+#ifdef TACZ_SERVER
+#include "native/TargetBlockIdentity.h"
+#endif
 #ifndef TACZ_SERVER
 #include "mc/world/level/block/TargetBlock.h"
 #endif
 #include "mc/world/phys/AABB.h"
 
 namespace tacz::native {
+#ifdef TACZ_SERVER
+inline bool holeTargetLegacyName(Block const& block) {
+    // Retained 26.60.3 workaround, used only if the startup table check fails.
+    return block.getTypeName()=="minecraft:target";
+}
+#endif
 inline bool holeTarget(Block const& block) {
 #ifdef TACZ_SERVER
-    // LL 26.60.3 server lacks the MCAPI TargetBlock::$vftable export (link failure); use ID temporarily and restore vftable once fixed.
-    return block.getTypeName()=="minecraft:target";
+    return serverHoleTarget(block);
 #else
     // Typed native class identity; no block-name/namespace special case or RVA.
     void** table=nullptr;
