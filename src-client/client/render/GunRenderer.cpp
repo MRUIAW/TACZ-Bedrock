@@ -266,6 +266,8 @@ struct RenderCounters {
     double totalMs=0,maxMs=0,prepareMs=0,drawMs=0;
     size_t warmFrames=0;
     double warmMs=0,warmMax=0,warmPrepare=0,warmDraw=0;
+    size_t scopeFrames=0,scopeUploads=0,scopeMaxUploads=0;
+    std::array<double,6> scopeMs{},scopeMaxMs{};
 } counters;
 bool waitingForResources = false;
 uint64_t boundPackGeneration=0;
@@ -402,7 +404,7 @@ void inspectCachedMesh(mce::Mesh const& mesh,int bone,std::string const& name,gl
             bone,i,p.x,p.y,p.z,p.x+origin.x,p.y+origin.y,p.z+origin.z,slot==8 ? "half4" : "float3");
     }
 }
-mce::Mesh uploadMesh(ScreenContext& screen, std::span<model::Vertex const> vertices, bool twoSided,uint& uploadedCount,float* uploadDelta=nullptr) {
+mce::Mesh uploadMesh(ScreenContext& screen, std::span<model::Vertex const> vertices, bool twoSided,uint& uploadedCount,float* uploadDelta=nullptr,double* bufferedEndMs=nullptr) {
     // Gun-only upload/cache boundary; Java UVs stay untouched in GeoModel and
     // rigid groups. Arms have a separate uploader. No per-frame default rebuild.
     auto safeVertices=model::packedRepeatUVQuads(vertices);
@@ -434,7 +436,9 @@ mce::Mesh uploadMesh(ScreenContext& screen, std::span<model::Vertex const> verti
             for (int axis=0;axis<3;++axis) *uploadDelta=std::max(*uploadDelta,std::abs(positions[i][axis]-vertices[source].pos[axis]));
         }
     }
+    auto endStart=bufferedEndMs ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     auto mesh=batch.end(Tessellator::UploadMode::Buffered, "tacz gun", SupplementaryFieldAutoGenerationMode{});
+    if (bufferedEndMs) *bufferedEndMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-endStart).count();
     if (debug::meshDiagnostics) {
         // Read-only 1.26.51 layout evidence; never construct/mutate the SDK's
         // empty VertexLayout placeholder. Bounds-check before inspecting raw bytes.
@@ -873,7 +877,12 @@ struct ScopeFrame {
     glm::mat4 clipFromGun{1};
     model::scope::Stats stats;
     size_t uploads=0,groups=0,reused=0;
+    std::array<double,6> ms{}; // bounds, clipping, upload, submit, Buffered end subset, group preparation
 };
+using ScopeClock=std::chrono::steady_clock;
+double scopeElapsed(ScopeClock::time_point start) {
+    return std::chrono::duration<double,std::milli>(ScopeClock::now()-start).count();
+}
 bool sameVertices(std::vector<model::Vertex> const& a,std::vector<model::Vertex> const& b) {
     if (a.size()!=b.size()) return false;
     for (size_t i=0;i<a.size();++i) if (a[i].pos!=b[i].pos || a[i].uv!=b[i].uv || a[i].normal!=b[i].normal) return false;
@@ -884,17 +893,26 @@ size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::
     auto const& group=asset.rigid.groups[index];
     if (!model::drawableRigidBone(asset.frame,group.bone)) return 0;
     ++frame.groups;
+    auto prepareStart=ScopeClock::now();
     // Repeat UVs are split before clipping, while they still have parser rectangular topology.
     if (asset.windowSource.size()!=asset.rigid.groups.size()) {
         asset.windowSource.clear(); asset.windowSource.reserve(asset.rigid.groups.size());
         for (auto const& g:asset.rigid.groups) asset.windowSource.push_back(model::packedRepeatUVQuads(g.vertices));
     }
     auto localClip=clip*asset.frame.world[group.bone];
+    frame.ms[5]+=scopeElapsed(prepareStart);
     model::scope::Cut cut;
-    if (model::scope::disjoint(asset.windowSource[index],localClip,window)) {
+    auto boundsStart=ScopeClock::now();
+    bool distant=model::scope::disjoint(asset.windowSource[index],localClip,window);
+    frame.ms[0]+=scopeElapsed(boundsStart);
+    if (distant) {
         cut.untouched=asset.windowSource[index];
         cut.stats.triangles=cut.stats.output=cut.untouched.size()/2;
-    } else cut=model::scope::subtract(asset.windowSource[index],localClip,window);
+    } else {
+        auto clipStart=ScopeClock::now();
+        cut=model::scope::subtract(asset.windowSource[index],localClip,window);
+        frame.ms[1]+=scopeElapsed(clipStart);
+    }
     frame.stats.triangles+=cut.stats.triangles; frame.stats.intersecting+=cut.stats.intersecting;
     frame.stats.output+=cut.stats.output;
     if (asset.windowMeshes.size()!=asset.rigid.groups.size()) asset.windowMeshes.resize(asset.rigid.groups.size());
@@ -906,7 +924,9 @@ size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::
         if (vertices.empty()) return;
         mesh.origin=model::localMeshOrigin(vertices);
         auto local=vertices; for (auto& v:local) v.pos-=mesh.origin;
-        mesh.mesh.emplace(uploadMesh(screen,local,twoSided,mesh.count)); ++frame.uploads;
+        auto uploadStart=ScopeClock::now();
+        mesh.mesh.emplace(uploadMesh(screen,local,twoSided,mesh.count,nullptr,&frame.ms[4])); ++frame.uploads;
+        frame.ms[2]+=scopeElapsed(uploadStart);
     };
     update(entry->outside,entry->outsideVertices,cut.untouched);
     update(entry->changing,entry->changingVertices,cut.clipped);
@@ -917,7 +937,11 @@ size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::
         if (!mesh->mesh || !mesh->mesh->isValid()) throw std::runtime_error("scope CPU window mesh invalid");
         auto matrix=screen.camera.worldMatrixStack->push(false); matrix.stack->_isDirty=true;
         matrix.mat->_m=matrix.mat->_m.get()*model::localMeshMatrix(asset.frame.world[group.bone],mesh->origin);
-        try { mesh->mesh->renderMesh(screen,material,texture,0,mesh->count,OffscreenCaptureDescription{},nullptr); ++calls; ++counters.draws; }
+        try {
+            auto submitStart=ScopeClock::now();
+            mesh->mesh->renderMesh(screen,material,texture,0,mesh->count,OffscreenCaptureDescription{},nullptr);
+            frame.ms[3]+=scopeElapsed(submitStart); ++calls; ++counters.draws;
+        }
         catch (...) { pop(matrix); throw; }
         pop(matrix);
     }
@@ -1413,6 +1437,14 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     auto drawMs=std::chrono::duration<double,std::milli>(now-drawStart).count();
     auto totalMs=std::chrono::duration<double,std::milli>(now-callStart).count();
     ++counters.frames; counters.armDraws+=armCalls;
+    if (scope) {
+        ++counters.scopeFrames; counters.scopeUploads+=scope->uploads;
+        counters.scopeMaxUploads=std::max(counters.scopeMaxUploads,scope->uploads);
+        for (size_t i=0;i<scope->ms.size();++i) {
+            counters.scopeMs[i]+=scope->ms[i];
+            counters.scopeMaxMs[i]=std::max(counters.scopeMaxMs[i],scope->ms[i]);
+        }
+    }
     counters.totalMs+=totalMs; counters.maxMs=std::max(counters.maxMs,totalMs);
     counters.prepareMs+=prepareMs; counters.drawMs+=drawMs;
     bool steady=counters.cacheMisses==missesBefore && (path==0 || counters.builds==buildsBefore);
@@ -1425,9 +1457,13 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     auto elapsed=std::chrono::duration<double>(now-counters.start).count();
     if (elapsed>=1) {
-        if (scope) logger().info("[scope-window] world={} client={} gun={} attachment=tacz:scope_acog_ta31 packGeneration={} frame={} backend={} path={} p={} O={} W={} groups={} triangles={} affectedTriangles={} outputTriangles={} uploads={} reusedBuffers={} CPU-only-current-frame=true GPU-not-timed",
+        if (scope) logger().info("[scope-window] world={} client={} gun={} attachment=tacz:scope_acog_ta31 packGeneration={} frame={} backend={} path={} p={} O={} W={} groups={} triangles={} affectedTriangles={} outputTriangles={} uploads={} reusedBuffers={} timedFrames={} uploadsMean={:.2f} uploadsMax={} boundsMean={:.4f} boundsMax={:.4f} clipMean={:.4f} clipMax={:.4f} uploadMean={:.4f} uploadMax={:.4f} submitMean={:.4f} submitMax={:.4f} bufferedEndMean={:.4f} bufferedEndMax={:.4f} batchMean={:.4f} batchMax={:.4f} ms geometry=current-frame timings=interval-per-frame GPU-not-timed",
             pose.world,pose.client,gunId->toString(),packGeneration,pose.frame,lighting,path,progress,scope->ocular.size(),scope->window.size(),
-            scope->groups,scope->stats.triangles,scope->stats.intersecting,scope->stats.output,scope->uploads,scope->reused);
+            scope->groups,scope->stats.triangles,scope->stats.intersecting,scope->stats.output,scope->uploads,scope->reused,
+            counters.scopeFrames,double(counters.scopeUploads)/counters.scopeFrames,counters.scopeMaxUploads,
+            counters.scopeMs[0]/counters.scopeFrames,counters.scopeMaxMs[0],counters.scopeMs[1]/counters.scopeFrames,counters.scopeMaxMs[1],
+            counters.scopeMs[2]/counters.scopeFrames,counters.scopeMaxMs[2],counters.scopeMs[3]/counters.scopeFrames,counters.scopeMaxMs[3],
+            counters.scopeMs[4]/counters.scopeFrames,counters.scopeMaxMs[4],counters.scopeMs[5]/counters.scopeFrames,counters.scopeMaxMs[5]);
         logger().info("[gun-render] path={} rtx={} deferred={} seconds={:.2f} frames={} hooks={} builds={} gunDrawCalls={} armDrawCalls={} gunCallsPerFrame={:.2f} lastGunCalls={} cacheHits={} cacheMisses={} CPUmean={:.3f} CPUmax={:.3f} prepareMean={:.3f} gunAndArmDrawMean={:.3f} ms poseChanges={} animFrame={} poseRev={} matrixRev={} invalidMeshes={} groups={} firstPerson={} meshDiagnostics={} trace=call-site-only GPU-not-timed",
             path,lighting==1,lighting==2,elapsed,counters.frames,counters.hooks,counters.builds,counters.draws,counters.armDraws,
             double(counters.draws)/counters.frames,gunCalls,counters.cacheHits,counters.cacheMisses,counters.totalMs/counters.frames,counters.maxMs,
@@ -1437,6 +1473,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         counters.hooks=counters.builds=counters.draws=counters.poseChanges=counters.invalidMeshes=0;
         counters.cacheHits=counters.cacheMisses=counters.frames=counters.armDraws=0;
         counters.totalMs=counters.maxMs=counters.prepareMs=counters.drawMs=0;
+        counters.scopeFrames=counters.scopeUploads=counters.scopeMaxUploads=0;
+        counters.scopeMs={}; counters.scopeMaxMs={};
     }
     return true;
 }
