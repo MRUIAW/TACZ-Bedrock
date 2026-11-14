@@ -151,6 +151,7 @@ void GunPackRegistry::clear() {
     mPacks.clear();
     mGuns.clear();
     mAmmo.clear();
+    mAttachments.clear(); mAttachmentDisplays.clear(); mAllowAttachments.clear(); mAttachmentTags.clear();
     mGunDisplays.clear();
     mAmmoSlots.clear(); mAmmoShells.clear(); mLanguages.clear(); mLanguageOrigins.clear(); mPackDisplayNames.clear();
     mDataScripts.clear();
@@ -235,6 +236,43 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
     auto gunData  = parseAll("data/", "data/guns", parseGunData);
     auto gunIndex = parseAll("data/", "index/guns", parseGunIndex);
     auto ammo     = parseAll("data/", "index/ammo", parseAmmoIndex);
+    auto attachmentData = parseAll("data/", "data/attachments", parseAttachmentData);
+    auto attachmentIndex = parseAll("data/", "index/attachments", parseAttachmentIndex);
+    for (auto& [id,entry]:parseAll("assets/","display/attachments",parseAttachmentDisplay))
+        mAttachmentDisplays.emplace(id,std::move(entry.first));
+    for (auto& [id,entry]:attachmentIndex) {
+        auto& [index,packName]=entry;
+        auto data=index.data ? attachmentData.find(*index.data) : attachmentData.end();
+        bool validType=index.type=="scope" || index.type=="muzzle" || index.type=="stock" || index.type=="grip"
+            || index.type=="laser" || index.type=="extended_mag" || index.type=="NONE";
+        if (!validType || data==attachmentData.end()) {
+            warn("Attachment "+id.toString()+": invalid type or missing corresponding data file"); continue;
+        }
+        index.sort=std::clamp(index.sort,0,65536);
+        if (index.display && !mAttachmentDisplays.contains(*index.display))
+            warn("Attachment "+id.toString()+": display '"+index.display->toString()+"' not found");
+        mAttachments.emplace(id,AttachmentEntry{id,std::move(index),data->second.first,std::move(packName)});
+    }
+    // Java AttachmentsTagManager scans all resource stacks, unions each list in
+    // delegate order and separates the allow_attachments/ prefix from tag IDs.
+    for (auto const& file:listFiles("data/")) {
+        auto id=fileToId(file,"data/","tacz_tags/attachments",".json");
+        if (!id) continue;
+        bool allow=id->path.starts_with("allow_attachments/") && id->path.size()>18;
+        ResourceId key=allow ? ResourceId{id->ns,id->path.substr(18)} : *id;
+        auto& entries=(allow ? mAllowAttachments : mAttachmentTags)[key];
+        for (auto const& source:resolve(file,ResourceLookup::ListedStack)) try {
+            if (!source.bytes) { warn("Cannot read attachment tags "+source.pack+"/"+file); continue; }
+            auto json=parseJsonText(*source.bytes);
+            if (!json.is_array()) throw ParseError("attachment tag is not an array");
+            std::vector<std::string> parsed;
+            for (auto const& value:json) {
+                if (!value.is_string()) throw ParseError("attachment tag entry is not a string");
+                parsed.push_back(value.get<std::string>());
+            }
+            for (auto& value:parsed) if (std::find(entries.begin(),entries.end(),value)==entries.end()) entries.push_back(std::move(value));
+        } catch (std::exception const& e) { warn("Invalid attachment tags "+source.pack+"/"+file+": "+e.what()); }
+    }
     // Locale filenames are not ResourceIds (the default pack includes tr-TR).
     for (auto code:{"en_us","zh_cn"}) {
         auto text=builtinAsset(std::string("assets/tacz/lang/")+code+".json");
@@ -364,7 +402,7 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
     }
     info(
         "Loaded " + std::to_string(mGuns.size()) + " gun(s), " + std::to_string(mAmmo.size()) + " ammo type(s), "
-        + std::to_string(mDataScripts.size()) + " gun logic script(s)"
+        + std::to_string(mAttachments.size()) + " attachment(s), " + std::to_string(mDataScripts.size()) + " gun logic script(s)"
     );
 }
 
@@ -376,6 +414,13 @@ GunEntry const* GunPackRegistry::gun(ResourceId const& id) const {
 AmmoEntry const* GunPackRegistry::ammo(ResourceId const& id) const {
     auto it = mAmmo.find(id);
     return it == mAmmo.end() ? nullptr : &it->second;
+}
+
+AttachmentEntry const* GunPackRegistry::attachment(ResourceId const& id) const {
+    auto it=mAttachments.find(id); return it==mAttachments.end() ? nullptr : &it->second;
+}
+AttachmentDisplay const* GunPackRegistry::attachmentDisplay(ResourceId const& id) const {
+    auto it=mAttachmentDisplays.find(id); return it==mAttachmentDisplays.end() ? nullptr : &it->second;
 }
 
 GunDisplay const* GunPackRegistry::gunDisplay(ResourceId const& id) const {

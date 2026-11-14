@@ -113,6 +113,7 @@ std::string itemName(GunPackRegistry const& packs,ItemIdentity const& identity,s
     std::string key=identity.id.toString();
     if (identity.kind==ItemKind::Gun) { if (auto g=packs.gun(identity.id); g && !g->index.name.empty()) key=g->index.name; }
     else if (identity.kind==ItemKind::Ammo) { if (auto a=packs.ammo(identity.id); a && !a->index.name.empty()) key=a->index.name; }
+    else if (identity.kind==ItemKind::Attachment) { if (auto a=packs.attachment(identity.id); a && !a->index.name.empty()) key=a->index.name; }
     return stripFormatting(packs.localize(key,locale));
 }
 std::optional<std::string> itemIcon(GunPackRegistry const& packs,ItemIdentity const& identity) {
@@ -122,6 +123,11 @@ std::optional<std::string> itemIcon(GunPackRegistry const& packs,ItemIdentity co
         auto display=gun && gun->index.display ? packs.gunDisplay(*gun->index.display) : nullptr;
         if (display) if (auto it=display->raw.find("slot");it!=display->raw.end() && it->is_string()) slot=ResourceId::parse(it->get<std::string>());
     } else if (identity.kind==ItemKind::Ammo) slot=packs.ammoSlot(identity.id);
+    else if (identity.kind==ItemKind::Attachment) {
+        auto attachment=packs.attachment(identity.id);
+        auto display=attachment && attachment->index.display ? packs.attachmentDisplay(*attachment->index.display) : nullptr;
+        if (display) slot=display->slot;
+    }
     if (!slot) return std::nullopt;
     auto path=assetPath(*slot,"textures",".png");
     return packs.hasFile(path) ? std::optional(path) : std::nullopt;

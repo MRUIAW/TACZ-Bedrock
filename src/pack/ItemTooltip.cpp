@@ -41,8 +41,21 @@ ItemTooltip buildItemTooltip(GunPackRegistry const& packs,ItemIdentity const& id
     // pack's formatting. Keep custom names/gun titles on the existing path.
     if (customName.empty() && identity.kind==ItemKind::Ammo)
         if (auto ammo=packs.ammo(identity.id)) title=tr(ammo->index.name);
+    if (customName.empty() && identity.kind==ItemKind::Attachment)
+        if (auto attachment=packs.attachment(identity.id); attachment && !attachment->index.name.empty()) title=tr(attachment->index.name);
     line("§r§f"+title);
     auto packName=packs.packDisplayName(identity.id,locale);
+    if (identity.kind==ItemKind::Attachment) {
+        if (auto attachment=packs.attachment(identity.id)) {
+            if (!attachment->index.tooltip.empty()) {
+                std::istringstream text(tr(attachment->index.tooltip)); std::string part;
+                while (std::getline(text,part)) line("§7"+part);
+            }
+            line("§9"+tr("tooltip.tacz.attachment."+attachment->index.type));
+            if (!packName.empty()) line("§9§o"+packName);
+        }
+        return out;
+    }
     if (identity.kind==ItemKind::Ammo) {
         if (auto ammo=packs.ammo(identity.id); ammo && !ammo->index.tooltip.empty()) line("§7"+tr(ammo->index.tooltip));
         line("§9"+tr("itemGroup.tab.tacz.ammo"));

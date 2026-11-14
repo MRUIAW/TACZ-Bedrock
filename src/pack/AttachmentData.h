@@ -1,0 +1,38 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <vector>
+#include <nlohmann/json.hpp>
+#include "pack/MeleeData.h"
+#include "pack/ResourceId.h"
+
+namespace tacz::pack {
+struct AttachmentIndexData {
+    std::string name, tooltip, type;
+    std::optional<ResourceId> data, display;
+    int sort = 0;
+    bool hidden = false, builtinAttachment = false;
+    // Java AttachmentItem fixes the stack limit independently of its index.
+    static constexpr int stackSize = 1;
+    nlohmann::json raw;
+};
+struct AttachmentData {
+    float weight = 0;
+    int extendedMagLevel = 0;
+    std::optional<float> flashHider, smokeHider, smokeSpeedScale, smokeCountScale, smokeSpreadAngle, smokeSpread;
+    nlohmann::json smokeDirection, smokeDirections;
+    std::optional<AttachmentMeleeData> melee;
+    // Preserve the entire source, including custom modifier IDs and function strings.
+    // No modifier evaluation or script compilation happens in this release.
+    nlohmann::json raw, modifier;
+};
+struct AttachmentDisplay {
+    std::optional<ResourceId> slot, model, texture;
+    std::optional<std::vector<float>> zoom, viewsFov;
+    std::optional<std::vector<int>> views;
+    bool scope = false, sight = false, showMuzzle = false, showMount = true;
+    float fov = 70, idleScopeHeightAdjust = 0, muzzleFlashOffset = 0;
+    nlohmann::json raw;
+};
+} // namespace tacz::pack

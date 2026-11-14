@@ -11,5 +11,11 @@
   "itemGroup.tab.tacz.ammo": "TAC | 弹药",
   "message.tacz.unload.no_ammo": "枪内没有可卸出的弹药。",
   "message.tacz.unload.unsupported": "这把枪不支持主动卸弹。",
-  "message.tacz.unload.cannot": "当前无法卸弹。"
+  "message.tacz.unload.cannot": "当前无法卸弹。",
+  "tooltip.tacz.attachment.scope": "瞄具",
+  "tooltip.tacz.attachment.muzzle": "枪口组件",
+  "tooltip.tacz.attachment.stock": "枪托",
+  "tooltip.tacz.attachment.grip": "握把",
+  "tooltip.tacz.attachment.laser": "激光指示器",
+  "tooltip.tacz.attachment.extended_mag": "扩容弹匣"
 }

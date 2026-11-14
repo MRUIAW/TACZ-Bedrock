@@ -35,6 +35,7 @@
 #include "gun/MeleeProtocol.h"
 #include "mod/TaczMod.h"
 #include "pack/GiveAmmoArguments.h"
+#include "pack/GiveAttachmentArguments.h"
 #include "nbt/AmmoItem.h"
 #include "nbt/GunItem.h"
 #include "nbt/PackItem.h"
@@ -80,6 +81,7 @@ struct AmmoParams {
     int count;
 };
 struct GiveAmmoParams { CommandRawText ammoIdAndCount; };
+struct GiveAttachmentParams { CommandRawText attachmentId; };
 struct AdminGunParams { CommandSelector<Actor> target; int value; };
 
 struct AnimationParams {
@@ -402,6 +404,17 @@ void registerCommands() {
                             + " speedScale=" + std::to_string(debug::bulletSpeedScale.load());
             if (auto* player = originPlayer(origin)) player->sendMessage(msg);
             output.success(msg);
+        });
+    command.overload<GiveAttachmentParams>().text("give").text("attachment").required("attachmentId")
+        .execute([](CommandOrigin const& origin,CommandOutput& output,GiveAttachmentParams const& params) {
+            auto* player=originPlayer(origin); if (!player) return output.error("Player only");
+            auto args=pack::parseGiveAttachmentArguments(params.attachmentId.mText);
+            if (args.error!=pack::GiveAmmoError::None) return output.error("Usage: /tacz give attachment <attachmentId>");
+            if (!args.id || !TaczMod::getInstance().gunPacks().attachment(*args.id))
+                return output.error("Unknown attachment id: "+params.attachmentId.mText);
+            if (!nbt::giveAttachment(*player,*args.id)) return output.error("Inventory full or tacz item BP unavailable");
+            player->sendMessage("[TACZ] Gave 1 x "+args.id->toString());
+            output.success("Gave attachment: "+args.id->toString());
         });
     auto giveAmmo=[](Player& player,pack::ResourceId const& id,int count) {
         int left=std::clamp(count,1,64*36),given=0;

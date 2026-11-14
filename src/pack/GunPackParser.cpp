@@ -338,6 +338,48 @@ GunMeleeData parseGunMelee(json const& j) {
 
 } // namespace
 
+AttachmentIndexData parseAttachmentIndex(nlohmann::json const& j) {
+    if (!j.is_object()) throw ParseError("attachment index is not an object");
+    AttachmentIndexData out; out.raw=j;
+    read(j,"name",out.name); read(j,"tooltip",out.tooltip); read(j,"type",out.type);
+    read(j,"data",out.data); read(j,"display",out.display); read(j,"sort",out.sort);
+    read(j,"hidden",out.hidden); read(j,"builtin_attachment",out.builtinAttachment);
+    return out;
+}
+
+AttachmentData parseAttachmentData(nlohmann::json const& j) {
+    if (!j.is_object()) throw ParseError("attachment data is not an object");
+    AttachmentData out; out.raw=j;
+    // Java's modifier adapter consumes arbitrary registered root keys, not just
+    // a field named modifier. Keep every root entry verbatim for future consumers.
+    out.modifier=j;
+    read(j,"weight",out.weight); read(j,"extended_mag_level",out.extendedMagLevel);
+    auto optionalFloat=[&](char const* key,std::optional<float>& value) {
+        auto it=j.find(key); if (it!=j.end() && !it->is_null()) value=numeric<float>(*it,key);
+    };
+    optionalFloat("flash_hider",out.flashHider); optionalFloat("smoke_hider",out.smokeHider);
+    optionalFloat("smoke_speed_scale",out.smokeSpeedScale); optionalFloat("smoke_count_scale",out.smokeCountScale);
+    optionalFloat("smoke_spread_angle",out.smokeSpreadAngle); optionalFloat("smoke_spread",out.smokeSpread);
+    out.smokeDirection=raw(j,"smoke_direction"); out.smokeDirections=raw(j,"smoke_directions");
+    if (auto melee=object(j,"melee")) out.melee=parseAttachmentMeleeData(*melee);
+    return out;
+}
+
+AttachmentDisplay parseAttachmentDisplay(nlohmann::json const& j) {
+    if (!j.is_object()) throw ParseError("attachment display is not an object");
+    AttachmentDisplay out; out.raw=j;
+    read(j,"slot",out.slot); read(j,"model",out.model); read(j,"texture",out.texture);
+    read(j,"scope",out.scope); read(j,"sight",out.sight); read(j,"show_muzzle",out.showMuzzle);
+    read(j,"show_mount",out.showMount); read(j,"fov",out.fov);
+    read(j,"idle_scope_height_adjust",out.idleScopeHeightAdjust); read(j,"muzzle_flash_offset",out.muzzleFlashOffset);
+    auto floats=[&](char const* key,std::optional<std::vector<float>>& values) {
+        if (auto a=array(j,key)) { values.emplace(); for (auto const& v:*a) values->push_back(numeric<float>(v,key)); }
+    };
+    floats("zoom",out.zoom); floats("views_fov",out.viewsFov);
+    if (auto a=array(j,"views")) { out.views.emplace(); for (auto const& v:*a) out.views->push_back(numeric<int>(v,"views")); }
+    return out;
+}
+
 AttachmentMeleeData parseAttachmentMeleeData(nlohmann::json const& j) {
     AttachmentMeleeData data;
     readMeleeSource(j, data);

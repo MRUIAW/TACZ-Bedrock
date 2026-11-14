@@ -11,5 +11,11 @@
   "itemGroup.tab.tacz.ammo": "TAC | Ammo",
   "message.tacz.unload.no_ammo": "The gun has no ammunition to unload.",
   "message.tacz.unload.unsupported": "This gun does not support active unloading.",
-  "message.tacz.unload.cannot": "Cannot unload ammunition right now."
+  "message.tacz.unload.cannot": "Cannot unload ammunition right now.",
+  "tooltip.tacz.attachment.scope": "Scope",
+  "tooltip.tacz.attachment.muzzle": "Muzzle",
+  "tooltip.tacz.attachment.stock": "Stock",
+  "tooltip.tacz.attachment.grip": "Grip",
+  "tooltip.tacz.attachment.laser": "Laser",
+  "tooltip.tacz.attachment.extended_mag": "Extended Mag"
 }

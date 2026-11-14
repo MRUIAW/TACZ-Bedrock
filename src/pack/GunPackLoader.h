@@ -13,6 +13,7 @@
 #include "pack/GunDisplay.h"
 #include "pack/ResourceId.h"
 #include "pack/PackItems.h"
+#include "pack/AttachmentData.h"
 
 // Discovers TACZ gun packs in a folder (same layout as Java's .minecraft/tacz)
 // and loads their common data. Mirrors GunPackLoader + CommonAssetsManager.
@@ -52,6 +53,14 @@ struct LoadedPack {
     PackMeta    meta;
 };
 
+struct AttachmentEntry {
+    ResourceId id;
+    AttachmentIndexData index;
+    AttachmentData data;
+    std::string packName;
+};
+using AttachmentTagTable = std::map<ResourceId,std::vector<std::string>>;
+
 // Retrieval operation, not file extension: Java's direct and listing APIs can
 // deliberately select different contents for the very same path.
 enum class ResourceLookup { Direct, Listed, ListedStack, ResourceStack };
@@ -82,6 +91,11 @@ public:
 
     [[nodiscard]] GunEntry const*   gun(ResourceId const& id) const;
     [[nodiscard]] AmmoEntry const*  ammo(ResourceId const& id) const;
+    [[nodiscard]] AttachmentEntry const* attachment(ResourceId const& id) const;
+    [[nodiscard]] AttachmentDisplay const* attachmentDisplay(ResourceId const& id) const;
+    [[nodiscard]] std::map<ResourceId,AttachmentEntry> const& attachments() const { return mAttachments; }
+    [[nodiscard]] AttachmentTagTable const& allowAttachments() const { return mAllowAttachments; }
+    [[nodiscard]] AttachmentTagTable const& attachmentTags() const { return mAttachmentTags; }
     [[nodiscard]] ShellDisplay const* ammoShell(ResourceId const& id) const {
         auto it=mAmmoShells.find(id); return it==mAmmoShells.end() ? nullptr : &it->second;
     }
@@ -119,6 +133,9 @@ private:
     std::vector<LoadedPack>                  mPacks;
     std::map<ResourceId, GunEntry>           mGuns;
     std::map<ResourceId, AmmoEntry>          mAmmo;
+    std::map<ResourceId,AttachmentEntry>     mAttachments;
+    std::map<ResourceId,AttachmentDisplay>   mAttachmentDisplays;
+    AttachmentTagTable mAllowAttachments, mAttachmentTags;
     std::map<ResourceId, GunDisplay>         mGunDisplays;
     std::map<ResourceId,ResourceId>          mAmmoSlots;
     std::map<ResourceId,ShellDisplay>        mAmmoShells;

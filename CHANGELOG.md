@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.75] - 2026-11-14
+
+### Added
+
+- Load attachment index/data/display and raw allow-attachment tag lists, preserving
+  modifier JSON without evaluating properties. Add `/tacz give attachment <id>`
+  with AttachmentId NBT, localized names, existing slot icons and basic tooltips.
+  See `docs/ATTACHMENT-DATA-0.4.75.md`; in-game verification pending.
+
 ## [0.4.74] - 2026-11-14
 
 ### Reverted

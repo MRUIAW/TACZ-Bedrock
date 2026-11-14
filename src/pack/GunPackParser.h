@@ -8,6 +8,7 @@
 
 #include "pack/GunData.h"
 #include "pack/GunDisplay.h"
+#include "pack/AttachmentData.h"
 
 // JSON -> data model, mirroring TACZ's Gson setup (CommonAssetsManager.GSON):
 // comments allowed, unknown keys ignored, unknown enum names become "unset",
@@ -27,6 +28,9 @@ GunData       parseGunData(nlohmann::json const& json);
 AttachmentMeleeData parseAttachmentMeleeData(nlohmann::json const& json);
 GunIndexData  parseGunIndex(nlohmann::json const& json);
 AmmoIndexData parseAmmoIndex(nlohmann::json const& json);
+AttachmentIndexData parseAttachmentIndex(nlohmann::json const& json);
+AttachmentData parseAttachmentData(nlohmann::json const& json);
+AttachmentDisplay parseAttachmentDisplay(nlohmann::json const& json);
 GunDisplay    parseGunDisplay(nlohmann::json const& json);
 AdsPreset     parseAdsPreset(nlohmann::json const& json);
 std::optional<ShellDisplay> parseAmmoShell(nlohmann::json const& json);

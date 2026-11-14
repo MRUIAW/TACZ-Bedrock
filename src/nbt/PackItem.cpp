@@ -74,6 +74,22 @@ bool giveGun(Player& player,pack::ResourceId const& id) {
         sendTrackedInventorySlot(player,slot,0,"give-gun/native-add");
     return added || stack.isNull() || player.drop(stack,false); // one gun: no partial insertion
 }
+bool giveAttachment(Player& player,pack::ResourceId const& id) {
+    if (!TaczMod::getInstance().gunPacks().attachment(id)) return false;
+    ItemStack stack;
+    stack.reinit(std::string(pack::itemType(pack::ItemKind::Attachment)),1,0);
+    if (stack.isNull()) return false;
+    writeAttachmentId(stack,id);
+    auto& inventory=player.getInventory();
+    std::vector<ItemStack> before;
+    for (int slot=0;slot<inventory.getContainerSize();++slot) before.emplace_back(inventory.getItem(slot));
+    bool added;
+    { debug::invwatch::ModWriteScope modWrite{"give-attachment/new-instance",-1,&inventory};
+      added=inventory.add(stack); }
+    for (int slot=0;slot<int(before.size());++slot) if (before[slot].isNull() && !inventory.getItem(slot).isNull())
+        sendTrackedInventorySlot(player,slot,0,"give-attachment/native-add");
+    return added || stack.isNull() || player.drop(stack,false);
+}
 namespace {
 #ifdef TACZ_CLIENT
 static_assert(std::is_same_v<decltype(&ItemStackBase::getHoverName),std::string (ItemStackBase::*)() const>);
