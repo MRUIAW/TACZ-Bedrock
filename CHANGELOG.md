@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.89] - 2026-11-15
+
+### Added
+
+- Skin color texture handle diagnostics now identify the first failed resource step: data ownership, descriptor/load state, outer block/tracker, variant, resolved block/tracker/resource and typed copy. Each owning draw reevaluates current resources; failures are never cached. Existing metadata, arm width, lifetime and publication gates remain. The supplied texture-no-handle logs do not identify the failing internal gate; this release prepares runtime diagnosis and does not claim the binding is repaired. See `docs/SKIN-HANDLE-0.4.89.md` for evidence, SDK limitations and next steps.
+
 ## [0.4.88] - 2026-11-14
 
 ### Fixed
