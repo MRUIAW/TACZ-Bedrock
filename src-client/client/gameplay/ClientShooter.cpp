@@ -989,7 +989,7 @@ bool tooltipShiftHeld() {
     auto foreground=GetForegroundWindow();
     if (foreground) GetWindowThreadProcessId(foreground,&process);
     return worldToken() && process==GetCurrentProcessId()
-        && ((GetKeyState(VK_LSHIFT)|GetKeyState(VK_RSHIFT))&0x8000)!=0;
+        && ((GetAsyncKeyState(VK_LSHIFT)|GetAsyncKeyState(VK_RSHIFT))&0x8000)!=0;
 }
 
 void inputFocusLost() {

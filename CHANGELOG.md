@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.79] - 2026-11-14
+
+### Fixed
+
+- Attachment tooltips select Shift text at the existing hover render hook, with
+  matching text/background measurement and foreground physical key polling.
+  Show up to 16 supported gun names plus the omitted count.
+- Default-off client `/tacz tooltipdiag <seconds>` (0..60, at most 64 lines)
+  records generation/render/font counts, Shift and control identity. Runtime
+  cache cadence and inventory/cursor appearance still need in-game verification;
+  see `docs/ATTACHMENT-SHIFT-0.4.79.md`.
+
 ## [0.4.78] - 2026-11-14
 
 ### Added

@@ -24,7 +24,7 @@ bool ownsClient(IClientInstance const* client); // cached identity only, no nati
 void configureUnloadKey(std::string const& text);
 void configureMeleeKey(std::string const& text);
 void inputFocusLost();
-bool tooltipShiftHeld(); // UI thread, same Win32 key-state source as existing chords
+bool tooltipShiftHeld(); // physical key state, foreground process + active world guarded
 void inventoryAction(Player const& player,int slot);
 void carriedItemSent(IClientInstance const* client);
 

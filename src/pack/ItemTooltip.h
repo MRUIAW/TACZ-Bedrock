@@ -30,6 +30,15 @@ struct ItemTooltip {
     std::optional<std::string> ammoIcon;
     std::string text() const;
 };
+// Java lays out 16 gun icons per row, with no total cap. Bedrock's text
+// adaptation bounds the names to one Java row, then states the omitted count.
+inline constexpr size_t AttachmentGunNameLimit=16;
+struct AttachmentTooltipVariants {
+    std::string collapsed,expanded;
+    std::string const& select(bool shift) const { return shift ? expanded : collapsed; }
+};
+std::vector<std::string> tooltipLines(std::string_view text);
+std::string tooltipIdentityMarker(std::string_view id);
 ItemTooltip buildItemTooltip(GunPackRegistry const&,ItemIdentity const&,std::string const& locale,
     TooltipState const& state={},std::string const& customName={});
 std::optional<int> tooltipAmmoIconLine(std::string_view drawn,std::string_view built);

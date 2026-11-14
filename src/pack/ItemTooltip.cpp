@@ -111,9 +111,13 @@ void attachmentDetails(ItemTooltip& out,AttachmentEntry const& entry,AttachmentD
         auto tags=attachmentRuleTags(packs);
         std::string type=entry.index.type;
         for (auto const& names:gun::AttachmentTypes) if (names.serialized==type) { type=names.constant; break; }
+        size_t count=0;
         for (auto const& [id,gun]:packs.guns())
-            if (gun::allowAttachment(id.toString(),entry.id.toString(),type,tags,&gun.data.allowAttachmentTypes))
-                out.lines.push_back("§7"+itemName(packs,{ItemKind::Gun,id},locale)+"§r");
+            if (gun::allowAttachment(id.toString(),entry.id.toString(),type,tags,&gun.data.allowAttachmentTypes)) {
+                if (count++<AttachmentGunNameLimit) out.lines.push_back("§7"+itemName(packs,{ItemKind::Gun,id},locale)+"§r");
+            }
+        if (count>AttachmentGunNameLimit)
+            out.lines.push_back("§7"+argument(packs.localize("tooltip.tacz.attachment.more_guns",locale),std::to_string(count-AttachmentGunNameLimit))+"§r");
     }
 }
 }
@@ -121,6 +125,24 @@ std::string ItemTooltip::text() const {
     std::string out;
     for (auto const& line:lines) { if (!out.empty()) out+='\n'; out+=line; }
     return out;
+}
+std::vector<std::string> tooltipLines(std::string_view text) {
+    std::vector<std::string> lines;
+    while (!text.empty()) {
+        auto end=text.find('\n');
+        lines.emplace_back(text.substr(0,end));
+        if (end==std::string_view::npos) break;
+        text.remove_prefix(end+1);
+    }
+    return lines;
+}
+std::string tooltipIdentityMarker(std::string_view id) {
+    // Formatting codes only. Identical visible names/modifiers must not bind
+    // different attachment allow lists to the same cached native hover content.
+    constexpr char hex[]="0123456789abcdef";
+    std::string out="§r";
+    for (unsigned char c:id) { out+="§"; out+=hex[c>>4]; out+="§"; out+=hex[c&15]; }
+    return out+"§r";
 }
 std::optional<int> tooltipAmmoIconLine(std::string_view drawn,std::string_view built) {
     auto marker=built.find(AmmoIconMarker);

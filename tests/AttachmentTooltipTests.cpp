@@ -66,9 +66,61 @@ TEST_CASE("Attachment tooltip zoom is optional display-only and Shift list uses 
     CHECK(shifted.text().find("支持枪械：")!=std::string::npos);
     auto tags=pack::attachmentRuleTags(packs); size_t expected=0;
     for (auto const& [id,gun]:packs.guns()) if (gun::allowAttachment(id.toString(),scope.id.toString(),"SCOPE",tags,&gun.data.allowAttachmentTypes)) {
-        ++expected; CHECK(shifted.text().find(pack::itemName(packs,{pack::ItemKind::Gun,id},"zh_cn"))!=std::string::npos);
+        if (expected++<pack::AttachmentGunNameLimit) CHECK(shifted.text().find(pack::itemName(packs,{pack::ItemKind::Gun,id},"zh_cn"))!=std::string::npos);
     }
-    CHECK(expected>0); CHECK(shifted.lines.size()==expected+5); // missing display removed zoom above
+    CHECK(expected>0); CHECK(shifted.lines.size()==std::min(expected,pack::AttachmentGunNameLimit)+5+(expected>pack::AttachmentGunNameLimit));
+}
+TEST_CASE("Cached attachment tooltip switches both ways without rebuilding original hover text") {
+    auto packs=tooltipPacks();
+    for (auto locale:{"en_us","zh_cn"}) {
+        pack::AttachmentTooltipVariants cached{
+            pack::buildItemTooltip(packs,scope,locale).text(),
+            pack::buildItemTooltip(packs,scope,locale,pack::TooltipState{.attachmentShift=true}).text()};
+        for (bool held:{false,true,true,false,true,false}) {
+            auto text=cached.select(held);
+            CHECK((text.find(packs.localize("tooltip.tacz.attachment.yaw.shift",locale))!=std::string::npos)==!held);
+            CHECK((text.find(packs.localize("tooltip.tacz.attachment.yaw.support",locale))!=std::string::npos)==held);
+            CHECK(pack::tooltipLines(text).front()==pack::buildItemTooltip(packs,scope,locale).lines.front());
+            CHECK(pack::tooltipLines(text).back().starts_with("§9§o"));
+        }
+    }
+}
+TEST_CASE("Attachment supported gun names have a bounded text adaptation at 0 16 17 and many guns") {
+    auto packs=tooltipPacks();
+    auto& guns=const_cast<std::map<pack::ResourceId,pack::GunEntry>&>(packs.guns());
+    REQUIRE_FALSE(guns.empty()); auto sample=guns.begin()->second;
+    auto& attachments=const_cast<std::map<pack::ResourceId,pack::AttachmentEntry>&>(packs.attachments());
+    auto attachment=attachments.at(scope.id);
+    // Explicit root rule avoids fixture tag dependencies for the boundary table.
+    attachment.id={"test","scope"}; attachments.emplace(attachment.id,attachment);
+    auto& tags=const_cast<pack::AttachmentTagTable&>(packs.allowAttachments());
+    for (size_t count:{0u,1u,16u,17u,256u}) {
+        guns.clear(); tags.clear();
+        for (size_t i=0;i<count;++i) {
+            pack::ResourceId id{"test","gun_"+std::to_string(1000+i)};
+            auto gun=sample; gun.id=id; gun.data.allowAttachmentTypes={"SCOPE"}; guns.emplace(id,gun);
+            tags[id]={"test:scope"};
+        }
+        auto identity=pack::ItemIdentity{pack::ItemKind::Attachment,attachment.id};
+        auto plain=pack::buildItemTooltip(packs,identity,"en_us");
+        auto expanded=pack::buildItemTooltip(packs,identity,"en_us",pack::TooltipState{.attachmentShift=true});
+        CAPTURE(count);
+        CHECK(expanded.lines.size()==plain.lines.size()+std::min(count,pack::AttachmentGunNameLimit)+(count>pack::AttachmentGunNameLimit));
+        CHECK((expanded.text().find("more guns")!=std::string::npos)==(count>pack::AttachmentGunNameLimit));
+        if (count>pack::AttachmentGunNameLimit) CHECK(expanded.text().find(std::to_string(count-pack::AttachmentGunNameLimit)+" more guns")!=std::string::npos);
+    }
+}
+TEST_CASE("Tooltip line splitting preserves formatting lore and empty lines") {
+    CHECK(pack::tooltipLines("").empty());
+    CHECK(pack::tooltipLines("§aTitle§r\n\n§7Lore§r")==std::vector<std::string>{"§aTitle§r","","§7Lore§r"});
+    CHECK(pack::tooltipLines("one\n")==std::vector<std::string>{"one"});
+}
+TEST_CASE("Attachment tooltip content keys distinguish equal visible titles without visible glyphs") {
+    auto first=pack::tooltipIdentityMarker("test:first"),second=pack::tooltipIdentityMarker("test:second");
+    CHECK(first!=second);
+    CHECK(pack::stripFormatting("§aSame title§r"+first)=="Same title");
+    CHECK(pack::stripFormatting("§aSame title§r"+second)=="Same title");
+    CHECK(first==pack::tooltipIdentityMarker("test:first"));
 }
 TEST_CASE("Attachment muzzle summaries ignore negative nonfinite and identity factors like Java") {
     auto packs=tooltipPacks(); auto entry=const_cast<pack::AttachmentEntry*>(packs.attachment(scope.id)); REQUIRE(entry);

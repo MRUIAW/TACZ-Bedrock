@@ -35,6 +35,12 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
                 continue;
             }
             ++tooltipCount;
+            if (key=="tooltip.tacz.attachment.more_guns") {
+                // Bedrock's bounded name list has no Java icon-grid equivalent.
+                CHECK(value==(std::string(locale)=="en_us" ? "... and %s more guns" : "……另有 %s 把支持枪械"));
+                CHECK(registry().localize(key,locale)==value.get<std::string>());
+                continue;
+            }
             REQUIRE(source.contains(key)); CHECK(value==source.at(key));
             CHECK(registry().localize(key,locale)==value.get<std::string>());
         }
@@ -44,17 +50,17 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
     CHECK(registry().packDisplayName(ak.id,"zh_CN")=="TAC Zero 默认枪械包");
     CHECK(registry().packDisplayName({"missing","x"},"zh_CN").empty());
 }
-TEST_CASE("Release manifests agree on 0.4.78 and category identity stays language neutral") {
+TEST_CASE("Release manifests agree on 0.4.79 and category identity stays language neutral") {
     auto root=std::filesystem::path(TACZ_PROJECT_DIR);
     std::ifstream toothFile(root/"tooth.json"); auto tooth=nlohmann::json::parse(toothFile);
-    CHECK(tooth.at("version")=="0.4.78");
+    CHECK(tooth.at("version")=="0.4.79");
     CHECK(tooth.at("variants").at(0).at("dependencies").at("github.com/LiteLDev/LeviLamina")=="26.60.7");
     CHECK(tooth.at("variants").at(1).at("dependencies").at("github.com/LiteLDev/LeviLamina#client")=="26.60.7");
     for (auto const& variant:tooth.at("variants"))
         CHECK(variant.at("assets").at(0).at("placements").at(0).at("dest")=="mods/tacz/");
     for (auto relative:{"packs/behavior_packs/tacz_bp/manifest.json","packs/resource_packs/tacz_rp/manifest.json"}) {
         std::ifstream file(root/relative); auto manifest=nlohmann::json::parse(file);
-        CHECK(manifest.at("header").at("version")==nlohmann::json::array({0,4,78}));
+        CHECK(manifest.at("header").at("version")==nlohmann::json::array({0,4,79}));
         for (auto const& module:manifest.at("modules")) CHECK(module.at("version")==manifest.at("header").at("version"));
         if (manifest.contains("dependencies")) for (auto const& dependency:manifest.at("dependencies"))
             CHECK(dependency.at("version")==manifest.at("header").at("version"));

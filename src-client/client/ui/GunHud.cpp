@@ -11,9 +11,13 @@
 #include <set>
 #include <type_traits>
 #include <vector>
+#include <Windows.h>
 #include <stb_image.h>
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/ListenerBase.h"
+#include "ll/api/event/command/ClientCommandRegisterEvent.h"
+#include "ll/api/command/CommandHandle.h"
+#include "ll/api/command/CommandRegistrar.h"
 #include "ll/api/event/render/UIRenderEvent.h"
 #include "ll/api/io/Logger.h"
 #include "ll/api/thread/ClientThreadExecutor.h"
@@ -85,6 +89,7 @@
 #include "net/HitFeedbackPacket.h"
 
 namespace tacz::client::hud {
+struct TooltipDiagParams { int seconds; };
 namespace {
 using Clock=std::chrono::steady_clock;
 int64_t nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
@@ -131,6 +136,39 @@ model::hud::HitMarker marker;
 struct Hit { uint64_t world; int64_t at; pack::ResourceId gun; bool head,kill; };
 std::vector<Hit> pending;
 ll::event::ListenerPtr listener;
+ll::event::ListenerPtr tooltipCommand;
+std::mutex tooltipDiagMutex;
+std::atomic<int64_t> tooltipDiagUntil{0};
+int64_t tooltipDiagStart=0,tooltipDiagLast=0;
+uint64_t tooltipBuildCalls=0,tooltipRenderCalls=0,tooltipFontCalls=0;
+unsigned tooltipDiagLines=0;
+std::set<std::string> tooltipDiagEdges;
+void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t owner=0) {
+    if (!tooltipDiagUntil.load(std::memory_order_relaxed)) return;
+    std::lock_guard lock(tooltipDiagMutex);
+    auto until=tooltipDiagUntil.load(); if (!until) return;
+    auto now=nowMs();
+    if (std::string_view(phase)=="generate") ++tooltipBuildCalls;
+    if (std::string_view(phase)=="render") ++tooltipRenderCalls;
+    if (std::string_view(phase)=="font") ++tooltipFontCalls;
+    auto key=std::string(phase)+":"+id+":"+std::to_string(shift)+":"+std::to_string(owner);
+    bool expired=now>=until;
+    // One summary per second plus a bounded set of edges, never per-frame logs.
+    bool edge=std::string_view(phase)!="font" && tooltipDiagLines<16 && tooltipDiagEdges.insert(key).second;
+    if (expired || now-tooltipDiagLast>=1000 || (edge && tooltipDiagLines<16)) {
+        if (tooltipDiagLines<62 || expired) {
+            logger().info("[tooltip-diag] elapsedMs={} phase={} id/control={} owner={} shift={} queueShift={} asyncShift={} generate={} render={} font={} thread={}{}",
+                now-tooltipDiagStart,phase,id,owner,shift,
+                ((GetKeyState(VK_LSHIFT)|GetKeyState(VK_RSHIFT))&0x8000)!=0,
+                ((GetAsyncKeyState(VK_LSHIFT)|GetAsyncKeyState(VK_RSHIFT))&0x8000)!=0,
+                tooltipBuildCalls,tooltipRenderCalls,tooltipFontCalls,
+                GetCurrentThreadId(),expired ? " END" : "");
+            ++tooltipDiagLines;
+        }
+        tooltipDiagLast=now;
+    }
+    if (expired) tooltipDiagUntil=0;
+}
 std::set<std::string> iconScreens;
 std::set<std::string> iconDiagnostics;
 model::CursorIconDiagnostics cursorDiagnostics; // cacheMutex protects diagnostic quotas
@@ -139,6 +177,7 @@ model::CursorIconDiagnostics cursorDiagnostics; // cacheMutex protects diagnosti
 std::map<InventoryItemRenderer const*,pack::SlotIconBinding> slotIdentities;
 std::map<std::string,uint64_t> iconDrawCounts;
 std::map<std::string,std::string> tooltipIcons;
+std::map<std::string,pack::AttachmentTooltipVariants> attachmentTooltips;
 uint64_t tooltipWorld=0;
 thread_local bool tooltipRendering=false;
 struct TooltipImage { float x,y; std::string path; };
@@ -504,6 +543,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipFont,ll::memory::HookPriority::Normal,Font,&Fon
     ScreenContext& screen,std::string_view str,float x,float y,mce::Color const& color,bool ignore,bool darken,bool symbol,
     mce::MaterialPtr const* material,int caret,bool shadow,float padding,mce::Color const& reset,mce::Color const& dark,
     float outline,float caretY,OffscreenCaptureDescription const& capture,bool normals) {
+    if (tooltipRendering && tooltipDiagUntil.load(std::memory_order_relaxed)) tooltipTrace("font","drawCached",shooter::tooltipShiftHeld());
     if (tooltipRendering && !tooltipImage && shooter::worldToken()) {
         std::lock_guard lock(cacheMutex);
         if (tooltipWorld==shooter::worldToken()) for (auto const& [text,path]:tooltipIcons) {
@@ -519,6 +559,55 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipFont,ll::memory::HookPriority::Normal,Font,&Fon
 LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTextRenderer,&HoverTextRenderer::$render,void,
     MinecraftUIRenderContext& context,IClientInstance& client,UIControl& owner,int pass) {
     if (!enabled || !shooter::worldToken() || !shooter::ownsClient(&client)) { origin(context,client,owner,pass); return; }
+    bool shift=shooter::tooltipShiftHeld();
+    tooltipTrace("render",owner.mName.get(),shift,reinterpret_cast<uintptr_t>(&owner));
+    // Resolve the original, unwrapped content before native cached formatting.
+    // Keep only value strings; never retain a stack, control or renderer pointer.
+    std::optional<pack::AttachmentTooltipVariants> attachment;
+    {
+        std::lock_guard lock(cacheMutex);
+        if (tooltipWorld==shooter::worldToken()) {
+            auto it=attachmentTooltips.find(mContent.get());
+            if (it!=attachmentTooltips.end()) attachment=it->second;
+        }
+    }
+    tooltipTrace(attachment ? "matched" : "native",
+        owner.mName.get()+":contentBytes="+std::to_string(mContent->size())+":formattedBytes="+std::to_string(mFormattedContent->size()),
+        shift,reinterpret_cast<uintptr_t>(&owner));
+    if (attachment) {
+        float alpha=owner.mAlpha;
+        if (!std::isfinite(alpha) || alpha<=0) return;
+        auto repo=client.getMinecraftGame_DEPRECATED().getFontRepository();
+        auto font=bitmapFont(*repo);
+        if (font) {
+            // Measure and paint the same selected text in this existing render
+            // hook. Font-only replacement would leave the native box stale.
+            auto const& value=attachment->select(shift);
+            auto lines=pack::tooltipLines(value);
+            auto const& viewport=client.getGuiData()->mScreenSizeData->clientUIScreenSize.get();
+            if (viewport.x>20 && viewport.y>20 && !lines.empty()) {
+                float width=1;
+                for (auto const& line:lines) width=std::max(width,float(context.getLineLength(*font,line,1,false)));
+                float lineHeight=std::max(1.f,font->getWrapHeight());
+                float scale=std::min({1.f,(viewport.x-16)/width,(viewport.y-16)/(lineHeight*lines.size())});
+                float height=lineHeight*static_cast<float>(lines.size())*scale;
+                width*=scale;
+                auto cursor=mCursorPosition.get();
+                float x=std::clamp(cursor.x+12.f,4.f,viewport.x-width-8.f);
+                float y=std::clamp(cursor.y+8.f,4.f,viewport.y-height-8.f);
+                context.fillRectangle(RectangleArea{x-4,x+width+4,y-4,y+height+4},mce::Color{.06f,.02f,.09f,.95f},alpha);
+                context.flushImages(White,alpha,HashedString{"ui_fillColor"});
+                TextMeasureData const measure{scale,0,false,false,false,ui::TextAlignment::Left};
+                CaretMeasureData const caret{-1,false};
+                for (auto const& line:lines) {
+                    context.drawText(*font,RectangleArea{x,x+width+1,y,y+lineHeight*scale},std::string(line),White,alpha,ui::TextAlignment::Left,measure,caret);
+                    y+=lineHeight*scale;
+                }
+                context.flushText(0,std::nullopt);
+                return;
+            }
+        }
+    }
     tooltipImage.reset();
     struct Scope { Scope(){tooltipRendering=true;} ~Scope(){tooltipRendering=false;} } scope;
     origin(context,client,owner,pass);
@@ -636,6 +725,21 @@ void draw(MinecraftUIRenderContext& context) {
 void enable() {
     configure();
     enabled=true;
+    tooltipCommand=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
+        auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("tacz","TACZ commands");
+        command.overload<TooltipDiagParams>().text("tooltipdiag").required("seconds")
+            .execute([](CommandOrigin const&,CommandOutput& output,TooltipDiagParams const& params) {
+                if (params.seconds<0 || params.seconds>60) return output.error("tooltipdiag: seconds must be 0..60 (0 stops; default off)");
+                std::lock_guard lock(tooltipDiagMutex);
+                tooltipDiagUntil=0;
+                tooltipBuildCalls=tooltipRenderCalls=tooltipFontCalls=0;
+                tooltipDiagLines=0; tooltipDiagEdges.clear();
+                tooltipDiagStart=tooltipDiagLast=nowMs();
+                if (params.seconds) tooltipDiagUntil=tooltipDiagStart+params.seconds*1000;
+                logger().info("[tooltip-diag] armed seconds={} maxLines=64 (default off; read-only)",params.seconds);
+                output.success("TACZ tooltipdiag seconds="+std::to_string(params.seconds)+"; see [tooltip-diag] in client log");
+            });
+    });
     slotHook=PackSlotIcon::hook()==0;
     slotUpdateHook=PackSlotUpdate::hook()==0;
     batchHook=PackSlotBatch::hook()==0;
@@ -647,6 +751,7 @@ void enable() {
     logger().info("[item-icons] update={} render={} batchRoute={} tooltipFont={} tooltipPaint={} (actual screen draws logged separately)",slotUpdateHook,slotHook,batchHook,tooltipFontHook,tooltipPaintHook);
     logger().info("[item-icons] flatPasses={} flying={} clone={} cursor=controller-group-match",passesHook,flyingHook,cloneHook);
     listener=ll::event::EventBus::getInstance().emplaceListener<ll::event::AfterUIRenderEvent>([](ll::event::AfterUIRenderEvent& event) {
+        if (tooltipDiagUntil.load(std::memory_order_relaxed)) tooltipTrace("frame","UI",shooter::tooltipShiftHeld());
         if (!shooter::worldToken()) return;
         auto const& tree=event.screenView().mVisualTree;
         if (!tree || !std::string_view(*tree->mRootControlName).ends_with(".hud_screen")) return;
@@ -659,7 +764,7 @@ void releaseWorld(IClientInstance const* client) {
     if (clientOwner && clientOwner!=reinterpret_cast<uintptr_t>(client)) return;
     releaseTextures(); world=0; clientOwner=0; countAt=-1; ammoGun.clear(); marker={};
     heatScale=.25f;
-    tooltipIcons.clear(); tooltipWorld=0; tooltipImage.reset();
+    tooltipIcons.clear(); attachmentTooltips.clear(); tooltipWorld=0; tooltipImage.reset();
     slotIdentities.clear();
     cursorDiagnostics.clear();
     iconDrawCounts.clear();
@@ -668,13 +773,27 @@ void releaseWorld(IClientInstance const* client) {
 void rememberTooltip(std::string text,std::string icon) {
     auto generation=shooter::worldToken(); if (!enabled || !generation) return;
     std::lock_guard lock(cacheMutex);
-    if (tooltipWorld!=generation) tooltipIcons.clear();
+    if (tooltipWorld!=generation) { tooltipIcons.clear(); attachmentTooltips.clear(); }
     tooltipWorld=generation;
     if (tooltipIcons.size()>=16) tooltipIcons.clear();
     tooltipIcons[std::move(text)]=std::move(icon);
 }
+void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants) {
+    auto generation=shooter::worldToken(); if (!enabled || !generation) return;
+    std::lock_guard lock(cacheMutex);
+    if (tooltipWorld!=generation) { tooltipIcons.clear(); attachmentTooltips.clear(); }
+    tooltipWorld=generation;
+    if (attachmentTooltips.size()>=64) attachmentTooltips.clear();
+    attachmentTooltips[variants.collapsed]=variants;
+    auto expanded=variants.expanded;
+    attachmentTooltips[std::move(expanded)]=std::move(variants);
+}
+void traceTooltipGeneration(std::string const& id,bool shift) { tooltipTrace("generate",id,shift); }
 void disable() {
     enabled=false;
+    tooltipDiagUntil=0;
+    if (tooltipCommand) ll::event::EventBus::getInstance().removeListener(tooltipCommand);
+    tooltipCommand=nullptr;
     if (slotHook) PackSlotIcon::unhook(); slotHook=false;
     if (slotUpdateHook) PackSlotUpdate::unhook(); slotUpdateHook=false;
     if (batchHook) PackSlotBatch::unhook(); batchHook=false;
@@ -687,7 +806,7 @@ void disable() {
     listener=nullptr;
     std::lock_guard lock(cacheMutex);
     releaseTextures(); world=0; clientOwner=0; countAt=-1; marker={};
-    tooltipIcons.clear(); tooltipWorld=0; tooltipImage.reset();
+    tooltipIcons.clear(); attachmentTooltips.clear(); tooltipWorld=0; tooltipImage.reset();
     slotIdentities.clear();
     cursorDiagnostics.clear();
     iconDrawCounts.clear();

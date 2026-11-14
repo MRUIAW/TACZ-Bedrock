@@ -141,6 +141,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
         auto locale=currentLanguage();
         pack::TooltipState state;
         state.attachmentShift=client::shooter::tooltipShiftHeld();
+        client::hud::traceTooltipGeneration(identity->id.toString(),state.attachmentShift);
         if (mUserData) {
             auto number=[&](std::string_view key,int fallback=0) {
                 if (!mUserData->contains(key)) return fallback;
@@ -166,9 +167,20 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
             }
         }
         auto tooltip=pack::buildItemTooltip(TaczMod::getInstance().gunPacks(),*identity,locale,state,realCustomName(*this));
+        if (identity->kind==pack::ItemKind::Attachment && !tooltip.lines.empty())
+            tooltip.lines.front()+=pack::tooltipIdentityMarker(identity->id.toString());
         for (auto const& lore:getCustomLore()) tooltip.lines.push_back("§r§7"+lore+"§r");
         auto text=tooltip.text();
         if (tooltip.ammoIcon) client::hud::rememberTooltip(text,*tooltip.ammoIcon);
+        if (identity->kind==pack::ItemKind::Attachment) {
+            auto otherState=state; otherState.attachmentShift=!state.attachmentShift;
+            auto other=pack::buildItemTooltip(TaczMod::getInstance().gunPacks(),*identity,locale,otherState,realCustomName(*this));
+            if (!other.lines.empty()) other.lines.front()+=pack::tooltipIdentityMarker(identity->id.toString());
+            for (auto const& lore:getCustomLore()) other.lines.push_back("§r§7"+lore+"§r");
+            auto otherText=other.text();
+            client::hud::rememberAttachmentTooltip(state.attachmentShift
+                ? pack::AttachmentTooltipVariants{otherText,text} : pack::AttachmentTooltipVariants{text,otherText});
+        }
         static std::atomic<int> samples=0;
         if (samples.fetch_add(1)<12) TaczMod::getInstance().getSelf().getLogger().info(
             "[pack-items] hover id={} language={} lines={} ammo={} chamber={} ammoTagPresent={} chamberTagPresent={} hideFlags={}",
