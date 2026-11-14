@@ -62,7 +62,7 @@ inline int attachmentCapacity(pack::GunData const& data,int level) {
     level=extendedMagLevel(level);
     if (!level || !data.extendedMagAmmoAmount || data.extendedMagAmmoAmount->size()<static_cast<size_t>(level))
         return data.ammoAmount;
-    return std::max(1,(*data.extendedMagAmmoAmount)[level-1]);
+    return (*data.extendedMagAmmoAmount)[level-1];
 }
 struct MagazineExchange {
     int magazine=0,returned=0;
@@ -73,6 +73,7 @@ inline MagazineExchange exchangeMagazine(int current,int capacity,bool creative,
     MagazineExchange out{std::max(0,current),0,dummy};
     if (feed==pack::FeedType::Inventory) return out;
     if (creative) { out.magazine=capacity; return out; }
+    if (current<=0) return out;
     out.magazine=0;
     if (feed==pack::FeedType::Fuel) return out;
     if (dummy) {

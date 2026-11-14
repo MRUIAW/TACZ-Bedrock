@@ -102,6 +102,7 @@ std::optional<GunItemState> readGun(ItemStack const& item) {
     }
     if (tag->contains("DummyAmmo", Tag::Int)) state.dummyAmmo = std::max(0, static_cast<int>((*tag)["DummyAmmo"]));
     if (tag->contains("MaxDummyAmmo", Tag::Int)) state.maxDummyAmmo = std::max(0, static_cast<int>((*tag)["MaxDummyAmmo"]));
+    if (tag->contains("TaczAttachmentRevision",Tag::Int)) state.attachmentRevision=static_cast<int>((*tag)["TaczAttachmentRevision"]);
     auto const& packs=TaczMod::getInstance().gunPacks();
     auto entry=packs.gun(state.gunId);
     if (entry) state.attachments=gun::readInstalledAttachments(&entry->data.allowAttachmentTypes,

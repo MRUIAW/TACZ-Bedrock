@@ -121,6 +121,7 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
         if (exchange.dummy) (*root)["DummyAmmo"]=IntTag{*exchange.dummy};
         returned=exchange.returned;
     }
+    (*root)["TaczAttachmentRevision"]=IntTag{state->attachmentRevision==std::numeric_limits<int>::max() ? 1 : state->attachmentRevision+1};
     afterGun.setUserData(std::move(root));
     changes.push_back({gunSlot,beforeGun,afterGun});
     if (itemSlot>=0) changes.push_back({itemSlot,beforeItem,afterItem});

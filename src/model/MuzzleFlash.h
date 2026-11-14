@@ -21,7 +21,7 @@ inline float scale(float configured,double ageMs) {
     float full=.5f*configured;
     return ageMs<25. ? full*static_cast<float>(ageMs/25.) : full;
 }
-// Stage 7 seam: replace with the muzzle attachment's SilenceModifier boolean.
+// Stage 7 seam: caller supplies the installed muzzle's resolved flash scale.
 // Do not infer suppression from gun IDs, sound names or animation clips.
 inline bool suppressedByAttachment(float scale=1.f) { return scale<=0; }
 inline bool available(std::optional<pack::MuzzleFlash> const& settings,int locator) {

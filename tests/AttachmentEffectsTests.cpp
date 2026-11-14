@@ -46,6 +46,7 @@ TEST_CASE("attachment capacity replaces base by clamped Java magazine level") {
         CHECK(gun::attachmentCapacity(data,level)==expected);
     data.extendedMagAmmoAmount.reset(); CHECK(gun::attachmentCapacity(data,3)==30);
     data.extendedMagAmmoAmount=std::vector<int>{}; CHECK(gun::attachmentCapacity(data,3)==30);
+    data.extendedMagAmmoAmount=std::vector<int>{0,-1,60}; CHECK(gun::attachmentCapacity(data,1)==0);
 }
 TEST_CASE("scope default zoom and model FOV use first view and Java fallback") {
     auto none=gun::scopeView(nullptr,1.4f,45); CHECK(none.zoom==1.4f); CHECK(none.modelFov==45);
@@ -72,6 +73,7 @@ TEST_CASE("magazine exchange follows Java survival and requested creative semant
     }
     CHECK(gun::exchangeMagazine(0,40,true,pack::FeedType::Magazine,{}).magazine==40);
     CHECK(gun::exchangeMagazine(35,30,false,pack::FeedType::Magazine,5,20).dummy==20);
+    CHECK(gun::exchangeMagazine(0,30,false,pack::FeedType::Magazine,25,20).dummy==25);
 }
 TEST_CASE("attachment multi slot transaction restores all touched ammo and attachment slots") {
     std::vector<gun::AttachmentSlotChange<int>> changes{{0,1,10},{1,2,20},{2,3,30},{3,4,40}};
@@ -84,6 +86,8 @@ TEST_CASE("attachment multi slot transaction restores all touched ammo and attac
         CHECK(result==(fail<0 ? gun::AttachmentCommit::Committed : gun::AttachmentCommit::RolledBack));
         CHECK(slots==(fail<0 ? std::array<int,4>{10,20,30,40} : std::array<int,4>{1,2,3,4}));
     }
+    auto rollback=gun::commitAttachmentChanges(changes,[](int,int) { throw false; },[](int,int) { return false; });
+    CHECK(rollback==gun::AttachmentCommit::RollbackFailed);
 }
 TEST_CASE("attachment static modifiers aggregate addends percentages and clamped multipliers") {
     struct Row { double base; std::vector<gun::StaticModifier> modifiers; double expected; };
@@ -140,4 +144,15 @@ TEST_CASE("attachment data applies old recoil percent and distinct inaccuracy st
         {pack::InaccuracyType::Move,4},{pack::InaccuracyType::Aim,2.5f},{pack::InaccuracyType::Sneak,3},{pack::InaccuracyType::Lie,5}})
         CHECK(pack::attachmentInaccuracy(packs,data,installed,type,5)==value);
     installed={}; CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads","ads_addend")==.2);
+}
+TEST_CASE("attachment inaccuracy callback runs before heat and retains input pose") {
+    pack::GunData data; data.inaccuracy=std::map<pack::InaccuracyType,float>{{pack::InaccuracyType::Stand,5}};
+    gun::AuthInputRing input;
+    auto original=gun::authInputInaccuracy(input,data,{},false,false);
+    auto same=gun::authInputInaccuracy(input,data,{},false,false,0,false,[](auto,float base) { return base; });
+    CHECK(original.value==same.value); CHECK(original.type==same.type); CHECK(original.samples==same.samples);
+    auto changed=gun::authInputInaccuracy(input,data,{},false,false,0,false,[](auto,float base) { return base-2; });
+    CHECK(changed.value==3);
+    data.heat=pack::GunHeatData{}; data.heat->max=10; data.heat->minInaccuracy=1; data.heat->maxInaccuracy=3;
+    CHECK(gun::authInputInaccuracy(input,data,{},false,false,5,false,[](auto,float base) { return base-2; }).value==6);
 }

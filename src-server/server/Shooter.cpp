@@ -145,6 +145,8 @@ struct ShooterState {
     int64_t initialWallBase = boltNowMs();
     int64_t heatTimestamp = -1;
     uint64_t selectionGeneration = 0;
+    gun::InstalledAttachments installedAttachments{};
+    int attachmentRevision=0;
     gun::unload::SlotStamp unloadStamp;
     uint64_t unloadGeneration = 0, unloadScope = 0;
     gun::unload::Ledger unloadLedger;
@@ -252,7 +254,8 @@ bool sameHold(int64_t key, HeldContext const& context) {
     if (context.actor != reinterpret_cast<uintptr_t>(player)
         || context.dimension != static_cast<int>(player->getDimensionId())) return false;
     auto item = nbt::readGun(player->getSelectedItem());
-    return item && context.identity == gun::HoldIdentity{found->second.selectionGeneration, player->getSelectedItemSlot(), item->gunId};
+    return item && item->attachments==context.item.attachments && item->attachmentRevision==context.item.attachmentRevision
+        && context.identity == gun::HoldIdentity{found->second.selectionGeneration, player->getSelectedItemSlot(), item->gunId};
 }
 
 bool unloadCheck(int64_t key, HeldContext& context, gun::unload::Checkpoint checkpoint) {
@@ -450,6 +453,17 @@ void observeSelection(Player& player, ShooterState& s) {
     s.observedDimension = dimension;
     auto item = nbt::readGun(player.getSelectedItem());
     gun::HandSelection next{item ? std::optional{item->gunId} : std::nullopt, player.getSelectedItemSlot()};
+    auto installed=item ? item->attachments : gun::InstalledAttachments{};
+    bool attachmentsChanged=installed!=s.installedAttachments || (item && item->attachmentRevision!=s.attachmentRevision);
+    s.attachmentRevision=item ? item->attachmentRevision : 0;
+    s.installedAttachments=std::move(installed);
+    if (next==s.selection && attachmentsChanged) {
+        ++s.selectionGeneration;
+        if (logic) logic->clearTasks(keyOf(player));
+        stopReload(player,s,"attachments changed");
+        s.charge.clear(); s.chargeActive=false;
+        s.isBolting=false; s.boltTimestamp=-1;
+    }
     {
         std::lock_guard lock(sprintMutex);
         if (sprintLifeResets.erase(keyOf(player))) {

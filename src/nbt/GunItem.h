@@ -29,6 +29,7 @@ struct GunItemState {
     std::optional<int>             dummyAmmo; // presence selects virtual reserve, including zero
     std::optional<int>             maxDummyAmmo;
     gun::InstalledAttachments      attachments{};
+    int                           attachmentRevision=0;
 };
 
 // "AUTO" / "SEMI" / "BURST" / "UNKNOWN".
