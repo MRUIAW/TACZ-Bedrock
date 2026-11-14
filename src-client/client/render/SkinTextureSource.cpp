@@ -58,6 +58,16 @@ std::mutex observerDiagnosticMutex; // Never held during native calls or logging
 std::atomic<uint64_t> revision = 0;
 std::atomic<unsigned> updatesInProgress = 0;
 bool hooked = false;
+bool lifetimeHooked = false;
+std::atomic<bool> observersReady = false;
+uint64_t lifetimeGeneration = 0, destructorCalls = 0, candidateRevocations = 0;
+ClientSkinInfoData const* candidateInfo = nullptr; // guarded by sourceMutex; never an owning pointer
+
+void revokeCandidate() {
+    if (candidateInfo) ++candidateRevocations;
+    candidateInfo = nullptr;
+    ++lifetimeGeneration;
+}
 std::thread::id renderThread;
 std::thread::id lastUpdateThread;
 uint64_t observedUpdates = 0;
@@ -80,6 +90,18 @@ LL_TYPE_INSTANCE_HOOK(ObserveClientSkinTexture, ll::memory::HookPriority::Normal
         ++observedUpdates; // Global observer, not an association with the rendered player.
     }
     origin(skin, image, cape); // never hold a TACZ lock across native engine work
+}
+
+using DestroySkinSignature = void (ClientSkinInfoData::*)();
+static_assert(std::is_same_v<decltype(&ClientSkinInfoData::$dtor), DestroySkinSignature>);
+LL_TYPE_INSTANCE_HOOK(ObserveClientSkinDestruction, ll::memory::HookPriority::Normal,
+    ClientSkinInfoData, &ClientSkinInfoData::$dtor, void) {
+    {
+        std::lock_guard lock(sourceMutex);
+        ++destructorCalls;
+        if (candidateInfo == this) revokeCandidate();
+    }
+    origin(); // never hold TACZ locks during native destruction
 }
 
 auto const* readable(SerializedSkinRef const& ref, RenderSkinTexture& out, char const* scope) {
@@ -186,6 +208,7 @@ bool diagnoseSkinThreads() {
 
 void clearSkinTextureSource() {
     std::lock_guard lock(sourceMutex);
+    revokeCandidate();
     ++revision;
     renderThread = {};
     {
@@ -198,16 +221,23 @@ void clearSkinTextureSource() {
 }
 
 void enableSkinTextureSource() {
-    if (hooked) return;
+    if (hooked || lifetimeHooked) return;
+    lifetimeHooked = ObserveClientSkinDestruction::hook() == 0;
     hooked = ObserveClientSkinTexture::hook() == 0;
-    if (!hooked) TaczMod::getInstance().getSelf().getLogger().warn(
-        "Skin update observer unavailable; native arms stay on default textures");
+    observersReady.store(hooked && lifetimeHooked);
+    TaczMod::getInstance().getSelf().getLogger().info(
+        "[arm-skin] hooks update={} dtor={} ready={} reason={}", hooked, lifetimeHooked,
+        observersReady.load(), observersReady.load() ? "observers-installed" : "skin-lifetime-observer-unavailable");
 }
 
 void disableSkinTextureSource() {
+    observersReady.store(false);
     if (hooked) ObserveClientSkinTexture::unhook();
+    if (lifetimeHooked) ObserveClientSkinDestruction::unhook();
     std::lock_guard lock(sourceMutex);
     hooked = false;
+    lifetimeHooked = false;
+    revokeCandidate();
     ++revision;
     renderThread = {};
     {
@@ -226,7 +256,8 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     }
     std::lock_guard lock(sourceMutex);
     out.revision = revision;
-    if (!hooked || updatesInProgress.load()) { out.reason = "skin-observer-unavailable-or-updating"; return out; }
+    if (!observersReady.load()) { out.reason = "skin-lifetime-observer-unavailable"; return out; }
+    if (updatesInProgress.load()) { out.reason = "skin-observer-updating"; return out; }
     auto currentThread = std::this_thread::get_id();
     if (renderThread == std::thread::id{}) renderThread = currentThread;
     if (renderThread != currentThread) { out.reason = "render-thread-changed"; return out; }
