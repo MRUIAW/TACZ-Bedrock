@@ -6,7 +6,7 @@
 
 | 项目 | 0.4.87 现状 | 0.4.89 结果 | 证据与确定性 |
 | --- | --- | --- | --- |
-| server 靶方块资格 | `holeTarget()` 精确比较 `block.getTypeName()=="minecraft:target"`；为规避旧 server MCAPI 链接缺失 | 正常路径比较实际 BlockType 主 vfptr 与 `TargetBlock::$vftable()`；旧表达式保留为 `holeTargetLegacyName` | 源码确定：`src/native/BulletHole.h:15`、`src/native/TargetBlockIdentity.cpp:77` |
+| server 靶方块资格 | `holeTarget()` 精确比较 `block.getTypeName()=="minecraft:target"`；为规避旧 server MCAPI 链接缺失 | 正常路径比较实际 BlockType 主 vfptr 与 `TargetBlock::$vftable()`；旧表达式保留为 `holeTargetLegacyName` | 源码确定：`src/native/BulletHole.h:16`、`src/native/TargetBlockIdentity.cpp:74` |
 | client 靶方块资格 | `memcpy` 读取 BlockType 的 vfptr，比较 TargetBlock MCAPI 虚表 | 保持原 client 路径 | 源码确定：`src/native/BulletHole.h:26` |
 | 命中下游 | `AmmoHitBlockEvent` 取消先返回；爆炸路径先返回；靶方块只排除弹孔 | 顺序、包和资格公式不变；正常靶方块命中预期无弹孔 | 源码确定：`src-server/server/BulletSystem.cpp:471`、`:490`；`tests/TargetBlockTests.cpp:52`，实机外观待验 |
 | 红石与钟回调 | 没有调用原生 `onProjectileHit`；当前 tacz:bullet 缺 ProjectileComponent，历史任务已搁置 | 继续搁置；恢复 vftable 不会绕开组件门禁 | 源码确定：`docs/PROJECTILE-BLOCK-26.60.md:7`、`:13`；实机应与旧版对照，不能宣称本版新增红石能力 |
@@ -20,7 +20,7 @@ SDK 服务端根目录：`C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levila
 | --- | --- |
 | `mc/world/level/block/TargetBlock.h:19`：`class TargetBlock : public ::BlockType`；`:72`：`MCAPI static void** $vftable();` | 单一非虚 BlockType 基类；本次比较对象必须是 `block.getBlockType()`，不能读 Block 实例的 vfptr |
 | `mc/world/level/block/BlockType.h:79`：`class BlockType` | BlockType 本身没有多继承或模板化基类。本次只依赖当前 SDK 的主虚表身份；不添加任意基类偏移或 RTTI 解析 |
-| 旧 client `src/native/BulletHole.h:26` 与新 server `src/native/TargetBlockIdentity.cpp:82` | 采用仓库既有 LL SDK 类型路径和相同 `memcpy` 主 vfptr 读取方式，避免指针别名访问；没有发现需要多继承修正的 SDK 结构，也不声称使用了未确认的 LL 内部辅助 API |
+| 旧 client `src/native/BulletHole.h:26` 与新 server `src/native/TargetBlockIdentity.cpp:81`；SDK `mc/world/level/block/Block.h:60` 内联返回 mBlockType | 采用仓库既有 LL SDK 类型路径和相同 `memcpy` 主 vfptr 读取方式，避免指针别名访问；没有发现需要多继承修正的 SDK 结构，也不声称使用了未确认的 LL 内部辅助 API |
 | 非标准替换类/TargetBlock 派生类 | 精确 vftable 比较不等价于 `dynamic_cast`。健康虚表下即便名称是 minecraft:target，也不会以名称覆盖不匹配结果；原版实例行为待实机，第三方替换类不在本轮等价承诺范围 |
 
 ## 启动自检与退路矩阵
@@ -61,6 +61,6 @@ SDK 服务端根目录：`C:/Users/MRUIAW/AppData/Local/.xmake/packages/l/levila
 | 3 | 靶方块接红石粉/灯，记录中央/边缘信号与命中提示，并与旧版相同枪械、距离对照 | 下游保持旧行为；原生回调仍未接入，不能把无红石输出当作 vftable 链接失败。实体命中提示与方块命中效果分别记录 |
 | 4 | 对照爆炸弹、取消 AmmoHitBlockEvent 的已有插件场景与多人观察 | 取消/爆炸顺序、既有红石与命中提示不得回归；本轮未安装或修改插件 |
 | 5 | 如正常启动，重复 `/taczhole target` 并切换世界，检查日志次数与来源 | 来源稳定，初始化日志每进程一次；命中采样受既有预算限制 |
-| 6 | 退路故障注入仅在隔离测试环境另行审批执行；本轮不修改 SDK/游戏内存以强制造故障 | 单测验证退路选择；真实 null/unreadable/SEH 注入仍待实机，旧缺导出环境不等于可测的运行时 null |
+| 6 | 隔离测试环境后续可通过调试器验证失败来源；本轮不修改 SDK/游戏内存以强制造故障 | 单测验证退路选择；真实 null/unreadable/SEH 注入仍待实机，旧缺导出环境不等于可测的运行时 null |
 
 本轮独立构建配置复制自 merge-build，只在 feat-target-vftable 构建；`_reference` 为指向主树参考资源的只读 junction。merge-build 与并行 tooltip 分支未被修改。

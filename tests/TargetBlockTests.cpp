@@ -1,4 +1,5 @@
 #include <doctest/doctest.h>
+#include <ostream>
 
 #include "model/BulletHole.h"
 #include "model/TargetBlockRules.h"
