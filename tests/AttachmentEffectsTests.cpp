@@ -44,6 +44,21 @@ TEST_CASE("attachment capacity replaces base by clamped Java magazine level") {
     data.extendedMagAmmoAmount.reset(); CHECK(gun::attachmentCapacity(data,3)==30);
     data.extendedMagAmmoAmount=std::vector<int>{}; CHECK(gun::attachmentCapacity(data,3)==30);
 }
+TEST_CASE("scope default zoom and model FOV use first view and Java fallback") {
+    auto none=gun::scopeView(nullptr,1.4f,45); CHECK(none.zoom==1.4f); CHECK(none.modelFov==45);
+    pack::AttachmentDisplay display; display.zoom=std::vector<float>{4,8}; display.viewsFov=std::vector<float>{30,20};
+    auto scope=gun::scopeView(&display,1.4f,45); CHECK(scope.zoom==4); CHECK(scope.modelFov==30);
+    display.viewsFov.reset(); display.fov=65; CHECK(gun::scopeView(&display,1.4f,45).modelFov==65);
+    display.zoom.reset(); CHECK(gun::scopeView(&display,1.4f,45).zoom==1);
+    for (float bad:{-1.f,0.f,std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+        display.zoom=std::vector<float>{bad}; display.fov=bad;
+        auto safe=gun::scopeView(&display,1.4f,45); CHECK(safe.zoom==1); CHECK(safe.modelFov==45);
+    }
+    // Removing the scope returns the exact old values, with no normalization.
+    for (float zoom:{1.f,1.25f,2.f}) for (float fov:{45.f,70.f,100.f}) {
+        auto old=gun::scopeView(nullptr,zoom,fov); CHECK(old.zoom==zoom); CHECK(old.modelFov==fov);
+    }
+}
 TEST_CASE("magazine exchange follows Java survival and requested creative semantics") {
     struct Row { bool creative; pack::FeedType feed; std::optional<int> dummy; int magazine,returned; std::optional<int> reserve; };
     for (auto row:std::vector<Row>{{true,pack::FeedType::Magazine,{},40,0,{}},

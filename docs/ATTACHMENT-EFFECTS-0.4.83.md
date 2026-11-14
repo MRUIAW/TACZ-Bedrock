@@ -38,7 +38,7 @@
 |---|---|---|
 | 1 设计 | 源码核对完成 | 本提交；未做游戏实测 |
 | 2 扩容 | 已实现，离线测试构建中 | `src/gun/AttachmentEffects.h` 容量/装卸纯函数；`src/pack/AttachmentEffects.h` exclusive 优先；`GunItem.cpp` 同 NBT 求值；服务端脚本/装弹、客户端预测/动画及 HUD 分母；`AttachmentItem.cpp` 多格事务含退弹回滚 |
-| 3 瞄具 | 待实现 | 接入方案如上 |
+| 3 瞄具 | 已实现，待双端构建/实机 | `src/gun/AttachmentEffects.h` scopeView 固定第一档；`ClientAim.cpp` 同步世界倍率/灵敏度/模型 FOV Snapshot；`GunRenderer.cpp` 使用该模型 FOV；`GunAnimation.cpp` 相机动画缩放同倍率。未装瞄具原值返回 |
 | 4 消音/静态属性 | 待实现 | 接入方案如上 |
 
 所有 Java 行为结论均为源码确定；Bedrock 视觉、库存事务与跨帧同步效果仍待实机。stencil 镜内放大、内置/变体瞄具、倍率切换和 function 脚本不在本版范围。最终构建、用例数、符号和 SHA256 将在完成实现后补充。

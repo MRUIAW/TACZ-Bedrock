@@ -1118,8 +1118,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     auto nativeProjection = camera.projectionMatrixStack->top()._m.get();
     auto nativeFov = model::projectionFov(nativeProjection);
     auto curve=visual->ads.fov ? visual->ads.fov->model : std::nullopt;
-    // Attachment variant / built-in scope viewsFov selection belongs here in stage 7.
-    auto zoomFov=visual->zoomModelFov;
+    auto zoomFov=sameAimGun ? aiming.zoomModelFov : visual->zoomModelFov;
     auto desired=model::modelAimFov(visual->idleModelFov,zoomFov,progress,curve);
     float fov = visual->idleModelFov;
     if (nativeFov > 0) {

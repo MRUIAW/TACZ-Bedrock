@@ -4,6 +4,12 @@
 #include "pack/GunPackLoader.h"
 
 namespace tacz::pack {
+inline AttachmentDisplay const* installedScope(GunPackRegistry const& packs,gun::InstalledAttachments const& installed) {
+    auto id=ResourceId::parse(installed[0]);
+    auto entry=id ? packs.attachment(*id) : nullptr;
+    return entry && (entry->index.type=="scope" || entry->index.type=="SCOPE") && entry->index.display
+        ? packs.attachmentDisplay(*entry->index.display) : nullptr;
+}
 inline nlohmann::json const* attachmentEffectData(GunPackRegistry const& packs,GunData const& gun,
     gun::InstalledAttachments const& installed,size_t slot) {
     auto id=ResourceId::parse(installed[slot]);

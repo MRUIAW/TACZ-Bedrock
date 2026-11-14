@@ -2,9 +2,19 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <cmath>
+#include "pack/AttachmentData.h"
 #include "pack/GunData.h"
 
 namespace tacz::gun {
+struct ScopeView { float zoom=1,modelFov=70; };
+inline ScopeView scopeView(pack::AttachmentDisplay const* scope,float ironZoom,float gunFov) {
+    if (!scope) return {ironZoom,gunFov};
+    float zoom=scope->zoom && !scope->zoom->empty() ? scope->zoom->front() : 1.f;
+    float fov=scope->viewsFov && !scope->viewsFov->empty() ? scope->viewsFov->front() : scope->fov;
+    return {std::isfinite(zoom) && zoom>=1 ? zoom : 1.f,
+        std::isfinite(fov) && fov>0 && fov<180 ? fov : gunFov};
+}
 // Java AttachmentDataUtils: capacity is a replacement, never an addend.
 inline int extendedMagLevel(int level) { return std::clamp(level,0,3); }
 inline int attachmentCapacity(pack::GunData const& data,int level) {

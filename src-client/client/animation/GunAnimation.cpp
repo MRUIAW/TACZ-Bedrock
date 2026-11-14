@@ -39,6 +39,7 @@
 #include "nbt/GunItem.h"
 #include "net/DebugPackets.h"
 #include "pack/GunAnimations.h"
+#include "pack/AttachmentEffects.h"
 
 namespace tacz::client::anim {
 namespace {
@@ -138,7 +139,8 @@ void refresh() {
     session->cameraAllowed = client->getScreenName().starts_with("hud_screen") && player->isAlive() && !player->isSpectator();
     if (session->entry->index.display) {
         auto const* display = TaczMod::getInstance().gunPacks().gunDisplay(*session->entry->index.display);
-        session->cameraZoom = display ? display->ironZoom : 1;
+        session->cameraZoom = gun::scopeView(pack::installedScope(TaczMod::getInstance().gunPacks(),gun->attachments),
+            display ? display->ironZoom : 1.f,display ? display->zoomModelFov : 70.f).zoom;
     }
     auto& c = session->context;
     auto const& data = session->entry->data;
