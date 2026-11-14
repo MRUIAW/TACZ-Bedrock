@@ -7,6 +7,7 @@
 #include "pack/ResourceId.h"
 #include "gun/AttachmentRules.h"
 #include "gun/HeatRules.h"
+#include "gun/InstalledAttachments.h"
 #include "nbt/AdminGunEdit.h"
 
 class ItemStack;
@@ -27,6 +28,8 @@ struct GunItemState {
     std::optional<gun::HeatState> heat; // HeatAmount float + OverHeated byte; absent on old/non-heat items
     std::optional<int>             dummyAmmo; // presence selects virtual reserve, including zero
     std::optional<int>             maxDummyAmmo;
+    gun::InstalledAttachments      attachments{};
+    int                           attachmentRevision=0;
 };
 
 // "AUTO" / "SEMI" / "BURST" / "UNKNOWN".
@@ -35,6 +38,9 @@ std::optional<pack::FireMode> parseFireModeName(std::string const& name);
 
 // The gun state of an item, or nullopt if it has no valid GunId.
 std::optional<GunItemState> readGun(ItemStack const& item);
+int magazineLevel(GunItemState const& state,pack::GunData const& data);
+int maxAmmoCount(GunItemState const& state,pack::GunData const& data);
+float adsTime(GunItemState const& state,pack::GunData const& data);
 
 // Read-only primitive/type view of item user data; also used by the animation VM.
 nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& path, std::string const& key, int mode);

@@ -339,7 +339,7 @@ void reload(HeldGun const& gun) {
     auto client = ll::service::getClientInstance();
     auto* player = client ? client->getLocalPlayer() : nullptr;
     if (!player) return;
-    if (gun.state.ammo >= data.ammoAmount) return;
+    if (gun.state.ammo >= nbt::maxAmmoCount(gun.state,data)) return;
     bool creative = player->isCreative();
     if (!creative && !data.reload.infinite && nbt::gunReserve(*player, gun.state, data, true) <= 0) return;
 

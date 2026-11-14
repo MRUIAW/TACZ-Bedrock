@@ -20,6 +20,7 @@
 #include "client/animation/GunAnimation.h"
 #include "model/CameraRecoil.h"
 #include "mod/TaczMod.h"
+#include "pack/AttachmentEffects.h"
 
 namespace tacz::client::recoil {
 namespace {
@@ -88,12 +89,15 @@ void shot(pack::GunRecoil const& data, pack::ResourceId const& gun, int64_t trig
     auto const* entry = TaczMod::getInstance().gunPacks().gun(gun);
     if (!entry) return;
     // Same-shot owned value: only newly generated curves consume this pose.
-    // Attachments remain neutral. Never rescale an existing recoil tail on exit.
+    // Copy installed modifiers once per shot; existing recoil tails keep their curve.
     auto crawl = gun::crawlRecoilMultiplier(anim::crawling(world, aiming.client, aiming.player, gun), entry->data.crawlRecoilMultiplier);
     auto modifier = model::cameraRecoilModifier(aiming.progress, aiming.ironZoom, crawl, 1);
     static std::mt19937 random{std::random_device{}()};
-    auto pitch = model::buildRecoilCurve(data.pitch, modifier, random);
-    auto yaw = model::buildRecoilCurve(data.yaw, modifier, random);
+    auto const& packs=TaczMod::getInstance().gunPacks();
+    auto pitchModifiers=pack::attachmentRecoil(packs,entry->data,aiming.attachments,"pitch");
+    auto yawModifiers=pack::attachmentRecoil(packs,entry->data,aiming.attachments,"yaw");
+    auto pitch = model::buildRecoilCurve(data.pitch, static_cast<float>(gun::evaluateModifiers(modifier,pitchModifiers)), random);
+    auto yaw = model::buildRecoilCurve(data.yaw, static_cast<float>(gun::evaluateModifiers(modifier,yawModifiers)), random);
     for (auto const& [axis, error] : {std::pair{"pitch", pitch.error}, std::pair{"yaw", yaw.error}}) {
         if (!error.empty() && warned.insert(gun.toString() + ":" + axis + ":" + error).second)
             logger().warn("[recoil] {} {} disabled: {}", gun.toString(), axis, error);

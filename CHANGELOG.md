@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.83] - 2026-11-14
+
+### Added
+
+- Installed attachment effects: extended magazine capacity and ammo return/refill on exchange; first scope zoom and model FOV; silencer muzzle flash suppression and explicit flash scale; static ADS time, recoil and inaccuracy modifiers. Reuses existing hooks and packets. No-attachment values are preserved; builtin scopes, zoom switching, stencil lenses, modifier scripts and silenced sound remain deferred. See `docs/ATTACHMENT-EFFECTS-0.4.83.md` for Java rules, offline checks and pending in-game validation.
+
 ## [0.4.82] - 2026-11-14
 
 ### Changed

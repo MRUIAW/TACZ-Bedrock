@@ -42,6 +42,9 @@
 #include "client/gameplay/ClientInputHandoff.h"
 #include "mc/deps/input/MouseAction.h"
 #include "mod/TaczMod.h"
+#include "nbt/GunItem.h"
+#include "pack/AttachmentEffects.h"
+#include "mc/world/item/ItemStack.h"
 #include "net/GunPackets.h"
 #include "debug/RenderDebug.h"
 #include "client/render/WorldFovDiagnostics.h"
@@ -338,10 +341,13 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     else if (presses % 2) toggled = !toggled;
     if (!allowed && !toggleHandoffPending) toggled = false;
     bool usable = gameplay && !reset && gun && data && display && allowed;
+    auto held=usable ? nbt::readGun(player.getSelectedItem()) : std::nullopt;
+    auto scope=gun::scopeView(held ? pack::installedScope(TaczMod::getInstance().gunPacks(),held->attachments) : nullptr,
+        display ? display->ironZoom : 1.f,display ? display->zoomModelFov : 70.f);
     if (usable) toggleHandoffPending = false;
     setTarget(usable && (holdToAim ? rightDown.load() : toggled));
     tickValid = usable;
-    adsSeconds = data ? model::effectiveAdsTime(data->aimTime) : .2f; // unmodified ads cache; attachments deferred
+    adsSeconds = data ? model::effectiveAdsTime(held ? nbt::adsTime(*held,*data) : data->aimTime) : .2f;
     if (!usable) {
         previous = current = 0;
         view.reset();
@@ -378,17 +384,17 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     if (progress >= 1 && !loggedFull && gun) {
         TaczMod::getInstance().getSelf().getLogger().info(
             "[ads] world={} gun={} full progress=1 adsSeconds={:.3f} ironZoom={:.3f} modelFov={:.2f}",
-            shooter::worldToken(), gun->toString(), adsSeconds, display ? display->ironZoom : 1,
-            display ? display->zoomModelFov : 70);
+            shooter::worldToken(), gun->toString(), adsSeconds, scope.zoom,scope.modelFov);
         loggedFull = true;
     }
     Snapshot next;
     if (gameplay && gun && data && display && allowed) {
         next = {shooter::worldToken(), reinterpret_cast<uintptr_t>(&client), reinterpret_cast<uintptr_t>(&player),
-            gun, target, progress, visual, display->ironZoom, display->zoomModelFov};
+            gun, target, progress, visual, scope.zoom, scope.modelFov};
         next.ads=display->ads;
         next.resources=resources;
         next.resetSerial=aimResetSerial;
+        if (held) next.attachments=held->attachments;
     }
     std::lock_guard lock(publishMutex);
     published = std::move(next);

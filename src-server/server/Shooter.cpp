@@ -67,6 +67,7 @@
 #include "gun/TaskPump.h"
 #include "gun/ShooterCooldowns.h"
 #include "gun/ShooterInaccuracy.h"
+#include "pack/AttachmentEffects.h"
 #include "gun/HeatSync.h"
 #include "gun/RecoilPush.h"
 #include "gun/RecoilMotionPacket.h"
@@ -144,6 +145,8 @@ struct ShooterState {
     int64_t initialWallBase = boltNowMs();
     int64_t heatTimestamp = -1;
     uint64_t selectionGeneration = 0;
+    gun::InstalledAttachments installedAttachments{};
+    int attachmentRevision=0;
     gun::unload::SlotStamp unloadStamp;
     uint64_t unloadGeneration = 0, unloadScope = 0;
     gun::unload::Ledger unloadLedger;
@@ -251,7 +254,8 @@ bool sameHold(int64_t key, HeldContext const& context) {
     if (context.actor != reinterpret_cast<uintptr_t>(player)
         || context.dimension != static_cast<int>(player->getDimensionId())) return false;
     auto item = nbt::readGun(player->getSelectedItem());
-    return item && context.identity == gun::HoldIdentity{found->second.selectionGeneration, player->getSelectedItemSlot(), item->gunId};
+    return item && item->attachments==context.item.attachments && item->attachmentRevision==context.item.attachmentRevision
+        && context.identity == gun::HoldIdentity{found->second.selectionGeneration, player->getSelectedItemSlot(), item->gunId};
 }
 
 bool unloadCheck(int64_t key, HeldContext& context, gun::unload::Checkpoint checkpoint) {
@@ -284,8 +288,8 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     api.heat           = item.heat.value_or(gun::HeatState{});
     api.heatStored     = item.heat.has_value();
     api.dummyAmmo      = item.dummyAmmo;
-    api.maxAmmo        = entry.data.ammoAmount;
-    api.magExtentLevel = 0; // extended magazines come with attachments
+    api.maxAmmo        = nbt::maxAmmoCount(item,entry.data);
+    api.magExtentLevel = nbt::magazineLevel(item,entry.data);
     api.fireMode       = item.fireMode;
     api.needCheckAmmo  = !player.isCreative();
     api.consumesAmmo   = true; // TACZ GunConfig.CREATIVE_PLAYER_CONSUME_AMMO default
@@ -393,7 +397,9 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         // retain its result through burst callbacks; a later shootOnce prepares again.
         auto inaccuracy = gun::authInputInaccuracy(hitinput::snapshot(*p), *a.data, a.fireMode,
             model::fullyAimed(a.aimingProgress), p->isSneaking(), a.heat.amount,
-            gun::nativeCrawl(p->isCrawling(), p->isSwimming()));
+            gun::nativeCrawl(p->isCrawling(), p->isSwimming()),[&](auto type,float base) {
+                return pack::attachmentInaccuracy(TaczMod::getInstance().gunPacks(),*a.data,context->item.attachments,type,base);
+            });
         // Shared immutable registry object, as in Java (not a per-shot copy).
         // reloadGunPacks is called only by mod load, before shooter enable;
         // all tasks are destroyed on world end/disable. Runtime pack reload is
@@ -447,6 +453,17 @@ void observeSelection(Player& player, ShooterState& s) {
     s.observedDimension = dimension;
     auto item = nbt::readGun(player.getSelectedItem());
     gun::HandSelection next{item ? std::optional{item->gunId} : std::nullopt, player.getSelectedItemSlot()};
+    auto installed=item ? item->attachments : gun::InstalledAttachments{};
+    bool attachmentsChanged=installed!=s.installedAttachments || (item && item->attachmentRevision!=s.attachmentRevision);
+    s.attachmentRevision=item ? item->attachmentRevision : 0;
+    s.installedAttachments=std::move(installed);
+    if (next==s.selection && attachmentsChanged) {
+        ++s.selectionGeneration;
+        if (logic) logic->clearTasks(keyOf(player));
+        stopReload(player,s,"attachments changed");
+        s.charge.clear(); s.chargeActive=false;
+        s.isBolting=false; s.boltTimestamp=-1;
+    }
     {
         std::lock_guard lock(sprintMutex);
         if (sprintLifeResets.erase(keyOf(player))) {
@@ -911,7 +928,7 @@ char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClient
 // AbstractGunItem.canReload: not full, and (outside creative) ammo in the inventory.
 bool canReload(Player& player, nbt::GunItemState const& item, pack::GunEntry const& entry) {
     auto const& data = entry.data;
-    if (item.ammo >= data.ammoAmount) return false;
+    if (item.ammo >= nbt::maxAmmoCount(item,data)) return false;
     if (data.reload.type == pack::FeedType::Inventory) return false;
     if (player.isCreative() || data.reload.infinite) return true;
     return nbt::gunReserve(player, item, data, true) > 0;
@@ -1187,7 +1204,7 @@ void tickAim(Player& player, ShooterState& s) {
     } else {
         s.aimingProgress = model::advanceAimProgress(s.aimingProgress, s.isAiming,
             s.aimingTimestamp < 0 ? 50 : std::max<int64_t>(0, now - s.aimingTimestamp),
-            model::effectiveAdsTime(entry->data.aimTime)); // ads cache base until attachments are implemented
+            model::effectiveAdsTime(nbt::adsTime(*item,entry->data)));
         applyMovement(player, model::movementModifier(entry->data.movementSpeed, s.isAiming, gun::isReloading(s.reloadState)));
     }
     applySprintPolicy(player, s); // includes valid held-trigger intent even without known gun data

@@ -39,6 +39,7 @@
 #include "nbt/GunItem.h"
 #include "net/DebugPackets.h"
 #include "pack/GunAnimations.h"
+#include "pack/AttachmentEffects.h"
 
 namespace tacz::client::anim {
 namespace {
@@ -138,7 +139,8 @@ void refresh() {
     session->cameraAllowed = client->getScreenName().starts_with("hud_screen") && player->isAlive() && !player->isSpectator();
     if (session->entry->index.display) {
         auto const* display = TaczMod::getInstance().gunPacks().gunDisplay(*session->entry->index.display);
-        session->cameraZoom = display ? display->ironZoom : 1;
+        session->cameraZoom = gun::scopeView(pack::installedScope(TaczMod::getInstance().gunPacks(),gun->attachments),
+            display ? display->ironZoom : 1.f,display ? display->zoomModelFov : 70.f).zoom;
     }
     auto& c = session->context;
     auto const& data = session->entry->data;
@@ -151,8 +153,8 @@ void refresh() {
     if (data.reload.type == pack::FeedType::Inventory)
         c.ammo = nbt::gunReserve(*player, *gun, data, !player->isCreative());
     c.barrel = data.bolt != pack::Bolt::OpenBolt && gun->barrel;
-    c.maxAmmo = data.ammoAmount;
-    c.magExtent = 0; // attachments are not implemented, not a guessed extension level
+    c.maxAmmo = nbt::maxAmmoCount(*gun,data);
+    c.magExtent = nbt::magazineLevel(*gun,data);
     c.ammoToConsume = player->isCreative() || data.reload.infinite || nbt::gunReserve(*player, *gun, data, true) > 0;
     if (!hand.puttingAway) {
         session->itemState = gun;
@@ -408,6 +410,8 @@ void update() {
     published.cameraAllowed = session && session->cameraAllowed;
     published.cameraAim = session ? session->context.aimingProgress : 0;
     published.cameraZoom = session ? session->cameraZoom : 1;
+    published.muzzleFlashScale=session && session->itemState
+        ? pack::attachmentFlashScale(TaczMod::getInstance().gunPacks(),session->entry->data,session->itemState->attachments) : 1.f;
     if (debug::freezePose && currentGun == publishedGun && published.world == world) return;
     model::GunRenderState renderState;
     pack::RenderAttachments attachments{};

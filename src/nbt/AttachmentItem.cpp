@@ -7,10 +7,13 @@
 #include "gun/AttachmentInstall.h"
 #include "model/InventorySlotSync.h"
 #include "pack/AttachmentCompatibility.h"
+#include "pack/AttachmentEffects.h"
+#include "nbt/AmmoItem.h"
 #include "mod/TaczMod.h"
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/deps/nbt/CompoundTagVariant.h"
 #include "mc/deps/nbt/ByteTag.h"
+#include "mc/deps/nbt/IntTag.h"
 #include "mc/deps/nbt/StringTag.h"
 #include "mc/world/item/ItemStack.h"
 #include "mc/world/item/SaveContext.h"
@@ -107,7 +110,56 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
             return "Cannot write attachment NBT";
         if (decision.action==AttachmentExchangeAction::InstallAndReturnOldToSource) afterItem=old;
     }
+    std::vector<AttachmentSlotChange<ItemStack>> changes;
+    int returned=0,capacity=entry->data.ammoAmount,overflow=0;
+    if (type=="EXTENDED_MAG") {
+        auto installedNow=readInstalledAttachments(allowed,bridge.read);
+        capacity=attachmentCapacity(entry->data,pack::attachmentMagLevel(packs,entry->data,installedNow));
+        auto exchange=exchangeMagazine(state->ammo,capacity,player.isCreative(),entry->data.reload.type,
+            state->dummyAmmo,state->maxDummyAmmo);
+        (*root)["GunCurrentAmmoCount"]=IntTag{exchange.magazine};
+        if (exchange.dummy) (*root)["DummyAmmo"]=IntTag{*exchange.dummy};
+        returned=exchange.returned;
+    }
+    (*root)["TaczAttachmentRevision"]=IntTag{state->attachmentRevision==std::numeric_limits<int>::max() ? 1 : state->attachmentRevision+1};
     afterGun.setUserData(std::move(root));
+    changes.push_back({gunSlot,beforeGun,afterGun});
+    if (itemSlot>=0) changes.push_back({itemSlot,beforeItem,afterItem});
+    if (returned>0) {
+        auto ammo=entry->data.ammoId ? packs.ammo(*entry->data.ammoId) : nullptr;
+        if (!ammo) return "Ammo data unavailable; no items changed";
+        ItemStack incoming; incoming.reinit("tacz:ammo",1,0);
+        if (incoming.isNull()) return "Cannot create returned ammo; no items changed";
+        auto ammoTag=std::make_unique<CompoundTag>();
+        (*ammoTag)["AmmoId"]=StringTag{entry->data.ammoId->toString()};
+        incoming.setUserData(std::move(ammoTag));
+        int remaining=returned,limit=pack::ammoStackLimit(ammo->index.stackSize);
+        // Plan against the post-exchange inventory, including the newly freed source.
+        for (int pass=0;pass<2 && remaining;++pass) for (int slot=0;slot<size && remaining;++slot) {
+            if (slot==gunSlot) continue;
+            auto found=std::find_if(changes.begin(),changes.end(),[&](auto const& c) { return c.slot==slot; });
+            ItemStack target(found!=changes.end() ? found->after : inventory.getItem(slot));
+            bool vacant=target.isNull();
+            if ((pass==0 && vacant) || (pass==1 && !vacant)) continue;
+            if (!vacant && (target.getTypeName()!=incoming.getTypeName() || target.getAuxValue()!=incoming.getAuxValue()
+                || !target.hasSameUserData(incoming))) continue;
+            int count=vacant ? 0 : int(target.mCount);
+            int add=std::min(remaining,std::max(0,limit-count));
+            if (!add) continue;
+            ItemStack next(vacant ? incoming : target); next.set(count+add);
+            if (found==changes.end()) changes.push_back({slot,inventory.getItem(slot),next});
+            else found->after=next;
+            remaining-=add;
+        }
+        overflow=remaining;
+        if (overflow) {
+            // Keep undelivered rounds on the gun until giveAmmo acknowledges an
+            // inventory insert/drop, exactly like the existing unload path.
+            auto pending=changes.front().after.mUserData->clone();
+            (*pending)["GunCurrentAmmoCount"]=IntTag{overflow};
+            changes.front().after.setUserData(std::move(pending));
+        }
+    }
     auto matches=[&](int slot,ItemStack const& expected) {
         return serialize(inventory.getItem(slot))->toSnbt(SnbtFormat::Minimize)==serialize(expected)->toSnbt(SnbtFormat::Minimize);
     };
@@ -115,17 +167,31 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
         debug::invwatch::ModWriteScope scope{detach ? "attachment-detach" : "attachment-attach",slot,&inventory};
         model::writeServerInventorySlot(inventory,slot,value);
     };
-    auto committed=commitAttachmentSlots(gunSlot,beforeGun,afterGun,itemSlot,beforeItem,afterItem,write,matches);
+    auto committed=commitAttachmentChanges(changes,write,matches);
     // Both full stack values are now committed (or restored). Same-slot tracked
     // sync updates the transaction baseline even for equal-count NBT changes.
-    sendTrackedInventorySlot(player,gunSlot,beforeGun.mCount,"attachment/gun");
-    if (itemSlot>=0) sendTrackedInventorySlot(player,itemSlot,beforeItem.mCount,"attachment/item");
+    for (auto const& change:changes) sendTrackedInventorySlot(player,change.slot,change.before.mCount,"attachment/exchange");
     if (committed==AttachmentCommit::RollbackFailed) {
         TaczMod::getInstance().getSelf().getLogger().error("[attachment] inventory rollback failed player={} gunSlot={} itemSlot={}",
             player.getRealName(),gunSlot,itemSlot);
         return "Attachment transaction rollback failed; inventory was resynchronized, check server log";
     }
     if (committed==AttachmentCommit::RolledBack) return "Attachment transaction failed; original items restored";
+    if (overflow) {
+        auto expected=serialize(player.getSelectedItem())->toSnbt(SnbtFormat::Minimize);
+        auto valid=[&] { return player.getSelectedItemSlot()==gunSlot
+            && serialize(player.getSelectedItem())->toSnbt(SnbtFormat::Minimize)==expected; };
+        int delivered=giveAmmo(player,*entry->data.ammoId,overflow,valid);
+        if (delivered>0 && valid()) {
+            auto pending=readGun(player.getSelectedItem());
+            if (pending) { pending->ammo=overflow-delivered; writeSelectedGun(player,*pending,"attachment-ammo-return"); }
+        }
+        if (delivered<overflow) player.sendMessage("[TACZ] Some magazine ammo could not be dropped; remaining rounds retained in gun");
+        returned-=overflow-delivered;
+    }
+    if (type=="EXTENDED_MAG") player.sendMessage("[TACZ] Magazine capacity="+std::to_string(capacity)
+        +", returned="+std::to_string(returned)+(player.isCreative() ? "; creative magazine filled, no ammo returned"
+            : "; magazine unloaded, chamber retained"));
     return {};
 }
 }
