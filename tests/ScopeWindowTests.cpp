@@ -4,6 +4,7 @@
 #include <iostream>
 #include <chrono>
 #include "model/ScopeWindow.h"
+#include "model/ScopePerformance.h"
 #include "model/RigidGunModel.h"
 #include "model/AttachmentPlacement.h"
 #include "model/GunModelRules.h"
@@ -197,6 +198,16 @@ TEST_CASE("Scope upload batch preserves fragments attributes origins and range o
             CHECK(cursor==batch.vertices.size()); CHECK(reusable(batch,batch));
         }
 }
+TEST_CASE("Scope performance defaults to safe per-group submissions and validates experimental opt-in") {
+    PerformanceMode mode;
+    CHECK_FALSE(mode.mergedRanges());
+    CHECK_FALSE(mode.set(-1)); CHECK_FALSE(mode.mergedRanges());
+    CHECK_FALSE(mode.set(2)); CHECK_FALSE(mode.mergedRanges());
+    CHECK(mode.set(1)); CHECK(mode.mergedRanges());
+    CHECK_FALSE(mode.set(3)); CHECK(mode.mergedRanges());
+    CHECK(mode.set(0)); CHECK_FALSE(mode.mergedRanges());
+    PerformanceMode nextSession; CHECK_FALSE(nextSession.mergedRanges());
+}
 TEST_CASE("Scope upload reuse has zero tolerance even within a tenth pixel") {
     Batch batch; batch.append(0,quad(),{0,0,0});
     for (float pixels:{0.f,.025f,.099f,.101f,.25f,1.f}) {
@@ -323,7 +334,7 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
              << " gunOutput=" << gunRemaining << " (CPU reference only, not upload/GPU timing)\n";
         // Timed section contains only the renderer's conservative bounds + pure clipping.
         // Pack loading, UV splitting, test assertions and GPU work are deliberately outside it.
-        double boundsMs=0,clipMs=0,maxMs=0; size_t checksum=0;
+        double boundsMs=0,clipMs=0,maxMs=0,referenceMs=0; size_t checksum=0,referenceChecksum=0;
         constexpr int iterations=24;
         for (int iteration=0;iteration<iterations;++iteration) {
             auto frameStart=std::chrono::steady_clock::now();
@@ -338,17 +349,24 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
                     auto start=std::chrono::steady_clock::now();
                     bool distant=disjoint(source[i],matrix,mask);
                     boundsMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                    if (distant) { checksum+=source[i].size(); continue; }
+                    if (distant) { checksum+=source[i].size(); referenceChecksum+=source[i].size(); continue; }
                     start=std::chrono::steady_clock::now();
                     auto cut=subtract(source[i],matrix,mask);
                     clipMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
                     checksum+=cut.untouched.size()+cut.clipped.size();
+                    start=std::chrono::steady_clock::now();
+                    auto original=reference::subtract(source[i],matrix,mask);
+                    referenceMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                    referenceChecksum+=original.untouched.size()+original.clipped.size();
                 }
             };
             measure(rigid.groups,gunSource,gf,false); measure(attachment.groups,attachmentSource,af,true);
             maxMs=std::max(maxMs,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-frameStart).count());
         }
+        CHECK(checksum==referenceChecksum);
         std::cout << "[scope-bench] AK47 ACOG p=" << p << " N=" << iterations << " boundsMean=" << boundsMs/iterations
-            << " clipMean=" << clipMs/iterations << " frameMax=" << maxMs << " ms checksum=" << checksum << " GPU-unavailable\n";
+            << " clipMean=" << clipMs/iterations << " referenceClipMean=" << referenceMs/iterations
+            << " pairedFrameMax=" << maxMs << " ms checksum=" << checksum << " referenceChecksum=" << referenceChecksum
+            << " GPU-unavailable (paired frame includes old and new clipping)\n";
     }
 }
