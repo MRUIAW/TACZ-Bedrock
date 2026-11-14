@@ -33,6 +33,10 @@ static_assert(std::is_same_v<decltype(&ClientSkinInfoData::$updateSkin), UpdateS
 static_assert(std::is_same_v<decltype(&ClientSkinInfoData::$dtor), void (ClientSkinInfoData::*)()>);
 static_assert(sizeof(ClientSkin) == 384 && sizeof(ClientSkinInfoData) == 328);
 static_assert(sizeof(mce::ClientTexture) == 16);
+static_assert(static_cast<unsigned>(SharedTypes::persona::ArmSizeType::Slim)
+    == static_cast<unsigned>(model::SkinArmSize::Slim));
+static_assert(static_cast<unsigned>(SharedTypes::persona::ArmSizeType::Wide)
+    == static_cast<unsigned>(model::SkinArmSize::Wide));
 
 std::mutex sourceMutex, observerDiagnosticMutex;
 std::atomic<uint64_t> revision = 0;
@@ -158,8 +162,8 @@ bool textureHandle(BedrockTextureData const& data, RenderSkinTexture& out) {
                 + offsetof(mce::PerFrameHandleTracker, mIsValid), valid) || valid != 1
             || !field(resolvedBlock.get(), offsetof(ResolvedBlock, mResource), resource) || !resource) return false;
     }
-    // Copy from the already validated, locally retained block rather than copying
-    // a racing native ClientTexture. ClientTexture's inherited block is public.
+    // Guard the typed native copy, then replace its block with the validated
+    // retained block. No byte-cast object is allowed to reach renderMesh.
     alignas(mce::ClientTexture) unsigned char storage[sizeof(mce::ClientTexture)]{};
     auto held = reinterpret_cast<mce::ClientTexture*>(storage);
     if (!retainTexture(storage, &data.mClientTexture.get())) return false;
@@ -369,7 +373,11 @@ RenderSkinTexture findRenderSkinTexture(IClientInstance& client, LocalPlayer& pl
     evidence.loaded = (load & static_cast<uint8_t>(TextureLoadState::LoadedBit)) != 0;
     evidence.missing = missing == static_cast<uint8_t>(IsMissingTexture::Yes);
     if (out.width != local.width || out.height != local.height) { out.reason = "texture-size-mismatch"; return out; }
+    auto queryBefore = queryIntercepts.load(), sehBefore = sehIntercepts.load();
     if (evidence.loaded && !evidence.missing) evidence.handle = textureHandle(*data, out);
+    if (queryIntercepts.load() != queryBefore || sehIntercepts.load() != sehBefore) {
+        out.reason = "texture-handle-unreadable"; out.handle.reset(); failLayout(); return out;
+    }
     auto selection = model::selectArmSkin(evidence);
     out.reason = selection.reason;
     if (updatesInProgress.load() || revision.load() != out.revision || shooter::worldToken() != world) {

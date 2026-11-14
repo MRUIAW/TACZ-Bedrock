@@ -24,7 +24,7 @@
 | C：player.mSkin 直接取 GPU 纹理 | SerializedSkinRef/Impl 只有 serialized 元数据和 CPU 图像，没有当前 ClientTexture；重新上传违反任务 | 不采用 |
 | C：update 返回立即复制 GPU 句柄，之后只用 weak texture | update 的 valid+dirty 可能早于 frameUpdate 纹理发布；旧 weak texture 存活不证明属于新请求 | 不采用；每 draw 重新校验 dirty 和实际 GPU 资源 |
 
-源码文件简写 S=src-client/client/render/SkinTextureSource.cpp，M=src-client/client/render/SkinBindingMemory.h，P=src-client/client/render/SkinBindingSnapshot.h，R=src/model/SkinBindingRules.h。准确定位可按下表符号检索；最终行号在验证后更新。
+源码文件简写 S=src-client/client/render/SkinTextureSource.cpp，M=src-client/client/render/SkinBindingMemory.h，P=src-client/client/render/SkinBindingSnapshot.h，R=src/model/SkinBindingRules.h。关键入口：S:84 update、S:117 dtor、S:142 textureHandle、S:173 diag、S:247 clear、S:254 enable、S:280 find、S:383 决策日志；符号名同时供升级后检索。
 
 | 步骤 | 源码 | 源码确定的行为 |
 | --- | --- | --- |
@@ -110,6 +110,16 @@ classicArmWidth 对 custom/customslim 做 ASCII 大小写不敏感比较，经�
 
 ## 离线验证
 
+| 改动文件 | 作用 |
+| --- | --- |
+| src-client/client/render/SkinTextureSource.cpp、.h | 双 hook、回调目录、单 info 选择、发布门禁和诊断 |
+| src-client/client/render/SkinBindingMemory.h、SkinBindingSnapshot.h | 页面/SEH、shared_ptr ABI 保护和有界元数据快照 |
+| src-client/client/render/PlayerArms.cpp | 提前准备默认纹理，瞬时 PNG 失败保留已就绪默认 |
+| src/model/ArmSkinRules.h、SkinBindingRules.h | 几何名优先、身份/世代/格式/回退分类纯规则 |
+| tests/ArmSkinRulesTests.cpp、SkinBindingRulesTests.cpp | 既有规则调整和 8 个新增表驱动用例 |
+| xmake.lua、tooth.json、两 pack manifest、tests/ItemTooltipTests.cpp、README.md | 仅版本相关字符串同步；LL 26.60.7 不变 |
+| CHANGELOG.md、docs/ROADMAP.md、本文 | 发布说明、备注（状态符号不变）、证据与升级清单 |
+
 | 项目 | 结果 |
 | --- | --- |
 | 已提交阶段 | 99778d3 计划；73e4321 根因/设计；b4b466e 批准 dtor 与门禁；c53d2a3 取纹理与规则；8c33142 版本同步 |
@@ -119,6 +129,7 @@ classicArmWidth 对 custom/customslim 做 ASCII 大小写不敏感比较，经�
 | packet | python scripts/check-packet-handlers.py：25 包、0 缺失、0 错误 |
 | symbol_missing/weak、SHA256、EXE 时间戳 | 待双端构建完成填写，不采用旧产物冒充 |
 | 源码搜索 | SkinTextureSource.cpp 无旧 ThreadOwner 字段读取、无 registry.view/storage；无新增包/MCNAPI/RVA/手写修饰名 |
+| 文本 | 18 个改动文件按字节校验，全部 CRLF、UTF-8 无 BOM；git diff --check 通过 |
 | 实机/部署 | 未执行 |
 
 ## Hook 清单与升级核对表
