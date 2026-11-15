@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.99] - 2026-11-15
+
+### Added
+- Refit screen (stage 7). `Z` (key `tacz_refit`) or `/tacz refit` opens a self-drawn screen for the held gun: the six
+  attachment slots (scope, muzzle, stock, grip, laser, extended mag), the installable attachments from the inventory for
+  the selected slot (8 per page, paged), and an Unload button per installed slot. Slots the gun does not allow are dimmed.
+  It refuses to open without a held gun, for a spectator, for a locked gun, or while charging, and closes by itself if the
+  held slot or gun changes. `Esc` closes it. Text comes from the language files (Java key names reused; new strings under
+  `gui.tacz.refit.*`). Not in this version: 3D gun view, variants, adapters, laser colour, icons.
+- Two optional packets, `RefitRequestPacket` (client to server) and `RefitResultPacket` (server to client), protocol
+  revision 1. Install carries the inventory slot of the attachment; unload carries the attachment type. The server never
+  trusts a client-claimed attachment type: it reuses the existing `/tacz attach` and `/tacz detach` transactions and their
+  rules (lock, allow list, free slot, atomic commit with rollback). Each request runs once (forward-only sequence per
+  player), is refused as stale if the held slot or gun id no longer matches, and always gets exactly one result.
+  The screen never predicts an install; it redraws from the inventory the server syncs back, and a request with no reply
+  after 3 seconds reports "no response". A server without the packet shows "not supported" and sends nothing.
+
 ## [0.4.98] - 2026-11-15
 
 ### Fixed
