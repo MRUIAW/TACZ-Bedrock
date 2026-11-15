@@ -5,6 +5,7 @@
 #include "server/BulletSystem.h"
 #include "server/ServerProbe.h"
 #include "server/Shooter.h"
+#include "server/Refit.h"
 #include "server/HitInput.h"
 #include "nbt/PackItem.h"
 #include "nbt/StackLimitProbe.h"
@@ -60,6 +61,7 @@ bool TaczMod::enable() {
     server::hitinput::enable();
     server::bullet::enable();
     server::shooter::enable();
+    server::refit::enable();
 #ifdef TACZ_CLIENT
     client::probe::enable();
     client::shooter::enable();
@@ -85,6 +87,7 @@ bool TaczMod::disable() {
     client::bullet::disable();
     client::probe::disable();
 #endif
+    server::refit::disable();
     server::shooter::disable();
     server::hitinput::disable();
     server::bullet::disable();

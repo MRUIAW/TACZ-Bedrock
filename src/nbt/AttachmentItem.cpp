@@ -45,7 +45,8 @@ ItemStack restore(CompoundTag const& saved) {
         (*native)["Name"]=(*native)["id"].get<StringTag>();
     return ItemStack::fromTag(*native);
 }
-std::string change(Player& player,int sourceSlot,std::string const& requested,bool detach) {
+std::string change(Player& player,int sourceSlot,std::string const& requested,bool detach,
+    std::optional<gun::AttachmentRejection>& rejection) {
     using namespace gun;
     auto& inventory=player.getInventory();
     int size=inventory.getContainerSize(),gunSlot=player.getSelectedItemSlot();
@@ -88,7 +89,7 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
         freeSlot=slot; input.freeSlots=1; break;
     }
     auto decision=detach ? decideAttachmentUnload(input) : decideAttachmentRefit(input);
-    if (!decision.accepted()) return attachmentRejectionText(decision.rejection);
+    if (!decision.accepted()) { rejection=decision.rejection; return attachmentRejectionText(decision.rejection); }
     if (!detach && source.mCount!=1) return "Attachment stack count must be exactly one";
     // A nonempty unreadable old compound must never be silently overwritten.
     if (installed && old.isNull() && installed->contains("tag",Tag::Compound))
@@ -195,12 +196,22 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
     return {};
 }
 }
+RefitOutcome attachInventoryItemDetailed(Player& player,int sourceSlot) {
+    RefitOutcome outcome;
+    try { outcome.error=change(player,sourceSlot,{},false,outcome.rejection); }
+    catch (std::exception const& e) { outcome.error=std::string("Attachment operation failed: ")+e.what(); }
+    return outcome;
+}
+RefitOutcome detachInventoryItemDetailed(Player& player,std::string const& type) {
+    RefitOutcome outcome;
+    try { outcome.error=change(player,-1,type,true,outcome.rejection); }
+    catch (std::exception const& e) { outcome.error=std::string("Attachment operation failed: ")+e.what(); }
+    return outcome;
+}
 std::string attachInventoryItem(Player& player,int sourceSlot) {
-    try { return change(player,sourceSlot,{},false); }
-    catch (std::exception const& e) { return std::string("Attachment operation failed: ")+e.what(); }
+    return attachInventoryItemDetailed(player,sourceSlot).error;
 }
 std::string detachInventoryItem(Player& player,std::string const& type) {
-    try { return change(player,-1,type,true); }
-    catch (std::exception const& e) { return std::string("Attachment operation failed: ")+e.what(); }
+    return detachInventoryItemDetailed(player,type).error;
 }
 }
