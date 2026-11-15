@@ -4,9 +4,13 @@ The animation files and default state-machine script here are unmodified copies 
 the Java TACZ reference (`src/main/resources/assets/tacz/animations` and the default gun
 pack's `assets/tacz/scripts`). They are covered by this project's GPL-3.0 licence.
 
-`textures/` contains 26 unmodified, authorized TACZ jar-resource PNGs from
+`textures/` contains 31 unmodified, authorized TACZ jar-resource PNGs from
 `src/main/resources/assets/tacz/textures`: 22 normal crosshairs, one hit marker,
-and three fire-mode HUD icons. No third-party gunpack assets are copied here.
+four HUD images (three fire-mode icons and the heat base), and the four refit
+screen images in `gui/` (`refit_slot`, `refit_slot_icons`, `refit_unload`,
+`refit_turn_page`). Java TACZ assets are CC BY-NC-ND 4.0 (reference `readme.md`),
+so these files stay byte-identical to the originals. No third-party gunpack assets
+are copied here.
 Tests compare these files with the reference and the binary-embedded bytes.
 
 `tacz.builtin_assets` embeds them into both the mod and test executable. Gun packs

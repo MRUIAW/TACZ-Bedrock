@@ -43,6 +43,7 @@
 #include "mc/world/item/ItemStack.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/ui/ActionBar.h"
+#include "client/ui/UiImages.h"
 #include "gun/AttachmentCommand.h"
 #include "gun/AttachmentInstall.h"
 #include "gun/RefitProtocol.h"
@@ -52,6 +53,7 @@
 #include "nbt/PackItem.h"
 #include "net/RefitPackets.h"
 #include "pack/AttachmentCompatibility.h"
+#include "pack/PackItems.h"
 
 namespace tacz::client::refit {
 namespace {
@@ -65,6 +67,10 @@ auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 struct Click { float x, y; };
 
 constexpr float TextHeight = 8;
+const std::string SlotTexture = "assets/tacz/textures/gui/refit_slot.png";
+const std::string IconsTexture = "assets/tacz/textures/gui/refit_slot_icons.png";
+const std::string UnloadTexture = "assets/tacz/textures/gui/refit_unload.png";
+const std::string TurnPageTexture = "assets/tacz/textures/gui/refit_turn_page.png";
 constexpr auto MessageDuration = std::chrono::seconds(4);
 constexpr auto PendingTimeout = std::chrono::milliseconds(mdl::PendingTimeoutMs);
 constexpr size_t InboxLimit = 16;
@@ -185,7 +191,7 @@ struct View {
     nbt::GunItemState state;
     pack::GunEntry const* entry = nullptr;
     std::array<bool, mdl::SlotCount> allowed{}, installed{};
-    std::array<std::string, mdl::SlotCount> installedName;
+    std::array<std::string, mdl::SlotCount> installedName, installedIcon;
     std::string gunName;
     std::vector<mdl::InventoryEntry> list;
     int firstAllowed = -1;
@@ -229,6 +235,7 @@ void refreshInventory(Player& player, View const& view, std::string const& local
         entry.type = std::move(type);
         entry.sort = attachment->index.sort;
         entry.name = pack::itemName(packs, pack::ItemIdentity{pack::ItemKind::Attachment, item.id}, locale);
+        entry.icon = pack::itemIcon(packs, pack::ItemIdentity{pack::ItemKind::Attachment, item.id}).value_or("");
         cache.all.push_back(std::move(entry));
     }
 }
@@ -252,6 +259,7 @@ std::optional<View> readView(Player& player, std::string const& locale) {
         auto parsed = pack::ResourceId::parse(id);
         view.installedName[static_cast<size_t>(i)] = parsed
             ? pack::itemName(packs, pack::ItemIdentity{pack::ItemKind::Attachment, *parsed}, locale) : id;
+        if (parsed) view.installedIcon[static_cast<size_t>(i)] = pack::itemIcon(packs, pack::ItemIdentity{pack::ItemKind::Attachment, *parsed}).value_or("");
     }
     refreshInventory(player, view, locale);
     return view;
@@ -296,6 +304,19 @@ void consumeResults(LocalPlayer& player, std::string const& locale) {
     }
 }
 
+bool image(MinecraftUIRenderContext& context, std::string const& path, Rect r, mdl::Sprite sprite = {}, float alpha = 1,
+    mce::Color color = mce::Color{1.f, 1.f, 1.f, 1.f}) {
+    if (r.w <= 0 || r.h <= 0) return false;
+    return hud::drawUiImage(context, path, {r.x, r.y}, {r.w, r.h}, color, alpha, {sprite.u, sprite.v}, {sprite.du, sprite.dv});
+}
+
+std::string firstGlyph(std::string const& value) {
+    if (value.empty()) return {};
+    size_t end = 1;
+    while (end < value.size() && (static_cast<unsigned char>(value[end]) & 0xC0) == 0x80) ++end;
+    return value.substr(0, end);
+}
+
 void render(ll::event::UIRenderEvent& event) {
     auto& context = event.uiRenderContext();
     auto& view = event.screenView();
@@ -303,8 +324,6 @@ void render(ll::event::UIRenderEvent& event) {
     inverseScale = context.mClient.getGuiData()->mInvGuiScale;
     glm::vec2 pointer = view.mPointerLocationPrevious;
     auto layout = mdl::layout(size.x, size.y);
-    fill(context, {0, 0, size.x, size.y}, mce::Color{0.f, 0.f, 0.f, 1.f}, .45f);
-    fill(context, layout.panel, mce::Color{.08f, .08f, .1f, 1.f}, .9f);
 
     auto* player = client->getLocalPlayer();
     mdl::CloseInputs close;
@@ -341,7 +360,7 @@ void render(ll::event::UIRenderEvent& event) {
 
     mdl::HitState state;
     state.allowed = data->allowed; state.installed = data->installed;
-    state.page = page; state.total = total;
+    state.selected = selected; state.page = page; state.total = total;
     if (auto click = std::exchange(pendingClick, std::nullopt); click && !closing) {
         auto target = mdl::hit(layout, state, click->x, click->y);
         switch (target.kind) {
@@ -359,9 +378,10 @@ void render(ll::event::UIRenderEvent& event) {
         total = static_cast<int>(data->list.size());
         page = mdl::clampPage(page, total);
         enabled = canSend && !pending.busy() && !closing;
-        state.page = page; state.total = total;
+        state.selected = selected; state.page = page; state.total = total;
     }
     auto hover = mdl::hit(layout, state, pointer.x, pointer.y);
+    int hoverSlot = mdl::slotAt(layout, pointer.x, pointer.y);
 
     auto fontRepo = context.mClient.getMinecraftGame_DEPRECATED().getFontRepository();
     auto fontPtr = bitmapFont(*fontRepo);
@@ -370,76 +390,109 @@ void render(ll::event::UIRenderEvent& event) {
     auto measure = [&](std::string const& value) { return static_cast<float>(context.getLineLength(font, value, 1, false)); };
     auto fit = [&](std::string value, float width) { return mdl::fitText(std::move(value), width, measure); };
 
-    mce::Color const White{1.f, 1.f, 1.f, 1.f}, Gray{.62f, .62f, .66f, 1.f}, Dim{.4f, .4f, .44f, 1.f};
-    mce::Color const Green{.55f, 1.f, .55f, 1.f}, Yellow{1.f, .85f, .3f, 1.f}, Red{1.f, .45f, .45f, 1.f};
-    mce::Color const RowColor{.15f, .15f, .19f, 1.f}, RowHover{.24f, .24f, .32f, 1.f}, RowSelected{.18f, .32f, .55f, 1.f};
-    mce::Color const RowOff{.1f, .1f, .12f, 1.f}, ButtonColor{.2f, .2f, .26f, 1.f}, ButtonHover{.4f, .22f, .22f, 1.f};
+    mce::Color const White{1.f, 1.f, 1.f, 1.f}, Gray{.62f, .62f, .66f, 1.f}, Yellow{1.f, .85f, .3f, 1.f}, Red{1.f, .45f, .45f, 1.f};
+    mce::Color const Black{0.f, 0.f, 0.f, 1.f};
+    float const k = layout.scale;
+    float const dim = enabled ? 1.f : .5f;
 
-    struct TextOp { float x, y; std::string value; mce::Color color; };
+    auto fallbackFill = [&](Rect r) {
+        fill(context, r, mce::Color{.2f, .2f, .24f, 1.f}, .85f);
+        context.flushImages(White, 1, HashedString{"ui_fillColor"});
+    };
+    auto typeIcon = [&](Rect slot, int cell, float alpha) { image(context, IconsTexture, mdl::slotTypeIconRect(slot, k), mdl::iconSprite(cell), alpha); };
+
+    struct TextOp { float x, y; std::string value; mce::Color color; bool strip; };
     std::vector<TextOp> texts;
-    auto put = [&](Rect r, float inset, std::string value, mce::Color color) {
-        if (r.w <= 0 || r.h <= 0) return;
-        value = fit(std::move(value), r.w - 2 * inset);
+    enum class Align { Left, Center, Right };
+    auto put = [&](float anchorX, float y, std::string value, mce::Color color, Align align, float maxWidth) {
+        value = fit(std::move(value), maxWidth);
         if (value.empty()) return;
-        texts.push_back({r.x + inset, r.y + std::floor((r.h - TextHeight) / 2), std::move(value), color});
+        float w = measure(value);
+        float x = align == Align::Center ? anchorX - w / 2 : align == Align::Right ? anchorX - w : anchorX;
+        x = std::clamp(x, 2.f, std::max(2.f, size.x - w - 2));
+        texts.push_back({std::floor(x), std::floor(y), std::move(value), color, true});
     };
-    auto centered = [&](Rect r, std::string value, mce::Color color) {
-        value = fit(std::move(value), r.w - 2);
-        if (value.empty() || r.h <= 0) return;
-        texts.push_back({r.x + std::floor((r.w - measure(value)) / 2), r.y + std::floor((r.h - TextHeight) / 2), std::move(value), color});
+    auto glyph = [&](Rect slot, std::string const& name, float alpha) {
+        auto letter = firstGlyph(name);
+        if (letter.empty()) return;
+        auto r = mdl::slotItemRect(slot, k);
+        texts.push_back({std::floor(r.x + (r.w - measure(letter)) / 2), std::floor(r.y + (r.h - TextHeight) / 2), std::move(letter),
+            mce::Color{1.f, 1.f, 1.f, alpha}, false});
     };
 
-    put(layout.title, 0, tr("gui.tacz.refit.title", locale), White);
-    put(layout.gunName, 2, data->gunName, Yellow);
-
-    auto unloadLabel = tr("tooltip.tacz.refit.unload", locale);
-    auto none = tr("tooltip.tacz.attachment.none", locale);
     for (int i = 0; i < mdl::SlotCount; ++i) {
-        auto const& row = layout.slotRows[static_cast<size_t>(i)];
+        auto const& slot = layout.slots[static_cast<size_t>(i)];
         bool allowed = data->allowed[static_cast<size_t>(i)], installed = data->installed[static_cast<size_t>(i)];
-        bool rowHover = hover.kind == mdl::HitKind::Slot && hover.index == i;
-        fill(context, row, !allowed ? RowOff : i == selected ? RowSelected : rowHover ? RowHover : RowColor, 1.f);
-        float unloadWidth = installed ? layout.unloadButtons[static_cast<size_t>(i)].w + 2 : 0;
-        Rect textArea{row.x, row.y, std::max(0.f, row.w - unloadWidth), row.h};
-        auto name = installed ? data->installedName[static_cast<size_t>(i)] : none;
-        put(textArea, 3, slotLabel(i, locale) + ": " + name, !allowed ? Dim : installed ? Green : Gray);
-        if (installed) {
-            auto const& button = layout.unloadButtons[static_cast<size_t>(i)];
-            bool over = enabled && hover.kind == mdl::HitKind::Unload && hover.index == i;
-            fill(context, button, !enabled ? RowOff : over ? ButtonHover : ButtonColor, 1.f);
-            centered(button, unloadLabel, enabled ? White : Dim);
+        bool full = hoverSlot == i || selected == i;
+        if (!image(context, SlotTexture, mdl::slotFrameRect(slot, full, k), mdl::slotFrameSprite(full))) fallbackFill(slot);
+        if (!installed) { typeIcon(slot, mdl::iconCell(i, allowed), 1.f); continue; }
+        auto const& path = data->installedIcon[static_cast<size_t>(i)];
+        if (path.empty() || !image(context, path, mdl::slotItemRect(slot, k))) {
+            typeIcon(slot, mdl::iconCell(i, true), .45f);
+            glyph(slot, data->installedName[static_cast<size_t>(i)], 1.f);
         }
     }
-
-    bool pager = mdl::pageCount(total) > 1;
-    if (selected >= 0) {
-        Rect header = layout.listHeader;
-        if (pager) header.w = std::max(0.f, layout.pageLabel.x - header.x - 2);
-        put(header, 0, slotLabel(selected, locale), White);
+    if (selected >= 0 && data->installed[static_cast<size_t>(selected)]) {
+        bool over = hover.kind == mdl::HitKind::Unload;
+        if (!image(context, UnloadTexture, layout.unloadButtons[static_cast<size_t>(selected)], mdl::unloadSprite(over), dim))
+            fallbackFill(layout.unloadButtons[static_cast<size_t>(selected)]);
     }
+
     int rows = mdl::pageSize(page, total);
     for (int i = 0; i < rows; ++i) {
-        auto const& row = layout.listRows[static_cast<size_t>(i)];
-        bool over = enabled && hover.kind == mdl::HitKind::Entry && hover.index == i;
-        fill(context, row, !enabled ? RowOff : over ? RowHover : RowColor, 1.f);
-        put(row, 3, data->list[static_cast<size_t>(mdl::pageBegin(page, total) + i)].name, enabled ? White : Dim);
+        auto const& slot = layout.entries[static_cast<size_t>(i)];
+        auto const& item = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + i)];
+        bool over = hover.kind == mdl::HitKind::Entry && hover.index == i;
+        if (!image(context, SlotTexture, mdl::slotFrameRect(slot, over, k), mdl::slotFrameSprite(over), dim)) fallbackFill(slot);
+        if (item.icon.empty() || !image(context, item.icon, mdl::slotItemRect(slot, k), {}, dim)) {
+            typeIcon(slot, mdl::iconCell(selected, true), .45f * dim);
+            glyph(slot, item.name, dim);
+        }
     }
-    if (!rows) put(layout.listRows[0], 3, tr(selected >= 0 ? "gui.tacz.refit.no_installable" : "gui.tacz.refit.no_slots", locale), Gray);
-    if (pager) {
+    if (mdl::pageCount(total) > 1) {
         bool up = page > 0, down = page + 1 < mdl::pageCount(total);
-        fill(context, layout.pageUp, !up ? RowOff : hover.kind == mdl::HitKind::PageUp ? RowHover : ButtonColor, 1.f);
-        fill(context, layout.pageDown, !down ? RowOff : hover.kind == mdl::HitKind::PageDown ? RowHover : ButtonColor, 1.f);
-        centered(layout.pageUp, tr("gui.tacz.refit.page_up", locale), up ? White : Dim);
-        centered(layout.pageDown, tr("gui.tacz.refit.page_down", locale), down ? White : Dim);
-        centered(layout.pageLabel, std::to_string(page + 1) + "/" + std::to_string(mdl::pageCount(total)), Gray);
+        bool overUp = hover.kind == mdl::HitKind::PageUp, overDown = hover.kind == mdl::HitKind::PageDown;
+        if (up) image(context, TurnPageTexture, mdl::turnPageRect(layout.pageUp, overUp, k), mdl::turnPageSprite(true, overUp));
+        if (down) image(context, TurnPageTexture, mdl::turnPageRect(layout.pageDown, overDown, k), mdl::turnPageSprite(false, overDown));
     }
 
-    if (!canSend) put(layout.message, 0, tr("gui.tacz.refit.unsupported", locale), Red);
-    else if (!message.empty() && Clock::now() < messageUntil) put(layout.message, 0, message, Yellow);
+    if (hoverSlot >= 0) {
+        bool loaded = hoverSlot == selected && data->installed[static_cast<size_t>(hoverSlot)];
+        auto anchor = mdl::labelAnchor(layout, hoverSlot, loaded);
+        put(anchor.x, anchor.y, slotLabel(hoverSlot, locale), White, Align::Center, size.x - 8);
+    }
+    if (rows == 0)
+        put(layout.notice.right(), layout.notice.y + std::floor((layout.notice.h - TextHeight) / 2),
+            tr(selected >= 0 ? "gui.tacz.refit.no_installable" : "gui.tacz.refit.no_slots", locale), Gray, Align::Right, std::max(0.f, layout.notice.w - 4));
+    if (!canSend) put(layout.message.x + layout.message.w / 2, layout.message.y, tr("gui.tacz.refit.unsupported", locale), Red, Align::Center, size.x - 8);
+    else if (!message.empty() && Clock::now() < messageUntil) put(layout.message.x + layout.message.w / 2, layout.message.y, message, Yellow, Align::Center, size.x - 8);
 
+    for (auto const& op : texts)
+        if (op.strip) fill(context, {op.x - 2, op.y - 1, measure(op.value) + 4, TextHeight + 2}, Black, .5f);
     context.flushImages(White, 1, HashedString{"ui_fillColor"});
     for (auto& op : texts) text(context, font, op.x, op.y, std::move(op.value), op.color);
     context.flushText(0, std::nullopt);
+
+    std::string tip;
+    if (hover.kind == mdl::HitKind::Unload) tip = tr("tooltip.tacz.refit.unload", locale);
+    else if (hover.kind == mdl::HitKind::Entry) tip = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + hover.index)].name;
+    else if (hover.kind == mdl::HitKind::PageUp) tip = tr("gui.tacz.refit.page_up", locale);
+    else if (hover.kind == mdl::HitKind::PageDown) tip = tr("gui.tacz.refit.page_down", locale);
+    else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) tip = data->installedName[static_cast<size_t>(hoverSlot)];
+    tip = fit(std::move(tip), std::max(0.f, size.x - 12));
+    if (!tip.empty()) {
+        float lineHeight = std::max(1.f, font.getWrapHeight());
+        auto box = mdl::tooltipBox(pointer.x, pointer.y, measure(tip), lineHeight, size.x, size.y);
+        fill(context, box, mce::Color{.06f, .02f, .09f, 1.f}, .95f);
+        mce::Color const border{.31f, 0.f, 1.f, 1.f};
+        fill(context, {box.x + 1, box.y + 1, box.w - 2, 1}, border, .55f);
+        fill(context, {box.x + 1, box.bottom() - 2, box.w - 2, 1}, border, .55f);
+        fill(context, {box.x + 1, box.y + 2, 1, box.h - 4}, border, .55f);
+        fill(context, {box.right() - 2, box.y + 2, 1, box.h - 4}, border, .55f);
+        context.flushImages(White, 1, HashedString{"ui_fillColor"});
+        text(context, font, box.x + 4, box.y + 4, std::move(tip), White);
+        context.flushText(0, std::nullopt);
+    }
 }
 
 class RefitResultHandler final : public ll::network::PacketHandlerBase<RefitResultHandler, net::RefitResultPacket> {
