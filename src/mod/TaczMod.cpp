@@ -17,6 +17,7 @@
 #include "client/render/BulletHoles.h"
 #include "client/render/SkinTextureSource.h"
 #include "client/ui/GunHud.h"
+#include "client/ui/RefitScreen.h"
 #endif
 
 namespace tacz {
@@ -65,6 +66,7 @@ bool TaczMod::enable() {
     client::render::enable();
     client::holes::enable();
     client::hud::enable();
+    client::refit::enable();
 #endif
     return true;
 }
@@ -74,6 +76,7 @@ bool TaczMod::disable() {
     nbt::disableStackLimitProbe();
     nbt::disablePackItems();
 #ifdef TACZ_CLIENT
+    client::refit::disable();
     client::hud::disable();
     client::holes::disable();
     client::render::disable();

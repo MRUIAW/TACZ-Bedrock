@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.96] - 2026-11-15
+
+### Added
+- Refit screen probe (stage 7, not the final screen). `Z` (key `tacz_refit`, registered through LeviLamina's
+  `KeyRegistry`, so it appears in the key settings and can be remapped) opens a self-drawn screen that proves
+  cursor/input ownership, click coordinates, Esc exit and clean state. It shows a test button only; no attachments yet.
+  The screen is a native common-dialog scene (`SceneFactory::createCommonDialogInfoScreen` pushed on the scene
+  stack) drawn in `BeforeUIRenderEvent`, the same approach Lamium uses. Three typed hooks on `UIScene`
+  (`$renderGameBehind`, `$onScreenExit`, `$onScreenEntrance`) only act on this scene; all other screens pass through.
+  If any hook fails to install, the screen is refused and `[refit-probe] hooks ... code=` says why.
+
 ## [0.4.95] - 2026-11-15
 
 ### Fixed
