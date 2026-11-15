@@ -6,12 +6,12 @@
 #include <string_view>
 #include <vector>
 
-// Game-independent logic of the self-drawn refit screen: rectangles in GUI units, hit testing,
-// paging, the installable-attachment filter and ordering, and the open / auto-close decisions.
-// The screen fills the plain structs from the game and draws the result.
+// Game-independent logic of the self-drawn refit screen: Java GunRefitScreen geometry in GUI units,
+// hit testing, sprite UVs, paging, the installable-attachment filter and ordering, and the open /
+// auto-close decisions. The screen fills the plain structs from the game and draws the result.
 namespace tacz::model::refit {
 
-inline constexpr int SlotCount = 6;   // SCOPE..EXTENDED_MAG, the first six gun::AttachmentTypes
+inline constexpr int SlotCount = 6;   // SCOPE..EXTENDED_MAG, the first six gun::AttachmentTypes (also Java's visual order)
 inline constexpr int PerPage = 8;     // Java INVENTORY_ATTACHMENT_SLOT_COUNT
 inline constexpr int PendingTimeoutMs = 3000;
 
@@ -23,58 +23,55 @@ struct Rect {
     bool operator==(Rect const&) const = default;
 };
 
+inline Rect inset(Rect r, float d) { return {r.x + d, r.y + d, std::max(0.f, r.w - 2 * d), std::max(0.f, r.h - 2 * d)}; }
+
+// Java reference sizes (GunRefitScreen, RefitUnloadButton, RefitTurnPageButton).
+inline constexpr float SlotSize = 18;
+inline constexpr float SlotRowY = 10;
+inline constexpr float SlotRowRight = 30;       // first slot x = width - 30
+inline constexpr float ListTop = 50;            // INVENTORY_ATTACHMENT_START_Y
+inline constexpr float UnloadSize = 8;
+inline constexpr float PagerW = 18, PagerH = 8;
+inline constexpr float ReferenceWidth = SlotRowRight + SlotSize * (SlotCount - 1);                       // row reaches x = 0
+inline constexpr float ReferenceHeight = ListTop + SlotSize * PerPage + 2 + PagerH;                      // lower pager bottom
+
 struct Layout {
-    Rect panel, title, message;
-    Rect gunName;
-    std::array<Rect, SlotCount> slotRows, unloadButtons;
-    Rect listHeader;
-    std::array<Rect, PerPage> listRows;
-    Rect pageUp, pageDown, pageLabel;
+    float scale = 0; // 1 on any window the Java layout fits; smaller windows shrink every length by this factor
+    std::array<Rect, SlotCount> slots, unloadButtons; // an unload button exists per slot, only the selected one is live
+    std::array<Rect, PerPage> entries;
+    Rect pageUp, pageDown;
+    Rect notice;  // left of the entry column, for the "nothing installable" note (right aligned)
+    Rect message; // bottom left, for the status line (centred)
 };
 
 namespace detail {
 inline float clampf(float v, float lo, float hi) { return std::max(lo, std::min(v, hi)); }
+inline float snap(float v) { return std::floor(v + 1e-3f); } // whole GUI units; the epsilon absorbs float noise at exact fits
 }
 
-// A centred panel that always fits inside the window; rows shrink with the available height.
+// Top-right slot row (first slot at width-30, each next 18 further left), unload button under each slot,
+// entry column from y=50, pagers above and below it. Shrinks uniformly instead of leaving the window.
 inline Layout layout(float width, float height) {
     using detail::clampf;
-    constexpr float Margin = 4, Pad = 6, TitleH = 10, MessageH = 10, Gap = 6, PagerW = 28, PagerLabelW = 24;
-    constexpr float MaxW = 360, MaxH = 176, MaxSlotRow = 16, MaxListRow = 14;
+    using detail::snap;
     width = std::max(0.f, width); height = std::max(0.f, height);
+    float k = clampf(std::min(width / ReferenceWidth, height / ReferenceHeight), 0, 1);
     Layout l;
-    float pw = clampf(width - 2 * Margin, 0, MaxW), ph = clampf(height - 2 * Margin, 0, MaxH);
-    l.panel = {std::floor((width - pw) / 2), std::floor((height - ph) / 2), pw, ph};
-    float x0 = l.panel.x + Pad, y0 = l.panel.y + Pad;
-    float iw = std::max(0.f, pw - 2 * Pad), ih = std::max(0.f, ph - 2 * Pad);
-    l.title = {x0, y0, iw, std::min(TitleH, ih)};
-    float messageH = std::min(MessageH, std::max(0.f, ih - TitleH));
-    l.message = {x0, y0 + ih - messageH, iw, messageH};
-    float top = y0 + TitleH + 4, bottom = y0 + ih - MessageH - 4;
-    float contentH = std::max(0.f, bottom - top);
-
-    float leftW = std::floor(iw * 0.5f);
-    float rightX = x0 + leftW + Gap, rightW = std::max(0.f, iw - leftW - Gap);
-    l.gunName = {x0, top, leftW, std::min(10.f, contentH)};
-    float rowsTop = top + 12;
-    float slotH = std::floor(clampf((contentH - 12) / SlotCount, 0, MaxSlotRow));
-    float unloadW = std::min(40.f, std::floor(leftW * 0.3f));
+    l.scale = k;
+    // One whole-unit step keeps the spacing exact; every length floors, so nothing grows past the Java layout.
+    float step = snap(SlotSize * k), unload = snap(UnloadSize * k), pagerH = snap(PagerH * k);
+    float column = std::max(snap(width - SlotRowRight * k), step * (SlotCount - 1));
+    float top = snap(SlotRowY * k), listTop = snap(ListTop * k);
     for (int i = 0; i < SlotCount; ++i) {
-        l.slotRows[i] = {x0, rowsTop + slotH * i, leftW, std::max(0.f, slotH - 1)};
-        auto const& r = l.slotRows[i];
-        l.unloadButtons[i] = {r.right() - unloadW - 1, r.y + 1, unloadW, std::max(0.f, r.h - 2)};
+        l.slots[i] = {column - step * i, top, step, step};
+        l.unloadButtons[i] = {l.slots[i].x + snap(5 * k), top + step + snap(2 * k), unload, unload};
     }
-
-    l.listHeader = {rightX, top, rightW, std::min(10.f, contentH)};
-    float listH = std::max(0.f, bottom - rowsTop);
-    float listRowH = std::floor(clampf(listH / PerPage, 0, MaxListRow));
-    for (int i = 0; i < PerPage; ++i) l.listRows[i] = {rightX, rowsTop + listRowH * i, rightW, std::max(0.f, listRowH - 1)};
-    // The pager overlays the right end of the header row; the header text yields to it only while it shows.
-    float pagerW = std::min(PagerW, std::floor(rightW / 5)), labelW = std::min(PagerLabelW, std::floor(rightW / 5));
-    float pagerH = l.listHeader.h;
-    l.pageDown = {rightX + rightW - pagerW, top, pagerW, pagerH};
-    l.pageUp = {l.pageDown.x - pagerW - 1, top, pagerW, pagerH};
-    l.pageLabel = {l.pageUp.x - labelW - 1, top, labelW, pagerH};
+    for (int i = 0; i < PerPage; ++i) l.entries[i] = {column, listTop + step * i, step, step};
+    l.pageUp = {column, listTop - snap(10 * k), step, pagerH};
+    l.pageDown = {column, listTop + step * PerPage + snap(2 * k), step, pagerH};
+    float left = std::max(0.f, column - snap(4 * k));
+    l.notice = {0, l.entries[0].y, left, step};
+    l.message = {0, std::max(0.f, snap(height - 56 * k)), left, snap(12 * k)};
     return l;
 }
 
@@ -88,28 +85,86 @@ inline int pageSize(int page, int total) {
 enum class HitKind { None, Slot, Unload, Entry, PageUp, PageDown };
 struct Hit {
     HitKind kind = HitKind::None;
-    int index = -1; // slot, or row on the current page
+    int index = -1; // slot, or entry on the current page
     bool operator==(Hit const&) const = default;
 };
 struct HitState {
     std::array<bool, SlotCount> allowed{}, installed{};
+    int selected = -1;
     int page = 0, total = 0; // total = installable entries for the selected slot
 };
 
+// The slot under the point whether or not the gun allows it (Java still highlights and labels those).
+inline int slotAt(Layout const& l, float x, float y) {
+    for (int i = 0; i < SlotCount; ++i) if (l.slots[i].contains(x, y)) return i;
+    return -1;
+}
+
 inline Hit hit(Layout const& l, HitState const& s, float x, float y) {
+    int sel = s.selected;
+    if (sel >= 0 && sel < SlotCount && s.allowed[sel] && s.installed[sel] && l.unloadButtons[sel].contains(x, y)) return {HitKind::Unload, sel};
     for (int i = 0; i < SlotCount; ++i)
-        if (s.allowed[i] && s.installed[i] && l.unloadButtons[i].contains(x, y)) return {HitKind::Unload, i};
-    for (int i = 0; i < SlotCount; ++i)
-        if (s.allowed[i] && l.slotRows[i].contains(x, y)) return {HitKind::Slot, i};
+        if (s.allowed[i] && l.slots[i].contains(x, y)) return {HitKind::Slot, i};
     int page = clampPage(s.page, s.total), rows = pageSize(page, s.total);
     for (int i = 0; i < rows; ++i)
-        if (l.listRows[i].contains(x, y)) return {HitKind::Entry, i};
+        if (l.entries[i].contains(x, y)) return {HitKind::Entry, i};
     if (pageCount(s.total) > 1) {
         if (page > 0 && l.pageUp.contains(x, y)) return {HitKind::PageUp, -1};
         if (page + 1 < pageCount(s.total) && l.pageDown.contains(x, y)) return {HitKind::PageDown, -1};
     }
     return {};
 }
+
+// Where the hovered slot's type name goes: centred under the button, lower when the unload button sits there.
+struct Anchor { float x = 0, y = 0; };
+inline Anchor labelAnchor(Layout const& l, int slot, bool selectedWithAttachment) {
+    auto const& r = l.slots[static_cast<size_t>(std::clamp(slot, 0, SlotCount - 1))];
+    return {r.x + r.w / 2, r.y + (selectedWithAttachment ? 30.f : 20.f) * l.scale};
+}
+
+// Dark box of the cursor tooltip: below and right of the pointer like the HUD tooltip, kept inside the window.
+inline Rect tooltipBox(float pointerX, float pointerY, float textW, float textH, float width, float height) {
+    constexpr float Pad = 4, OffsetX = 12, OffsetY = 8;
+    float w = std::max(0.f, textW) + 2 * Pad, h = std::max(0.f, textH) + 2 * Pad;
+    return {detail::clampf(pointerX + OffsetX, 0, std::max(0.f, width - w)), detail::clampf(pointerY + OffsetY, 0, std::max(0.f, height - h)), w, h};
+}
+
+// UV rectangles are normalised 0..1 (position and span), as MinecraftUIRenderContext::drawImage takes them.
+struct Sprite {
+    float u = 0, v = 0, du = 1, dv = 1;
+    bool operator==(Sprite const&) const = default;
+};
+
+// refit_slot.png (18x18): hovered or selected = whole frame, otherwise the frame inset by one unit.
+inline Sprite slotFrameSprite(bool full) { return full ? Sprite{0, 0, 1, 1} : Sprite{1.f / 18, 1.f / 18, 16.f / 18, 16.f / 18}; }
+inline Rect slotFrameRect(Rect slot, bool full, float scale) { return full ? slot : inset(slot, scale); }
+inline Rect slotItemRect(Rect slot, float scale) { return inset(slot, scale); }       // 16x16 item icon
+inline Rect slotTypeIconRect(Rect slot, float scale) { return inset(slot, 2 * scale); } // 14x14 type icon
+
+// refit_slot_icons.png: seven 32x32 cells (224x32). Java getSlotTextureXOffset:
+// GRIP 0, LASER 1, MUZZLE 2, SCOPE 3, STOCK 4, EXTENDED_MAG 5, slot not allowed 6.
+inline constexpr int IconCells = 7;
+inline constexpr int IconNotAllowed = 6;
+inline int iconCell(int slot, bool allowed) { // slot = gun::AttachmentTypes index
+    constexpr std::array<int, SlotCount> cells{3, 2, 4, 0, 1, 5}; // SCOPE MUZZLE STOCK GRIP LASER EXTENDED_MAG
+    if (!allowed || slot < 0 || slot >= SlotCount) return IconNotAllowed;
+    return cells[static_cast<size_t>(slot)];
+}
+inline Sprite iconSprite(int cell) {
+    cell = std::clamp(cell, 0, IconCells - 1);
+    return {static_cast<float>(cell) / IconCells, 0, 1.f / IconCells, 1};
+}
+
+// refit_unload.png (160x80): two 80x80 states, hovered at u 0, normal at u 80.
+inline Sprite unloadSprite(bool hovered) { return {hovered ? 0.f : 0.5f, 0, 0.5f, 1}; }
+
+// refit_turn_page.png (180x160): up arrow at v 0, down arrow at v 80; hovered = whole 180x80 cell,
+// otherwise inset by 10 texels on every side and drawn one unit smaller.
+inline Sprite turnPageSprite(bool up, bool hovered) {
+    float v = up ? 0.f : 80.f;
+    return hovered ? Sprite{0, v / 160, 1, 80.f / 160} : Sprite{10.f / 180, (v + 10) / 160, 160.f / 180, 60.f / 160};
+}
+inline Rect turnPageRect(Rect button, bool hovered, float scale) { return hovered ? button : inset(button, scale); }
 
 // One inventory stack as the screen reads it. `allowed` is gun::allowAttachment for the gun and the
 // stack's attachment id; `type` is the gun::AttachmentTypes constant (e.g. "SCOPE") of that attachment.
@@ -121,6 +176,7 @@ struct InventoryEntry {
     bool allowed = false;
     int sort = 0;
     std::string name;
+    std::string icon; // flat slot PNG asset path, empty when the attachment has none
 };
 
 inline bool installable(InventoryEntry const& e, std::string_view selectedType, int gunSlot) {

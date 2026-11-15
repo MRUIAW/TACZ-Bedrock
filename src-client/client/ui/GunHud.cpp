@@ -1,4 +1,5 @@
 #include "client/ui/GunHud.h"
+#include "client/ui/UiImages.h"
 #include <chrono>
 #include <atomic>
 #include <filesystem>
@@ -768,6 +769,12 @@ void draw(MinecraftUIRenderContext& context) {
     }
 }
 } // namespace
+bool drawUiImage(MinecraftUIRenderContext& context,std::string const& path,glm::vec2 pos,glm::vec2 size,
+    mce::Color color,float alpha,glm::vec2 uv,glm::vec2 span) {
+    std::lock_guard lock(cacheMutex);
+    try { return bindImages(context) && image(context,path,pos,size,color,alpha,uv,span); }
+    catch (std::exception const& e) { if (!warned.exchange(true)) logger().warn("[hud] ui image failed: {}",e.what()); return false; }
+}
 void enable() {
     configure();
     enabled=true;
