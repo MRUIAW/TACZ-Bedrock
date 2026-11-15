@@ -305,7 +305,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 0.4.95 | 11-15 | 瞄具性能重做：默认优化 CPU 裁剪并保留原逐组缓冲提交；合并实验默认关闭，见 [SCOPE-PERF-0.4.89](SCOPE-PERF-0.4.89.md)。实机(普通后端,AK12+ACOG):画面与 0.4.85 一致;静止/走动约 190~240 FPS(CPU 约 2.4 ms,裁剪约 1.2 ms),瞄准约 123~148 FPS(CPU 4.3~4.9 ms,裁剪 2.4~2.7 ms),瞄准开火约 110 FPS;0.4.85 同条件约 100 FPS、CPU 约 6.7 ms。未测:RTX、灵动视效(deferred)、`/taczscope perf 1`(默认关闭,仍视为未验证)、HK416D 仅 4 条样本 |
 | 0.4.96 | 11-15 | 改装界面探针(阶段 7,路线二自绘):Z 键(LL `KeyRegistry`,可在键位设置中改)打开自绘屏幕,验证光标/输入接管、点击坐标、Esc 退出与状态清理;原生 common-dialog 屏幕压栈,`BeforeUIRenderEvent` 绘制,`UIScene` 三个类型化 hook(`$renderGameBehind`/`$onScreenExit`/`$onScreenEntrance`)只作用于本屏幕,任一装不上则拒绝打开。参考 Lamium。不含配件内容,实机:hook 装好(code 0)、键注册无报错,但按 Z 无反应且键位设置里没有该键,见 0.4.97 |
 | 0.4.97 | 11-15 | 改装界面探针修正:`KeyRegistry` 只是排队,键位要在游戏初始化键位映射时被 LL 的 hook 读取,而 enable() 太晚;改为在 `TaczMod::load()` 注册(仍用 LL 的方式)。新增客户端命令 `/tacz refit` 单独测试界面。实机:LL 键位在 load() 注册后 Z 可打开界面(日志 key down/opened);Esc 需切换窗口才能关,见 0.4.98 |
-| 0.4.98 | 11-15 | 改装界面探针:原生 common-dialog 屏幕收不到 Esc 关闭,改为自行处理 Esc(取消按键事件,`schedulePopScreen(1)`,每次打开只触发一次),并记录每次关闭原因。待实机 |
+| 0.4.98 | 11-15 | 改装界面探针:原生 common-dialog 屏幕收不到 Esc 关闭,改为自行处理 Esc(取消按键事件,`schedulePopScreen(1)`,每次打开只触发一次),并记录每次关闭原因。实机通过:Z 键(LL `KeyRegistry`,`load()` 注册)和键位设置里的 `tacz_refit` 可见;Esc 立即关闭,无需切窗口;连续开关 9 次,打开/关闭计数一致;点击 12 次,命中按钮 8 次;三个 `UIScene` hook code=0;同次进服速度正常。未测:`/tacz refit` 命令、RTX、延迟着色 |
 | 0.4.86 | 11-14 | 第一人称经典皮肤手臂防崩恢复：回调单对象关联、析构失效、保护读取与诊断；64×32 回退默认臂；已实现/待实机，见 [SKIN-ARMS-0.4.86](SKIN-ARMS-0.4.86.md) |
 | 0.4.85 | 11-14 | 瞄具镜片 V1/V2：ACOG CPU 几何裁剪、黑镜面与 ADS 世界开窗；待实机，见 [SCOPE-LENS-V1V2-0.4.85](SCOPE-LENS-V1V2-0.4.85.md) |
 | 0.4.83 | 11-14 | 配件效果：扩容容量与装卸弹药、瞄具默认倍率/FOV、消音火焰与静态 ADS/后坐力/散布；待实机，见 [ATTACHMENT-EFFECTS-0.4.83](ATTACHMENT-EFFECTS-0.4.83.md) |
