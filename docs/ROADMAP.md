@@ -302,7 +302,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 0.4.89 | 11-15 | 皮肤 texture-no-handle 逐步诊断：颜色 data、descriptor、load、资源 block/tracker、variant/resolved 与复制身份；失败缓存 500ms 限频重试，新增皮肤评估分段计时和稳态去格式化；实机450–600FPS/CPUmean约0.22ms；引擎variant路线失败，后续0.4.91改为自有像素上传，外观待实机，见 [SKIN-HANDLE-0.4.89](SKIN-HANDLE-0.4.89.md) |
 | 0.4.90 | 11-15 | 皮肤 variant 诊断:`[arm-skin]` 的 handle 段增加变体原始 64 字节、SDK 的 variant/Texture/ClientResourcePointer 大小,用于判明 `resourceKind=invalid`(读法或布局不符)。只读,无新 hook。实机:0.4.89 无瞄具持枪 450~600 FPS、CPUmean 0.22 ms,本版记录variant-empty/monostate，与0.4.89的invalid不同；后续0.4.91移除其主路径依赖，改为原始像素自建上传，外观待实机 |
 | 0.4.88 | 11-14 | 原生提示框第二轮：保持枪/弹药基线原生路径；修正 update 覆盖计数，仅交付观察 hook，配件原生布局待证据，见 [TOOLTIP-NATIVE-0.4.88](TOOLTIP-NATIVE-0.4.88.md) |
-| 0.4.95 | 11-15 | 瞄具性能重做：默认优化 CPU 裁剪并保留原逐组缓冲提交；合并实验默认关闭，见 [SCOPE-PERF-0.4.89](SCOPE-PERF-0.4.89.md) |
+| 0.4.95 | 11-15 | 瞄具性能重做：默认优化 CPU 裁剪并保留原逐组缓冲提交；合并实验默认关闭，见 [SCOPE-PERF-0.4.89](SCOPE-PERF-0.4.89.md)。实机(普通后端,AK12+ACOG):画面与 0.4.85 一致;静止/走动约 190~240 FPS(CPU 约 2.4 ms,裁剪约 1.2 ms),瞄准约 123~148 FPS(CPU 4.3~4.9 ms,裁剪 2.4~2.7 ms),瞄准开火约 110 FPS;0.4.85 同条件约 100 FPS、CPU 约 6.7 ms。未测:RTX、灵动视效(deferred)、`/taczscope perf 1`(默认关闭,仍视为未验证)、HK416D 仅 4 条样本 |
 | 0.4.86 | 11-14 | 第一人称经典皮肤手臂防崩恢复：回调单对象关联、析构失效、保护读取与诊断；64×32 回退默认臂；已实现/待实机，见 [SKIN-ARMS-0.4.86](SKIN-ARMS-0.4.86.md) |
 | 0.4.85 | 11-14 | 瞄具镜片 V1/V2：ACOG CPU 几何裁剪、黑镜面与 ADS 世界开窗；待实机，见 [SCOPE-LENS-V1V2-0.4.85](SCOPE-LENS-V1V2-0.4.85.md) |
 | 0.4.83 | 11-14 | 配件效果：扩容容量与装卸弹药、瞄具默认倍率/FOV、消音火焰与静态 ADS/后坐力/散布；待实机，见 [ATTACHMENT-EFFECTS-0.4.83](ATTACHMENT-EFFECTS-0.4.83.md) |
