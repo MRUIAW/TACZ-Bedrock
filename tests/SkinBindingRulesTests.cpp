@@ -74,3 +74,26 @@ TEST_CASE("Skin binding: page policy excludes guard noaccess reserved and overfl
     CHECK_FALSE(addressRangeLooksValid(UINTPTR_MAX - 7, 8));
     CHECK(addressRangeLooksValid(UINTPTR_MAX - 7, 7));
 }
+
+TEST_CASE("Skin association miss names the first differing identity part and agrees with the binding decision") {
+    SkinOwnerIdentity local{0x1000, 0x2000};
+    struct Row { SkinOwnerIdentity observed; char const* localId; char const* observedId; SkinAssociationMiss miss; char const* name; };
+    Row const rows[] = {
+        {{0x1000, 0x2000}, "skin-a", "skin-a", SkinAssociationMiss::None, "match"},
+        {{0x1008, 0x2000}, "skin-a", "skin-a", SkinAssociationMiss::ObjectDiffers, "object-differs"},
+        {{0x1000, 0x2008}, "skin-a", "skin-a", SkinAssociationMiss::ControlDiffers, "control-differs"},
+        {{0x1000, 0x2000}, "skin-a", "skin-b", SkinAssociationMiss::IdDiffers, "id-differs"},
+        {{0x1000, 0x2000}, "", "skin-a", SkinAssociationMiss::IdEmpty, "id-empty"},
+        {{0x1000, 0x2000}, "skin-a", "", SkinAssociationMiss::IdEmpty, "id-empty"},
+    };
+    for (auto const& r : rows) {
+        auto miss = skinAssociationMiss(local, r.observed, r.localId, r.observedId);
+        CHECK(miss == r.miss);
+        CHECK(std::string_view(skinAssociationMissName(miss)) == r.name);
+        CHECK((miss == SkinAssociationMiss::None) == skinBindingMatches(local, r.observed, r.localId, r.observedId));
+    }
+    SkinOwnerIdentity absent{};
+    CHECK(skinAssociationMiss(absent, local, "a", "a") == SkinAssociationMiss::LocalAbsent);
+    CHECK(std::string_view(skinAssociationMissName(SkinAssociationMiss::LocalAbsent)) == "local-absent");
+    CHECK_FALSE(skinBindingMatches(absent, absent, "a", "a"));
+}

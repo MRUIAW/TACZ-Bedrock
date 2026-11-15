@@ -41,6 +41,8 @@ struct RenderSkinTexture {
     char const* reason = "skin-ref-missing";
     char const* ownerState = "not-checked";
     char const* ownerScope = "none";
+    // Only filled when no observation binds to the local skin. Identity scalars, no engine pointers kept.
+    std::string associationDiagnostic;
 };
 
 struct SkinEvaluationMetrics {

@@ -86,7 +86,8 @@ bool sameDecision(RenderSkinTexture const& a, RenderSkinTexture const& b) {
         && a.metadata == b.metadata && a.storedMetadata == b.storedMetadata
         && a.metadataDecision == b.metadataDecision && a.storedMetadataDecision == b.storedMetadataDecision
         && a.pixels == b.pixels && a.pixelHash == b.pixelHash
-        && a.pixelHeaderRead == b.pixelHeaderRead && a.pixelCopyOk == b.pixelCopyOk;
+        && a.pixelHeaderRead == b.pixelHeaderRead && a.pixelCopyOk == b.pixelCopyOk
+        && a.associationDiagnostic == b.associationDiagnostic;
 }
 
 // Identity only: preserve page/SEH checks, but never retain or dereference the
@@ -399,7 +400,22 @@ static RenderSkinTexture evaluateRenderSkinTexture(IClientInstance& client, Loca
         if (match) { out.reason = "skin-association-ambiguous"; revokeCandidate(); return out; }
         match = &observed;
     }
-    if (!match) { out.reason = "skin-update-not-observed"; revokeCandidate(); return out; }
+    if (!match) {
+        out.reason = "skin-update-not-observed"; revokeCandidate();
+        // One line per failed evaluation (already limited by the 500 ms failure cache).
+        ++renderEvaluation.metrics.formats;
+        out.associationDiagnostic = fmt::format("local=[id={} object={:x} control={:x}] observations={}",
+            local.id, localIdentity.object, localIdentity.control, observations.size());
+        size_t listed = 0;
+        for (auto const& observed : observations) {
+            if (++listed > 8) break;
+            auto id = identity(observed.owner);
+            out.associationDiagnostic += fmt::format(" [info={:x} id={} object={:x} control={:x} gen={} miss={}]",
+                reinterpret_cast<uintptr_t>(observed.info), observed.fullId, id.object, id.control, observed.generation,
+                model::skinAssociationMissName(model::skinAssociationMiss(localIdentity, id, local.id, observed.fullId)));
+        }
+        return out;
+    }
     if (match->thread != thread) { out.reason = "skin-update-thread-unverified"; revokeCandidate(); return out; }
     auto info = match->info;
     Owner storedOwner;
@@ -580,6 +596,7 @@ void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
             world, skin.reason, skin.width, skin.height, skin.strict, skin.widthSource, skin.armRaw, skin.slim, skin.geometry,
             metadataDiagnostic(skin.metadata, skin.metadataRead, skin.metadataDecision),
             metadataDiagnostic(skin.storedMetadata, skin.storedMetadataRead, skin.storedMetadataDecision), pixelText);
+        if (!skin.associationDiagnostic.empty()) metadataText += " association=[" + skin.associationDiagnostic + "]";
         lastMetadataDiagnostic = metadataText;
         cache.diagnosticText = std::to_string(world) + ':' + skin.fullId + ':' + skin.reason
             + ':' + std::to_string(skin.width) + 'x' + std::to_string(skin.height) + ':' + metadataText;

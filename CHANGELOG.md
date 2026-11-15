@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.92] - 2026-11-15
+
+### Changed
+- Skin association diagnostic. When no `updateSkin` observation binds to the local player's skin
+  (`reason=skin-update-not-observed`), `[arm-skin]` and `/taczskin diag` now append
+  `association=[local=[id object control] observations=N [info id object control gen miss] ...]`,
+  where `miss` names the first differing part (`object-differs`, `control-differs`, `id-differs`, `id-empty`).
+  Read-only: the binding decision itself is unchanged. Used to find why opening the changing room leaves the
+  arms on the default skin.
+
 ## [0.4.91] - 2026-11-15
 
 ### Changed

@@ -17,6 +17,32 @@ constexpr bool skinBindingMatches(SkinOwnerIdentity local, SkinOwnerIdentity obs
     return local.present() && local == observed && !localId.empty() && localId == observedId;
 }
 
+// Why one observation does not bind to the local skin. Diagnostic only: the
+// decision itself stays skinBindingMatches.
+enum class SkinAssociationMiss : uint8_t { None, LocalAbsent, ObjectDiffers, ControlDiffers, IdEmpty, IdDiffers };
+
+constexpr SkinAssociationMiss skinAssociationMiss(SkinOwnerIdentity local, SkinOwnerIdentity observed,
+    std::string_view localId, std::string_view observedId) {
+    if (!local.present()) return SkinAssociationMiss::LocalAbsent;
+    if (local.object != observed.object) return SkinAssociationMiss::ObjectDiffers;
+    if (local.control != observed.control) return SkinAssociationMiss::ControlDiffers;
+    if (localId.empty() || observedId.empty()) return SkinAssociationMiss::IdEmpty;
+    if (localId != observedId) return SkinAssociationMiss::IdDiffers;
+    return SkinAssociationMiss::None;
+}
+
+constexpr char const* skinAssociationMissName(SkinAssociationMiss miss) {
+    switch (miss) {
+    case SkinAssociationMiss::None: return "match";
+    case SkinAssociationMiss::LocalAbsent: return "local-absent";
+    case SkinAssociationMiss::ObjectDiffers: return "object-differs";
+    case SkinAssociationMiss::ControlDiffers: return "control-differs";
+    case SkinAssociationMiss::IdEmpty: return "id-empty";
+    case SkinAssociationMiss::IdDiffers: return "id-differs";
+    }
+    return "match";
+}
+
 constexpr bool skinReferenceCountsValid(int32_t strong, int32_t weak) {
     return strong > 0 && strong < 0x1000000 && weak > 0 && weak < 0x1000000;
 }
