@@ -43,6 +43,8 @@ struct RenderSkinTexture {
     char const* ownerScope = "none";
     // Only filled when no observation binds to the local skin. Identity scalars, no engine pointers kept.
     std::string associationDiagnostic;
+    // Image header of the observed info's own SerializedSkinImpl. Evidence only: pixels come from the local skin.
+    model::SkinPixelHeader storedPixels;
 };
 
 struct SkinEvaluationMetrics {

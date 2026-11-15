@@ -87,7 +87,7 @@ bool sameDecision(RenderSkinTexture const& a, RenderSkinTexture const& b) {
         && a.metadataDecision == b.metadataDecision && a.storedMetadataDecision == b.storedMetadataDecision
         && a.pixels == b.pixels && a.pixelHash == b.pixelHash
         && a.pixelHeaderRead == b.pixelHeaderRead && a.pixelCopyOk == b.pixelCopyOk
-        && a.associationDiagnostic == b.associationDiagnostic;
+        && a.associationDiagnostic == b.associationDiagnostic && a.storedPixels == b.storedPixels;
 }
 
 // Identity only: preserve page/SEH checks, but never retain or dereference the
@@ -432,6 +432,7 @@ static RenderSkinTexture evaluateRenderSkinTexture(IClientInstance& client, Loca
         out.reason = "info-layout-selfcheck-failed"; failLayout(); return out;
     }
     out.storedMetadata = stored; out.storedMetadataRead = true;
+    out.storedPixels = stored.image;
     out.storedMetadataDecision = model::classicSkinMetadata(stored, stored.geometry, stored.width, stored.height, out.strict);
     if (!model::skinBindingMatchesById(localIdentity, identity(storedOwner), local.id, stored.id)
         || stored.geometry != local.geometry || !out.storedMetadataDecision.allowed || stored.width != local.width || stored.height != local.height) {
@@ -447,7 +448,8 @@ static RenderSkinTexture evaluateRenderSkinTexture(IClientInstance& client, Loca
     if (!valid) { out.reason = "skin-invalid"; return out; }
     if (dirty) { out.reason = "skin-publication-pending"; return out; }
     if (!animatedEmpty) { out.reason = "nonclassic-or-animated"; return out; }
-    if (stored.image != local.image) { out.reason = "pixels-header-owner-mismatch"; return out; }
+    // The info's own image header may differ from the local one after the engine swaps the local
+    // skin object (0.4.93 log). Pixels are copied and validated from the local skin, so no equality is required.
     copySkinPixels(out, localOwner);
     return out;
 }
@@ -597,6 +599,9 @@ void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
             world, skin.reason, skin.width, skin.height, skin.strict, skin.widthSource, skin.armRaw, skin.slim, skin.geometry,
             metadataDiagnostic(skin.metadata, skin.metadataRead, skin.metadataDecision),
             metadataDiagnostic(skin.storedMetadata, skin.storedMetadataRead, skin.storedMetadataDecision), pixelText);
+        if (skin.storedMetadataRead) metadataText += fmt::format(" storedImage=[format={} usage={} alpha={} width={} height={} depth={} bytes={} sameAsLocal={}]",
+            skin.storedPixels.format, skin.storedPixels.usage, skin.storedPixels.alpha, skin.storedPixels.width,
+            skin.storedPixels.height, skin.storedPixels.depth, skin.storedPixels.bytes, skin.storedPixels == skin.pixels);
         if (!skin.associationDiagnostic.empty()) metadataText += " association=[" + skin.associationDiagnostic + "]";
         lastMetadataDiagnostic = metadataText;
         cache.diagnosticText = std::to_string(world) + ':' + skin.fullId + ':' + skin.reason

@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.94] - 2026-11-15
+
+### Fixed
+- Arms still returned to the default skin on the second and later changing-room visits (0.4.93 live test:
+  `reason=pixels-header-owner-mismatch`). A second identity check required the observed info's own image header
+  to equal the local skin's header, which fails once the engine swaps the local skin object. The check is removed:
+  pixels are copied from the local skin and validated against the local header (format, size, byte count, stable
+  re-read). The info's header is now only logged as `storedImage=[... sameAsLocal=]`.
+
 ## [0.4.93] - 2026-11-15
 
 ### Fixed
