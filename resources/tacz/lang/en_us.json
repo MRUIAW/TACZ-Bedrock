@@ -82,5 +82,19 @@
   "tooltip.tacz.attachment.builtin": "§9Built-in attachment",
   "tooltip.tacz.attachment.yaw.support": "Support Guns:",
   "tooltip.tacz.attachment.more_guns": "... and %s more guns",
-  "tooltip.tacz.attachment.laser.color": "Laser Color: %s"
+  "tooltip.tacz.attachment.laser.color": "Laser Color: %s",
+  "tooltip.tacz.refit.unload": "Unload",
+  "gui.tacz.gun_refit.unload.no_space": "There is no free space in inventory for you to unload attachment.",
+  "key.tacz.refit.desc": "Refit",
+  "gui.tacz.refit.title": "Gun Refit",
+  "gui.tacz.refit.no_gun": "Hold a gun to open the refit screen.",
+  "gui.tacz.refit.no_slots": "This gun has no attachment slots.",
+  "gui.tacz.refit.no_installable": "No installable attachment in your inventory.",
+  "gui.tacz.refit.no_response": "No response from the server.",
+  "gui.tacz.refit.unsupported": "The server does not support the refit screen.",
+  "gui.tacz.refit.refused": "The server refused this change.",
+  "gui.tacz.refit.stale": "The held gun changed. Try again.",
+  "gui.tacz.refit.error": "Refit failed.",
+  "gui.tacz.refit.page_up": "Prev",
+  "gui.tacz.refit.page_down": "Next"
 }

@@ -82,5 +82,19 @@
   "tooltip.tacz.attachment.yaw.support": "支持枪械：",
   "tooltip.tacz.attachment.more_guns": "……另有 %s 把支持枪械",
   "tooltip.tacz.attachment.zoom": "放大倍率：%s",
-  "tooltip.tacz.attachment.laser.color": "镭射颜色: %s"
+  "tooltip.tacz.attachment.laser.color": "镭射颜色: %s",
+  "tooltip.tacz.refit.unload": "卸载",
+  "gui.tacz.gun_refit.unload.no_space": "背包中没有可用空间供您卸载配件。",
+  "key.tacz.refit.desc": "改装",
+  "gui.tacz.refit.title": "枪械改装",
+  "gui.tacz.refit.no_gun": "手持枪械才能打开改装界面。",
+  "gui.tacz.refit.no_slots": "这把枪没有配件槽位。",
+  "gui.tacz.refit.no_installable": "背包中没有可安装的配件。",
+  "gui.tacz.refit.no_response": "服务器没有响应。",
+  "gui.tacz.refit.unsupported": "服务器不支持改装界面。",
+  "gui.tacz.refit.refused": "服务器拒绝了这次改装。",
+  "gui.tacz.refit.stale": "手持的枪已变化，请重试。",
+  "gui.tacz.refit.error": "改装失败。",
+  "gui.tacz.refit.page_up": "上页",
+  "gui.tacz.refit.page_down": "下页"
 }
