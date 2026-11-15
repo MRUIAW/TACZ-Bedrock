@@ -29,6 +29,7 @@
 #include "client/gameplay/ClientShooter.h"
 #include "client/animation/GunAnimation.h"
 #include "model/FunctionalBones.h"
+#include "model/RefitView.h"
 #include "debug/RenderDebug.h"
 #include "mod/TaczMod.h"
 #include "nbt/GunItem.h"
@@ -118,7 +119,7 @@ LL_TYPE_INSTANCE_HOOK(CameraBoneSetup,ll::memory::HookPriority::Normal,LevelRend
     ++counts.entry;
     auto pose = anim::snapshot();
     bool shake=cameraBonesEnabled(mClientInstance);
-    if (!shake || pose.world != world || !pose.gun || !pose.cameraAllowed
+    if (!shake || pose.world != world || !pose.gun || !pose.cameraAllowed || model::refitview::controller().snapshot().active()
         || pose.client != reinterpret_cast<uintptr_t>(&mClientInstance) || mClientInstance.getOptions().getPlayerViewPerspective() != 0
         || !mClientInstance.getScreenName().starts_with("hud_screen")) {
         ++counts.rejected;

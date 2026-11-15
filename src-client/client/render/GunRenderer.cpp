@@ -97,6 +97,8 @@
 #include "model/HeldLighting.h"
 #include "model/RenderResourceKey.h"
 #include "model/Aiming.h"
+#include "model/RefitPlacement.h"
+#include "model/RefitView.h"
 #include "model/FunctionalBones.h"
 #include "model/MeshDiagnostics.h"
 #include "model/RigidGunModel.h"
@@ -121,6 +123,7 @@ struct SkinDiagnosticParams { int count; };
 struct SkinStrictParams { int value; };
 struct SkinThreadParams {};
 struct ScopePerfParams { int mode; };
+struct RefitViewParams { std::string view; };
 namespace {
 
 using TextureVariant = std::variant<std::monostate, mce::TexturePtr, mce::ClientTexture, mce::ServerTexture>;
@@ -168,6 +171,8 @@ struct GunVisual {
     glm::mat4                         transform{1.0f};
     glm::mat4                         modelView{1.0f};
     glm::mat4                         idleView{1}, ironView{1};
+    glm::mat4                         refitWhole{1};
+    std::array<glm::mat4,model::refitview::SlotCount> refitViews;
     model::AimDynamics                modelFov{.5f, 1.2f, .5f};
     float                            idleModelFov=70,zoomModelFov=70;
     pack::AdsPreset                  ads=pack::legacyAdsPreset();
@@ -263,6 +268,72 @@ struct VisualKey {
 auto& cache     = *new std::map<VisualKey, GunVisual>;
 auto& attachmentCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& materials = *new std::array<std::optional<mce::MaterialPtr>, MaterialCount>;
+
+// Refit screen 3D view (Java FirstPersonRenderGunEvent REFIT_OPENING_DYNAMICS). Render thread, under cacheMutex.
+struct RefitFrame {
+    model::refitview::Snapshot state;
+    float opening = 0; // smoothed 0..1; 0 means the closed code path, exactly
+    bool  active() const { return opening > 0; }
+};
+struct RefitSmoothing {
+    using Clock = std::chrono::steady_clock;
+    model::AimDynamics dynamics{1.f, 1.2f, .5f};
+    std::optional<Clock::time_point> at;
+    bool running = false, loggedOpen = false;
+    int  loggedTo = model::refitview::None;
+    Clock::time_point summaryAt = Clock::now();
+    uint64_t frames = 0;
+} refitSmoothing;
+
+RefitFrame refitFrame() {
+    using Clock = RefitSmoothing::Clock;
+    auto  now   = Clock::now();
+    auto& s     = refitSmoothing;
+    auto  state = model::refitview::controller().advance(
+        std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
+    if (!state.active() && !s.running) return {state, 0};
+    if (!s.running) {
+        s.dynamics.reset(0);
+        s.at = {};
+        s.running = true;
+        s.summaryAt = now;
+        s.frames = 0;
+    }
+    double dt = s.at ? std::chrono::duration<double>(now - *s.at).count() : 0;
+    s.at = now;
+    float value = std::clamp(s.dynamics.update(state.active() ? state.opening : 0.f, dt), 0.f, 1.f);
+    if (!state.active() && value < .001f) {
+        // The smoothed tail has finished: from here on the output is the unmodified placement.
+        s.running = false;
+        s.at = {};
+        s.loggedOpen = false;
+        s.loggedTo = model::refitview::None;
+        value = 0;
+    }
+    return {state, value};
+}
+
+void logRefitFrame(RefitFrame const& refit, pack::ResourceId const& gun) {
+    auto& s = refitSmoothing;
+    if (s.loggedOpen != refit.state.open) {
+        s.loggedOpen = refit.state.open;
+        logger().info("[refit-view] {} gun={}", refit.state.open ? "opening" : "closing", gun.toString());
+    }
+    if (refit.state.to != s.loggedTo) {
+        logger().info("[refit-view] view {} -> {} gun={}", s.loggedTo, refit.state.to, gun.toString());
+        s.loggedTo = refit.state.to;
+    }
+    ++s.frames;
+    auto now = std::chrono::steady_clock::now();
+    if (now - s.summaryAt >= std::chrono::seconds(1)) {
+        logger().info("[refit-view] frames={} open={} rawOpening={:.3f} opening={:.3f} from={} to={} transition={:.3f} handsHidden=true gun={}",
+            s.frames, refit.state.open, refit.state.opening, refit.opening, refit.state.from, refit.state.to,
+            refit.state.transition, gun.toString());
+        s.summaryAt = now;
+        s.frames = 0;
+    }
+}
+
 int   loggedRevision = -1;
 std::optional<model::RenderResourceKey> resourceKey;
 uint64_t resourceSerial = 0;
@@ -542,6 +613,16 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId) {
         int iron = geo.find("iron_view");
         visual.ironView = iron >= 0 ? model::positioningInverse(geo, geo.path(iron)) : visual.idleView;
         if (iron < 0) logger().warn("[ads] {} has no iron_view; retaining idle placement", displayId.toString());
+        std::string missingRefit;
+        for (int type = model::refitview::None; type < model::refitview::SlotCount; ++type) {
+            auto name = std::string(model::refitViewNode(type));
+            int  node = geo.find(name);
+            // A missing node is an empty path, which is the identity matrix, as in Java.
+            auto view = model::positioningInverse(geo, geo.path(node));
+            (type < 0 ? visual.refitWhole : visual.refitViews[static_cast<size_t>(type)]) = view;
+            if (node < 0) missingRefit += (missingRefit.empty() ? "" : ", ") + name;
+        }
+        if (!missingRefit.empty()) logger().info("[refit-view] {} has no {}; those views use the identity placement (Java behaviour)", displayId.toString(), missingRefit);
         visual.rigid=model::compileRigidGunModel(geo);
         visual.localHash=14695981039346656037ull;
         for (auto const& group:visual.rigid.groups) {
@@ -1252,8 +1333,14 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     lastWindowAttachments=pose.attachments;
     lastFovGun=gunId;
+    auto refit=refitFrame();
+    if (refit.active()) logRefitFrame(refit,*gunId);
     auto turnSample=turn::sample(client,*player,context.mFrameAlpha);
-    auto const& inertia=turnSample.frame;
+    auto inertia=turnSample.frame;
+    if (refit.active()) { // the gun sits still in the refit view: fade the hand-turn lag out with the opening
+        float keep=1-refit.opening;
+        inertia={inertia.dx*keep,inertia.dy*keep,inertia.sx*keep,inertia.sy*keep};
+    }
     auto effectivePose=model::effectiveViewTurnPose(visual->model,pose.pose,inertia);
     glm::vec2 rootTurn{inertia.sx,inertia.sy};
     auto residual=model::viewTurnResidual(inertia);
@@ -1397,6 +1484,13 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     auto viewProgress = sameAimGun ? aiming.viewProgress : 0.f;
     auto aimView=scopeAsset ? model::scope::aimInverse(visual->model,scopeAsset->model) : visual->ironView;
     auto placement = model::firstPersonAimTransform(visual->idleView, aimView, viewProgress,visual->ads.path);
+    if (refit.active()) {
+        auto viewOf=[&](int type) -> glm::mat4 const& {
+            return type>=0 && type<model::refitview::SlotCount ? visual->refitViews[static_cast<size_t>(type)] : visual->refitWhole;
+        };
+        placement=model::refitPlacement(placement,{visual->idleView,aimView,viewOf(refit.state.from),viewOf(refit.state.to),
+            viewProgress,visual->ads.path,refit.opening,model::refitview::easeOutCubic(refit.state.transition)});
+    }
     if (scopeAsset) {
         auto const& packs=TaczMod::getInstance().gunPacks();
         auto* attachment=packs.attachment(*pose.attachments[0]);
@@ -1404,9 +1498,10 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         float heightProgress=visual->ads.path ? visual->ads.path->y.evaluate(viewProgress) : viewProgress;
         if (display) placement[3].y-=display->idleScopeHeightAdjust/16.f*(1-heightProgress);
     }
-    placement = model::applyConstraint(placement,model::constraintTransform(visual->model,effectivePose),viewProgress);
+    placement = model::applyConstraint(placement,model::constraintTransform(visual->model,effectivePose),
+        model::refitConstraintWeight(viewProgress,refit.opening));
     glm::quat cameraRotation{1,0,0,0};
-    if (auto it = pose.pose.find("camera"); cameraBonesEnabled(client) && it != pose.pose.end() && it->second.rotation)
+    if (auto it = pose.pose.find("camera"); !refit.active() && cameraBonesEnabled(client) && it != pose.pose.end() && it->second.rotation)
         cameraRotation = model::scaledCameraRotation(model::cameraBoneRotation(*it->second.rotation),progress,sameAimGun ? aiming.ironZoom : 1.f);
     auto nativeProjection = camera.projectionMatrixStack->top()._m.get();
     auto nativeFov = model::projectionFov(nativeProjection);
@@ -1513,7 +1608,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     size_t gunCalls=0,armCalls=0;
     std::optional<ScopeFrame> scope;
     try {
-        if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,progress);
+        if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,refit.active() ? 0.f : progress); // no sight window while the gun is shown in the refit view
         if (scope) {
             gunCalls+=drawScope(renderer,context,*visual,*scopeAsset,*scope,twoSided,materialIndex,alphaCompatibility);
             model::scope::Batch batch;
@@ -1561,8 +1656,9 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             drawMuzzle(renderer,context,*visual,pose,selectedBase,projectionCorrection);
         }
         auto skinBefore = skinEvaluationMetrics();
-        armCalls=drawPlayerArms(screen, client, *player, renderer, context, visual->model, visual->armPaths, visual->frame,
-            session, resourceSerial, lighting);
+        // Java GunItemRendererWrapper: setRenderHand(false) while the raw opening progress is not 0.
+        if (refit.state.opening<=0) armCalls=drawPlayerArms(screen, client, *player, renderer, context, visual->model, visual->armPaths,
+            visual->frame, session, resourceSerial, lighting);
         auto skinAfter = skinEvaluationMetrics();
         counters.skin.totalMs += skinAfter.totalMs - skinBefore.totalMs;
         counters.skin.callSiteMs += skinAfter.callSiteMs - skinBefore.callSiteMs;
@@ -1719,6 +1815,21 @@ void enable() {
                     else logger().info("[scope-perf] perf=0: optimized CPU clipping with original per-group zero-offset Mesh submissions");
                 }
                 output.success(params.mode==0 ? "Scope perf 0: safe per-group submissions" : "Scope perf 1: experimental merged ranges; known visual risk, use perf 0 to restore");
+            });
+        auto& refitView=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczrefitview","TACZ refit 3D view diagnostics (client)");
+        refitView.overload<RefitViewParams>().required("view")
+            .execute([](CommandOrigin const&,CommandOutput& output,RefitViewParams const& params) {
+                auto& controller=model::refitview::controller();
+                auto const& view=params.view;
+                if (view=="open" || view=="close") {
+                    controller.setOpen(view=="open");
+                    return output.success(view=="open" ? "Refit view opening" : "Refit view closing");
+                }
+                int type=model::refitview::None;
+                if (view.size()==1 && view[0]>='0' && view[0]<'0'+model::refitview::SlotCount) type=view[0]-'0';
+                else if (view!="none") return output.error("view: open|close|none|0..5 (0 scope, 1 muzzle, 2 stock, 3 grip, 4 laser, 5 extended mag)");
+                if (!controller.changeView(type)) return output.error("The view can change only once fully open and not already changing");
+                output.success("Refit view "+view);
             });
         auto& skin=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczskin","TACZ classic arm skin diagnostics");
         skin.overload<SkinThreadParams>().text("diag")
