@@ -2,7 +2,9 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <filesystem>
 #include <iostream>
+#include <chrono>
 #include "model/ScopeWindow.h"
+#include "model/ScopePerformance.h"
 #include "model/RigidGunModel.h"
 #include "model/AttachmentPlacement.h"
 #include "model/GunModelRules.h"
@@ -12,6 +14,9 @@
 #include "pack/GunPackParser.h"
 
 using namespace tacz;
+namespace tacz::model::scope::reference {
+Cut subtract(std::span<Vertex const>,glm::mat4 const&,Window const&);
+}
 namespace {
 using namespace model::scope;
 Polygon square(double a,double b) { return {{a,a},{b,a},{b,b},{a,b}}; }
@@ -170,6 +175,86 @@ TEST_CASE("Scope conservative group rejection caches distant groups and clips ne
     CHECK_FALSE(disjoint(quad(),m,{}));
 }
 
+TEST_CASE("Scope upload batch preserves fragments attributes origins and range order table") {
+    for (auto const& mask:Window{Polygon{},square(-.5,.5),square(-2,2),square(2,3)})
+        for (bool nearCrossing:{false,true}) {
+            auto source=quad(); if (nearCrossing) source[0].pos.z=source[3].pos.z=-.5f;
+            auto cut=subtract(source,glm::mat4(1),mask.empty() ? Window{} : Window{mask});
+            Batch batch;
+            batch.append(3,cut.untouched,{.125f,0,0});
+            batch.append(3,cut.clipped,{0,.25f,0});
+            size_t cursor=0;
+            for (auto const& range:batch.ranges) {
+                CHECK(range.first==cursor); CHECK(range.group==3);
+                auto const& expected=range.origin.x!=0 ? cut.untouched : cut.clipped;
+                CHECK(range.count==expected.size());
+                for (size_t i=0;i<range.count;++i) {
+                    auto actual=batch.vertices[range.first+i]; actual.pos+=range.origin;
+                    CHECK(glm::length(actual.pos-expected[i].pos)<1e-7f);
+                    CHECK(actual.uv==expected[i].uv); CHECK(actual.normal==expected[i].normal);
+                }
+                cursor+=range.count;
+            }
+            CHECK(cursor==batch.vertices.size()); CHECK(reusable(batch,batch));
+        }
+}
+TEST_CASE("Scope performance defaults to safe per-group submissions and validates experimental opt-in") {
+    PerformanceMode mode;
+    CHECK_FALSE(mode.mergedRanges());
+    CHECK_FALSE(mode.set(-1)); CHECK_FALSE(mode.mergedRanges());
+    CHECK_FALSE(mode.set(2)); CHECK_FALSE(mode.mergedRanges());
+    CHECK(mode.set(1)); CHECK(mode.mergedRanges());
+    CHECK_FALSE(mode.set(3)); CHECK(mode.mergedRanges());
+    CHECK(mode.set(0)); CHECK_FALSE(mode.mergedRanges());
+    PerformanceMode nextSession; CHECK_FALSE(nextSession.mergedRanges());
+}
+TEST_CASE("Scope upload reuse has zero tolerance even within a tenth pixel") {
+    Batch batch; batch.append(0,quad(),{0,0,0});
+    for (float pixels:{0.f,.025f,.099f,.101f,.25f,1.f}) {
+        auto changed=batch;
+        changed.vertices[0].pos.x+=pixels*2/1920;
+        CAPTURE(pixels);
+        CHECK(reusable(batch,changed)==(pixels==0));
+    }
+    auto changed=batch; changed.ranges[0].origin.x=.0625f;
+    CHECK_FALSE(reusable(batch,changed));
+    changed=batch; changed.vertices[0].uv.x+=.01f; CHECK_FALSE(reusable(batch,changed));
+    changed=batch; changed.vertices[0].normal.x+=.01f; CHECK_FALSE(reusable(batch,changed));
+}
+TEST_CASE("Scope upload batch coalesces only contiguous ranges sharing local frame") {
+    Batch batch;
+    batch.append(0,quad(),{0,0,0}); batch.append(0,quad(),{0,0,0});
+    batch.append(1,quad(),{0,0,0}); batch.append(1,quad(),{.0625f,0,0});
+    REQUIRE(batch.ranges.size()==3);
+    CHECK(batch.ranges[0].count==8); CHECK(batch.ranges[1].first==8); CHECK(batch.ranges[2].first==12);
+    batch.append(2,{},{}); CHECK(batch.ranges.size()==3);
+}
+TEST_CASE("Scope optimized clipping matches frozen 0.4.85 reference table") {
+    for (auto const& mask:std::vector<Window>{{},{square(-.5,.5)},{square(-2,2)},
+        {square(2,3)},{square(-.5,.5),square(-.5,.5)},{{{0,0},{0,0},{0,0}}},
+        {{{-1,-1},{-1,1},{1,1},{1,-1}}}})
+        for (int scenario=0;scenario<5;++scenario) {
+            auto source=quad(); auto matrix=glm::mat4(1);
+            if (scenario==1) source[0].pos.z=source[3].pos.z=-.5f;
+            if (scenario==2) for (auto& v:source) v.pos={0,0,.5};
+            if (scenario==3) { matrix[0][3]=1; matrix[3][3]=.2; matrix[3][2]=.05; }
+            if (scenario==4) matrix[3][3]=-1;
+            auto expected=reference::subtract(source,matrix,mask),actual=subtract(source,matrix,mask);
+            CAPTURE(scenario);
+            CHECK(actual.stats.triangles==expected.stats.triangles);
+            CHECK(actual.stats.intersecting==expected.stats.intersecting);
+            CHECK(actual.affected==expected.affected);
+            for (auto pair:{std::pair{&actual.untouched,&expected.untouched},std::pair{&actual.clipped,&expected.clipped}}) {
+                REQUIRE(pair.first->size()==pair.second->size());
+                for (size_t i=0;i<pair.first->size();++i) {
+                    CHECK((*pair.first)[i].pos==(*pair.second)[i].pos);
+                    CHECK((*pair.first)[i].uv==(*pair.second)[i].uv);
+                    CHECK((*pair.first)[i].normal==(*pair.second)[i].normal);
+                }
+            }
+        }
+}
+
 TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external body through ADS") {
     auto root=std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
     std::vector<std::unique_ptr<pack::PackSource>> sources; sources.push_back(pack::openFolderPack(root));
@@ -187,6 +272,9 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
     auto idle=model::positioningInverse(gun,gun.path(gun.find("idle_view")));
     auto mount=model::attachmentPlacement(gf.world[gun.find("scope_pos")]);
     auto projection=glm::perspectiveRH_ZO(glm::radians(30.f),16.f/9.f,.05f,1000.f);
+    std::vector<std::vector<model::Vertex>> gunSource,attachmentSource;
+    for (auto const& g:rigid.groups) gunSource.push_back(model::packedRepeatUVQuads(g.vertices));
+    for (auto const& g:attachment.groups) attachmentSource.push_back(model::packedRepeatUVQuads(g.vertices));
     for (float p:{0.f,.25f,.5f,1.f}) {
         CAPTURE(p);
         auto mv=model::firstPersonAimTransform(idle,aimInverse(gun,asset.model),p);
@@ -206,6 +294,14 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
             if (kind!=Part::Body && kind!=Part::Ocular) continue;
             auto clip=projection*mv*mount*af.world[g.bone];
             auto c=subtract(model::packedRepeatUVQuads(g.vertices),clip,kind==Part::Body ? ocular : w);
+            auto old=reference::subtract(model::packedRepeatUVQuads(g.vertices),clip,kind==Part::Body ? ocular : w);
+            REQUIRE(c.untouched.size()==old.untouched.size()); REQUIRE(c.clipped.size()==old.clipped.size());
+            for (auto pair:{std::pair{&c.untouched,&old.untouched},std::pair{&c.clipped,&old.clipped}})
+                for (size_t j=0;j<pair.first->size();++j) {
+                    CHECK((*pair.first)[j].pos==(*pair.second)[j].pos);
+                    CHECK((*pair.first)[j].uv==(*pair.second)[j].uv);
+                    CHECK((*pair.first)[j].normal==(*pair.second)[j].normal);
+                }
             if (kind==Part::Body) { bodyAffected+=c.stats.intersecting; bodyRemaining+=c.stats.output; }
             else black+=c.stats.output;
             // Every emitted fragment lies outside all masks; no centroid/bone-only rejection.
@@ -219,6 +315,14 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
         for (auto const& g:rigid.groups) if (model::drawableRigidBone(gf,g.bone)) {
             auto clip=projection*mv*gf.world[g.bone];
             auto c=subtract(model::packedRepeatUVQuads(g.vertices),clip,w); gunRemaining+=c.stats.output;
+            auto old=reference::subtract(model::packedRepeatUVQuads(g.vertices),clip,w);
+            REQUIRE(c.untouched.size()==old.untouched.size()); REQUIRE(c.clipped.size()==old.clipped.size());
+            for (auto pair:{std::pair{&c.untouched,&old.untouched},std::pair{&c.clipped,&old.clipped}})
+                for (size_t j=0;j<pair.first->size();++j) {
+                    CHECK((*pair.first)[j].pos==(*pair.second)[j].pos);
+                    CHECK((*pair.first)[j].uv==(*pair.second)[j].uv);
+                    CHECK((*pair.first)[j].normal==(*pair.second)[j].normal);
+                }
             gunAffected+=c.stats.intersecting; gunTriangles+=c.stats.triangles;
             for (auto const* output:{&c.untouched,&c.clipped}) for (auto const& polygon:projectQuads(*output,clip))
                 for (auto const& mask:w) CHECK(area(intersect(polygon,mask))<2e-6);
@@ -227,6 +331,42 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
         std::cout << "[scope-offline] AK47 ACOG p=" << p << " ocularPolygons=" << ocular.size()
             << " windowPolygons=" << w.size() << " bodyAffected=" << bodyAffected << " bodyOutput=" << bodyRemaining
             << " blackOutput=" << black << " gunTriangles=" << gunTriangles << " gunAffected=" << gunAffected
-            << " gunOutput=" << gunRemaining << " (CPU reference only, not upload/GPU timing)\n";
+             << " gunOutput=" << gunRemaining << " (CPU reference only, not upload/GPU timing)\n";
+        // Timed section contains only the renderer's conservative bounds + pure clipping.
+        // Pack loading, UV splitting, test assertions and GPU work are deliberately outside it.
+        double boundsMs=0,clipMs=0,maxMs=0,referenceMs=0; size_t checksum=0,referenceChecksum=0;
+        constexpr int iterations=24;
+        for (int iteration=0;iteration<iterations;++iteration) {
+            auto frameStart=std::chrono::steady_clock::now();
+            auto measure=[&](auto const& groups,auto const& source,auto const& bones,bool isAttachment) {
+                for (size_t i=0;i<groups.size();++i) {
+                    auto const& g=groups[i];
+                    if (!model::drawableRigidBone(bones,g.bone)) continue;
+                    auto kind=isAttachment ? part(asset.model,g.bone) : Part::Physical;
+                    if (kind==Part::Hidden) continue;
+                    auto const& mask=kind==Part::Body ? ocular : isAttachment && kind!=Part::Ocular ? Window{} : w;
+                    auto matrix=projection*mv*(isAttachment ? mount : glm::mat4(1))*bones.world[g.bone];
+                    auto start=std::chrono::steady_clock::now();
+                    bool distant=disjoint(source[i],matrix,mask);
+                    boundsMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                    if (distant) { checksum+=source[i].size(); referenceChecksum+=source[i].size(); continue; }
+                    start=std::chrono::steady_clock::now();
+                    auto cut=subtract(source[i],matrix,mask);
+                    clipMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                    checksum+=cut.untouched.size()+cut.clipped.size();
+                    start=std::chrono::steady_clock::now();
+                    auto original=reference::subtract(source[i],matrix,mask);
+                    referenceMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                    referenceChecksum+=original.untouched.size()+original.clipped.size();
+                }
+            };
+            measure(rigid.groups,gunSource,gf,false); measure(attachment.groups,attachmentSource,af,true);
+            maxMs=std::max(maxMs,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-frameStart).count());
+        }
+        CHECK(checksum==referenceChecksum);
+        std::cout << "[scope-bench] AK47 ACOG p=" << p << " N=" << iterations << " boundsMean=" << boundsMs/iterations
+            << " clipMean=" << clipMs/iterations << " referenceClipMean=" << referenceMs/iterations
+            << " pairedFrameMax=" << maxMs << " ms checksum=" << checksum << " referenceChecksum=" << referenceChecksum
+            << " GPU-unavailable (paired frame includes old and new clipping)\n";
     }
 }
