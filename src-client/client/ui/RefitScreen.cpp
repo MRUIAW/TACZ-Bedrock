@@ -151,6 +151,7 @@ LL_TYPE_INSTANCE_HOOK(RefitSceneExit, ll::memory::HookPriority::Normal, UIScene,
         if (scene.get() == reinterpret_cast<AbstractScene*>(this)) {
             ++probe.closes;
             probe.lastExit = pendingEscape ? "escape" : "popped";
+            logger().info("[refit-probe] closed n={} reason={} clicks={} buttonHits={} frames={}", probe.closes, probe.lastExit, probe.clicks, probe.buttonHits, probe.frames);
             retired = scene;
             clearState();
         }
@@ -276,7 +277,14 @@ void enable() {
     listeners[3] = bus.emplaceListener<ll::event::input::KeyInputEvent>([](ll::event::input::KeyInputEvent& event) {
         std::lock_guard lock(mutex);
         if (!ownsTop()) return;
-        if (event.isDown() && event.keyCode() == 0x1B) { ++probe.escapes; pendingEscape = true; }
+        if (event.isDown() && event.keyCode() == 0x1B) {
+            event.cancel();
+            if (closing) return;
+            ++probe.escapes;
+            pendingEscape = true;
+            closing = true;
+            sceneStack(*client)->schedulePopScreen(1);
+        }
     });
 
     listeners[4] = bus.emplaceListener<ll::event::ClientExitLevelEvent>([](auto&) {
