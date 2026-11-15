@@ -33,6 +33,7 @@ bool TaczMod::load() {
     // Capture weak native skin identities before the dressing room / world initializes.
     // This observer never queries client/world services or uploads anything at the menu.
     client::render::enableSkinTextureSource();
+    client::refit::load();
 #else
     getSelf().getLogger().info("Loading TACZ {} (server)...", TACZ_VERSION);
 #endif

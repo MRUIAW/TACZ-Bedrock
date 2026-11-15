@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.97] - 2026-11-15
+
+### Fixed
+- Refit screen probe: `Z` did nothing and `tacz_refit` was missing from the key settings (0.4.96 live test; the three
+  `UIScene` hooks and the scene itself were fine). LeviLamina's `KeyRegistry::getOrCreateKey` only queues the key; it
+  reaches the key settings through LL hooks that run while the game initialises its key mappings, which happens before
+  mods are enabled. The key is now registered in `TaczMod::load()`, as LL's loader runs it before `_InitComplete`.
+  `[refit-probe]` logs the key at load and at enable (hasKey, registered key count) and every key-down.
+
+### Added
+- Client command `/tacz refit` opens the same screen without the key, so the screen can be tested on its own.
+
 ## [0.4.96] - 2026-11-15
 
 ### Added

@@ -4,6 +4,7 @@
 class IClientInstance;
 
 namespace tacz::client::refit {
+void load();
 void enable();
 void disable();
 void open(IClientInstance& client);

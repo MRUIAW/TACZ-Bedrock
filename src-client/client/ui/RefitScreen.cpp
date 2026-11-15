@@ -17,6 +17,7 @@
 #include "ll/api/event/render/UIRenderEvent.h"
 #include "ll/api/input/KeyRegistry.h"
 #include "ll/api/memory/Hook.h"
+#include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/game/IMinecraftGame.h"
 #include "mc/client/gui/CaretMeasureData.h"
@@ -55,7 +56,7 @@ bool pendingEscape = false;
 Clock::time_point openedAt;
 
 struct Probe {
-    int opens = 0, closes = 0, clicks = 0, buttonHits = 0, frames = 0, escapes = 0;
+    int opens = 0, closes = 0, clicks = 0, buttonHits = 0, frames = 0, escapes = 0, keyDowns = 0;
     float lastX = -1, lastY = -1;
     std::string lastExit = "none";
     bool hookExit = false, hookEntrance = false, hookBehind = false;
@@ -197,7 +198,10 @@ void registerCommand() {
     command.overload().text("refit").execute([](CommandOrigin const&, CommandOutput& output) {
         std::lock_guard lock(mutex);
         if (!hooksReady) return output.error("Refit screen unavailable: required hooks failed (see [refit-probe] in the client log)");
-        output.success("TACZ refit: use the key bound to \"refit\" while holding the game screen");
+        auto instance = ll::service::getClientInstance();
+        if (!instance) return output.error("Refit screen: no client instance");
+        open(*instance);
+        output.success("TACZ refit: " + status());
     });
 }
 
@@ -224,19 +228,29 @@ std::string status() {
         + " buttonHits=" + std::to_string(probe.buttonHits) + " frames=" + std::to_string(probe.frames);
 }
 
+void load() {
+    try {
+        auto& key = ll::input::KeyRegistry::getInstance().getOrCreateKey("tacz_refit", {'Z'});
+        key.registerButtonDownHandler([](FocusImpact focus, IClientInstance& current) {
+            ++probe.keyDowns;
+            logger().info("[refit-probe] key down n={} focus={} screen={}", probe.keyDowns, static_cast<int>(focus), current.getScreenName());
+            open(current);
+        });
+        probe.keyRegistered = true;
+        probe.keyName = key.getFullName();
+    } catch (...) { probe.keyRegistered = false; }
+    logger().info("[refit-probe] key at load: registered={} name={} default=Z", probe.keyRegistered, probe.keyName);
+}
+
 void enable() {
     hooksReady = installHooks();
     auto& bus = ll::event::EventBus::getInstance();
 
     listeners[0] = bus.emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) { registerCommand(); });
 
-    try {
-        auto& key = ll::input::KeyRegistry::getInstance().getOrCreateKey("tacz_refit", {'Z'});
-        key.registerButtonDownHandler([](FocusImpact, IClientInstance& current) { open(current); });
-        probe.keyRegistered = true;
-        probe.keyName = key.getFullName();
-    } catch (...) { probe.keyRegistered = false; }
-    logger().info("[refit-probe] key registered={} name={} default=Z hooksReady={}", probe.keyRegistered, probe.keyName, hooksReady.load());
+    auto& registry = ll::input::KeyRegistry::getInstance();
+    logger().info("[refit-probe] key at enable: registered={} hasKey={} registeredKeys={} hooksReady={}",
+        probe.keyRegistered, registry.hasKey("tacz_refit"), registry.getRegisteredKeys().size(), hooksReady.load());
 
     listeners[1] = bus.emplaceListener<ll::event::BeforeUIRenderEvent>([](ll::event::BeforeUIRenderEvent& event) {
         std::lock_guard lock(mutex);
