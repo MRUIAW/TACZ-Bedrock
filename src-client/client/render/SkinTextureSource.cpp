@@ -396,7 +396,7 @@ static RenderSkinTexture evaluateRenderSkinTexture(IClientInstance& client, Loca
     Observation const* match = nullptr;
     auto localIdentity = identity(localOwner);
     for (auto const& observed : observations) {
-        if (!model::skinBindingMatches(localIdentity, identity(observed.owner), local.id, observed.fullId)) continue;
+        if (!model::skinBindingMatchesById(localIdentity, identity(observed.owner), local.id, observed.fullId)) continue;
         if (match) { out.reason = "skin-association-ambiguous"; revokeCandidate(); return out; }
         match = &observed;
     }
@@ -410,9 +410,10 @@ static RenderSkinTexture evaluateRenderSkinTexture(IClientInstance& client, Loca
         for (auto const& observed : observations) {
             if (++listed > 8) break;
             auto id = identity(observed.owner);
-            out.associationDiagnostic += fmt::format(" [info={:x} id={} object={:x} control={:x} gen={} miss={}]",
+            out.associationDiagnostic += fmt::format(" [info={:x} id={} object={:x} control={:x} gen={} miss={} objectChanged={}]",
                 reinterpret_cast<uintptr_t>(observed.info), observed.fullId, id.object, id.control, observed.generation,
-                model::skinAssociationMissName(model::skinAssociationMiss(localIdentity, id, local.id, observed.fullId)));
+                model::skinAssociationMissName(model::skinAssociationMiss(localIdentity, id, local.id, observed.fullId)),
+                model::skinAssociationObjectChanged(localIdentity, id));
         }
         return out;
     }
@@ -432,7 +433,7 @@ static RenderSkinTexture evaluateRenderSkinTexture(IClientInstance& client, Loca
     }
     out.storedMetadata = stored; out.storedMetadataRead = true;
     out.storedMetadataDecision = model::classicSkinMetadata(stored, stored.geometry, stored.width, stored.height, out.strict);
-    if (!model::skinBindingMatches(localIdentity, identity(storedOwner), local.id, stored.id)
+    if (!model::skinBindingMatchesById(localIdentity, identity(storedOwner), local.id, stored.id)
         || stored.geometry != local.geometry || !out.storedMetadataDecision.allowed || stored.width != local.width || stored.height != local.height) {
         out.reason = "skin-owner-id-metadata-mismatch"; revokeCandidate(); return out;
     }

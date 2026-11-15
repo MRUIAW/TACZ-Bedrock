@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.93] - 2026-11-15
+
+### Fixed
+- Arms returned to the default Steve/Alex skin after opening and closing the changing room. The 0.4.92
+  diagnostic showed the cause: the engine replaces the local `SerializedSkinImpl` object and control block
+  with the same skin id and sends no new `updateSkin`, so the strict object-pointer match failed with
+  `object-differs`. Binding now matches by skin id (`skinBindingMatchesById`); several same-id observations
+  still report `skin-association-ambiguous`. Pixels are copied from the local skin itself, so a same-id
+  observation cannot change which pixels are drawn.
+- `association=[...]` now also prints `objectChanged=` per observation.
+
 ## [0.4.92] - 2026-11-15
 
 ### Changed

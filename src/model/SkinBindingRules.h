@@ -17,26 +17,40 @@ constexpr bool skinBindingMatches(SkinOwnerIdentity local, SkinOwnerIdentity obs
     return local.present() && local == observed && !localId.empty() && localId == observedId;
 }
 
-// Why one observation does not bind to the local skin. Diagnostic only: the
-// decision itself stays skinBindingMatches.
-enum class SkinAssociationMiss : uint8_t { None, LocalAbsent, ObjectDiffers, ControlDiffers, IdEmpty, IdDiffers };
+// The engine may replace the local SerializedSkinImpl object without another
+// updateSkin (changing room close, 0.4.92 log): same full id, new object and
+// control block. Pixels are copied from the local skin itself, so binding only
+// needs to prove the observed info carries the same skin id. The object pointer
+// is therefore not part of the identity; an empty id or an absent local owner
+// never matches, and several same-id observations stay ambiguous.
+constexpr bool skinBindingMatchesById(SkinOwnerIdentity local, SkinOwnerIdentity observed,
+    std::string_view localId, std::string_view observedId) {
+    return local.present() && observed.present() && !localId.empty() && localId == observedId;
+}
+
+// Why one observation does not bind to the local skin. Diagnostic only, and
+// always agrees with skinBindingMatchesById (None <=> match). Object/control
+// differences are no longer a miss; skinAssociationObjectChanged reports them.
+enum class SkinAssociationMiss : uint8_t { None, LocalAbsent, ObservedAbsent, IdEmpty, IdDiffers };
 
 constexpr SkinAssociationMiss skinAssociationMiss(SkinOwnerIdentity local, SkinOwnerIdentity observed,
     std::string_view localId, std::string_view observedId) {
     if (!local.present()) return SkinAssociationMiss::LocalAbsent;
-    if (local.object != observed.object) return SkinAssociationMiss::ObjectDiffers;
-    if (local.control != observed.control) return SkinAssociationMiss::ControlDiffers;
+    if (!observed.present()) return SkinAssociationMiss::ObservedAbsent;
     if (localId.empty() || observedId.empty()) return SkinAssociationMiss::IdEmpty;
     if (localId != observedId) return SkinAssociationMiss::IdDiffers;
     return SkinAssociationMiss::None;
+}
+
+constexpr bool skinAssociationObjectChanged(SkinOwnerIdentity local, SkinOwnerIdentity observed) {
+    return local.object != observed.object || local.control != observed.control;
 }
 
 constexpr char const* skinAssociationMissName(SkinAssociationMiss miss) {
     switch (miss) {
     case SkinAssociationMiss::None: return "match";
     case SkinAssociationMiss::LocalAbsent: return "local-absent";
-    case SkinAssociationMiss::ObjectDiffers: return "object-differs";
-    case SkinAssociationMiss::ControlDiffers: return "control-differs";
+    case SkinAssociationMiss::ObservedAbsent: return "observed-absent";
     case SkinAssociationMiss::IdEmpty: return "id-empty";
     case SkinAssociationMiss::IdDiffers: return "id-differs";
     }

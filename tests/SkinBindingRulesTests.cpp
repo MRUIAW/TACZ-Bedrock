@@ -75,25 +75,47 @@ TEST_CASE("Skin binding: page policy excludes guard noaccess reserved and overfl
     CHECK(addressRangeLooksValid(UINTPTR_MAX - 7, 7));
 }
 
-TEST_CASE("Skin association miss names the first differing identity part and agrees with the binding decision") {
+TEST_CASE("Skin association by id survives a replaced skin object but never an id change") {
     SkinOwnerIdentity local{0x1000, 0x2000};
-    struct Row { SkinOwnerIdentity observed; char const* localId; char const* observedId; SkinAssociationMiss miss; char const* name; };
+    struct Row { SkinOwnerIdentity observed; char const* localId; char const* observedId; SkinAssociationMiss miss; char const* name; bool changed; };
     Row const rows[] = {
-        {{0x1000, 0x2000}, "skin-a", "skin-a", SkinAssociationMiss::None, "match"},
-        {{0x1008, 0x2000}, "skin-a", "skin-a", SkinAssociationMiss::ObjectDiffers, "object-differs"},
-        {{0x1000, 0x2008}, "skin-a", "skin-a", SkinAssociationMiss::ControlDiffers, "control-differs"},
-        {{0x1000, 0x2000}, "skin-a", "skin-b", SkinAssociationMiss::IdDiffers, "id-differs"},
-        {{0x1000, 0x2000}, "", "skin-a", SkinAssociationMiss::IdEmpty, "id-empty"},
-        {{0x1000, 0x2000}, "skin-a", "", SkinAssociationMiss::IdEmpty, "id-empty"},
+        {{0x1000, 0x2000}, "skin-a", "skin-a", SkinAssociationMiss::None, "match", false},
+        // Changing room close: same id, new object and control block (0.4.92 log).
+        {{0x1008, 0x2000}, "skin-a", "skin-a", SkinAssociationMiss::None, "match", true},
+        {{0x1000, 0x2008}, "skin-a", "skin-a", SkinAssociationMiss::None, "match", true},
+        {{0x1008, 0x2008}, "skin-a", "skin-a", SkinAssociationMiss::None, "match", true},
+        {{0x1000, 0x2000}, "skin-a", "skin-b", SkinAssociationMiss::IdDiffers, "id-differs", false},
+        {{0x1008, 0x2008}, "skin-a", "skin-b", SkinAssociationMiss::IdDiffers, "id-differs", true},
+        {{0x1000, 0x2000}, "", "skin-a", SkinAssociationMiss::IdEmpty, "id-empty", false},
+        {{0x1000, 0x2000}, "skin-a", "", SkinAssociationMiss::IdEmpty, "id-empty", false},
+        {{0, 0}, "skin-a", "skin-a", SkinAssociationMiss::ObservedAbsent, "observed-absent", true},
+        {{0x1000, 0}, "skin-a", "skin-a", SkinAssociationMiss::ObservedAbsent, "observed-absent", true},
     };
     for (auto const& r : rows) {
         auto miss = skinAssociationMiss(local, r.observed, r.localId, r.observedId);
         CHECK(miss == r.miss);
         CHECK(std::string_view(skinAssociationMissName(miss)) == r.name);
-        CHECK((miss == SkinAssociationMiss::None) == skinBindingMatches(local, r.observed, r.localId, r.observedId));
+        CHECK(skinAssociationObjectChanged(local, r.observed) == r.changed);
+        CHECK((miss == SkinAssociationMiss::None) == skinBindingMatchesById(local, r.observed, r.localId, r.observedId));
     }
     SkinOwnerIdentity absent{};
     CHECK(skinAssociationMiss(absent, local, "a", "a") == SkinAssociationMiss::LocalAbsent);
     CHECK(std::string_view(skinAssociationMissName(SkinAssociationMiss::LocalAbsent)) == "local-absent");
+    CHECK_FALSE(skinBindingMatchesById(absent, local, "a", "a"));
     CHECK_FALSE(skinBindingMatches(absent, absent, "a", "a"));
+}
+
+TEST_CASE("Skin association by id keeps several same-id observations ambiguous for the caller") {
+    SkinOwnerIdentity local{0x1000, 0x2000};
+    SkinOwnerIdentity observed[] = {{0x1008, 0x2008}, {0x3000, 0x4000}, {0x5000, 0x6000}};
+    char const* ids[] = {"skin-a", "skin-a", "skin-b"};
+    int matches = 0;
+    for (int i = 0; i < 3; ++i) matches += skinBindingMatchesById(local, observed[i], "skin-a", ids[i]) ? 1 : 0;
+    CHECK(matches == 2); // the renderer reports skin-association-ambiguous for more than one
+    matches = 0;
+    for (int i = 0; i < 3; ++i) matches += skinBindingMatchesById(local, observed[i], "skin-b", ids[i]) ? 1 : 0;
+    CHECK(matches == 1);
+    matches = 0;
+    for (int i = 0; i < 3; ++i) matches += skinBindingMatchesById(local, observed[i], "skin-c", ids[i]) ? 1 : 0;
+    CHECK(matches == 0);
 }
