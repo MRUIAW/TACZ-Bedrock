@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include <numeric>
+#include <set>
 #include "pack/ItemTooltip.h"
 #include "pack/BuiltinAssets.h"
 #include "pack/GunPackParser.h"
@@ -26,8 +27,18 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
         std::ifstream input(std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.2.0/src/main/resources"/path);
         REQUIRE(input.good()); auto source=nlohmann::json::parse(input);
         REQUIRE(selected.size()>=19);
-        size_t tooltipCount=0;
+        size_t tooltipCount=0,refitScreenCount=0;
+        // Refit screen strings Java does not have; the Java-named keys it reuses go through the source check below.
+        std::set<std::string> const refitScreenKeys{"gui.tacz.refit.title","gui.tacz.refit.no_gun","gui.tacz.refit.no_slots",
+            "gui.tacz.refit.no_installable","gui.tacz.refit.no_response","gui.tacz.refit.unsupported","gui.tacz.refit.refused",
+            "gui.tacz.refit.stale","gui.tacz.refit.error","gui.tacz.refit.page_up","gui.tacz.refit.page_down"};
         for (auto const& [key,value]:selected.items()) {
+            if (refitScreenKeys.count(key)) {
+                ++refitScreenCount;
+                CHECK_FALSE(value.get<std::string>().empty());
+                CHECK(registry().localize(key,locale)==value.get<std::string>());
+                continue;
+            }
             if (key.starts_with("message.tacz.unload.")) {
                 CHECK((key=="message.tacz.unload.no_ammo" || key=="message.tacz.unload.unsupported" || key=="message.tacz.unload.cannot"));
                 CHECK_FALSE(value.get<std::string>().empty());
@@ -44,7 +55,8 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
             REQUIRE(source.contains(key)); CHECK(value==source.at(key));
             CHECK(registry().localize(key,locale)==value.get<std::string>());
         }
-        CHECK(tooltipCount==selected.size()-3);
+        CHECK(tooltipCount==selected.size()-3-refitScreenCount);
+        CHECK(refitScreenCount==refitScreenKeys.size());
     }
     CHECK(registry().localize("tooltip.tacz.gun.damage","fr_FR")=="Damage: ");
     CHECK(registry().packDisplayName(ak.id,"zh_CN")=="TAC Zero 默认枪械包");
