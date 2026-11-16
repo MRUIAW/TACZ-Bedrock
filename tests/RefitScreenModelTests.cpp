@@ -17,7 +17,7 @@ void checkFits(Layout const& l, float w, float h) {
     for (auto const& r : l.slots) CHECK(inside(r, w, h));
     for (auto const& r : l.unloadButtons) CHECK(inside(r, w, h));
     for (auto const& r : l.entries) CHECK(inside(r, w, h));
-    for (auto const* r : {&l.pageUp, &l.pageDown, &l.notice, &l.message}) CHECK(inside(*r, w, h));
+    for (auto const* r : {&l.pageUp, &l.pageDown, &l.message}) CHECK(inside(*r, w, h));
     for (auto const& r : l.slots) { CHECK(r.x >= 0); CHECK(r.y >= 0); CHECK(r.w >= 0); CHECK(r.h >= 0); }
     for (int i = 1; i < SlotCount; ++i) CHECK_FALSE(overlap(l.slots[i - 1], l.slots[i]));
     for (int i = 1; i < PerPage; ++i) CHECK_FALSE(overlap(l.entries[i - 1], l.entries[i]));
@@ -29,7 +29,6 @@ void checkFits(Layout const& l, float w, float h) {
     for (auto const& e : l.entries) { CHECK_FALSE(overlap(e, l.pageUp)); CHECK_FALSE(overlap(e, l.pageDown)); }
     CHECK_FALSE(overlap(l.pageUp, l.pageDown));
     CHECK_FALSE(overlap(l.message, l.entries[0]));
-    CHECK_FALSE(overlap(l.notice, l.entries[0]));
 }
 InventoryEntry entry(int slot, std::string type, int sort, std::string name, bool allowed = true, int count = 1) {
     InventoryEntry e;

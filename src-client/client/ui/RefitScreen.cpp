@@ -349,6 +349,18 @@ void render(ll::event::UIRenderEvent& event) {
     glm::vec2 pointer = view.mPointerLocationPrevious;
     auto layout = mdl::layout(size.x, size.y);
 
+    {   // Overdraw check: a translucent sprite drawn twice per frame looks more opaque than Java. Compare with [refit-view] frames.
+        static Clock::time_point windowStart = Clock::now();
+        static int calls = 0;
+        ++calls;
+        auto now = Clock::now();
+        if (now - windowStart >= std::chrono::seconds(1)) {
+            logger().info("[refit-render] calls={} seconds={:.2f} gui={}x{}", calls,
+                std::chrono::duration<double>(now - windowStart).count(), size.x, size.y);
+            windowStart = now; calls = 0;
+        }
+    }
+
     auto* player = client->getLocalPlayer();
     mdl::CloseInputs close;
     close.player = player && player == openedPlayer;
@@ -420,7 +432,7 @@ void render(ll::event::UIRenderEvent& event) {
     auto measure = [&](std::string const& value) { return static_cast<float>(context.getLineLength(font, value, 1, false)); };
     auto fit = [&](std::string value, float width) { return mdl::fitText(std::move(value), width, measure); };
 
-    mce::Color const White{1.f, 1.f, 1.f, 1.f}, Gray{.62f, .62f, .66f, 1.f}, Yellow{1.f, .85f, .3f, 1.f}, Red{1.f, .45f, .45f, 1.f};
+    mce::Color const White{1.f, 1.f, 1.f, 1.f}, Yellow{1.f, .85f, .3f, 1.f}, Red{1.f, .45f, .45f, 1.f};
     mce::Color const Black{0.f, 0.f, 0.f, 1.f};
     float const k = layout.scale;
     float const dim = enabled ? 1.f : .5f;
@@ -434,13 +446,13 @@ void render(ll::event::UIRenderEvent& event) {
     struct TextOp { float x, y; std::string value; mce::Color color; bool strip; };
     std::vector<TextOp> texts;
     enum class Align { Left, Center, Right };
-    auto put = [&](float anchorX, float y, std::string value, mce::Color color, Align align, float maxWidth) {
+    auto put = [&](float anchorX, float y, std::string value, mce::Color color, Align align, float maxWidth, bool strip = true) {
         value = fit(std::move(value), maxWidth);
         if (value.empty()) return;
         float w = measure(value);
         float x = align == Align::Center ? anchorX - w / 2 : align == Align::Right ? anchorX - w : anchorX;
         x = std::clamp(x, 2.f, std::max(2.f, size.x - w - 2));
-        texts.push_back({std::floor(x), std::floor(y), std::move(value), color, true});
+        texts.push_back({std::floor(x), std::floor(y), std::move(value), color, strip});
     };
     auto glyph = [&](Rect slot, std::string const& name, float alpha) {
         auto letter = firstGlyph(name);
@@ -489,11 +501,8 @@ void render(ll::event::UIRenderEvent& event) {
     if (hoverSlot >= 0) {
         bool loaded = hoverSlot == selected && data->installed[static_cast<size_t>(hoverSlot)];
         auto anchor = mdl::labelAnchor(layout, hoverSlot, loaded);
-        put(anchor.x, anchor.y, slotLabel(hoverSlot, locale), White, Align::Center, size.x - 8);
+        put(anchor.x, anchor.y, slotLabel(hoverSlot, locale), White, Align::Center, size.x - 8, false); // Java: plain shadowed text, no backing
     }
-    if (rows == 0)
-        put(layout.notice.right(), layout.notice.y + std::floor((layout.notice.h - TextHeight) / 2),
-            tr(selected >= 0 ? "gui.tacz.refit.no_installable" : "gui.tacz.refit.no_slots", locale), Gray, Align::Right, std::max(0.f, layout.notice.w - 4));
     if (!canSend) put(layout.message.x + layout.message.w / 2, layout.message.y, tr("gui.tacz.refit.unsupported", locale), Red, Align::Center, size.x - 8);
     else if (!message.empty() && Clock::now() < messageUntil) put(layout.message.x + layout.message.w / 2, layout.message.y, message, Yellow, Align::Center, size.x - 8);
 

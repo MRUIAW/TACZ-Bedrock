@@ -40,7 +40,6 @@ struct Layout {
     std::array<Rect, SlotCount> slots, unloadButtons; // an unload button exists per slot, only the selected one is live
     std::array<Rect, PerPage> entries;
     Rect pageUp, pageDown;
-    Rect notice;  // left of the entry column, for the "nothing installable" note (right aligned)
     Rect message; // bottom left, for the status line (centred)
 };
 
@@ -70,7 +69,6 @@ inline Layout layout(float width, float height) {
     l.pageUp = {column, listTop - snap(10 * k), step, pagerH};
     l.pageDown = {column, listTop + step * PerPage + snap(2 * k), step, pagerH};
     float left = std::max(0.f, column - snap(4 * k));
-    l.notice = {0, l.entries[0].y, left, step};
     l.message = {0, std::max(0.f, snap(height - 56 * k)), left, snap(12 * k)};
     return l;
 }

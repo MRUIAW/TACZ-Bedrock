@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.102] - 2026-11-16
+
+### Changed
+- Refit screen: the slot type name shown on hover no longer has a dark backing strip (Java draws plain text). The
+  "nothing installable" note is removed because Java has no such line.
+- Client log `[refit-render]` once per second while the screen is open: how many times the screen was drawn. Used to
+  check whether the translucent slot sprites are drawn twice per frame.
+
 ## [0.4.101] - 2026-11-16
 
 ### Changed
