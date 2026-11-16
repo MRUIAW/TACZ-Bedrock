@@ -175,6 +175,7 @@ struct InventoryEntry {
     std::string type;
     bool allowed = false;
     int sort = 0;
+    std::string id; // attachment resource id, e.g. "tacz:scope_acog_ta31"
     std::string name;
     std::string icon; // flat slot PNG asset path, empty when the attachment has none
 };

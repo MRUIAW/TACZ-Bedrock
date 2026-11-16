@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.101] - 2026-11-16
+
+### Changed
+- Refit screen tooltips show the full attachment tooltip (name, property changes, the Shift supported-guns list, pack
+  name), the same lines the inventory tooltip builds, instead of only the item name. Holding Shift switches the list.
+  Temporary stand-in: the box is self-drawn because the screen has no native tooltip control. A native refit screen and
+  native tooltip box are recorded in the roadmap as deferred work.
+
 ## [0.4.100] - 2026-11-16
 
 ### Added

@@ -54,6 +54,7 @@
 #include "nbt/PackItem.h"
 #include "net/RefitPackets.h"
 #include "pack/AttachmentCompatibility.h"
+#include "pack/ItemTooltip.h"
 #include "pack/PackItems.h"
 
 namespace tacz::client::refit {
@@ -180,6 +181,23 @@ std::string slotLabel(int index, std::string const& locale) {
     return tr("tooltip.tacz.attachment." + std::string(gun::AttachmentTypes[static_cast<size_t>(index)].serialized), locale);
 }
 
+std::vector<std::string> attachmentTooltipLines(std::string const& id, std::string const& locale, bool shift) {
+    static std::string key;
+    static std::vector<std::string> lines;
+    auto const& packs = TaczMod::getInstance().gunPacks();
+    auto want = id + "|" + locale + "|" + std::to_string(packs.generation()) + (shift ? "|S" : "|-");
+    if (want == key) return lines;
+    key = std::move(want);
+    lines.clear();
+    if (auto parsed = pack::ResourceId::parse(id)) {
+        pack::TooltipState state;
+        state.attachmentShift = shift;
+        lines = pack::buildItemTooltip(packs, pack::ItemIdentity{pack::ItemKind::Attachment, *parsed}, locale, state).lines;
+    }
+    if (lines.empty()) lines.push_back(id);
+    return lines;
+}
+
 void setMessage(std::string value) {
     message = std::move(value);
     messageUntil = Clock::now() + MessageDuration;
@@ -195,7 +213,7 @@ struct View {
     nbt::GunItemState state;
     pack::GunEntry const* entry = nullptr;
     std::array<bool, mdl::SlotCount> allowed{}, installed{};
-    std::array<std::string, mdl::SlotCount> installedName, installedIcon;
+    std::array<std::string, mdl::SlotCount> installedName, installedIcon, installedId;
     std::string gunName;
     std::vector<mdl::InventoryEntry> list;
     int firstAllowed = -1;
@@ -238,6 +256,7 @@ void refreshInventory(Player& player, View const& view, std::string const& local
         entry.allowed = entry.isAttachment && gun::allowAttachment(gunId, item.id.toString(), type, *ruleTags, &view.entry->data.allowAttachmentTypes);
         entry.type = std::move(type);
         entry.sort = attachment->index.sort;
+        entry.id = item.id.toString();
         entry.name = pack::itemName(packs, pack::ItemIdentity{pack::ItemKind::Attachment, item.id}, locale);
         entry.icon = pack::itemIcon(packs, pack::ItemIdentity{pack::ItemKind::Attachment, item.id}).value_or("");
         cache.all.push_back(std::move(entry));
@@ -260,6 +279,7 @@ std::optional<View> readView(Player& player, std::string const& locale) {
         view.installed[i] = view.allowed[i] && !emptyAttachment(id);
         if (view.allowed[i] && view.firstAllowed < 0) view.firstAllowed = i;
         if (!view.installed[i]) continue;
+        view.installedId[static_cast<size_t>(i)] = id;
         auto parsed = pack::ResourceId::parse(id);
         view.installedName[static_cast<size_t>(i)] = parsed
             ? pack::itemName(packs, pack::ItemIdentity{pack::ItemKind::Attachment, *parsed}, locale) : id;
@@ -483,16 +503,24 @@ void render(ll::event::UIRenderEvent& event) {
     for (auto& op : texts) text(context, font, op.x, op.y, std::move(op.value), op.color);
     context.flushText(0, std::nullopt);
 
-    std::string tip;
-    if (hover.kind == mdl::HitKind::Unload) tip = tr("tooltip.tacz.refit.unload", locale);
-    else if (hover.kind == mdl::HitKind::Entry) tip = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + hover.index)].name;
-    else if (hover.kind == mdl::HitKind::PageUp) tip = tr("gui.tacz.refit.page_up", locale);
-    else if (hover.kind == mdl::HitKind::PageDown) tip = tr("gui.tacz.refit.page_down", locale);
-    else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) tip = data->installedName[static_cast<size_t>(hoverSlot)];
-    tip = fit(std::move(tip), std::max(0.f, size.x - 12));
+    // Temporary stand-in for Java's native item tooltip box: attachment hovers draw the same lines the
+    // inventory tooltip shows (pack::buildItemTooltip, Shift toggles the supported-guns list) in a self-drawn box.
+    std::vector<std::string> tip;
+    std::string attachmentId;
+    if (hover.kind == mdl::HitKind::Unload) tip.push_back(tr("tooltip.tacz.refit.unload", locale));
+    else if (hover.kind == mdl::HitKind::Entry) attachmentId = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + hover.index)].id;
+    else if (hover.kind == mdl::HitKind::PageUp) tip.push_back(tr("gui.tacz.refit.page_up", locale));
+    else if (hover.kind == mdl::HitKind::PageDown) tip.push_back(tr("gui.tacz.refit.page_down", locale));
+    else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) attachmentId = data->installedId[static_cast<size_t>(hoverSlot)];
+    if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, shooter::tooltipShiftHeld());
     if (!tip.empty()) {
-        float lineHeight = std::max(1.f, font.getWrapHeight());
-        auto box = mdl::tooltipBox(pointer.x, pointer.y, measure(tip), lineHeight, size.x, size.y);
+        float const lineHeight = std::max(1.f, font.getWrapHeight());
+        float width = 1;
+        for (auto const& line : tip) width = std::max(width, measure(line));
+        float scale = std::min({1.f, (size.x - 16) / width, (size.y - 16) / (lineHeight * static_cast<float>(tip.size()))});
+        if (!(scale > 0)) scale = 1;
+        float height = lineHeight * static_cast<float>(tip.size()) * scale;
+        auto box = mdl::tooltipBox(pointer.x, pointer.y, width * scale, height, size.x, size.y);
         fill(context, box, mce::Color{.06f, .02f, .09f, 1.f}, .95f);
         mce::Color const border{.31f, 0.f, 1.f, 1.f};
         fill(context, {box.x + 1, box.y + 1, box.w - 2, 1}, border, .55f);
@@ -500,7 +528,14 @@ void render(ll::event::UIRenderEvent& event) {
         fill(context, {box.x + 1, box.y + 2, 1, box.h - 4}, border, .55f);
         fill(context, {box.right() - 2, box.y + 2, 1, box.h - 4}, border, .55f);
         context.flushImages(White, 1, HashedString{"ui_fillColor"});
-        text(context, font, box.x + 4, box.y + 4, std::move(tip), White);
+        TextMeasureData const lineMeasure{scale, 0, false, false, false, ::ui::TextAlignment::Left};
+        CaretMeasureData const caret{-1, false};
+        float y = box.y + 4;
+        for (auto& line : tip) {
+            context.drawText(font, RectangleArea{box.x + 4, box.x + 5 + width * scale, y, y + lineHeight * scale}, std::move(line), White, 1,
+                ::ui::TextAlignment::Left, lineMeasure, caret);
+            y += lineHeight * scale;
+        }
         context.flushText(0, std::nullopt);
     }
 }
