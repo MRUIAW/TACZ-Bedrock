@@ -32,7 +32,15 @@ void checkFits(Layout const& l, float w, float h) {
     CHECK_FALSE(overlap(l.notice, l.entries[0]));
 }
 InventoryEntry entry(int slot, std::string type, int sort, std::string name, bool allowed = true, int count = 1) {
-    return {slot, count, true, std::move(type), allowed, sort, std::move(name), {}};
+    InventoryEntry e;
+    e.slot = slot;
+    e.count = count;
+    e.isAttachment = true;
+    e.type = std::move(type);
+    e.allowed = allowed;
+    e.sort = sort;
+    e.name = std::move(name);
+    return e;
 }
 }
 
