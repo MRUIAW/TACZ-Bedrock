@@ -699,6 +699,7 @@ void enable() {
         // whole second passes without ever seeing our scene, fall back to drawing on every call.
         UIScene const& current = event.uiRenderContext().mCurrentScene;
         bool ours = reinterpret_cast<AbstractScene const*>(&current) == scene.get();
+        glm::vec2 viewSize = event.screenView().mSize;
         auto now = Clock::now();
         ++renderSeen;
         if (ours) ++renderOurs;
@@ -706,7 +707,7 @@ void enable() {
         if (draw) ++renderDrawn;
         if (now - renderWindow >= std::chrono::seconds(1)) {
             logger().info("[refit-render] seen={} ours={} drawn={} drawAll={} gui={}x{}", renderSeen, renderOurs, renderDrawn,
-                renderDrawAll, event.screenView().mSize.x, event.screenView().mSize.y);
+                renderDrawAll, viewSize.x, viewSize.y);
             if (renderSeen > 0 && renderOurs == 0) renderDrawAll = true;
             renderWindow = now; renderSeen = renderOurs = renderDrawn = 0;
         }
