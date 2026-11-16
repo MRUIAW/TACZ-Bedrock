@@ -48,6 +48,7 @@
 #include "gun/AttachmentInstall.h"
 #include "gun/RefitProtocol.h"
 #include "model/RefitScreenModel.h"
+#include "model/RefitView.h"
 #include "mod/TaczMod.h"
 #include "nbt/GunItem.h"
 #include "nbt/PackItem.h"
@@ -89,6 +90,7 @@ int openedSlot = -1;
 pack::ResourceId openedGun;
 
 int selected = -1;
+int viewWanted = model::refitview::None;
 int page = 0;
 proto::Pending pending;
 uint64_t sequence = 0;
@@ -133,6 +135,8 @@ void clearInbox() {
 }
 
 void clearState() {
+    model::refitview::controller().setOpen(false);
+    viewWanted = model::refitview::None;
     accepting = false;
     scene.reset();
     client = nullptr;
@@ -339,6 +343,7 @@ void render(ll::event::UIRenderEvent& event) {
     if (auto reason = mdl::closeReason(close); reason != mdl::CloseReason::None) {
         if (!closing) {
             closing = true;
+            model::refitview::controller().setOpen(false);
             autoReason = mdl::closeReasonName(reason);
             pendingClick.reset();
             sceneStack(*client)->schedulePopScreen(1);
@@ -364,7 +369,10 @@ void render(ll::event::UIRenderEvent& event) {
     if (auto click = std::exchange(pendingClick, std::nullopt); click && !closing) {
         auto target = mdl::hit(layout, state, click->x, click->y);
         switch (target.kind) {
-        case mdl::HitKind::Slot: selected = target.index; page = 0; break;
+        case mdl::HitKind::Slot:
+            selected = target.index; page = 0;
+            viewWanted = data->allowed[static_cast<size_t>(target.index)] ? target.index : model::refitview::None;
+            break;
         case mdl::HitKind::Unload: if (enabled) send(*player, *data, proto::Kind::Unload, target.index, locale); break;
         case mdl::HitKind::Entry:
             if (enabled) send(*player, *data, proto::Kind::Install, data->list[static_cast<size_t>(mdl::pageBegin(page, total) + target.index)].slot, locale);
@@ -380,6 +388,8 @@ void render(ll::event::UIRenderEvent& event) {
         enabled = canSend && !pending.busy() && !closing;
         state.selected = selected; state.page = page; state.total = total;
     }
+    if (!closing && model::refitview::controller().snapshot().to != viewWanted)
+        model::refitview::controller().changeView(viewWanted); // refused until fully open; retried next frame
     auto hover = mdl::hit(layout, state, pointer.x, pointer.y);
     int hoverSlot = mdl::slotAt(layout, pointer.x, pointer.y);
 
@@ -604,8 +614,10 @@ void open(IClientInstance& current) {
     openedGun = held->gunId;
     closing = false; pendingClick.reset(); pendingEscape = false; autoReason.clear();
     selected = -1; page = 0; message.clear(); pending.reset(); cache = {};
+    viewWanted = model::refitview::None;
     clearInbox();
     accepting = true;
+    model::refitview::controller().setOpen(true);
     ++stats.opens;
     sceneStack(current)->pushScreen(scene, false);
     logger().info("[refit] opened n={} screen={} gun={} slot={}", stats.opens, current.getScreenName(), openedGun.toString(), openedSlot);
@@ -670,6 +682,7 @@ void enable() {
             if (closing) return;
             pendingEscape = true;
             closing = true;
+            model::refitview::controller().setOpen(false);
             sceneStack(*client)->schedulePopScreen(1);
         }
     });

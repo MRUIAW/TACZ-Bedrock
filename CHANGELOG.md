@@ -8,6 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.100] - 2026-11-16
+
+### Added
+- Refit screen is laid out like Java's GunRefitScreen. The six slot squares (18 GUI units) sit in one row at the top right,
+  the installable attachments form a column of 8 below them with up/down page arrows, and the Unload button appears under
+  the selected slot. The opaque panel and the full-screen dim are gone: the screen is a transparent layer over the world.
+  Slots, the unload button and the page arrows use the Java sprites; installed attachments and list entries show their
+  item icon; hovering shows the slot type name or the item name.
+- Four Java TACZ GUI textures are bundled unmodified under `resources/tacz/textures/gui/`: `refit_slot.png`,
+  `refit_slot_icons.png`, `refit_unload.png`, `refit_turn_page.png` (Java TACZ assets are CC BY-NC-ND 4.0).
+- Refit 3D view. While the screen is open the first-person gun blends over 0.25 s to the gun model's `refit_view` node (the
+  middle of the view), the arms are hidden, and clicking a slot turns the gun to that slot's `refit_<type>_view` node
+  (`refit_scope_view`, `refit_muzzle_view`, `refit_stock_view`, `refit_grip_view`, `refit_laser_view`,
+  `refit_extended_mag_view`). A missing node keeps the idle placement. Hand-turn lag and camera-bone roll are suppressed
+  while the view is active. With the screen closed the placement is unchanged (covered by a bit-identical test).
+- Client command `/taczrefitview open|close|none|0..5` drives the 3D view without the screen, for diagnosis. Logs under
+  `[refit-view]` appear only while the view is active.
+- `src/model/RefitView.h` is the shared state between the screen and the renderer (port of Java's `RefitTransform`).
+
+### Not yet
+- The gun properties diagram on the left, variants, adapters, laser colour, and gating muzzle flash and shells while the
+  view is open.
+
 ## [0.4.99] - 2026-11-15
 
 ### Added
