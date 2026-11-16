@@ -377,6 +377,56 @@ AttachmentDisplay parseAttachmentDisplay(nlohmann::json const& j) {
     };
     floats("zoom",out.zoom); floats("views_fov",out.viewsFov);
     if (auto a=array(j,"views")) { out.views.emplace(); for (auto const& v:*a) out.views->push_back(numeric<int>(v,"views")); }
+    read(j,"mode",out.variantMode);
+    // Vector3fSerializer: a JSON array whose first three entries are numbers.
+    if (auto a=array(j,"mount_offset")) {
+        if (a->size()<3) throw ParseError("field 'mount_offset' needs three numbers");
+        std::array<float,3> offset{};
+        for (size_t i=0;i<3;++i) {
+            if (!(*a)[i].is_number()) fail("mount_offset","an array of numbers");
+            offset[i]=(*a)[i].get<float>();
+        }
+        out.mountOffset=offset;
+    }
+    return out;
+}
+
+namespace {
+std::vector<ResourceId> idList(json const& j,std::string_view key) {
+    std::vector<ResourceId> out;
+    if (auto a=array(j,key)) for (auto const& value:*a) out.push_back(toResourceId(value,key));
+    return out;
+}
+std::optional<std::string> optionalString(json const& j,std::string_view key) {
+    auto it=j.find(key);
+    if (it==j.end() || it->is_null()) return std::nullopt;
+    std::string value; read(j,key,value); return value;
+}
+}
+
+// AttachmentVariantIndexPOJO. A null entry in targets / target_tags fails the file (List.copyOf rejects nulls).
+VariantIndexData parseVariantIndex(nlohmann::json const& j) {
+    if (!j.is_object()) throw ParseError("attachment variant index is not an object");
+    VariantIndexData out; out.raw=j;
+    read(j,"name",out.name); out.tooltip=optionalString(j,"tooltip");
+    read(j,"display",out.display); read(j,"data",out.data); read(j,"sort",out.sort);
+    out.targets=idList(j,"targets"); out.targetTags=idList(j,"target_tags");
+    return out;
+}
+
+// SlotAdapterIndexPOJO. "slot" is the AttachmentType serialized name; a null entry in allowed_attachments fails the file.
+SlotAdapterIndexData parseSlotAdapterIndex(nlohmann::json const& j) {
+    if (!j.is_object()) throw ParseError("slot adapter index is not an object");
+    SlotAdapterIndexData out; out.raw=j;
+    read(j,"name",out.name); out.tooltip=optionalString(j,"tooltip");
+    read(j,"display",out.display); read(j,"data",out.data); read(j,"sort",out.sort);
+    read(j,"slot",out.slot);
+    if (auto a=array(j,"allowed_attachments")) for (auto const& value:*a) {
+        if (value.is_null()) continue; // Java skips null entries (CommonSlotAdapterIndex.allowsAttachment)
+        if (value.is_string()) out.allowedAttachments.push_back(value.get<std::string>());
+        else if (value.is_number() || value.is_boolean()) out.allowedAttachments.push_back(value.dump());
+        else fail("allowed_attachments","an array of strings");
+    }
     return out;
 }
 

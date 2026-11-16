@@ -152,6 +152,8 @@ void GunPackRegistry::clear() {
     mGuns.clear();
     mAmmo.clear();
     mAttachments.clear(); mAttachmentDisplays.clear(); mAllowAttachments.clear(); mAttachmentTags.clear();
+    mVariants.clear(); mSlotAdapters.clear(); mVariantDisplays.clear(); mSlotAdapterDisplays.clear();
+    mRuleTags.clear(); mVariantRules.clear(); mAdapterRules.clear();
     mGunDisplays.clear();
     mAmmoSlots.clear(); mAmmoShells.clear(); mLanguages.clear(); mLanguageOrigins.clear(); mPackDisplayNames.clear();
     mDataScripts.clear();
@@ -273,6 +275,57 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
             for (auto& value:parsed) if (std::find(entries.begin(),entries.end(),value)==entries.end()) entries.push_back(std::move(value));
         } catch (std::exception const& e) { warn("Invalid attachment tags "+source.pack+"/"+file+": "+e.what()); }
     }
+    // Rule-level tag table: gun roots use their original allow_attachments/ path (as attachmentRuleTags does).
+    for (auto const& [id,entries]:mAttachmentTags) mRuleTags[id.toString()]=entries;
+    for (auto const& [id,entries]:mAllowAttachments) mRuleTags[id.ns+":allow_attachments/"+id.path]=entries;
+    // Java 1.2.0 attachment variants and slot adapters. The data files are empty POJOs; keep the JSON raw.
+    auto rawObject=[](nlohmann::json const& j) {
+        if (!j.is_object()) throw ParseError("data file is not an object");
+        return j;
+    };
+    auto variantData=parseAll("data/","data/attachment_variants",rawObject);
+    auto variantIndex=parseAll("data/","index/attachment_variants",parseVariantIndex);
+    auto adapterData=parseAll("data/","data/slot_adapters",rawObject);
+    auto adapterIndex=parseAll("data/","index/slot_adapters",parseSlotAdapterIndex);
+    for (auto& [id,entry]:parseAll("assets/","display/attachment_variants",parseAttachmentDisplay))
+        mVariantDisplays.emplace(id,std::move(entry.first));
+    for (auto& [id,entry]:parseAll("assets/","display/slot_adapters",parseAttachmentDisplay))
+        mSlotAdapterDisplays.emplace(id,std::move(entry.first));
+    for (auto& [id,entry]:variantIndex) {
+        auto& [index,packName]=entry;
+        if (!index.display) { warn("Attachment variant "+id.toString()+": attachment variant display must be nonnull."); continue; }
+        auto data=index.data ? variantData.find(*index.data) : variantData.end();
+        if (!index.data) { warn("Attachment variant "+id.toString()+": index object missing data field"); continue; }
+        if (data==variantData.end()) { warn("Attachment variant "+id.toString()+": there is no corresponding data file"); continue; }
+        index.sort=std::clamp(index.sort,0,65536);
+        if (!mVariantDisplays.contains(*index.display))
+            warn("Attachment variant "+id.toString()+": display '"+index.display->toString()+"' not found");
+        mVariants.emplace(id,VariantEntry{id,std::move(index),data->second.first,std::move(packName)});
+    }
+    for (auto& [id,entry]:adapterIndex) {
+        auto& [index,packName]=entry;
+        if (!index.display) { warn("Slot adapter "+id.toString()+": slot adapter display must be nonnull."); continue; }
+        // Gson enum: the serialized name or the constant name, case sensitive; NONE is not a valid slot.
+        std::string slot;
+        for (size_t i=0;i+1<gun::AttachmentTypes.size();++i)
+            if (index.slot==gun::AttachmentTypes[i].serialized || index.slot==gun::AttachmentTypes[i].constant) slot=std::string(gun::AttachmentTypes[i].constant);
+        if (slot.empty()) { warn("Slot adapter "+id.toString()+": slot adapter slot must be a valid attachment type."); continue; }
+        auto data=index.data ? adapterData.find(*index.data) : adapterData.end();
+        if (!index.data) { warn("Slot adapter "+id.toString()+": index object missing data field"); continue; }
+        if (data==adapterData.end()) { warn("Slot adapter "+id.toString()+": there is no corresponding data file"); continue; }
+        index.sort=std::clamp(index.sort,0,65536);
+        if (!mSlotAdapterDisplays.contains(*index.display))
+            warn("Slot adapter "+id.toString()+": display '"+index.display->toString()+"' not found");
+        mSlotAdapters.emplace(id,SlotAdapterEntry{id,std::move(index),slot,data->second.first,std::move(packName)});
+    }
+    for (auto const& [id,entry]:mVariants) {
+        gun::variant::Variant rule; rule.sort=entry.index.sort;
+        for (auto const& target:entry.index.targets) rule.targets.push_back(target.toString());
+        for (auto const& tag:entry.index.targetTags) rule.targetTags.push_back(tag.toString());
+        mVariantRules.emplace(id.toString(),std::move(rule));
+    }
+    for (auto const& [id,entry]:mSlotAdapters)
+        mAdapterRules.emplace(id.toString(),gun::adapter::Adapter{entry.slot,entry.index.allowedAttachments});
     // Locale filenames are not ResourceIds (the default pack includes tr-TR).
     for (auto code:{"en_us","zh_cn"}) {
         auto text=builtinAsset(std::string("assets/tacz/lang/")+code+".json");
@@ -402,7 +455,8 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
     }
     info(
         "Loaded " + std::to_string(mGuns.size()) + " gun(s), " + std::to_string(mAmmo.size()) + " ammo type(s), "
-        + std::to_string(mAttachments.size()) + " attachment(s), " + std::to_string(mDataScripts.size()) + " gun logic script(s)"
+        + std::to_string(mAttachments.size()) + " attachment(s), " + std::to_string(mVariants.size()) + " variant(s), "
+        + std::to_string(mSlotAdapters.size()) + " slot adapter(s), " + std::to_string(mDataScripts.size()) + " gun logic script(s)"
     );
 }
 
@@ -421,6 +475,31 @@ AttachmentEntry const* GunPackRegistry::attachment(ResourceId const& id) const {
 }
 AttachmentDisplay const* GunPackRegistry::attachmentDisplay(ResourceId const& id) const {
     auto it=mAttachmentDisplays.find(id); return it==mAttachmentDisplays.end() ? nullptr : &it->second;
+}
+
+VariantEntry const* GunPackRegistry::variant(ResourceId const& id) const {
+    auto it=mVariants.find(id); return it==mVariants.end() ? nullptr : &it->second;
+}
+SlotAdapterEntry const* GunPackRegistry::slotAdapter(ResourceId const& id) const {
+    auto it=mSlotAdapters.find(id); return it==mSlotAdapters.end() ? nullptr : &it->second;
+}
+AttachmentDisplay const* GunPackRegistry::variantDisplay(ResourceId const& id) const {
+    auto it=mVariantDisplays.find(id); return it==mVariantDisplays.end() ? nullptr : &it->second;
+}
+AttachmentDisplay const* GunPackRegistry::slotAdapterDisplay(ResourceId const& id) const {
+    auto it=mSlotAdapterDisplays.find(id); return it==mSlotAdapterDisplays.end() ? nullptr : &it->second;
+}
+std::vector<VariantEntry const*> GunPackRegistry::variantsFor(ResourceId const& attachment) const {
+    std::vector<VariantEntry const*> out;
+    for (auto const& key:gun::variant::variantsFor(mVariantRules,attachment.toString(),mRuleTags))
+        if (auto id=ResourceId::parse(key)) if (auto entry=variant(*id)) out.push_back(entry);
+    return out;
+}
+std::vector<SlotAdapterEntry const*> GunPackRegistry::slotAdaptersFor(ResourceId const& gunId,std::string_view type) const {
+    std::vector<SlotAdapterEntry const*> out;
+    for (auto const& key:gun::adapter::available(gunId.toString(),type,mRuleTags,mAdapterRules))
+        if (auto id=ResourceId::parse(key)) if (auto entry=slotAdapter(*id)) out.push_back(entry);
+    return out;
 }
 
 GunDisplay const* GunPackRegistry::gunDisplay(ResourceId const& id) const {

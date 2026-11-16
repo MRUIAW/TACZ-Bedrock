@@ -6,7 +6,9 @@ namespace tacz::gun {
 
 enum class AttachmentRejection {
     None, BadSlotIndex, NotGun, Locked, NotAttachment, TypeNotAllowed,
-    AttachmentNotAllowed, NoFreeSlot, EmptySlot, SameInventorySlot
+    AttachmentNotAllowed, NoFreeSlot, EmptySlot, SameInventorySlot,
+    // Variant, adapter and laser colour changes (RefitChange.h).
+    UnknownVariant, VariantNotApplicable, AdapterNotAvailable, AdapterInUse, NotEditable
 };
 enum class AttachmentExchangeAction {
     None, InstallAndReturnOldToSource, InstallAndClearSource, UnloadToInventory, ClearVirtual

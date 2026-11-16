@@ -22,6 +22,7 @@
 #include "mod/TaczMod.h"
 #include "nbt/AttachmentItem.h"
 #include "nbt/GunItem.h"
+#include "nbt/RefitChange.h"
 #include "net/RefitPackets.h"
 
 namespace tacz::server::refit {
@@ -43,7 +44,16 @@ Player* senderOf(NetworkIdentifier const& netId, SubClientId subId) {
     return handler ? handler->_getServerPlayer(netId, subId) : nullptr;
 }
 
-char const* kindName(Kind kind) { return kind == Kind::Install ? "install" : "unload"; }
+char const* kindName(Kind kind) {
+    switch (kind) {
+    case Kind::Install: return "install";
+    case Kind::Unload: return "unload";
+    case Kind::SetVariant: return "set-variant";
+    case Kind::SetAdapter: return "set-adapter";
+    case Kind::SetLaserColor: return "set-laser-color";
+    default: return "unknown";
+    }
+}
 char const* statusName(Status status) {
     switch (status) {
     case Status::Success: return "success";
@@ -65,8 +75,15 @@ Verdict execute(Player& player, gun::refit::Request const& request) {
     if (request.gunSlot != player.getSelectedItemSlot() || !item || request.gunId != item->gunId.toString())
         return {Status::Stale, "held gun differs from the request"};
     nbt::RefitOutcome outcome;
-    if (request.kind == Kind::Install) outcome = nbt::attachInventoryItemDetailed(player, request.arg);
-    else outcome = nbt::detachInventoryItemDetailed(player, std::string(*gun::refit::typeOf(request.arg)));
+    auto type = [&] { return std::string(gun::refit::typeOf(request.arg).value_or(std::string_view{})); };
+    switch (request.kind) {
+    case Kind::Install: outcome = nbt::attachInventoryItemDetailed(player, request.arg); break;
+    case Kind::Unload: outcome = nbt::detachInventoryItemDetailed(player, type()); break;
+    case Kind::SetVariant: outcome = nbt::setVariantDetailed(player, type(), request.id); break;
+    case Kind::SetAdapter: outcome = nbt::setAdapterDetailed(player, type(), request.id); break;
+    case Kind::SetLaserColor: outcome = nbt::setLaserColorDetailed(player, type(), request.value); break;
+    default: return {Status::Error, "unknown kind"};
+    }
     return {gun::refit::statusOf(outcome.error, outcome.rejection), outcome.error};
 }
 
@@ -84,11 +101,25 @@ void handleRequest(Player& player, gun::refit::Request const& request) {
     net::RefitResultPacket{gun::refit::Result{request.sequence, request.kind, verdict.status}}.sendTo(player);
 }
 
+// A request with a readable header but an unknown kind or a malformed body: the sequence guard still
+// applies, the answer is Error, nothing is executed.
+void handleRejected(Player& player, gun::refit::Rejected const& rejected) {
+    {
+        std::lock_guard lock(mutex);
+        if (!guards[player.getOrCreateUniqueID().rawID].accept(rejected.sequence)) return;
+    }
+    logger().info("[refit] {} {} error reason=request not understood", player.getRealName(), kindName(rejected.kind));
+    net::RefitResultPacket{gun::refit::Result{rejected.sequence, rejected.kind, Status::Error}}.sendTo(player);
+}
+
 class RefitRequestHandler final : public ll::network::PacketHandlerBase<RefitRequestHandler, net::RefitRequestPacket> {
 public:
     void handlePacket(NetworkIdentifier const& id, NetEventCallback&, ll::network::PacketSide, net::RefitRequestPacket const& packet) const {
-        if (!packet.request) return;
-        if (auto* player = senderOf(id, packet.mSenderSubId)) handleRequest(*player, *packet.request);
+        if (!packet.request && !packet.rejected) return;
+        auto* player = senderOf(id, packet.mSenderSubId);
+        if (!player) return;
+        if (packet.request) handleRequest(*player, *packet.request);
+        else handleRejected(*player, *packet.rejected);
     }
 };
 

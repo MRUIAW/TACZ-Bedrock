@@ -12,6 +12,13 @@ inline constexpr std::string_view GunFireMode         = "GunFireMode";
 inline constexpr std::string_view GunCurrentAmmoCount = "GunCurrentAmmoCount";
 inline constexpr std::string_view HasBulletInBarrel   = "HasBulletInBarrel";
 
+// SlotAdapterHelper: gun root compound "SlotAdapters", one string per attachment type name (SCOPE ...).
+inline constexpr std::string_view SlotAdapters        = "SlotAdapters";
+// VariantHelper: string on the attachment stack's tag ("AttachmentSCOPE/tag/Variant" once installed).
+inline constexpr std::string_view Variant             = "Variant";
+// Attachment stack tag and gun root: ARGB int (AttachmentItemDataAccessor / GunItemDataAccessor).
+inline constexpr std::string_view LaserColor          = "LaserColor";
+
 // Ammo items (api/item/nbt/AmmoItemDataAccessor).
 inline constexpr std::string_view AmmoId = "AmmoId";
 

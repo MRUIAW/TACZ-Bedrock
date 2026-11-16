@@ -5,6 +5,7 @@
 #include "debug/InventoryWatch.h"
 #include "gun/AttachmentCommand.h"
 #include "gun/AttachmentInstall.h"
+#include "gun/SlotAdapters.h"
 #include "model/InventorySlotSync.h"
 #include "pack/AttachmentCompatibility.h"
 #include "pack/AttachmentEffects.h"
@@ -71,8 +72,9 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
         auto attachment=attachmentId ? packs.attachment(*attachmentId) : nullptr;
         type=attachment ? attachmentCommandType(attachment->index.type).value_or("") : "";
         input.selected={sourceSlot,attachment && source.getTypeName()==pack::itemType(pack::ItemKind::Attachment),type};
+        // Java AbstractGunItem.allowAttachment: a selected slot adapter replaces the gun's allow list for this slot.
         if (entry && attachment) input.attachmentAllowed=allowAttachment(state->gunId.toString(),attachmentId->toString(),
-            type,pack::attachmentRuleTags(packs),allowed);
+            type,packs.ruleTags(),allowed,adapter::makeAdapterAllow(bridge.read,packs.ruleTags(),packs.adapterRules()));
     }
     input.requestedType=type;
     input.typeAllowed=allowAttachmentType(allowed,type);

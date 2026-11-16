@@ -27,6 +27,7 @@ public:
     static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
     static constexpr bool Optional{true};
     std::optional<gun::refit::Request> request;
+    std::optional<gun::refit::Rejected> rejected; // readable header, unknown kind or malformed body: answered with Error
     RefitRequestPacket() = default;
     explicit RefitRequestPacket(gun::refit::Request value) : request(std::move(value)) {}
     void write(BinaryStream& stream) const override {
@@ -34,7 +35,12 @@ public:
     }
     Bedrock::Result<void> read(ReadOnlyBinaryStream& stream) override {
         request.reset();
-        if (auto bytes = refit_detail::bounded(stream, gun::refit::MaxRequestBytes)) request = gun::refit::decodeRequest(*bytes);
+        rejected.reset();
+        if (auto bytes = refit_detail::bounded(stream, gun::refit::MaxRequestBytes)) {
+            auto decoded = gun::refit::decode(*bytes);
+            request = std::move(decoded.request);
+            rejected = decoded.rejected;
+        }
         return {};
     }
 };

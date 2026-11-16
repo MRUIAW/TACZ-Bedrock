@@ -14,6 +14,9 @@
 #include "pack/ResourceId.h"
 #include "pack/PackItems.h"
 #include "pack/AttachmentData.h"
+#include "pack/AttachmentVariantData.h"
+#include "gun/AttachmentVariantRules.h"
+#include "gun/SlotAdapters.h"
 
 // Discovers TACZ gun packs in a folder (same layout as Java's .minecraft/tacz)
 // and loads their common data. Mirrors GunPackLoader + CommonAssetsManager.
@@ -96,6 +99,22 @@ public:
     [[nodiscard]] std::map<ResourceId,AttachmentEntry> const& attachments() const { return mAttachments; }
     [[nodiscard]] AttachmentTagTable const& allowAttachments() const { return mAllowAttachments; }
     [[nodiscard]] AttachmentTagTable const& attachmentTags() const { return mAttachmentTags; }
+
+    // Attachment variants and slot adapters (index/attachment_variants, index/slot_adapters; Java 1.2.0).
+    [[nodiscard]] std::map<ResourceId,VariantEntry> const& variants() const { return mVariants; }
+    [[nodiscard]] std::map<ResourceId,SlotAdapterEntry> const& slotAdapters() const { return mSlotAdapters; }
+    [[nodiscard]] VariantEntry const* variant(ResourceId const& id) const;
+    [[nodiscard]] SlotAdapterEntry const* slotAdapter(ResourceId const& id) const;
+    [[nodiscard]] AttachmentDisplay const* variantDisplay(ResourceId const& id) const;
+    [[nodiscard]] AttachmentDisplay const* slotAdapterDisplay(ResourceId const& id) const;
+    // Variants that apply to an attachment (targets / target_tags), ordered by sort then id.
+    [[nodiscard]] std::vector<VariantEntry const*> variantsFor(ResourceId const& attachment) const;
+    // Slot adapters the gun offers for an attachment type constant (SCOPE ...), in the gun's tag order.
+    [[nodiscard]] std::vector<SlotAdapterEntry const*> slotAdaptersFor(ResourceId const& gun, std::string_view type) const;
+    // Rule-level views of the same data (normalized "ns:path" keys), rebuilt on every load.
+    [[nodiscard]] gun::AttachmentTagTable const& ruleTags() const { return mRuleTags; }
+    [[nodiscard]] gun::variant::Table const& variantRules() const { return mVariantRules; }
+    [[nodiscard]] gun::adapter::Table const& adapterRules() const { return mAdapterRules; }
     [[nodiscard]] ShellDisplay const* ammoShell(ResourceId const& id) const {
         auto it=mAmmoShells.find(id); return it==mAmmoShells.end() ? nullptr : &it->second;
     }
@@ -136,6 +155,12 @@ private:
     std::map<ResourceId,AttachmentEntry>     mAttachments;
     std::map<ResourceId,AttachmentDisplay>   mAttachmentDisplays;
     AttachmentTagTable mAllowAttachments, mAttachmentTags;
+    std::map<ResourceId,VariantEntry>        mVariants;
+    std::map<ResourceId,SlotAdapterEntry>    mSlotAdapters;
+    std::map<ResourceId,AttachmentDisplay>   mVariantDisplays, mSlotAdapterDisplays;
+    gun::AttachmentTagTable                  mRuleTags;
+    gun::variant::Table                      mVariantRules;
+    gun::adapter::Table                      mAdapterRules;
     std::map<ResourceId, GunDisplay>         mGunDisplays;
     std::map<ResourceId,ResourceId>          mAmmoSlots;
     std::map<ResourceId,ShellDisplay>        mAmmoShells;

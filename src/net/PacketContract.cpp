@@ -44,7 +44,7 @@ static_assert(UnloadResultPacket::PacketVersion == UnloadRequestPacket::PacketVe
 static_assert(gun::sync::ProtocolRevision == 5); // explicit authority-scope schema
 static_assert(RefitRequestPacket::Side == PacketSide::Server && RefitRequestPacket::Optional);
 static_assert(RefitResultPacket::Side == PacketSide::Client && RefitResultPacket::Optional);
-static_assert(RefitRequestPacket::PacketVersion == gun::refit::Revision && gun::refit::Revision == 1);
+static_assert(RefitRequestPacket::PacketVersion == gun::refit::Revision && gun::refit::Revision == 2);
 static_assert(RefitResultPacket::PacketVersion == RefitRequestPacket::PacketVersion);
 static_assert(MeleeRequestPacket::Side == PacketSide::Server && MeleeRequestPacket::Optional);
 static_assert(MeleeActionPacket::Side == PacketSide::Client && MeleeActionPacket::Optional);

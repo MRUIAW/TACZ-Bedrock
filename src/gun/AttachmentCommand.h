@@ -21,6 +21,11 @@ inline char const* attachmentRejectionText(AttachmentRejection why) {
     case AttachmentRejection::NoFreeSlot: return "Inventory is full; cannot detach attachment";
     case AttachmentRejection::EmptySlot: return "No attachment installed in this slot";
     case AttachmentRejection::SameInventorySlot: return "Attachment source must differ from main-hand slot";
+    case AttachmentRejection::UnknownVariant: return "Unknown attachment variant";
+    case AttachmentRejection::VariantNotApplicable: return "Variant does not apply to the installed attachment";
+    case AttachmentRejection::AdapterNotAvailable: return "Slot adapter is not available for this gun and slot";
+    case AttachmentRejection::AdapterInUse: return "Unload the installed attachment before changing this slot adapter";
+    case AttachmentRejection::NotEditable: return "Laser colour cannot be edited here";
     default: return "Attachment operation failed";
     }
 }

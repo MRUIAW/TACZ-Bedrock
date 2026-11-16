@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -33,6 +34,9 @@ struct AttachmentDisplay {
     std::optional<std::vector<int>> views;
     bool scope = false, sight = false, showMuzzle = false, showMount = true;
     float fov = 70, idleScopeHeightAdjust = 0, muzzleFlashOffset = 0;
+    // Shared Java AttachmentDisplay: variant "mode" (replace/overlay) and the slot adapter "mount_offset".
+    std::string variantMode = "replace";
+    std::optional<std::array<float, 3>> mountOffset;
     nlohmann::json raw;
 };
 } // namespace tacz::pack

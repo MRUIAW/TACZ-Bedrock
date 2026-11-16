@@ -40,7 +40,7 @@ TEST_CASE("refit request decode rejects malformed input") {
     for (size_t cut = 0; cut < good.size(); ++cut) CHECK_FALSE(decodeRequest(std::string_view(good).substr(0, cut)));
     CHECK_FALSE(decodeRequest(good + std::string(1, '\0'))); // trailing byte
     auto wrongRevision = good; wrongRevision[0] = char(Revision + 1); CHECK_FALSE(decodeRequest(wrongRevision));
-    auto wrongKind = good; wrongKind[4] = char(2); CHECK_FALSE(decodeRequest(wrongKind));
+    auto wrongKind = good; wrongKind[4] = char(5); CHECK_FALSE(decodeRequest(wrongKind));
     CHECK_FALSE(decodeRequest(std::string(MaxRequestBytes + 1, 'x')));
     auto longId = install(); longId.gunId = "tacz:" + std::string(MaxIdBytes, 'a');
     CHECK_FALSE(valid(longId));
@@ -60,7 +60,7 @@ TEST_CASE("refit result round trips and rejects malformed input") {
     for (size_t cut = 0; cut < good.size(); ++cut) CHECK_FALSE(decodeResult(std::string_view(good).substr(0, cut)));
     CHECK_FALSE(decodeResult(good + std::string(1, '\0')));
     auto badStatus = good; badStatus[13] = char(5); CHECK_FALSE(decodeResult(badStatus));
-    auto badKind = good; badKind[12] = char(2); CHECK_FALSE(decodeResult(badKind));
+    auto badKind = good; badKind[12] = char(9); CHECK_FALSE(decodeResult(badKind));
     CHECK_THROWS_AS(encode(Result{0, Kind::Install, Status::Success}), std::invalid_argument);
 }
 
