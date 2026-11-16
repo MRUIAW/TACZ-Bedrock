@@ -113,6 +113,7 @@ std::atomic<bool> accepting{false};
 Clock::time_point renderWindow = Clock::now();
 int renderSeen = 0, renderOurs = 0, renderDrawn = 0;
 bool renderDrawAll = false;
+constexpr int RenderFallbackMinCalls = 30;
 
 struct Stats {
     int opens = 0, closes = 0, keyDowns = 0, installs = 0, unloads = 0, timeouts = 0;
@@ -696,7 +697,7 @@ void enable() {
         event.cancel();
         // The event fires for every screen view drawn while our scene is on top (several per frame). Drawing the
         // translucent sprites on each one stacks their alpha, so draw only on the view of our own scene. If a
-        // whole second passes without ever seeing our scene, fall back to drawing on every call.
+        // window with plenty of calls never sees our scene, draw on every call for the next window instead.
         UIScene const& current = event.uiRenderContext().mCurrentScene;
         bool ours = reinterpret_cast<AbstractScene const*>(&current) == scene.get();
         glm::vec2 viewSize = event.screenView().mSize;
@@ -708,7 +709,7 @@ void enable() {
         if (now - renderWindow >= std::chrono::seconds(1)) {
             logger().info("[refit-render] seen={} ours={} drawn={} drawAll={} gui={}x{}", renderSeen, renderOurs, renderDrawn,
                 renderDrawAll, viewSize.x, viewSize.y);
-            if (renderSeen > 0 && renderOurs == 0) renderDrawAll = true;
+            renderDrawAll = renderSeen >= RenderFallbackMinCalls && renderOurs == 0;
             renderWindow = now; renderSeen = renderOurs = renderDrawn = 0;
         }
         if (draw) render(event);

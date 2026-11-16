@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.104] - 2026-11-16
+
+### Fixed
+- Refit screen drawing: the 0.4.103 safety fallback (draw on every screen view when our own scene is not seen) fired in
+  the first one-call statistics window while the screen was opening, and then stayed on, so the screen was still drawn
+  about four times per frame and the translucent slot frames still looked opaque. The fallback now needs at least 30
+  calls in a window without seeing the scene, and is re-evaluated every window.
+
 ## [0.4.103] - 2026-11-16
 
 ### Fixed
