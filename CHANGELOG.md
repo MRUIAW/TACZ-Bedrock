@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.103] - 2026-11-16
+
+### Fixed
+- Refit screen sprites looked more opaque than Java's. The screen was drawn on every screen view rendered while it was
+  on top (about four times per frame in the 0.4.102 log), so the translucent slot frames stacked their alpha. It now
+  draws only on the view of its own scene, once per frame. If its own scene is never seen for a second it falls back to
+  the old behaviour and says so in the log (`[refit-render] ... drawAll=true`).
+
 ## [0.4.102] - 2026-11-16
 
 ### Changed

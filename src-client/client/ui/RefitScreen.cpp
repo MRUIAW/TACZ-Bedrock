@@ -110,6 +110,10 @@ std::mutex inboxMutex;
 std::vector<proto::Result> inbox;
 std::atomic<bool> accepting{false};
 
+Clock::time_point renderWindow = Clock::now();
+int renderSeen = 0, renderOurs = 0, renderDrawn = 0;
+bool renderDrawAll = false;
+
 struct Stats {
     int opens = 0, closes = 0, keyDowns = 0, installs = 0, unloads = 0, timeouts = 0;
     int results[5] = {};
@@ -348,18 +352,6 @@ void render(ll::event::UIRenderEvent& event) {
     inverseScale = context.mClient.getGuiData()->mInvGuiScale;
     glm::vec2 pointer = view.mPointerLocationPrevious;
     auto layout = mdl::layout(size.x, size.y);
-
-    {   // Overdraw check: a translucent sprite drawn twice per frame looks more opaque than Java. Compare with [refit-view] frames.
-        static Clock::time_point windowStart = Clock::now();
-        static int calls = 0;
-        ++calls;
-        auto now = Clock::now();
-        if (now - windowStart >= std::chrono::seconds(1)) {
-            logger().info("[refit-render] calls={} seconds={:.2f} gui={}x{}", calls,
-                std::chrono::duration<double>(now - windowStart).count(), size.x, size.y);
-            windowStart = now; calls = 0;
-        }
-    }
 
     auto* player = client->getLocalPlayer();
     mdl::CloseInputs close;
@@ -702,7 +694,23 @@ void enable() {
         if (!scene || !client || &event.uiRenderContext().mClient != client) return;
         if (!ownsTop()) return;
         event.cancel();
-        render(event);
+        // The event fires for every screen view drawn while our scene is on top (several per frame). Drawing the
+        // translucent sprites on each one stacks their alpha, so draw only on the view of our own scene. If a
+        // whole second passes without ever seeing our scene, fall back to drawing on every call.
+        UIScene const& current = event.uiRenderContext().mCurrentScene;
+        bool ours = reinterpret_cast<AbstractScene const*>(&current) == scene.get();
+        auto now = Clock::now();
+        ++renderSeen;
+        if (ours) ++renderOurs;
+        bool draw = ours || renderDrawAll;
+        if (draw) ++renderDrawn;
+        if (now - renderWindow >= std::chrono::seconds(1)) {
+            logger().info("[refit-render] seen={} ours={} drawn={} drawAll={} gui={}x{}", renderSeen, renderOurs, renderDrawn,
+                renderDrawAll, event.screenView().mSize.x, event.screenView().mSize.y);
+            if (renderSeen > 0 && renderOurs == 0) renderDrawAll = true;
+            renderWindow = now; renderSeen = renderOurs = renderDrawn = 0;
+        }
+        if (draw) render(event);
     });
 
     listeners[2] = bus.emplaceListener<ll::event::input::MouseInputEvent>([](ll::event::input::MouseInputEvent& event) {
