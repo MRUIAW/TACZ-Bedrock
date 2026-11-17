@@ -31,9 +31,11 @@ inline int roundsPerMinute(GunData const& data, std::optional<FireMode> mode) {
     return rpm <= 0 ? 300 : rpm;
 }
 
-// GunData.getShootInterval: heat modifies the clamped cache RPM before division.
-inline int64_t shootIntervalMs(GunData const& data, std::optional<FireMode> mode, float heat = 0) {
-    int rpm = std::clamp(roundsPerMinute(data, mode), 1, 1200);
+// GunData.getShootInterval: heat modifies the clamped cache RPM before division. `attachmentRpm` is the
+// RpmModifier cache value (installed attachments applied); without it the gun's own rpm is used.
+inline int64_t shootIntervalMs(GunData const& data, std::optional<FireMode> mode, float heat = 0,
+    std::optional<int> attachmentRpm = {}) {
+    int rpm = std::clamp(attachmentRpm ? *attachmentRpm : roundsPerMinute(data, mode), 1, 1200);
     return 60'000 / (data.heat ? heatRpm(rpm, *data.heat, heat) : rpm);
 }
 

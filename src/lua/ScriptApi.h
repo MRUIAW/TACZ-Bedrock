@@ -32,6 +32,7 @@ struct ScriptApi {
     int                     maxAmmo        = 0; // ammo_amount (extended magazines come with attachments)
     int                     magExtentLevel = 0;
     std::optional<pack::FireMode> fireMode;
+    std::optional<int> attachmentRpm; // RpmModifier cache of the held gun; unset leaves the pack rpm
 
     bool needCheckAmmo = true; // LivingEntityAmmoCheck.needCheckAmmo: not creative
     bool consumesAmmo  = true; // consumesAmmoOrNot: shooting uses ammo (creative too, TACZ default)
@@ -70,7 +71,7 @@ struct ScriptApi {
     void commitView() const { if (commit) commit(*this); }
     [[nodiscard]] int64_t getCurrentTimestamp() const { return wallClock ? wallClock() : nowMs; }
     [[nodiscard]] int64_t getLastShootTimestamp() const { return previousShot ? previousShot() : -1; }
-    [[nodiscard]] int64_t getShootInterval() const { return std::max<int64_t>(gun::triggerIntervalMs(*data, fireMode, heat.amount) - 5, 0); }
+    [[nodiscard]] int64_t getShootInterval() const { return std::max<int64_t>(gun::triggerIntervalMs(*data, fireMode, heat.amount, attachmentRpm) - 5, 0); }
     void adjustShootInterval(int64_t alpha) { if (adjustShot) adjustShot(alpha); }
 
     [[nodiscard]] bool hasHeatData() const { return data && data->heat.has_value(); }

@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.108] - 2026-11-18
+
+### Fixed
+- Attachment modifiers now change real shots, like Java's `AttachmentCacheProperty`. Before, only ADS time,
+  inaccuracy, recoil and magazine size followed the installed attachments, while the refit diagram already showed
+  the other values.
+  - `rpm` changes the real fire rate on client and server: trigger cooldown, auto-fire cadence, reload and bolt
+    gates, the synced shoot cooldown, the animation interval and Lua `getShootInterval`. Burst timing is unaffected
+    and heat still scales the result.
+  - `ammo_speed` changes bullet speed. `damage` is applied to every distance/damage pair, and `effective_range`
+    moves the first damage band.
+  - `head_shot` is floored at 0, `armor_ignore` is clamped to 0..1, `pierce` is rounded half up with a minimum of 1,
+    and `knockback` is floored at 0.
+  - An attachment's `movement_speed` (`base`, `aim`, `reload`) is added to the gun's and floored at 0, only when
+    some installed attachment has the field.
+
+### Changed
+- A held gun now slows its holder by `0.015 x weight` of the base speed (Java `LivingEntitySpeedModifier`, modifier
+  `2cb6f5ad-c6d2-9d29-4e84-0856acd47cdb`, multiply base). `weight_modifier` (or the deprecated `weight`) of the
+  installed attachments counts. The modifier is removed when the gun is unselected or the mod is disabled. Heavy
+  guns will feel slower than before.
+
 ## [0.4.107] - 2026-11-17
 
 ### Added
@@ -27,8 +49,8 @@ round, the minor number goes up by 1 for each finished feature or phase.
   table, string and math libraries are available (Lua 5.4 stands in for LuaJ). A script that runs over 1,000,000
   instructions is stopped. This changes real values for the 14 scripted attachments in the user's packs: ADS time,
   magazine, inaccuracy, recoil, muzzle flash scale and the attachment tooltip arrows.
-- Known gap, not part of this change: damage, rpm, bullet speed, pierce, knockback, armor ignore, head shot,
-  effective range and weight attachment modifiers are not yet applied to real shots (they were never applied).
+- Known gap at the time: damage, rpm, bullet speed, pierce, knockback, armor ignore, head shot, effective range and
+  weight attachment modifiers were not applied to real shots. Fixed in 0.4.108.
 
 ## [0.4.105] - 2026-11-17
 

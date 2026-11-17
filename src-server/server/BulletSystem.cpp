@@ -48,6 +48,7 @@
 #include "gun/TracerCounter.h"
 #include "gun/GunStats.h"
 #include "gun/ShootRules.h"
+#include "pack/AttachmentEffects.h"
 #include "mod/TaczMod.h"
 #include "net/DebugPackets.h"
 #include "net/HitFeedbackPacket.h"
@@ -607,8 +608,11 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
     auto const& input = round.input;
     auto   origin    = round.aim.origin;
     auto   direction = round.aim.direction;
-    double speed     = gun::bulletSpeedPerTick(gun, mode) * debug::bulletSpeedScale.load();
-    auto   damage    = gun::BulletDamage::from(gun, mode);
+    // The shooter's AttachmentCacheProperty: the installed attachments' modifiers on speed, damage, pierce and knockback.
+    auto held = nbt::readGun(shooter.getSelectedItem());
+    auto shot = pack::attachmentShot(TaczMod::getInstance().gunPacks(), gun, held ? held->attachments : gun::InstalledAttachments{}, mode);
+    double speed     = shot.speedPerTick * debug::bulletSpeedScale.load();
+    auto   damage    = shot.damage;
     int    pellets   = std::max(gun.bullet.bulletAmount, 1);
     // Step 1 decision: zero, not the uncalled full-Bedrock-motion adapter above.
     auto inherited = gun::pendingShooterInheritance();
@@ -650,8 +654,8 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         b.motion        = motion;
         b.origin        = origin;
         b.damage        = damage;
-        b.pierce        = std::max(gun.bullet.pierce, 1);
-        b.knockback     = gun.bullet.knockback;
+        b.pierce        = shot.pierce;
+        b.knockback     = shot.knockback;
         b.igniteEntity  = gun.bullet.ignite.entity;
         b.igniteSeconds = gun.bullet.igniteEntityTime;
         b.serial        = nextSerial++;
