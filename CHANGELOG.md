@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.109] - 2026-11-18
+
+### Added
+- Refit screen controls for attachment variants, slot adapters and laser colour, like Java `GunRefitScreen`.
+  - Variant column (78x12 buttons) for the selected slot's installed attachment: "Standard" plus one button per
+    variant, the current one marked with `> `. A click sends the choice to the server.
+  - Slot adapter column for the selected slot type: "None" plus one button per adapter. Choices the installed
+    attachment would not allow are dimmed and show the "unload first" tooltip. A click returns the attachment
+    list to page 0.
+  - Two laser colour sliders (hue and saturation, 120x16, step 0.01) for a laser attachment, or for the gun's own
+    laser in the overview view. Dragging changes the colour live. The colour goes to the server when the screen
+    closes, when another slot is selected, and before an install or unload.
+  - On a small window, columns that would leave the screen are skipped, and on the first slot the variant column
+    stops at the attachment list's left edge (Java draws it over the list).
+- Adds the Java language keys `gui.tacz.refit.variant_default`, `adapter_none` and `adapter_requires_unload`.
+
 ## [0.4.108] - 2026-11-18
 
 ### Fixed
