@@ -44,9 +44,11 @@
 #include "client/gameplay/ClientShooter.h"
 #include "client/ui/ActionBar.h"
 #include "client/ui/GunDiagram.h"
+#include "client/ui/RefitButtons.h"
 #include "client/ui/UiImages.h"
 #include "gun/AttachmentCommand.h"
 #include "gun/AttachmentInstall.h"
+#include "gun/AttachmentVariants.h"
 #include "gun/RefitProtocol.h"
 #include "model/RefitScreenModel.h"
 #include "model/RefitView.h"
@@ -86,6 +88,7 @@ std::shared_ptr<AbstractScene> retired;
 float inverseScale = 0;
 bool closing = false;
 std::optional<Click> pendingClick;
+bool leftDown = false; // the left button is held after a press we took (slider drag)
 bool pendingEscape = false;
 std::string autoReason;
 int openedSlot = -1;
@@ -149,6 +152,8 @@ void clearState() {
     client = nullptr;
     openedPlayer = nullptr;
     pendingClick.reset();
+    leftDown = false;
+    buttons::reset();
     pendingEscape = false;
     closing = false;
     autoReason.clear();
@@ -295,17 +300,38 @@ std::optional<View> readView(Player& player, std::string const& locale) {
     return view;
 }
 
-void send(LocalPlayer& player, View const& view, proto::Kind kind, int arg, std::string const& locale) {
+// One request in flight; `make` builds it from the next sequence number.
+template <class Make>
+void dispatch(LocalPlayer& player, Make make, std::string const& locale) {
     if (pending.busy()) return;
     if (!net::RefitRequestPacket::canSendToServer()) { setMessage(tr("gui.tacz.refit.unsupported", locale)); return; }
     if (player.mSentSelectedSlot != player.getSelectedItemSlot()) { setMessage(tr("gui.tacz.refit.stale", locale)); return; }
-    proto::Request request{kind, sequence + 1, player.getSelectedItemSlot(), view.state.gunId.toString(), arg};
+    proto::Request request = make(sequence + 1);
     if (!pending.expect(request)) return;
     sequence = request.sequence;
     pendingAt = Clock::now();
     message.clear();
-    ++(kind == proto::Kind::Install ? stats.installs : stats.unloads);
+    if (request.kind == proto::Kind::Install) ++stats.installs;
+    else if (request.kind == proto::Kind::Unload) ++stats.unloads;
     net::RefitRequestPacket{std::move(request)}.sendToServer();
+}
+
+void send(LocalPlayer& player, View const& view, proto::Kind kind, int arg, std::string const& locale) {
+    dispatch(player, [&](uint64_t next) { return proto::Request{kind, next, player.getSelectedItemSlot(), view.state.gunId.toString(), arg}; }, locale);
+}
+
+// Laser colour edits go out outside the one-in-flight slot: they are unacknowledged on the screen, the server
+// re-checks them, and they leave before the next install, unload or choice so the order matches what was done.
+void uploadColors(LocalPlayer* player, bool all) {
+    auto uploads = buttons::takeUploads(all);
+    if (uploads.empty() || !player || player != openedPlayer || !net::RefitRequestPacket::canSendToServer()) return;
+    if (player->mSentSelectedSlot != openedSlot || player->getSelectedItemSlot() != openedSlot) return;
+    for (auto const& upload : uploads) {
+        auto request = proto::laserColorRequest(sequence + 1, openedSlot, openedGun.toString(), upload.type, upload.hue, upload.saturation);
+        if (!proto::valid(request)) continue;
+        sequence = request.sequence;
+        net::RefitRequestPacket{std::move(request)}.sendToServer();
+    }
 }
 
 void consumeResults(LocalPlayer& player, std::string const& locale) {
@@ -390,12 +416,30 @@ void render(ll::event::UIRenderEvent& event) {
     bool canSend = net::RefitRequestPacket::canSendToServer();
     bool enabled = canSend && !pending.busy() && !closing;
 
+    auto refreshButtons = [&] {
+        buttons::update(layout, size, {data->state, *data->entry, player->getSelectedItem(), data->installedId, selected,
+            viewWanted == model::refitview::None}, locale);
+    };
+    refreshButtons();
+
     mdl::HitState state;
     state.allowed = data->allowed; state.installed = data->installed;
     state.selected = selected; state.page = page; state.total = total;
+    bool pressedNow = false;
     if (auto click = std::exchange(pendingClick, std::nullopt); click && !closing) {
-        bool onDiagram = diagram::click(size, diagramLimit, click->x, click->y);
-        auto target = onDiagram ? mdl::Hit{} : mdl::hit(layout, state, click->x, click->y);
+        pressedNow = true;
+        // The variant, adapter and slider controls are drawn over everything else, so they take the press first.
+        auto control = buttons::press(click->x, click->y, enabled);
+        bool onDiagram = !control.consumed && diagram::click(size, diagramLimit, click->x, click->y);
+        auto target = onDiagram || control.consumed ? mdl::Hit{} : mdl::hit(layout, state, click->x, click->y);
+        if (target.kind == mdl::HitKind::Slot || target.kind == mdl::HitKind::Unload || target.kind == mdl::HitKind::Entry)
+            uploadColors(player, true); // the edited colour belongs to the attachment about to change
+        if (control.kind == buttons::Action::Kind::SetVariant)
+            dispatch(*player, [&](uint64_t next) { return proto::variantRequest(next, player->getSelectedItemSlot(), data->state.gunId.toString(), control.type, control.id); }, locale);
+        else if (control.kind == buttons::Action::Kind::SetAdapter) {
+            page = 0;
+            dispatch(*player, [&](uint64_t next) { return proto::adapterRequest(next, player->getSelectedItemSlot(), data->state.gunId.toString(), control.type, control.id); }, locale);
+        }
         switch (target.kind) {
         case mdl::HitKind::Slot:
             selected = target.index; page = 0;
@@ -415,11 +459,16 @@ void render(ll::event::UIRenderEvent& event) {
         page = mdl::clampPage(page, total);
         enabled = canSend && !pending.busy() && !closing;
         state.selected = selected; state.page = page; state.total = total;
+        refreshButtons();
     }
+    if (!leftDown || closing) buttons::release();
+    else if (!pressedNow) buttons::drag(pointer.x); // the press frame already set the value from the click position
+    if (!closing) uploadColors(player, false); // edits of a target that is not on screen any more
     if (!closing && model::refitview::controller().snapshot().to != viewWanted)
         model::refitview::controller().changeView(viewWanted); // refused until fully open; retried next frame
-    auto hover = mdl::hit(layout, state, pointer.x, pointer.y);
-    int hoverSlot = mdl::slotAt(layout, pointer.x, pointer.y);
+    bool const overControl = buttons::covers(pointer.x, pointer.y);
+    auto hover = overControl ? mdl::Hit{} : mdl::hit(layout, state, pointer.x, pointer.y);
+    int hoverSlot = overControl ? -1 : mdl::slotAt(layout, pointer.x, pointer.y);
 
     auto fontRepo = context.mClient.getMinecraftGame_DEPRECATED().getFontRepository();
     auto fontPtr = bitmapFont(*fontRepo);
@@ -459,6 +508,7 @@ void render(ll::event::UIRenderEvent& event) {
     };
 
     auto diagramTip = diagram::draw(context, font, size, diagramLimit, pointer, {data->state, *data->entry, player->getSelectedItemSlot()}, locale);
+    auto buttonTip = buttons::draw(context, font, pointer, enabled, locale);
 
     for (int i = 0; i < mdl::SlotCount; ++i) {
         auto const& slot = layout.slots[static_cast<size_t>(i)];
@@ -520,6 +570,7 @@ void render(ll::event::UIRenderEvent& event) {
     else if (hover.kind == mdl::HitKind::PageDown) tip.push_back(tr("gui.tacz.refit.page_down", locale));
     else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) attachmentId = data->installedId[static_cast<size_t>(hoverSlot)];
     if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, shooter::tooltipShiftHeld());
+    if (buttonTip && tip.empty()) tip.push_back(std::move(*buttonTip));
     if (diagramTip && tip.empty()) tip.push_back(std::move(*diagramTip));
     if (!tip.empty()) {
         float const lineHeight = std::max(1.f, font.getWrapHeight());
@@ -574,6 +625,7 @@ LL_TYPE_INSTANCE_HOOK(RefitSceneExit, ll::memory::HookPriority::Normal, UIScene,
     if (owned && isPopping) {
         std::lock_guard lock(mutex);
         if (scene.get() == reinterpret_cast<AbstractScene*>(this)) {
+            uploadColors(client ? client->getLocalPlayer() : nullptr, true); // Java onClose: the edited colours go up once
             ++stats.closes;
             stats.lastExit = pendingEscape ? "escape" : autoReason.empty() ? "popped" : autoReason;
             logger().info("[refit] closed n={} reason={} installs={} unloads={} results=success:{} refused:{} nospace:{} stale:{} error:{} timeouts={}",
@@ -728,9 +780,11 @@ void enable() {
         if (event.actionButtonId() == MouseAction::ActionLeft && event.buttonData() == MouseAction::DataDown
             && inverseScale > 0 && std::isfinite(inverseScale)) {
             pendingClick = Click{event.x() * inverseScale, event.y() * inverseScale};
+            leftDown = true;
             event.cancel();
             return;
         }
+        if (event.actionButtonId() == MouseAction::ActionLeft && event.buttonData() == MouseAction::DataUp) leftDown = false;
         if (event.buttonData() != MouseAction::DataUp) event.cancel();
     });
 
