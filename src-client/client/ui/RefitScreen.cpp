@@ -43,6 +43,7 @@
 #include "mc/world/item/ItemStack.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/ui/ActionBar.h"
+#include "client/ui/GunDiagram.h"
 #include "client/ui/UiImages.h"
 #include "gun/AttachmentCommand.h"
 #include "gun/AttachmentInstall.h"
@@ -353,6 +354,7 @@ void render(ll::event::UIRenderEvent& event) {
     inverseScale = context.mClient.getGuiData()->mInvGuiScale;
     glm::vec2 pointer = view.mPointerLocationPrevious;
     auto layout = mdl::layout(size.x, size.y);
+    float const diagramLimit = layout.slots[mdl::SlotCount - 1].x; // the property diagram must stay left of the slot row
 
     auto* player = client->getLocalPlayer();
     mdl::CloseInputs close;
@@ -392,7 +394,8 @@ void render(ll::event::UIRenderEvent& event) {
     state.allowed = data->allowed; state.installed = data->installed;
     state.selected = selected; state.page = page; state.total = total;
     if (auto click = std::exchange(pendingClick, std::nullopt); click && !closing) {
-        auto target = mdl::hit(layout, state, click->x, click->y);
+        bool onDiagram = diagram::click(size, diagramLimit, click->x, click->y);
+        auto target = onDiagram ? mdl::Hit{} : mdl::hit(layout, state, click->x, click->y);
         switch (target.kind) {
         case mdl::HitKind::Slot:
             selected = target.index; page = 0;
@@ -455,6 +458,8 @@ void render(ll::event::UIRenderEvent& event) {
             mce::Color{1.f, 1.f, 1.f, alpha}, false});
     };
 
+    auto diagramTip = diagram::draw(context, font, size, diagramLimit, pointer, {data->state, *data->entry, player->getSelectedItemSlot()}, locale);
+
     for (int i = 0; i < mdl::SlotCount; ++i) {
         auto const& slot = layout.slots[static_cast<size_t>(i)];
         bool allowed = data->allowed[static_cast<size_t>(i)], installed = data->installed[static_cast<size_t>(i)];
@@ -515,6 +520,7 @@ void render(ll::event::UIRenderEvent& event) {
     else if (hover.kind == mdl::HitKind::PageDown) tip.push_back(tr("gui.tacz.refit.page_down", locale));
     else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) attachmentId = data->installedId[static_cast<size_t>(hoverSlot)];
     if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, shooter::tooltipShiftHeld());
+    if (diagramTip && tip.empty()) tip.push_back(std::move(*diagramTip));
     if (!tip.empty()) {
         float const lineHeight = std::max(1.f, font.getWrapHeight());
         float width = 1;

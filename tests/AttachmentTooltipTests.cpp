@@ -23,7 +23,7 @@ TEST_CASE("Java TA31 attachment tooltip has zoom ads weight shift and pack foote
     CHECK(text.lines[5].starts_with("§9§o"));
     CHECK(pack::buildItemTooltip(packs,scope,"en_us").lines[2]=="§c+ ADS Time§r");
 }
-TEST_CASE("Attachment tooltip modifier table covers defaults signs colors legacy and skipped scripts") {
+TEST_CASE("Attachment tooltip modifier table covers defaults signs colors legacy and scripted modifiers") {
     auto packs=tooltipPacks(); auto entry=const_cast<pack::AttachmentEntry*>(packs.attachment(scope.id)); REQUIRE(entry);
     struct Row { nlohmann::json raw; std::string expected; bool shown=true; };
     for (auto const& row:std::vector<Row>{
@@ -32,7 +32,9 @@ TEST_CASE("Attachment tooltip modifier table covers defaults signs colors legacy
         {{{"ads",{{"percent",-.5}}}},"§a- 开镜时间"},
         {{{"ads",{{"multiplier",2}}}},"§c+ 开镜时间"},
         {{{"ads",{{"addend",0},{"percent",0},{"multiplier",1}}}},"开镜时间",false},
-        {{{"ads",{{"addend",.1},{"function","return 0"}}}},"开镜时间",false},
+        {{{"ads",{{"addend",.1},{"function","y = r"}}}},"开镜时间",false},
+        {{{"ads",{{"addend",.1},{"function","y = r + 1"}}}},"§c+ 开镜时间"},
+        {{{"ads",{{"addend",.1},{"function","return 0"}}}},"§c+ 开镜时间"},
         {{{"ads_addend",.1}},"§c+ 开镜时间"},
         {{{"weight",-1}},"§a- 重量"},
         {{{"weight_modifier",{{"multiplier",2}}}},"§c+ 重量"},

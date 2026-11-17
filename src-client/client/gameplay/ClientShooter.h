@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <string>
 
 #include "gun/Reload.h"
+#include "pack/GunData.h"
 #include "gun/HeatRules.h"
 #include "pack/ResourceId.h"
 
@@ -25,6 +28,11 @@ void configureUnloadKey(std::string const& text);
 void configureMeleeKey(std::string const& text);
 void inputFocusLost();
 bool tooltipShiftHeld(); // physical key state, foreground process + active world guarded
+// The refit screen's S button: switches the held gun's fire mode at the next frame, like G but also while the
+// screen is open. Refused (like Java fireSelect) while the state lock or a charge is active.
+void requestFireSelect();
+// The mode to display for a gun: the locally predicted one for a short while after a switch, else `actual`.
+std::optional<pack::FireMode> displayedFireMode(pack::ResourceId const& gun, int slot, std::optional<pack::FireMode> actual);
 void inventoryAction(Player const& player,int slot);
 void carriedItemSent(IClientInstance const* client);
 

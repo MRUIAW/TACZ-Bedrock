@@ -1,5 +1,6 @@
 #include "pack/ItemTooltip.h"
 #include "pack/AttachmentCompatibility.h"
+#include "gun/AttachmentEffects.h"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -27,11 +28,11 @@ double number(Json const& data,char const* key,double fallback=0) {
     auto value=field(data,key);
     return value.is_number() && std::isfinite(value.get<double>()) ? value.get<double>() : fallback;
 }
-// Only a tooltip probe against Java's fixed sample value. Never evaluates a gun
-// property, custom modifier or Lua function. Scripted directions are unknown.
+// A tooltip probe against Java's fixed sample value (IJsonProperty.initComponents): the same
+// AttachmentPropertyManager.eval a gun uses, including the modifier's Lua function.
 int modifierDirection(Json const& value,double sample,bool rounded=false) {
-    if (!value.is_object() || field(value,"function").is_string()) return 0;
-    auto result=(sample+number(value,"addend"))*std::max(0.,1+number(value,"percent"))*std::max(0.,number(value,"multiplier",1));
+    if (!value.is_object()) return 0;
+    auto result=gun::evaluateModifiers(sample,{gun::staticModifier(&value)});
     if (!std::isfinite(result)) return 0;
     if (rounded) result=std::floor(result+.5); // Java Math.round
     return result>sample ? 1 : result<sample ? -1 : 0;

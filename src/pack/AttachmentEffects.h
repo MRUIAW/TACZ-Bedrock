@@ -33,9 +33,7 @@ inline std::vector<gun::StaticModifier> attachmentModifiers(GunPackRegistry cons
     std::vector<gun::StaticModifier> result;
     for (size_t i=0;i<installed.size();++i) if (!installed[i].empty())
         if (auto raw=attachmentEffectData(packs,data,installed,i)) {
-            auto modifier=gun::propertyModifier(*raw,key,legacy);
-            // Inline scripts need Java's script engine; do not partially apply them.
-            if (!modifier.scripted) result.push_back(modifier);
+            result.push_back(gun::propertyModifier(*raw,key,legacy));
         }
     return result;
 }
@@ -53,7 +51,7 @@ inline std::vector<gun::StaticModifier> attachmentRecoil(GunPackRegistry const& 
             if (modern && !modern->is_null()) modifier=gun::staticModifier(gun::effectField(*modern,axis));
             else if (auto legacy=gun::effectField(*raw,"recoil_modifier"))
                 modifier.percent=gun::effectNumber(gun::effectField(*legacy,axis),0);
-            if (!modifier.scripted) result.push_back(modifier);
+            result.push_back(modifier);
         }
     return result;
 }

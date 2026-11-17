@@ -175,7 +175,7 @@ TEST_CASE("Java 120 real AK47 magazine scope and Mirage effects resolve from pac
     installed[1].clear(); CHECK(pack::attachmentFlashScale(packs,gun->data,installed)==1);
     installed={}; CHECK(pack::attachmentProperty(packs,gun->data,installed,gun->data.aimTime,"ads","ads_addend")==gun->data.aimTime);
 }
-TEST_CASE("installed modifiers aggregate across slots and skip unsupported scripted properties") {
+TEST_CASE("installed modifiers aggregate across slots and run each modifier's function") {
     auto source=std::make_unique<EffectsPack>();
     source->files["data/test/data/attachments/mag.json"]=R"({"ads":{"addend":0.1,"percent":0.2,"multiplier":2}})";
     source->files["data/test/index/attachments/grip.json"]=R"({"type":"grip","data":"test:grip"})";
@@ -184,8 +184,10 @@ TEST_CASE("installed modifiers aggregate across slots and skip unsupported scrip
     pack::GunPackRegistry packs; packs.load(std::move(sources),[](auto const&){},[](auto const&){});
     pack::GunData data; gun::InstalledAttachments installed{}; installed[3]="test:grip"; installed[5]="test:mag";
     CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==doctest::Approx(.75));
-    data.exclusiveAttachments={{"test:grip",{{"ads",{{"addend",99},{"function","return value * 2"}}}}}};
-    CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==doctest::Approx(.72));
-    installed[5].clear(); CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==.2);
+    data.exclusiveAttachments={{"test:grip",{{"ads",{{"addend",99},{"function","y = x * 2"}}}}}};
+    // (0.2 + 0.1 + 99) * 1.2 * 2 = 238.32, then the grip's function doubles it.
+    CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==doctest::Approx(476.64));
+    // Only the grip's modifier remains: (0.2 + 99) * 1 * 1 = 99.2, then its function doubles it.
+    installed[5].clear(); CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==doctest::Approx(198.4));
     installed={}; CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==.2);
 }

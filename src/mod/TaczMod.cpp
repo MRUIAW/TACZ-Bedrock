@@ -10,6 +10,8 @@
 #include "nbt/PackItem.h"
 #include "nbt/StackLimitProbe.h"
 #include "gun/MeleeProtocol.h"
+#include "gun/AttachmentEffects.h"
+#include "lua/ModifierScript.h"
 #ifdef TACZ_CLIENT
 #include "client/ClientProbe.h"
 #include "client/BulletExperiment.h"
@@ -29,6 +31,8 @@ TaczMod& TaczMod::getInstance() {
 }
 
 bool TaczMod::load() {
+    gun::modifierScriptEval() = &lua::evalModifierScript;
+    lua::setModifierScriptLog([this](std::string const& message) { getSelf().getLogger().warn("[modifier] {}", message); });
 #ifdef TACZ_CLIENT
     getSelf().getLogger().info("Loading TACZ {} (client)...", TACZ_VERSION);
     // Capture weak native skin identities before the dressing room / world initializes.

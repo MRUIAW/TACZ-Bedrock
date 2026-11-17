@@ -3,6 +3,9 @@
 #include <array>
 #include <limits>
 #include <cmath>
+#include <string>
+#include <string_view>
+#include <vector>
 #include "pack/AttachmentData.h"
 #include "pack/GunData.h"
 
@@ -15,16 +18,24 @@ inline double effectNumber(nlohmann::json const* raw,double fallback) {
     if (!raw || !raw->is_number()) return fallback;
     auto value=raw->get<double>(); return std::isfinite(value) ? value : fallback;
 }
+// Runs one modifier "function" (AttachmentScriptManager.CompiledScript.eval): (script, current value, default value).
+// Installed once by the Lua layer; without it (pack tools) a script leaves the value alone.
+using ModifierScriptEval=double (*)(std::string_view,double,double);
+inline ModifierScriptEval& modifierScriptEval() { static ModifierScriptEval eval=nullptr; return eval; }
 struct StaticModifier {
     double addend=0,percent=0,multiplier=1;
     bool scripted=false;
+    std::string function; // Lua source, empty when the modifier has none
 };
 inline StaticModifier staticModifier(nlohmann::json const* raw) {
     if (!raw || !raw->is_object()) return {};
     auto function=effectField(*raw,"function");
+    bool scripted=function && function->is_string() && !function->get_ref<std::string const&>().empty();
     return {effectNumber(effectField(*raw,"addend"),0),effectNumber(effectField(*raw,"percent"),0),
-        effectNumber(effectField(*raw,"multiplier"),1),function && function->is_string() && !function->get_ref<std::string const&>().empty()};
+        effectNumber(effectField(*raw,"multiplier"),1),scripted,scripted ? function->get<std::string>() : std::string{}};
 }
+// AttachmentPropertyManager.eval(List<Modifier>, defaultValue) and ParameterizedCache.eval: the arithmetic
+// part, then each modifier's function in order with the default value as r.
 inline double evaluateModifiers(double base,std::vector<StaticModifier> const& modifiers) {
     if (modifiers.empty()) return base; // preserve the old value bit-for-bit
     double addend=base,percent=1,multiplier=1;
@@ -32,6 +43,8 @@ inline double evaluateModifiers(double base,std::vector<StaticModifier> const& m
         addend+=value.addend; percent+=value.percent; multiplier*=std::max(value.multiplier,0.);
     }
     auto value=addend*std::max(percent,0.)*multiplier;
+    if (auto eval=modifierScriptEval())
+        for (auto const& modifier:modifiers) if (modifier.scripted) value=eval(modifier.function,value,base);
     return std::isfinite(value) ? value : base;
 }
 // Legacy addend is used only when the modern object is absent/null.

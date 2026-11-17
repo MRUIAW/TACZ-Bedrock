@@ -103,6 +103,7 @@ std::atomic<bool> triggerReleased{false}; // retain up/down pairs between render
 std::atomic<bool> resetPending{false};
 std::atomic<bool> reloadKeyPressed{false};
 std::atomic<bool> fireSelectPressed{false};
+std::atomic<bool> refitFireSelect{false}; // the refit screen's S button, consumed in frame()
 std::atomic<bool> inspectPressed{false};
 std::atomic<bool> unloadPressed{false}, unloadKeyDown{false}, appFocused{true};
 gun::unload::KeyBinding unloadKey;
@@ -583,7 +584,7 @@ void frame() {
         physicalLeft = false;
         triggerDown = false;
         triggerReleased = false;
-        reloadKeyPressed = fireSelectPressed = inspectPressed = false;
+        reloadKeyPressed = fireSelectPressed = refitFireSelect = inspectPressed = false;
         unloadPressed=unloadKeyDown=false;
         unloadCursor.reset(); autoReloadSuppressed=false;
         meleeInput.clear(); meleeCursor.clear();
@@ -775,6 +776,7 @@ void frame() {
 
     bool wantsReload     = reloadKeyPressed.exchange(false);
     bool wantsFireSelect = fireSelectPressed.exchange(false);
+    bool wantsRefitFireSelect = refitFireSelect.exchange(false);
     bool wantsInspect = inspectPressed.exchange(false);
     bool releasedSinceFrame = triggerReleased.exchange(false);
     lastShotSucceeded = gun::clientShotSucceededAfterInput(lastShotSucceeded, triggerDown.load(), releasedSinceFrame);
@@ -786,6 +788,21 @@ void frame() {
         if (releasedSinceFrame && chargeInputHeld.value_or(false)) chargeInput(*gun, player->getSelectedItemSlot(), active, false);
         chargeInput(*gun, player->getSelectedItemSlot(), active, active && triggerDown.load());
     }
+    auto selectFireMode = [&] {
+        if (displaySound(*gun, "fire_select")) sound::playGunSound(gun->state.gunId, "fire_select", 1.0f, 1.0f);
+        net::FireSelectPacket{}.sendToServer();
+        gun->state.fireMode = gun::nextFireMode(gun->entry->data.fireModes, gun->state.fireMode);
+        clearChargeView();
+        predictedMode = PredictedMode{gun->state.gunId, player->getSelectedItemSlot(), gun->state.fireMode, Clock::now()};
+        anim::fireSelect();
+    };
+    // The refit screen's S button (GunRefitScreen -> LocalPlayerFireSelect.fireSelect): the screen is open, so
+    // inGameplay() is false, but Java only refuses while the state lock or a charge is active.
+    if (wantsRefitFireSelect && gun && !choseMelee && !player->isSpectator() && !stateLocked()
+        && !localSyncedState().isCharging() && !inGameplay()) {
+        selectFireMode();
+        return;
+    }
     if (!inGameplay() || player->isSpectator()) return;
     if (!gun) {
         lastShotSucceeded = false;
@@ -793,12 +810,7 @@ void frame() {
     }
     if (choseMelee) return; // one newly accepted action this frame, before charge forwarding
     if (wantsFireSelect && !stateLocked()) {
-        if (displaySound(*gun, "fire_select")) sound::playGunSound(gun->state.gunId, "fire_select", 1.0f, 1.0f);
-        net::FireSelectPacket{}.sendToServer();
-        gun->state.fireMode = gun::nextFireMode(gun->entry->data.fireModes, gun->state.fireMode);
-        clearChargeView();
-        predictedMode = PredictedMode{gun->state.gunId, player->getSelectedItemSlot(), gun->state.fireMode, Clock::now()};
-        anim::fireSelect();
+        selectFireMode();
         return; // one accepted new action per frame; do not also reload/inspect/shoot
     }
     if (wantsReload) {
@@ -984,6 +996,13 @@ uint64_t worldToken() { return worldSession.current(); }
 bool ownsClient(IClientInstance const* client) { return worldSession.current() && client && joinedClient.load()==client; }
 void configureUnloadKey(std::string const& text) { unloadKey=gun::unload::parseKey(text).value_or(gun::unload::KeyBinding{}); }
 void configureMeleeKey(std::string const& text) { meleeKey=gun::melee::parseBinding(text,unloadKey).value_or(gun::melee::Binding{}); }
+void requestFireSelect() { refitFireSelect = true; }
+std::optional<pack::FireMode> displayedFireMode(pack::ResourceId const& gun, int slot, std::optional<pack::FireMode> actual) {
+    if (!predictedMode) return actual;
+    auto const& p = *predictedMode;
+    if (p.gun != gun || p.slot != slot || p.mode == actual || Clock::now() - p.at > std::chrono::milliseconds(250)) return actual;
+    return p.mode; // same window as heldGun(true): Java switches the mode locally before the server answers
+}
 bool tooltipShiftHeld() {
     DWORD process=0;
     auto foreground=GetForegroundWindow();

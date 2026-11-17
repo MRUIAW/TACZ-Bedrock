@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.107] - 2026-11-17
+
+### Added
+- Gun property diagram on the left of the refit screen (Java `GunPropertyDiagrams`): fire mode, ammo capacity,
+  sprint time and the 16 attachment-modified stats, with the base value in white and the attachment change in
+  green or red. The `S` button switches the fire mode when clicked (no key binding, like Java), and the hide/show
+  button toggles the panel for the rest of the session. Adds the 26 Java `gui.tacz.gun_refit.property_diagrams.*`
+  language keys.
+
+## [0.4.106] - 2026-11-17
+
+### Fixed
+- Attachment modifier `function` scripts now run like Java `AttachmentScriptManager`. Before, a modifier with a
+  script was skipped entirely. Now every modifier's arithmetic part (addend, percent, multiplier) is applied first,
+  then each function runs in order with `x` = current value and `r` = default value, and writes `y`. A non-number
+  `y`, a compile error or a runtime error keeps `x`. The source is lower-cased before compiling and only the base,
+  table, string and math libraries are available (Lua 5.4 stands in for LuaJ). A script that runs over 1,000,000
+  instructions is stopped. This changes real values for the 14 scripted attachments in the user's packs: ADS time,
+  magazine, inaccuracy, recoil, muzzle flash scale and the attachment tooltip arrows.
+- Known gap, not part of this change: damage, rpm, bullet speed, pierce, knockback, armor ignore, head shot,
+  effective range and weight attachment modifiers are not yet applied to real shots (they were never applied).
+
 ## [0.4.105] - 2026-11-17
 
 ### Added
