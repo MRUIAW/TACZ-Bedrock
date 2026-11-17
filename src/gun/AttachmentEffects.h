@@ -3,6 +3,7 @@
 #include <array>
 #include <limits>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,6 +47,15 @@ inline double evaluateModifiers(double base,std::vector<StaticModifier> const& m
     if (auto eval=modifierScriptEval())
         for (auto const& modifier:modifiers) if (modifier.scripted) value=eval(modifier.function,value,base);
     return std::isfinite(value) ? value : base;
+}
+// (int) Math.round(double): ties go up, NaN is 0, Math.round saturates to a long and the (int) cast keeps its low 32 bits.
+inline int roundToInt(double value) {
+    if (std::isnan(value)) return 0;
+    auto floor=std::floor(value);
+    auto rounded=floor+(value-floor>=0.5 ? 1 : 0);
+    int64_t wide=rounded>=9223372036854775807.0 ? std::numeric_limits<int64_t>::max()
+        : rounded<=-9223372036854775808.0 ? std::numeric_limits<int64_t>::min() : static_cast<int64_t>(rounded);
+    return static_cast<int>(static_cast<uint32_t>(static_cast<uint64_t>(wide)));
 }
 // Legacy addend is used only when the modern object is absent/null.
 inline StaticModifier propertyModifier(nlohmann::json const& raw,std::string_view key,std::string_view legacy={}) {

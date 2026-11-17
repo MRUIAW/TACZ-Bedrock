@@ -34,11 +34,17 @@ inline constexpr float GlobalBulletSpeedModifier = 2.0f;
 
 // AmmoSpeedModifier.initCache + ModernKineticGunScriptAPI.shootOnce: (speed + fire mode adjust)
 // * global modifier, then / 20 for blocks per tick.
+inline double bulletSpeedPerTick(float speed) {
+    return std::max(static_cast<double>(speed * GlobalBulletSpeedModifier) / 20.0, 0.0);
+}
 inline double bulletSpeedPerTick(GunData const& data, std::optional<FireMode> mode) {
     float speed = data.bullet.speed;
     if (auto const* adjust = data.fireModeAdjustFor(mode)) speed += adjust->speed;
-    return std::max(static_cast<double>(speed * GlobalBulletSpeedModifier) / 20.0, 0.0);
+    return bulletSpeedPerTick(speed);
 }
+
+// TACZ SyncConfig.WEIGHT_SPEED_MULTIPLIER default: a gun slows its holder by this fraction of its weight.
+inline constexpr double WeightSpeedMultiplier = 0.015;
 
 // ShootKey.autoShoot: holding the trigger keeps firing in AUTO, and in BURST with continuous_shoot.
 inline bool firesContinuously(GunData const& data, std::optional<FireMode> mode) {
@@ -46,24 +52,27 @@ inline bool firesContinuously(GunData const& data, std::optional<FireMode> mode)
 }
 
 // Minimum time between trigger pulls, ms: burst min_interval, otherwise the shoot interval.
-inline int64_t triggerIntervalMs(GunData const& data, std::optional<FireMode> mode, float heat = 0) {
+inline int64_t triggerIntervalMs(GunData const& data, std::optional<FireMode> mode, float heat = 0,
+    std::optional<int> attachmentRpm = {}) {
     // Java LivingEntityShoot.java:251 / LocalPlayerShoot.java:328 multiply as float
     // before truncating (promoting e.g. 0.57F to double would yield 569, not 570).
     if (mode == FireMode::Burst) return static_cast<int64_t>(static_cast<float>(data.burst.minInterval) * 1000.f);
-    return shootIntervalMs(data, mode, heat);
+    return shootIntervalMs(data, mode, heat, attachmentRpm);
 }
 
 // LivingEntityShoot.getShootCoolDown: remaining cooldown at `now` (client timestamps), less
 // TACZ's 5 ms latency window. No previous shot means no cooldown.
-inline int64_t serverCooldownMs(GunData const& data, std::optional<FireMode> mode, int64_t now, std::optional<int64_t> lastShot, float heat = 0) {
+inline int64_t serverCooldownMs(GunData const& data, std::optional<FireMode> mode, int64_t now, std::optional<int64_t> lastShot,
+    float heat = 0, std::optional<int> attachmentRpm = {}) {
     if (!lastShot) return 0;
-    return std::max<int64_t>(triggerIntervalMs(data, mode, heat) - (now - *lastShot) - 5, 0);
+    return std::max<int64_t>(triggerIntervalMs(data, mode, heat, attachmentRpm) - (now - *lastShot) - 5, 0);
 }
 
 // LocalPlayerShoot.getCoolDown: the client's own view, without the window.
-inline int64_t clientCooldownMs(GunData const& data, std::optional<FireMode> mode, int64_t now, std::optional<int64_t> lastShot, float heat = 0) {
+inline int64_t clientCooldownMs(GunData const& data, std::optional<FireMode> mode, int64_t now, std::optional<int64_t> lastShot,
+    float heat = 0, std::optional<int> attachmentRpm = {}) {
     if (!lastShot) return 0;
-    return std::max<int64_t>(triggerIntervalMs(data, mode, heat) - (now - *lastShot), 0);
+    return std::max<int64_t>(triggerIntervalMs(data, mode, heat, attachmentRpm) - (now - *lastShot), 0);
 }
 
 // Magazine-fed ammo state as stored on the gun item.

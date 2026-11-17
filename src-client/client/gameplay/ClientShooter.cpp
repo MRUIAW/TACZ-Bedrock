@@ -77,6 +77,7 @@
 #include "nbt/InventoryAmmo.h"
 #include "nbt/StackLimitProbe.h"
 #include "nbt/GunItem.h"
+#include "pack/AttachmentEffects.h"
 #include "net/GunPackets.h"
 #include "net/MeleePackets.h"
 #include "events/GunMeleeEvent.h"
@@ -254,6 +255,11 @@ void chargeInput(HeldGun const& gun, int slot, bool active, bool held) {
     }
 }
 
+// RpmModifier cache of the held gun (LocalPlayerShoot reads it through GunData.getShootInterval).
+std::optional<int> rpmOf(HeldGun const& gun) {
+    return pack::attachmentRpm(TaczMod::getInstance().gunPacks(), gun.entry->data, gun.state.attachments, gun.state.fireMode);
+}
+
 std::optional<HeldGun> heldGun(bool predict = false) {
     if (!worldSession.current()) return std::nullopt;
     auto client = ll::service::getClientInstance();
@@ -363,7 +369,7 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     auto        mode = gun.state.fireMode;
     auto heat = gun.state.heat.value_or(gun::HeatState{});
     if (data.heat && heat.locked) return false;
-    if (gun::clientCooldownMs(data, mode, now, lastShot, heat.amount) > 0) return false;
+    if (gun::clientCooldownMs(data, mode, now, lastShot, heat.amount, rpmOf(gun)) > 0) return false;
     // LocalPlayerShoot.java:136,189-204: no general state-lock check, and never
     // use authoritative shoot cooldown as the cadence clock.
     if (pendingNonShootLock() || !gun::syncedShootPrecheck(localSyncedState())) return false;
@@ -388,7 +394,7 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     // Java checks the server-synced value after preCheck, before shot effects.
     if (gun::sprintBlocksShot(localSyncedState().sprintTime())) return false;
 
-    int64_t interval = gun::triggerIntervalMs(data, mode, heat.amount);
+    int64_t interval = gun::triggerIntervalMs(data, mode, heat.amount, rpmOf(gun));
     // A stall longer than an interval (loading, alt-tab) restarts the rhythm instead of
     // firing a catch-up double shot.
     bool    keepRhythm = chained && lastShot && now - *lastShot < interval * 2;
@@ -531,7 +537,7 @@ void unload(HeldGun const& gun, LocalPlayer& player) {
     gate.aiming=ads.aiming || synced.isAiming();
     gate.aimingProgress=std::max(ads.progress,synced.aimingProgress());
     gate.sprinting=aim::nativeSprintIntent(player);
-    gate.shootCooldown=gun::clientCooldownMs(gun.entry->data,gun.state.fireMode,nowMs(),lastShot,gun.state.heat.value_or(gun::HeatState{}).amount);
+    gate.shootCooldown=gun::clientCooldownMs(gun.entry->data,gun.state.fireMode,nowMs(),lastShot,gun.state.heat.value_or(gun::HeatState{}).amount,rpmOf(gun));
     if (!localIdle(gate,synced) || synced.unloadScope()<=0
         || synced.unloadIdentity()!=gun::heatIdentity(gun.state.gunId,player.getSelectedItemSlot())) {
         unloadMessage(player,Status::Cannot); return;
@@ -1039,8 +1045,8 @@ AnimationTiming animationTiming() {
             result.chargeThreshold = charge->fireThreshold;
         }
         auto heat = gun->state.heat.value_or(gun::HeatState{}).amount;
-        result.interval = gun::triggerIntervalMs(gun->entry->data, gun->state.fireMode, heat);
-        result.cooldown = gun::clientCooldownMs(gun->entry->data, gun->state.fireMode, nowMs(), lastShot, heat);
+        result.interval = gun::triggerIntervalMs(gun->entry->data, gun->state.fireMode, heat, rpmOf(*gun));
+        result.cooldown = gun::clientCooldownMs(gun->entry->data, gun->state.fireMode, nowMs(), lastShot, heat, rpmOf(*gun));
         result.fireMode = gun->state.fireMode ? static_cast<int>(*gun->state.fireMode) : 3;
     }
     result.lastShootTimestamp = previousShotTimestamp.value_or(-1);
