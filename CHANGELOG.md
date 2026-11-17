@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.105] - 2026-11-17
+
+### Added
+- Data, NBT, protocol and server layer for attachment variants, slot adapters and laser colour (Java
+  `CommonAttachmentVariantIndex`, `CommonSlotAdapterIndex`, `VariantHelper`, `SlotAdapterHelper`, `LaserColorUtil`).
+  Gun packs now load `attachment_variants` and `slot_adapters` (index, data, display). The server accepts
+  `SetVariant`, `SetAdapter` and `SetLaserColor` refit requests with the same guards as install and unload, and the
+  install transaction honours the selected slot adapter. No screen buttons yet: they come in a later version.
+
+### Changed
+- Refit protocol revision 1 -> 2. The packet runtime id includes the revision, so a 0.4.105 client and a 0.4.104
+  server (or the reverse) do not exchange refit packets; update client and server together.
+
 ## [0.4.104] - 2026-11-16
 
 ### Fixed
