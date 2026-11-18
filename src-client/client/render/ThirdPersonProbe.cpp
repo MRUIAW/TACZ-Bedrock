@@ -51,17 +51,17 @@ int64_t nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(C
 probe::Sample observe(BaseActorRenderContext& context, ActorRenderData& data, bool nested) {
     probe::Sample s;
     s.nested = nested;
-    s.inUi = data.mIsInUI.get();
-    auto* actor = data.mActor.get();
+    s.inUi = data.mIsInUI;
+    auto* actor = data.mActor;
     s.hasActor = actor != nullptr;
     if (!actor) return s;
     s.isPlayer = actor->isPlayer();
     if (!s.isPlayer) return s;
     auto& player = static_cast<Player&>(*actor);
-    auto& client = context.mClientInstance.get();
+    auto& client = context.mClientInstance;
     s.isLocal = shooter::ownsClient(&client) && client.getLocalPlayer() == &player;
     if (s.isLocal) s.firstPerson = client.getOptions().getPlayerViewPerspective() == 0;
-    if (auto const* stack = data.mItemStack.get()) {
+    if (auto const* stack = data.mItemStack) {
         s.hasItemStack = true;
         s.itemIsGun = nbt::readGun(*stack).has_value();
     }
