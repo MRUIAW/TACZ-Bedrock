@@ -108,6 +108,7 @@
 #include <cstring>
 #include "model/GunAlpha.h"
 #include "client/render/CameraBones.h"
+#include "client/render/ThirdPersonProbe.h"
 #include "mod/TaczMod.h"
 #include "nbt/GunNbt.h"
 #include "pack/GunPackParser.h"
@@ -1893,6 +1894,7 @@ void enable() {
             });
     });
     enableCameraBones();
+    enableThirdPersonProbe();
     enableSkinTextureSource(); // idempotent, including mod re-enable
     hooked = FirstPersonGunHook::hook() == 0;
     if (!hooked) logger().warn("Cannot hook first-person rendering; guns will look like their vanilla item");
@@ -1904,6 +1906,7 @@ void disable() {
     if (shellCommandListener) ll::event::EventBus::getInstance().removeListener(shellCommandListener);
     shellCommandListener=nullptr;
     disableCameraBones();
+    disableThirdPersonProbe();
     disableSkinTextureSource();
     if (hooked) FirstPersonGunHook::unhook();
     hooked = false;

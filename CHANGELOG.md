@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.110] - 2026-11-18
+
+### Added
+- Read-only third-person render probe for the stage 7 third-person gun work. A hook on
+  `DataDrivenRenderer::$render` (actor rendering) calls the native render first and then only counts what it saw:
+  whether the actor is a player, the local or a remote one, the camera perspective, and whether the held item is
+  a TACZ gun. It draws nothing and changes nothing. Off by default; `/tacz3p probe 1` starts it, `/tacz3p probe 0`
+  stops it and logs a summary, `/tacz3p status` logs the current counts as a `[3p-probe]` line. The hand bone
+  matrix is not read yet.
+
 ## [0.4.109] - 2026-11-18
 
 ### Added
