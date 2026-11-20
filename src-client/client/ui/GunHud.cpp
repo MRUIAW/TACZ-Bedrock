@@ -201,7 +201,7 @@ void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t o
         tooltipStyleItems.clear();
     }
 }
-std::atomic<bool> nativeAttachmentTooltip{true};
+std::atomic<bool> nativeAttachmentTooltip{false};
 std::set<std::string> iconScreens;
 std::set<std::string> iconDiagnostics;
 model::CursorIconDiagnostics cursorDiagnostics; // cacheMutex protects diagnostic quotas
@@ -210,7 +210,13 @@ model::CursorIconDiagnostics cursorDiagnostics; // cacheMutex protects diagnosti
 std::map<InventoryItemRenderer const*,pack::SlotIconBinding> slotIdentities;
 std::map<std::string,uint64_t> iconDrawCounts;
 std::map<std::string,std::string> tooltipIcons;
-std::map<std::string,pack::AttachmentTooltipVariants> attachmentTooltips;
+struct CachedAttachmentTooltip {
+    pack::AttachmentTooltipVariants variants;
+    uint64_t lastUsed;
+};
+constexpr size_t AttachmentTooltipKeyLimit=64;
+std::map<std::string,std::shared_ptr<CachedAttachmentTooltip>> attachmentTooltips;
+uint64_t attachmentTooltipUse=0; // cacheMutex
 uint64_t tooltipWorld=0;
 thread_local bool tooltipRendering=false;
 struct TooltipImage { float x,y; std::string path; };
@@ -749,12 +755,15 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
     tooltipTrace("render",owner.mName.get(),shift,reinterpret_cast<uintptr_t>(&owner));
     // Resolve the original, unwrapped content before native cached formatting.
     // Keep only value strings; never retain a stack, control or renderer pointer.
-    std::optional<pack::AttachmentTooltipVariants> attachment;
+    std::shared_ptr<CachedAttachmentTooltip> attachment;
     {
         std::lock_guard lock(cacheMutex);
         if (tooltipWorld==shooter::worldToken()) {
             auto it=attachmentTooltips.find(mContent.get());
-            if (it!=attachmentTooltips.end()) attachment=it->second;
+            if (it!=attachmentTooltips.end()) {
+                attachment=it->second;
+                attachment->lastUsed=++attachmentTooltipUse;
+            }
         }
     }
     tooltipTrace(attachment ? "matched" : "native",
@@ -769,32 +778,32 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
         }
         logNativeTooltipStyle(*style,*this,owner,client,pass,fontSample);
     };
-    if (attachment && nativeAttachmentTooltip) {
-        // Let the native renderer lay out and paint the box: swap the cached
-        // source text for the Shift variant and drop the cached layout.
-        auto const& want=attachment->select(shift);
-        bool changed=mContent.get()!=want;
-        auto const style=tooltipStyleTicket(TooltipStyleKind::NativeAttachment,shift);
-        if (changed) { mContent.get()=want; mFormattedContent.get().clear(); mBoxDimensions.get()={0.f,0.f}; }
-        tooltipImage.reset();
-        renderNative(style);
-        tooltipTrace("native-box",owner.mName.get()+":changed="+std::to_string(changed)+":formattedBytes="+std::to_string(mFormattedContent->size())
-            +":box="+std::to_string(mBoxDimensions.get().x)+"x"+std::to_string(mBoxDimensions.get().y),shift,reinterpret_cast<uintptr_t>(&owner));
-        if (changed && mFormattedContent->empty()) {
-            nativeAttachmentTooltip=false;
-            logger().warn("[item-tooltip] native renderer did not re-layout swapped text; falling back to self-drawn attachment tooltip");
-        }
-        return;
-    }
     if (attachment) {
         float alpha=owner.mAlpha;
         if (!std::isfinite(alpha) || alpha<=0) return;
+        auto const& value=attachment->variants.select(shift);
+        if (nativeAttachmentTooltip) {
+            // Render cannot reliably rebuild layout after changing mContent.
+            // Only paint a native box the engine has prepared for this text.
+            bool changed=mContent.get()!=value;
+            auto const box=mBoxDimensions.get();
+            bool ready=!mFormattedContent->empty() && std::isfinite(box.x) && std::isfinite(box.y) && box.x>0 && box.y>0;
+            tooltipTrace("native-box",owner.mName.get()+":changed="+std::to_string(changed)+":ready="+std::to_string(ready)
+                +":formattedBytes="+std::to_string(mFormattedContent->size())+":box="+std::to_string(box.x)+"x"+std::to_string(box.y),
+                shift,reinterpret_cast<uintptr_t>(&owner));
+            if (!changed && ready) {
+                tooltipImage.reset();
+                renderNative(tooltipStyleTicket(TooltipStyleKind::NativeAttachment,shift));
+                return;
+            }
+            if (changed && nativeAttachmentTooltip.exchange(false))
+                logger().warn("[item-tooltip] native layout does not match the selected attachment text; falling back to self-drawn attachment tooltip");
+        }
         auto repo=client.getMinecraftGame_DEPRECATED().getFontRepository();
         auto font=bitmapFont(*repo);
         if (font) {
             // Measure and paint the same selected text in this existing render
             // hook. Font-only replacement would leave the native box stale.
-            auto const& value=attachment->select(shift);
             auto lines=pack::tooltipLines(value);
             auto const& viewport=client.getGuiData()->mScreenSizeData->clientUIScreenSize.get();
             if (viewport.x>20 && viewport.y>20 && !lines.empty()) {
@@ -980,10 +989,10 @@ void enable() {
             });
         command.overload<TooltipModeParams>().text("mode").required("native")
             .execute([](CommandOrigin const&,CommandOutput& output,TooltipModeParams const& params) {
-                if (params.native!=0 && params.native!=1) return output.error("mode: 1 = native box (default), 0 = self-drawn box");
+                if (params.native!=0 && params.native!=1) return output.error("mode: 0 = self-drawn box (default), 1 = native box when layout matches");
                 nativeAttachmentTooltip=params.native==1;
                 logger().info("[item-tooltip] attachment tooltip mode native={}",params.native);
-                output.success(params.native ? "Attachment tooltip: native box" : "Attachment tooltip: self-drawn box");
+                output.success(params.native ? "Attachment tooltip: native box requested" : "Attachment tooltip: self-drawn box");
             });
     });
     slotHook=PackSlotIcon::hook()==0;
@@ -1033,10 +1042,26 @@ void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants) {
     std::lock_guard lock(cacheMutex);
     if (tooltipWorld!=generation) { tooltipIcons.clear(); attachmentTooltips.clear(); }
     tooltipWorld=generation;
-    if (attachmentTooltips.size()>=64) attachmentTooltips.clear();
-    attachmentTooltips[variants.collapsed]=variants;
-    auto expanded=variants.expanded;
-    attachmentTooltips[std::move(expanded)]=std::move(variants);
+    auto collapsed=attachmentTooltips.find(variants.collapsed);
+    auto expanded=attachmentTooltips.find(variants.expanded);
+    if (collapsed!=attachmentTooltips.end() && expanded!=attachmentTooltips.end() && collapsed->second==expanded->second) {
+        auto& cached=*collapsed->second;
+        if (cached.variants.collapsed==variants.collapsed && cached.variants.expanded==variants.expanded) {
+            cached.lastUsed=++attachmentTooltipUse;
+            return;
+        }
+    }
+    auto entry=std::make_shared<CachedAttachmentTooltip>(CachedAttachmentTooltip{std::move(variants),++attachmentTooltipUse});
+    attachmentTooltips.insert_or_assign(entry->variants.collapsed,entry);
+    attachmentTooltips.insert_or_assign(entry->variants.expanded,entry);
+    // A cached native tooltip can survive generation for other slots. Evict
+    // the oldest pair together so a recent hover keeps both Shift lookup keys.
+    while (attachmentTooltips.size()>AttachmentTooltipKeyLimit) {
+        auto oldest=std::min_element(attachmentTooltips.begin(),attachmentTooltips.end(),[](auto const& a,auto const& b) {
+            return a.second->lastUsed<b.second->lastUsed;
+        })->second;
+        std::erase_if(attachmentTooltips,[&](auto const& item) { return item.second==oldest; });
+    }
 }
 void traceTooltipGeneration(std::string const& id,bool shift) { tooltipTrace("generate",id,shift); }
 void rememberTooltipStyleItem(std::string const& text,pack::ItemKind kind) {

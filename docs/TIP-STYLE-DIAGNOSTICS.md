@@ -13,11 +13,11 @@
    /tacz give attachment tacz:scope_acog_ta31
    ```
 
-2. 依次输入 `/tacztooltip mode 0` 和 `/tacztooltip diag 30`。打开背包，在中间依次悬停 AK47、弹药、钻石、TA31，每个停留至少一秒。首次悬停 TA31 时松开 Shift，再按住 Shift，把鼠标移出配件槽并移回。预期依次看到 `source=native-gun`、`source=native-ammo`、`source=native-other`，以及两条 `source=inventory-self`。每个原生样本有布局/层和字体两条日志。保持诊断开启时，反复悬停同类物品并确认只有首次符合条件的样本输出。`native-other` 也用于未匹配到 TACZ 分类的原生内容，故障排查时可每个物品单独开一个窗口。
+2. 完全退出并重新启动客户端。进入测试世界后直接输入 `/tacztooltip diag 30`，先不要执行 `mode` 命令。打开背包，在中间依次悬停 AK47、弹药和钻石，每个停留至少一秒。首次悬停 TA31 前按住 Shift，保持鼠标在同一槽位，依次松开、再按住 Shift。确认第一帧可见的配件提示框已经是自绘的，展开和收起均保持同一画风，没有原生框闪现或空白帧。预期看到 `source=native-gun`、`source=native-ammo`、`source=native-other`，以及 `shift=true` 和 `shift=false` 各一条 `source=inventory-self`。每个原生样本有布局/层和字体两条日志。保持诊断开启时，反复悬停同类物品并确认只有首次符合条件的样本输出。`native-other` 也用于未匹配到 TACZ 分类的原生内容，故障排查时可每个物品单独开一个窗口。再用新窗口重开背包，首次悬停 TA31 时松开 Shift，然后原地按住、松开 Shift，确认收起的第一帧也使用自绘。
 3. 关闭背包，主手持 AK47。再次输入 `/tacztooltip diag 30`，关闭聊天后按 `Z` 打开改装界面。点瞄具槽使右侧显示可装配列表，悬停 TA31。松开 Shift 和按住 Shift 各悬停一次，预期两条 `source=refit-self`，两条的 `id` 都是 `tacz:scope_acog_ta31`。核对配件列表、提示框和既有改装音效的表现。
-4. 退出改装界面，输入 `/tacztooltip mode 1` 和 `/tacztooltip diag 30`。重开背包，悬停 TA31，再按 Shift 并移出、移回槽位。成功绘制时可能得到 `native-attachment`。若既有原生重排失败，则结合 `[tooltip-diag]` 的 `native-box` 和 `[item-tooltip]` 的回退日志确认，后续实际自绘使用 `inventory-self`。
+4. 退出改装界面，输入 `/tacztooltip mode 1` 和 `/tacztooltip diag 30`。重开背包，按住 Shift 后首次悬停 TA31，然后原地松开 Shift。再执行 `mode 1` 并反向测试，先收起悬停，再原地按住 Shift。原生已有对应排版时可看到 `native-attachment`。若原生缓存的原文与当前所选文本不同，应当帧切换为 `inventory-self`，避免显示旧文本或空白。用 `[tooltip-diag]` 的 `native-box`（`changed`、`ready`）和 `[item-tooltip]` 的回退日志核对。回退后继续悬停应维持自绘，可用 `mode 1` 重试。若原文相同但排版仍未就绪，该次使用自绘并保留原生请求。两种模式下均复查相邻枪、弹药和钻石的原生提示。
 5. 每次更改 GUI 缩放或资源包后，用新的诊断窗口重复步骤 2 和 3。同一物品的截图应分别覆盖背包中间和右下角位置。若要取右下角的数值，把物品移到那里，然后重新执行 `/tacztooltip diag 30` 再悬停。确认原生枪、弹药和钻石的提示框、自绘配件的内容及 Shift 展开行为与基线一致。
-6. 用 `/tacztooltip diag 5` 验证窗口过期后再次悬停无样式日志，再用 `/tacztooltip diag 30` 和 `/tacztooltip diag 0` 验证手动停止。保留每个窗口从 `armed` 到 `END` 或 `phase=stop` 的客户端日志及对应截图。用 `/tacztooltip mode 1` 恢复默认模式。
+6. 用 `/tacztooltip diag 5` 验证窗口过期后再次悬停无样式日志，再用 `/tacztooltip diag 30` 和 `/tacztooltip diag 0` 验证手动停止。保留每个窗口从 `armed` 到 `END` 或 `phase=stop` 的客户端日志及对应截图。用 `/tacztooltip mode 0` 恢复默认自绘模式，再悬停 TA31 验证两种 Shift 状态。
 
 ## 读数
 
