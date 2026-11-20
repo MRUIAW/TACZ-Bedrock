@@ -249,15 +249,26 @@ TEST_CASE("nine-slice collapses zero-sized borders without leaving gaps") {
     }
 }
 
-TEST_CASE("nine-slice omits zero UV spans even with positive border lengths") {
-    tip::SliceStyle const style{.u = {0.f, 0.f, 1.f, 1.f}, .v = {0.f, 0.f, 1.f, 1.f}};
-    REQUIRE(style.valid());
-    auto const batch = tip::buildNineSliceQuads(0.f, 0.f, 12.f, 16.f, style);
-    REQUIRE(batch.count == 1);
-    CHECK(batch.quads[0].u == 0.f);
-    CHECK(batch.quads[0].v == 0.f);
-    CHECK(batch.quads[0].du == 1.f);
-    CHECK(batch.quads[0].dv == 1.f);
+TEST_CASE("nine-slice rejects zero UV spans at positive borders or in the center") {
+    constexpr std::array<float, 4> zeroFirst{0.f, 0.f, 0.75f, 1.f};
+    constexpr std::array<float, 4> zeroLast{0.f, 0.25f, 1.f, 1.f};
+    constexpr std::array<float, 4> zeroCenter{0.f, 0.5f, 0.5f, 1.f};
+    constexpr struct {
+        char const* span;
+        tip::SliceStyle style;
+    } invalid[] = {
+        {"west", {.u = zeroFirst}},
+        {"east", {.u = zeroLast}},
+        {"north", {.v = zeroFirst}},
+        {"south", {.v = zeroLast}},
+        {"center column", {.u = zeroCenter}},
+        {"center row", {.v = zeroCenter}},
+    };
+    for (auto const& [span, style] : invalid) {
+        CAPTURE(span);
+        CHECK_FALSE(style.valid());
+        CHECK(tip::buildNineSliceQuads(0.f, 0.f, 12.f, 16.f, style).count == 0);
+    }
 }
 
 TEST_CASE("nine-slice splits undersized boxes in proportion to opposing borders") {
