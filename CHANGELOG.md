@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.117] - 2026-11-21
+
+### Added
+- Shift-expanded attachment tooltips in the inventory and on the refit screen now draw Java's semi-transparent cyan `Supported Guns:` banner and 16-column weapon slot icon grid for all compatible guns instead of a truncated text list, with per-frame PNG upload budgeting to prevent first-hover stutter.
+- First-person 3D laser beam rendering for guns (`laser_beam`) and installed attachments (`laser_beam` / `laser_beam_<n>`), matching Java's `BeamRenderer` dimensions, fade-out, fullbright blend, embedded `beam.png` fallback, and live colour preview while dragging the refit screen HSV sliders.
+
 ## [0.4.116] - 2026-11-21
 
 ### Changed
