@@ -325,6 +325,8 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 0.4.113 | 11-20 | 提示框样式取样接入 `/tacztooltip diag <秒数>`，记录原生背包提示框布局、九宫格层和字体数据，以及背包和改装界面自绘配件框的实际布局。诊断默认关闭，每个窗口最多 12 行样式日志。见 [TIP-STYLE-DIAGNOSTICS](TIP-STYLE-DIAGNOSTICS.md)，**待实机采样** |
 
 0.4.112 实测：用户确认改装按钮点击声和配件安装声可听到，卸下音和激光滑条松手声待确认。客户端改装日志累计收到 12 次成功结果，拒绝、错误和超时均为 0。反馈中的镭射图标和文字仍有差异。客户端实际使用 `tacz:laser_peq15`，图标取自默认包配置的 `tacz:attachment/slot/grip_td`，名称键缺翻译。Java 截图中的 `ccrp:laser_peq15` 已确认在 hi2 和 BDS 的枪包中，待同 ID 对照并确认颜色行。
+
+PEQ-15 复核：实测所用 `tacz:laser_peq15` 的索引、显示配置、图标及中英文语言文件与 Java 1.2.0 默认包一致。`ccrp:laser_peq15` 有自己的图标、译名和属性。使用实机枪包验证了两种 ID 都会生成镭射颜色行，默认分别为 `#FF6060` 和 `#FF0000`，物品自定义颜色优先。现有日志没有记录镭射提示的实际绘制文本。下一轮用 `/tacz give attachment ccrp:laser_peq15` 对照背包与改装界面。如背包仍缺颜色行，用 `/tacztooltip mode 0` 和 `/tacztooltip mode 1` 对照两种绘制路径。
 | 0.4.86 | 11-14 | 第一人称经典皮肤手臂防崩恢复：回调单对象关联、析构失效、保护读取与诊断；64×32 回退默认臂；已实现/待实机，见 [SKIN-ARMS-0.4.86](SKIN-ARMS-0.4.86.md) |
 | 0.4.85 | 11-14 | 瞄具镜片 V1/V2：ACOG CPU 几何裁剪、黑镜面与 ADS 世界开窗；待实机，见 [SCOPE-LENS-V1V2-0.4.85](SCOPE-LENS-V1V2-0.4.85.md) |
 | 0.4.83 | 11-14 | 配件效果：扩容容量与装卸弹药、瞄具默认倍率/FOV、消音火焰与静态 ADS/后坐力/散布；待实机，见 [ATTACHMENT-EFFECTS-0.4.83](ATTACHMENT-EFFECTS-0.4.83.md) |
