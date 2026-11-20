@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.112] - 2026-11-20
+
+### Added
+- The refit screen now makes the sounds Java's `GunRefitScreen` makes. Every button plays the vanilla UI click on press (`random.click`, through the client instance's `playUI`): attachment slots, list entries, the unload button, the page arrows, the fire mode `S` button, the diagram show/hide button and the variant and adapter buttons. A disabled adapter button stays silent. The laser colour sliders are silent while pressed or dragged and click once on release.
+- Installing an attachment plays the `install` sound of its display JSON `sounds` entry when the request is sent. Unloading plays `uninstall` only when the inventory has room for the attachment. Attachment displays now parse the `sounds` map (string or object form) with the same parser the gun displays use, and a sound file named by a pack but not shipped is logged as `[attachment-assets] <id> missing: ...`.
+- Not verified in game: whether `playUI` is audible on this client. If it is silent, a UI sound call has to be requested from LeviLamina.
+
 ## [0.4.111] - 2026-11-20
 
 ### Fixed
