@@ -24,6 +24,7 @@ struct TooltipState {
     std::optional<int> dummy;
     std::optional<int> capacity; // effective attachment capacity, excluding chamber
     bool attachmentShift=false; // existing client input path; false for static callers
+    std::optional<int> laserColor; // attachment stack's "LaserColor" IntTag; absent = display default
 };
 struct ItemTooltip {
     std::vector<std::string> lines;

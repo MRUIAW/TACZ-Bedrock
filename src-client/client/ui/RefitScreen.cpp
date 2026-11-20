@@ -192,17 +192,19 @@ std::string slotLabel(int index, std::string const& locale) {
     return tr("tooltip.tacz.attachment." + std::string(gun::AttachmentTypes[static_cast<size_t>(index)].serialized), locale);
 }
 
-std::vector<std::string> attachmentTooltipLines(std::string const& id, std::string const& locale, bool shift) {
+std::vector<std::string> attachmentTooltipLines(std::string const& id, std::string const& locale, bool shift, std::optional<int> laserColor) {
     static std::string key;
     static std::vector<std::string> lines;
     auto const& packs = TaczMod::getInstance().gunPacks();
-    auto want = id + "|" + locale + "|" + std::to_string(packs.generation()) + (shift ? "|S" : "|-");
+    auto want = id + "|" + locale + "|" + std::to_string(packs.generation()) + (shift ? "|S" : "|-")
+        + "|" + (laserColor ? std::to_string(*laserColor) : std::string("-"));
     if (want == key) return lines;
     key = std::move(want);
     lines.clear();
     if (auto parsed = pack::ResourceId::parse(id)) {
         pack::TooltipState state;
         state.attachmentShift = shift;
+        state.laserColor = laserColor;
         lines = pack::buildItemTooltip(packs, pack::ItemIdentity{pack::ItemKind::Attachment, *parsed}, locale, state).lines;
     }
     if (lines.empty()) lines.push_back(id);
@@ -564,12 +566,26 @@ void render(ll::event::UIRenderEvent& event) {
     // inventory tooltip shows (pack::buildItemTooltip, Shift toggles the supported-guns list) in a self-drawn box.
     std::vector<std::string> tip;
     std::string attachmentId;
+    std::optional<int> tipLaserColor;
     if (hover.kind == mdl::HitKind::Unload) tip.push_back(tr("tooltip.tacz.refit.unload", locale));
-    else if (hover.kind == mdl::HitKind::Entry) attachmentId = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + hover.index)].id;
+    else if (hover.kind == mdl::HitKind::Entry) {
+        auto const& entry = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + hover.index)];
+        attachmentId = entry.id;
+        gun::NbtReader read = [&](std::vector<std::string> const& path, std::string const& key, int mode) {
+            return nbt::readNbt(player->getInventory().getItem(entry.slot).mUserData.get(), path, key, mode);
+        };
+        tipLaserColor = gun::laser::stored(read, "");
+    }
     else if (hover.kind == mdl::HitKind::PageUp) tip.push_back(tr("gui.tacz.refit.page_up", locale));
     else if (hover.kind == mdl::HitKind::PageDown) tip.push_back(tr("gui.tacz.refit.page_down", locale));
-    else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) attachmentId = data->installedId[static_cast<size_t>(hoverSlot)];
-    if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, shooter::tooltipShiftHeld());
+    else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) {
+        attachmentId = data->installedId[static_cast<size_t>(hoverSlot)];
+        gun::NbtReader read = [&](std::vector<std::string> const& path, std::string const& key, int mode) {
+            return nbt::readNbt(player->getSelectedItem().mUserData.get(), path, key, mode);
+        };
+        tipLaserColor = gun::laser::stored(read, gun::AttachmentTypes[static_cast<size_t>(hoverSlot)].constant);
+    }
+    if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, shooter::tooltipShiftHeld(), tipLaserColor);
     if (buttonTip && tip.empty()) tip.push_back(std::move(*buttonTip));
     if (diagramTip && tip.empty()) tip.push_back(std::move(*diagramTip));
     if (!tip.empty()) {

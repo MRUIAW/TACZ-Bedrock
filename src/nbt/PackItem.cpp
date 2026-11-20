@@ -158,6 +158,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
             };
             state.ammo=number("GunCurrentAmmoCount"); state.chamber=number("HasBulletInBarrel")!=0;
             state.hideFlags=static_cast<unsigned>(number("HideFlags")); // Java item default=0, any numeric tag
+            if (identity->kind==pack::ItemKind::Attachment && mUserData->contains("LaserColor",Tag::Int)) state.laserColor=number("LaserColor");
             if (mUserData->contains("DummyAmmo",Tag::Int)) state.dummy=number("DummyAmmo");
             if (mUserData->contains("GunFireMode",Tag::String)) {
                 std::string mode=static_cast<std::string const&>((*mUserData)["GunFireMode"]);
