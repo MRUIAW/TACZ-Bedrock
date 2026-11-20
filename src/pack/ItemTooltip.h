@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <type_traits>
 namespace tacz::pack {
 // SDK IntTag/ByteTag only convert to integral types. Variant -> double silently
@@ -38,9 +39,27 @@ struct AttachmentTooltipVariants {
     std::string collapsed,expanded;
     std::string const& select(bool shift) const { return shift ? expanded : collapsed; }
 };
+struct SupportedGunIcon {
+    ResourceId id;
+    std::optional<std::string> icon;
+    bool operator==(SupportedGunIcon const&) const = default;
+};
+struct AttachmentRichTooltip {
+    std::vector<std::string> upperLines;
+    std::string shiftHint;
+    std::optional<std::string> supportBanner;
+    std::vector<SupportedGunIcon> supportedGuns;
+    std::vector<std::string> lowerLines;
+
+    // Flatten the text sections for native hover content and its cache key.
+    std::vector<std::string> textLines(bool shift) const;
+    bool operator==(AttachmentRichTooltip const&) const = default;
+};
 std::vector<std::string> tooltipLines(std::string_view text);
 std::string tooltipIdentityMarker(std::string_view id);
 ItemTooltip buildItemTooltip(GunPackRegistry const&,ItemIdentity const&,std::string const& locale,
     TooltipState const& state={},std::string const& customName={});
+AttachmentRichTooltip buildAttachmentTooltip(GunPackRegistry const&,ResourceId const&,std::string const& locale,
+    TooltipState const& state={},std::string const& customName={},std::span<std::string const> lore={});
 std::optional<int> tooltipAmmoIconLine(std::string_view drawn,std::string_view built);
 }

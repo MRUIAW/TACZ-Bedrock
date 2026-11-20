@@ -38,6 +38,7 @@
 #include "mc/client/gui/controls/VisualTree.h"
 #include "mc/client/gui/screens/ScreenView.h"
 #include "mc/client/player/LocalPlayer.h"
+#include "mc/client/renderer/game/GameRenderer.h"
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
 #include "mc/client/renderer/TextureGroup.h"
 #include "mc/client/gui/screens/ScreenContext.h"
@@ -131,6 +132,9 @@ struct Texture {
 auto& images=*new std::map<std::string,Texture>; // explicit release; no native destructor after engine shutdown
 std::mutex cacheMutex,queueMutex;
 uint64_t world=0,serial=0;
+constexpr unsigned TooltipUploadsPerFrame=24,TextureUploadLogLimit=16;
+unsigned loggedTextureUploads=0,tooltipUploadsRemaining=0; // cacheMutex
+std::optional<std::chrono::nanoseconds> tooltipUploadFrame;
 uintptr_t clientOwner=0;
 std::optional<model::RenderResourceKey> resourceKey;
 struct TooltipBackground {
@@ -245,6 +249,7 @@ std::map<std::string,uint64_t> iconDrawCounts;
 std::map<std::string,std::string> tooltipIcons;
 struct CachedAttachmentTooltip {
     pack::AttachmentTooltipVariants variants;
+    pack::AttachmentRichTooltip attachment;
     uint64_t lastUsed;
 };
 constexpr size_t AttachmentTooltipKeyLimit=64;
@@ -415,9 +420,13 @@ void releaseTextures() {
     }
     images.clear(); textureOwner.reset(); resourceKey.reset(); iconScreens.clear(); iconDiagnostics.clear();
 }
-Texture* texture(MinecraftUIRenderContext& context,std::string const& path) {
-    auto [it,inserted]=images.try_emplace(path); auto& result=it->second;
-    if (!inserted) return result.failed ? nullptr : &result;
+Texture* texture(MinecraftUIRenderContext& context,std::string const& path,unsigned* uploadBudget=nullptr) {
+    if (auto it=images.find(path);it!=images.end()) return it->second.failed ? nullptr : &it->second;
+    if (uploadBudget) {
+        if (!*uploadBudget) return nullptr;
+        --*uploadBudget;
+    }
+    auto& result=images.try_emplace(path).first->second;
     result.failed=true;
     auto bytes=TaczMod::getInstance().gunPacks().readFile(path,pack::ResourceLookup::Direct);
     if (!bytes) { logger().warn("[hud] missing image {}; skipped",path); return nullptr; }
@@ -436,7 +445,10 @@ Texture* texture(MinecraftUIRenderContext& context,std::string const& path) {
     auto& uploaded=group->uploadTexture(*result.location,cg::ImageBuffer(std::move(image)));
     result.pointer.emplace(uploaded,*result.location,cg::TextureSetLayerType::Color);
     result.failed=false;
-    logger().info("[ui-texture] uploaded path={} size={}x{} world={}",path,w,h,world);
+    if (loggedTextureUploads<TextureUploadLogLimit) {
+        ++loggedTextureUploads;
+        logger().info("[ui-texture] uploaded path={} size={}x{} world={}",path,w,h,world);
+    }
     return &result;
 }
 bool image(MinecraftUIRenderContext& context,std::string const& path,glm::vec2 pos,glm::vec2 size,
@@ -493,7 +505,11 @@ bool bindImages(MinecraftUIRenderContext& context) { // cacheMutex held by calle
     if (!key.ready()) { releaseTextures(); return false; }
     if (!resourceKey || *resourceKey!=key) {
         releaseTextures();
-        if (world!=generation) marker={};
+        if (world!=generation) {
+            marker={};
+            loggedTextureUploads=0;
+            tooltipUploadFrame.reset();
+        }
         world=generation; clientOwner=key.client; resourceKey=key; textureOwner=group;
         countAt=-1; ammoGun.clear(); warned=false;
         logger().info("[hud] bind world={} client={} textureGroup={} lighting={}",world,clientOwner,key.textures,key.lighting);
@@ -566,6 +582,53 @@ void drawTooltipRectangle(MinecraftUIRenderContext& context,tip::BoxLayout const
     context.fillRectangle(RectangleArea{x+inset,x+borderEdge,y+borderEdge,bottom-borderEdge},border,alpha);
     context.fillRectangle(RectangleArea{right-borderEdge,right-inset,y+borderEdge,bottom-borderEdge},border,alpha);
     context.flushImages(White,alpha,HashedString{"ui_fillColor"});
+}
+
+void drawSupportedGuns(MinecraftUIRenderContext& context,pack::AttachmentRichTooltip const& attachment,
+    tip::AttachmentGridLayout const& grid,tip::BoxLayout const& box,float alpha) {
+    float const bannerY=box.textY+grid.bannerY*box.scale;
+    context.fillRectangle(RectangleArea{box.textX,box.textX+box.textW,bannerY,bannerY+tip::SupportBannerHeight*box.scale},
+        rgb(0x00B0FF),alpha*(0x8F/255.f));
+
+    std::lock_guard lock(cacheMutex);
+    bool const bound=!attachment.supportedGuns.empty() && bindImages(context);
+    if (bound) {
+        // Inventory and refit can render in multiple UI passes of one game frame.
+        IClientInstance& client=context.mClient;
+        auto const frame=client.getGameRenderer().mLastFrameTime.get();
+        if (tooltipUploadFrame!=frame) {
+            tooltipUploadFrame=frame;
+            tooltipUploadsRemaining=TooltipUploadsPerFrame;
+        }
+    }
+
+    struct IconDraw { mce::ClientTexture const* texture; glm::vec2 position; };
+    std::vector<IconDraw> icons;
+    icons.reserve(attachment.supportedGuns.size());
+    float const size=tip::SupportedGunIconSize*box.scale;
+    for (size_t i=0;i<attachment.supportedGuns.size();++i) {
+        float const x=box.textX+tip::SupportInset*box.scale+(i%tip::SupportedGunColumns)*size;
+        float const y=box.textY+(grid.iconsY+(i/tip::SupportedGunColumns)*tip::SupportedGunRowPitch)*box.scale;
+        auto const& path=attachment.supportedGuns[i].icon;
+        Texture* icon=nullptr;
+        if (bound && path && !path->empty()) {
+            try { icon=texture(context,*path,&tooltipUploadsRemaining); }
+            catch (std::exception const& e) {
+                if (!warned.exchange(true)) logger().warn("[hud] tooltip icon failed: {}",e.what());
+            }
+        }
+        auto const data=icon && icon->pointer ? icon->pointer->mClientTexture.get() : nullptr;
+        if (data && data->mClientTexture.get() && data->mIsMissingTexture!=IsMissingTexture::Yes)
+            icons.push_back({&data->mClientTexture.get(),{x,y}});
+        else
+            context.fillRectangle(RectangleArea{x,x+size,y,y+size},rgb(0xA9C7DC),alpha*.16f);
+    }
+    context.flushImages(White,1,HashedString{"ui_fillColor"});
+    for (size_t i=0;i<icons.size();++i) {
+        context.drawImage(*icons[i].texture,icons[i].position,{size,size},{0,0},{1,1},false);
+        if (i+1==icons.size() || icons[i+1].texture!=icons[i].texture)
+            context.flushImages(White,alpha,HashedString{"ui_textured_and_glcolor"});
+    }
 }
 using SlotRender=void (InventoryItemRenderer::*)(MinecraftUIRenderContext&,IClientInstance&,UIControl&,int);
 static_assert(std::is_same_v<decltype(&InventoryItemRenderer::$render),SlotRender>);
@@ -890,7 +953,8 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
         float alpha=owner.mAlpha;
         if (!std::isfinite(alpha) || alpha<=0) return;
         auto const& value=attachment->variants.select(shift);
-        if (nativeAttachmentTooltip) {
+        auto const& rich=attachment->attachment;
+        if (nativeAttachmentTooltip && !(shift && rich.supportBanner)) {
             // Render cannot reliably rebuild layout after changing mContent.
             // Only paint a native box the engine has prepared for this text.
             bool changed=mContent.get()!=value;
@@ -910,11 +974,16 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
         auto repo=client.getMinecraftGame_DEPRECATED().getFontRepository();
         auto font=bitmapFont(*repo);
         if (font) {
-            auto lines=pack::tooltipLines(value);
             auto const& viewport=client.getGuiData()->mScreenSizeData->clientUIScreenSize.get();
             auto const cursor=mCursorPosition.get();
-            if (drawTooltip(context,*font,lines,cursor.x,cursor.y,viewport.x,viewport.y,alpha,owner.mName.get(),shift,
-                    TooltipSurface::Inventory,layer)) return;
+            if (shift && rich.supportBanner) {
+                if (drawAttachmentTooltip(context,*font,rich,cursor.x,cursor.y,viewport.x,viewport.y,alpha,owner.mName.get(),shift,
+                        TooltipSurface::Inventory,layer)) return;
+            } else {
+                auto lines=pack::tooltipLines(value);
+                if (drawTooltip(context,*font,lines,cursor.x,cursor.y,viewport.x,viewport.y,alpha,owner.mName.get(),shift,
+                        TooltipSurface::Inventory,layer)) return;
+            }
         }
     }
     tooltipImage.reset();
@@ -1034,20 +1103,35 @@ void draw(MinecraftUIRenderContext& context) {
         }
     }
 }
-} // namespace
-bool drawTooltip(MinecraftUIRenderContext& context,Font& bitmapFont,std::span<std::string const> lines,
+bool drawTooltipContent(MinecraftUIRenderContext& context,Font& bitmapFont,std::span<std::string const> lines,
     float cursorX,float cursorY,float viewportW,float viewportH,float alpha,std::string_view id,bool shift,
-    TooltipSurface surface,NinePatchLayer const* layer) {
+    TooltipSurface surface,NinePatchLayer const* layer,pack::AttachmentRichTooltip const* expanded) {
     if (lines.empty() || !std::isfinite(alpha) || alpha<=0) return false;
 
-    float width = 1.f;
-    for (auto const& line:lines) width=std::max(width,float(context.getLineLength(bitmapFont,line,1,false)));
+    auto widthOf=[&](std::string const& line) { return float(context.getLineLength(bitmapFont,line,1,false)); };
+    float width=1.f;
+    for (auto const& line:lines) width=std::max(width,widthOf(line));
     float const lineHeight=bitmapFont.getWrapHeight();
-    auto const box=tip::computeTooltipLayout(cursorX,cursorY,width,lineHeight,lines.size(),viewportW,viewportH);
+    if (!std::isfinite(lineHeight) || lineHeight<=0) return false;
+    tip::AttachmentGridLayout grid{};
+    tip::BoxLayout box;
+    if (expanded) {
+        for (auto const& line:expanded->lowerLines) width=std::max(width,widthOf(line));
+        width=std::max(width,widthOf(*expanded->supportBanner)+2.f*tip::SupportInset);
+        grid=tip::computeAttachmentGridLayout(width,lineHeight,lines.size(),expanded->lowerLines.size(),expanded->supportedGuns.size());
+        box=tip::computeTooltipLayout(cursorX,cursorY,grid.contentWidth,grid.contentHeight,viewportW,viewportH);
+        box.lineStep=lineHeight*box.scale;
+    } else {
+        box=tip::computeTooltipLayout(cursorX,cursorY,width,lineHeight,lines.size(),viewportW,viewportH);
+    }
     if (box.scale<=0) return false;
 
     auto const style=activeTooltipBackground(context);
-    auto const quads=tip::buildNineSliceQuads(box.boxX,box.boxY,box.boxW,box.boxH,style.slice);
+    auto slice=style.slice;
+    if (expanded) {
+        slice.w*=box.scale; slice.e*=box.scale; slice.n*=box.scale; slice.s*=box.scale;
+    }
+    auto const quads=tip::buildNineSliceQuads(box.boxX,box.boxY,box.boxW,box.boxH,slice);
     bool textured=false;
     if (quads.count) {
         auto const* native=matchingTooltipTexture(layer,style);
@@ -1058,14 +1142,26 @@ bool drawTooltip(MinecraftUIRenderContext& context,Font& bitmapFont,std::span<st
         }
     }
     if (!textured) drawTooltipRectangle(context,box,alpha);
+    if (expanded) drawSupportedGuns(context,*expanded,grid,box,alpha);
 
     TextMeasureData const measure{box.scale,0,false,false,false,ui::TextAlignment::Left};
     CaretMeasureData const caret{-1,false};
-    float y=box.textY;
-    for (auto const& line:lines) {
-        context.drawText(bitmapFont,RectangleArea{box.textX,box.textX+box.textW+1,y,y+box.lineStep},std::string(line),
-            White,alpha,ui::TextAlignment::Left,measure,caret);
-        y+=box.lineStep;
+    float const textRight=box.textX+box.textW+(expanded ? box.scale : 1.f);
+    auto drawLine=[&](std::string const& line,float x,float y,mce::Color const& color) {
+        context.drawText(bitmapFont,RectangleArea{x,textRight,y,y+box.lineStep},std::string(line),
+            color,alpha,ui::TextAlignment::Left,measure,caret);
+    };
+    auto drawLines=[&](std::span<std::string const> section,float y) {
+        for (auto const& line:section) {
+            drawLine(line,box.textX,y,White);
+            y+=box.lineStep;
+        }
+    };
+    drawLines(lines,box.textY);
+    if (expanded) {
+        drawLine(*expanded->supportBanner,box.textX+tip::SupportInset*box.scale,
+            box.textY+(grid.bannerY+tip::SupportInset)*box.scale,rgb(0xE3F2FD));
+        drawLines(expanded->lowerLines,box.textY+grid.lowerTextY*box.scale);
     }
     context.flushText(0,std::nullopt);
 
@@ -1073,11 +1169,28 @@ bool drawTooltip(MinecraftUIRenderContext& context,Font& bitmapFont,std::span<st
         auto const kind=surface==TooltipSurface::Inventory ? TooltipStyleKind::Inventory : TooltipStyleKind::Refit;
         if (auto ticket=tooltipStyleTicket(kind,shift)) {
             auto const source=!textured ? "fallback-rect" : style.fromNativeLayer ? "native-layer" : "default-pack";
+            auto const lineCount=lines.size()+(expanded ? 1+expanded->lowerLines.size() : 0);
             logSelfDrawnTooltipStyle(*ticket,context.mClient,id,{cursorX,cursorY},{viewportW,viewportH},box,
-                lineHeight,alpha,lines.size(),source,style.resourcePath);
+                lineHeight,alpha,lineCount,source,style.resourcePath);
         }
     }
     return true;
+}
+} // namespace
+
+bool drawTooltip(MinecraftUIRenderContext& context,Font& bitmapFont,std::span<std::string const> lines,
+    float cursorX,float cursorY,float viewportW,float viewportH,float alpha,std::string_view id,bool shift,
+    TooltipSurface surface,NinePatchLayer const* layer) {
+    return drawTooltipContent(context,bitmapFont,lines,cursorX,cursorY,viewportW,viewportH,alpha,id,shift,surface,layer,nullptr);
+}
+
+bool drawAttachmentTooltip(MinecraftUIRenderContext& context,Font& bitmapFont,pack::AttachmentRichTooltip const& attachment,
+    float cursorX,float cursorY,float viewportW,float viewportH,float alpha,std::string_view id,bool shift,
+    TooltipSurface surface,NinePatchLayer const* layer) {
+    if (shift && attachment.supportBanner)
+        return drawTooltipContent(context,bitmapFont,attachment.upperLines,cursorX,cursorY,viewportW,viewportH,alpha,id,shift,surface,layer,&attachment);
+    auto const lines=attachment.textLines(false);
+    return drawTooltip(context,bitmapFont,lines,cursorX,cursorY,viewportW,viewportH,alpha,id,shift,surface,layer);
 }
 
 void load() {
@@ -1167,6 +1280,9 @@ void rememberTooltip(std::string text,std::string icon) {
     tooltipIcons[std::move(text)]=std::move(icon);
 }
 void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants) {
+    rememberAttachmentTooltip(std::move(variants),{});
+}
+void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants,pack::AttachmentRichTooltip attachment) {
     auto generation=shooter::worldToken(); if (!enabled || !generation) return;
     std::lock_guard lock(cacheMutex);
     if (tooltipWorld!=generation) { tooltipIcons.clear(); attachmentTooltips.clear(); }
@@ -1175,12 +1291,12 @@ void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants) {
     auto expanded=attachmentTooltips.find(variants.expanded);
     if (collapsed!=attachmentTooltips.end() && expanded!=attachmentTooltips.end() && collapsed->second==expanded->second) {
         auto& cached=*collapsed->second;
-        if (cached.variants.collapsed==variants.collapsed && cached.variants.expanded==variants.expanded) {
+        if (cached.variants.collapsed==variants.collapsed && cached.variants.expanded==variants.expanded && cached.attachment==attachment) {
             cached.lastUsed=++attachmentTooltipUse;
             return;
         }
     }
-    auto entry=std::make_shared<CachedAttachmentTooltip>(CachedAttachmentTooltip{std::move(variants),++attachmentTooltipUse});
+    auto entry=std::make_shared<CachedAttachmentTooltip>(CachedAttachmentTooltip{std::move(variants),std::move(attachment),++attachmentTooltipUse});
     attachmentTooltips.insert_or_assign(entry->variants.collapsed,entry);
     attachmentTooltips.insert_or_assign(entry->variants.expanded,entry);
     // A cached native tooltip can survive generation for other slots. Evict

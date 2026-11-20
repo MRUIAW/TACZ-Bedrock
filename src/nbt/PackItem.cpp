@@ -167,26 +167,32 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
                 if (mode=="BURST") state.mode=pack::FireMode::Burst;
             }
         }
-        auto tooltip=pack::buildItemTooltip(TaczMod::getInstance().gunPacks(),*identity,locale,state,realCustomName(*this));
-        if (identity->kind==pack::ItemKind::Attachment && !tooltip.lines.empty())
-            tooltip.lines.front()+=pack::tooltipIdentityMarker(identity->id.toString());
-        for (auto const& lore:getCustomLore()) tooltip.lines.push_back("§r§7"+lore+"§r");
-        auto text=tooltip.text();
-        client::hud::rememberTooltipStyleItem(text,identity->kind);
-        if (tooltip.ammoIcon) client::hud::rememberTooltip(text,*tooltip.ammoIcon);
+        auto const& packs=TaczMod::getInstance().gunPacks();
+        auto const customName=realCustomName(*this);
+        auto const lore=getCustomLore();
+        std::string text;
+        size_t lineCount=0;
         if (identity->kind==pack::ItemKind::Attachment) {
-            auto otherState=state; otherState.attachmentShift=!state.attachmentShift;
-            auto other=pack::buildItemTooltip(TaczMod::getInstance().gunPacks(),*identity,locale,otherState,realCustomName(*this));
-            if (!other.lines.empty()) other.lines.front()+=pack::tooltipIdentityMarker(identity->id.toString());
-            for (auto const& lore:getCustomLore()) other.lines.push_back("§r§7"+lore+"§r");
-            auto otherText=other.text();
-            client::hud::rememberAttachmentTooltip(state.attachmentShift
-                ? pack::AttachmentTooltipVariants{otherText,text} : pack::AttachmentTooltipVariants{text,otherText});
+            auto attachment=pack::buildAttachmentTooltip(packs,identity->id,locale,state,customName,lore);
+            attachment.upperLines.front()+=pack::tooltipIdentityMarker(identity->id.toString());
+            pack::ItemTooltip const collapsed{attachment.textLines(false),std::nullopt};
+            pack::ItemTooltip const expanded{attachment.textLines(true),std::nullopt};
+            pack::AttachmentTooltipVariants variants{collapsed.text(),expanded.text()};
+            text=variants.select(state.attachmentShift);
+            lineCount=(state.attachmentShift ? expanded : collapsed).lines.size();
+            client::hud::rememberAttachmentTooltip(std::move(variants),std::move(attachment));
+        } else {
+            auto tooltip=pack::buildItemTooltip(packs,*identity,locale,state,customName);
+            for (auto const& line:lore) tooltip.lines.push_back("§r§7"+line+"§r");
+            text=tooltip.text();
+            lineCount=tooltip.lines.size();
+            if (tooltip.ammoIcon) client::hud::rememberTooltip(text,*tooltip.ammoIcon);
         }
+        client::hud::rememberTooltipStyleItem(text,identity->kind);
         static std::atomic<int> samples=0;
         if (samples.fetch_add(1)<12) TaczMod::getInstance().getSelf().getLogger().info(
             "[pack-items] hover id={} language={} lines={} ammo={} chamber={} ammoTagPresent={} chamberTagPresent={} hideFlags={}",
-            identity->id.toString(),locale,tooltip.lines.size(),state.ammo,state.chamber,
+            identity->id.toString(),locale,lineCount,state.ammo,state.chamber,
             mUserData && mUserData->contains("GunCurrentAmmoCount"),mUserData && mUserData->contains("HasBulletInBarrel"),state.hideFlags);
         return Redacted(text);
     } catch (std::exception const& e) {
