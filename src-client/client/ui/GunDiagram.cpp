@@ -11,6 +11,7 @@
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
 #include "mc/deps/core/string/HashedString.h"
 #include "client/gameplay/ClientShooter.h"
+#include "client/ui/RefitSounds.h"
 #include "mod/TaczMod.h"
 #include "model/GunDiagram.h"
 #include "pack/GunDiagramInputs.h"
@@ -141,8 +142,8 @@ std::optional<std::string> draw(MinecraftUIRenderContext& context, Font& font, g
 bool click(glm::vec2 size, float rightLimit, float x, float y) {
     auto l = currentLayout(size, rightLimit);
     switch (gd::hit(l, x, y)) {
-    case gd::Target::FireSelect: shooter::requestFireSelect(); return true;
-    case gd::Target::Toggle: panelHidden = !panelHidden; return true;
+    case gd::Target::FireSelect: sounds::click(); shooter::requestFireSelect(); return true;
+    case gd::Target::Toggle: sounds::click(); panelHidden = !panelHidden; return true;
     case gd::Target::None: break;
     }
     return false;

@@ -137,6 +137,8 @@ public:
     [[nodiscard]] bool hasFile(std::string const& path) const;
     // Per-gun startup audit, aggregated once (including clip-keyed sounds).
     [[nodiscard]] std::map<ResourceId,std::vector<std::string>> const& assetIssues() const { return mAssetIssues; }
+    // Attachment id -> install/uninstall sound files its display names that no pack provides.
+    [[nodiscard]] std::map<ResourceId,std::vector<std::string>> const& attachmentAssetIssues() const { return mAttachmentAssetIssues; }
 
     [[nodiscard]] std::map<ResourceId, GunEntry> const&  guns() const { return mGuns; }
     [[nodiscard]] std::map<ResourceId, AmmoEntry> const& ammos() const { return mAmmo; }
@@ -170,7 +172,7 @@ private:
     std::map<ResourceId, std::string>        mDataScripts;
     std::map<ResourceId, std::string>        mAssetScripts;
     std::set<std::string,std::less<>>        mAssetPaths;
-    std::map<ResourceId,std::vector<std::string>> mAssetIssues;
+    std::map<ResourceId,std::vector<std::string>> mAssetIssues, mAttachmentAssetIssues;
 };
 
 // CommonGunIndex.checkIndex / checkData. Returns an error message, or empty if valid.

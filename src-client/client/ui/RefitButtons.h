@@ -35,9 +35,12 @@ struct Action {
     bool consumed = false; // the press landed on a button or slider: do not treat it as a slot or entry click
     Kind kind = Kind::None;
     std::string type, id;  // slot type constant and variant / adapter id (empty = Standard / None)
+    bool clicked = false;  // an active (not greyed out) button took the press: it plays the UI click, whether or not it can act now
 };
 // True while the point is on a drawn button or slider (those take the pointer before slots and entries).
 bool covers(float x, float y);
+// True while the point is on one of the two sliders (Java plays the slider's click when the button goes up there).
+bool overSlider(float x, float y);
 // Left press. Buttons only act while `enabled`; a slider press starts a drag and sets the value at once.
 Action press(float x, float y, bool enabled);
 // While a slider is dragged, the value follows pointer x. release() ends the drag.

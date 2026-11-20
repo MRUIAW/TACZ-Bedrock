@@ -1,12 +1,14 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "pack/MeleeData.h"
 #include "pack/ResourceId.h"
+#include "pack/SoundData.h"
 
 namespace tacz::pack {
 struct AttachmentIndexData {
@@ -37,6 +39,9 @@ struct AttachmentDisplay {
     // Shared Java AttachmentDisplay: variant "mode" (replace/overlay) and the slot adapter "mount_offset".
     std::string variantMode = "replace";
     std::optional<std::array<float, 3>> mountOffset;
+    // "install", "uninstall" -> sound id; the file is tacz_sounds/<path>.ogg. soundData only holds object entries.
+    std::map<std::string, ResourceId> sounds;
+    std::map<std::string, SoundData> soundData;
     nlohmann::json raw;
 };
 } // namespace tacz::pack

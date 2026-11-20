@@ -45,6 +45,7 @@
 #include "client/ui/ActionBar.h"
 #include "client/ui/GunDiagram.h"
 #include "client/ui/RefitButtons.h"
+#include "client/ui/RefitSounds.h"
 #include "client/ui/UiImages.h"
 #include "gun/AttachmentCommand.h"
 #include "gun/AttachmentInstall.h"
@@ -89,6 +90,7 @@ float inverseScale = 0;
 bool closing = false;
 std::optional<Click> pendingClick;
 bool leftDown = false; // the left button is held after a press we took (slider drag)
+bool releaseOverSlider = false; // the left button went up over a slider; the render pass plays its click
 bool pendingEscape = false;
 std::string autoReason;
 int openedSlot = -1;
@@ -153,6 +155,7 @@ void clearState() {
     openedPlayer = nullptr;
     pendingClick.reset();
     leftDown = false;
+    releaseOverSlider = false;
     buttons::reset();
     pendingEscape = false;
     closing = false;
@@ -192,17 +195,19 @@ std::string slotLabel(int index, std::string const& locale) {
     return tr("tooltip.tacz.attachment." + std::string(gun::AttachmentTypes[static_cast<size_t>(index)].serialized), locale);
 }
 
-std::vector<std::string> attachmentTooltipLines(std::string const& id, std::string const& locale, bool shift) {
+std::vector<std::string> attachmentTooltipLines(std::string const& id, std::string const& locale, bool shift, std::optional<int> laserColor) {
     static std::string key;
     static std::vector<std::string> lines;
     auto const& packs = TaczMod::getInstance().gunPacks();
-    auto want = id + "|" + locale + "|" + std::to_string(packs.generation()) + (shift ? "|S" : "|-");
+    auto want = id + "|" + locale + "|" + std::to_string(packs.generation()) + (shift ? "|S" : "|-")
+        + "|" + (laserColor ? std::to_string(*laserColor) : std::string("-"));
     if (want == key) return lines;
     key = std::move(want);
     lines.clear();
     if (auto parsed = pack::ResourceId::parse(id)) {
         pack::TooltipState state;
         state.attachmentShift = shift;
+        state.laserColor = laserColor;
         lines = pack::buildItemTooltip(packs, pack::ItemIdentity{pack::ItemKind::Attachment, *parsed}, locale, state).lines;
     }
     if (lines.empty()) lines.push_back(id);
@@ -300,24 +305,33 @@ std::optional<View> readView(Player& player, std::string const& locale) {
     return view;
 }
 
-// One request in flight; `make` builds it from the next sequence number.
+// One request in flight; `make` builds it from the next sequence number. True when the request was sent.
 template <class Make>
-void dispatch(LocalPlayer& player, Make make, std::string const& locale) {
-    if (pending.busy()) return;
-    if (!net::RefitRequestPacket::canSendToServer()) { setMessage(tr("gui.tacz.refit.unsupported", locale)); return; }
-    if (player.mSentSelectedSlot != player.getSelectedItemSlot()) { setMessage(tr("gui.tacz.refit.stale", locale)); return; }
+bool dispatch(LocalPlayer& player, Make make, std::string const& locale) {
+    if (pending.busy()) return false;
+    if (!net::RefitRequestPacket::canSendToServer()) { setMessage(tr("gui.tacz.refit.unsupported", locale)); return false; }
+    if (player.mSentSelectedSlot != player.getSelectedItemSlot()) { setMessage(tr("gui.tacz.refit.stale", locale)); return false; }
     proto::Request request = make(sequence + 1);
-    if (!pending.expect(request)) return;
+    if (!pending.expect(request)) return false;
     sequence = request.sequence;
     pendingAt = Clock::now();
     message.clear();
     if (request.kind == proto::Kind::Install) ++stats.installs;
     else if (request.kind == proto::Kind::Unload) ++stats.unloads;
     net::RefitRequestPacket{std::move(request)}.sendToServer();
+    return true;
 }
 
-void send(LocalPlayer& player, View const& view, proto::Kind kind, int arg, std::string const& locale) {
-    dispatch(player, [&](uint64_t next) { return proto::Request{kind, next, player.getSelectedItemSlot(), view.state.gunId.toString(), arg}; }, locale);
+bool send(LocalPlayer& player, View const& view, proto::Kind kind, int arg, std::string const& locale) {
+    return dispatch(player, [&](uint64_t next) { return proto::Request{kind, next, player.getSelectedItemSlot(), view.state.gunId.toString(), arg}; }, locale);
+}
+
+// Java InventoryAttachmentSlot unload: the sound plays only when the removed attachment has somewhere to go.
+bool hasFreeSlot(Player& player) {
+    auto& inventory = player.getInventory();
+    int size = inventory.getContainerSize(), gunSlot = player.getSelectedItemSlot();
+    for (int slot = 0; slot < size; ++slot) if (slot != gunSlot && inventory.getItem(slot).isNull()) return true;
+    return false;
 }
 
 // Laser colour edits go out outside the one-in-flight slot: they are unacknowledged on the screen, the server
@@ -432,6 +446,9 @@ void render(ll::event::UIRenderEvent& event) {
         auto control = buttons::press(click->x, click->y, enabled);
         bool onDiagram = !control.consumed && diagram::click(size, diagramLimit, click->x, click->y);
         auto target = onDiagram || control.consumed ? mdl::Hit{} : mdl::hit(layout, state, click->x, click->y);
+        // Java: every active Button clicks before its action (the diagram buttons click inside diagram::click).
+        if (control.clicked) sounds::click();
+        sounds::pressed(target.kind, !control.consumed && !onDiagram && mdl::slotAt(layout, click->x, click->y) >= 0);
         if (target.kind == mdl::HitKind::Slot || target.kind == mdl::HitKind::Unload || target.kind == mdl::HitKind::Entry)
             uploadColors(player, true); // the edited colour belongs to the attachment about to change
         if (control.kind == buttons::Action::Kind::SetVariant)
@@ -445,10 +462,17 @@ void render(ll::event::UIRenderEvent& event) {
             selected = target.index; page = 0;
             viewWanted = data->allowed[static_cast<size_t>(target.index)] ? target.index : model::refitview::None;
             break;
-        case mdl::HitKind::Unload: if (enabled) send(*player, *data, proto::Kind::Unload, target.index, locale); break;
-        case mdl::HitKind::Entry:
-            if (enabled) send(*player, *data, proto::Kind::Install, data->list[static_cast<size_t>(mdl::pageBegin(page, total) + target.index)].slot, locale);
+        case mdl::HitKind::Unload:
+            if (enabled && send(*player, *data, proto::Kind::Unload, target.index, locale)
+                && model::refitsounds::uninstallPlays(data->installed[static_cast<size_t>(target.index)], hasFreeSlot(*player), false))
+                sounds::attachment(data->installedId[static_cast<size_t>(target.index)], sounds::Refit::Uninstall);
             break;
+        case mdl::HitKind::Entry: {
+            auto const& item = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + target.index)];
+            // Java plays the install sound when the request leaves, before the server answers; a refusal does not undo it.
+            if (enabled && send(*player, *data, proto::Kind::Install, item.slot, locale)) sounds::attachment(item.id, sounds::Refit::Install);
+            break;
+        }
         case mdl::HitKind::PageUp: --page; break;
         case mdl::HitKind::PageDown: ++page; break;
         case mdl::HitKind::None: break;
@@ -461,6 +485,7 @@ void render(ll::event::UIRenderEvent& event) {
         state.selected = selected; state.page = page; state.total = total;
         refreshButtons();
     }
+    if (std::exchange(releaseOverSlider, false) && !closing) sounds::click(); // Java ForgeSlider.onRelease
     if (!leftDown || closing) buttons::release();
     else if (!pressedNow) buttons::drag(pointer.x); // the press frame already set the value from the click position
     if (!closing) uploadColors(player, false); // edits of a target that is not on screen any more
@@ -564,12 +589,26 @@ void render(ll::event::UIRenderEvent& event) {
     // inventory tooltip shows (pack::buildItemTooltip, Shift toggles the supported-guns list) in a self-drawn box.
     std::vector<std::string> tip;
     std::string attachmentId;
+    std::optional<int> tipLaserColor;
     if (hover.kind == mdl::HitKind::Unload) tip.push_back(tr("tooltip.tacz.refit.unload", locale));
-    else if (hover.kind == mdl::HitKind::Entry) attachmentId = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + hover.index)].id;
+    else if (hover.kind == mdl::HitKind::Entry) {
+        auto const& entry = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + hover.index)];
+        attachmentId = entry.id;
+        gun::NbtReader read = [&](std::vector<std::string> const& path, std::string const& key, int mode) {
+            return nbt::readNbt(player->getInventory().getItem(entry.slot).mUserData.get(), path, key, mode);
+        };
+        tipLaserColor = gun::laser::stored(read, "");
+    }
     else if (hover.kind == mdl::HitKind::PageUp) tip.push_back(tr("gui.tacz.refit.page_up", locale));
     else if (hover.kind == mdl::HitKind::PageDown) tip.push_back(tr("gui.tacz.refit.page_down", locale));
-    else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) attachmentId = data->installedId[static_cast<size_t>(hoverSlot)];
-    if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, shooter::tooltipShiftHeld());
+    else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) {
+        attachmentId = data->installedId[static_cast<size_t>(hoverSlot)];
+        gun::NbtReader read = [&](std::vector<std::string> const& path, std::string const& key, int mode) {
+            return nbt::readNbt(player->getSelectedItem().mUserData.get(), path, key, mode);
+        };
+        tipLaserColor = gun::laser::stored(read, gun::AttachmentTypes[static_cast<size_t>(hoverSlot)].constant);
+    }
+    if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, shooter::tooltipShiftHeld(), tipLaserColor);
     if (buttonTip && tip.empty()) tip.push_back(std::move(*buttonTip));
     if (diagramTip && tip.empty()) tip.push_back(std::move(*diagramTip));
     if (!tip.empty()) {
@@ -784,7 +823,10 @@ void enable() {
             event.cancel();
             return;
         }
-        if (event.actionButtonId() == MouseAction::ActionLeft && event.buttonData() == MouseAction::DataUp) leftDown = false;
+        if (event.actionButtonId() == MouseAction::ActionLeft && event.buttonData() == MouseAction::DataUp) {
+            leftDown = false;
+            if (inverseScale > 0 && std::isfinite(inverseScale)) releaseOverSlider = buttons::overSlider(event.x() * inverseScale, event.y() * inverseScale);
+        }
         if (event.buttonData() != MouseAction::DataUp) event.cancel();
     });
 
