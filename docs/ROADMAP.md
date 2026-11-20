@@ -324,7 +324,7 @@ NeoForge 1.21.1 的 data components / `minecraft:custom_data` 不适用于本次
 | 0.4.112 | 11-20 | 改装界面补上 Java 的点击声音:所有按钮(配件槽、列表项、卸下、翻页、`S` 键、隐藏/显示图表、变体和适配器按钮)按下时播放原版界面点击音(`IClientInstance::playUI("random.click")`,虚函数,无新 hook),灰掉的适配器按钮不响,激光滑条按下和拖动无声、松开时响一次;安装配件时在发送请求时播放其显示配置 `sounds.install`,卸下时只在背包有空位时播放 `sounds.uninstall`。配件显示新增 `sounds` 解析,包里声明但缺失的音频记日志 `[attachment-assets]`。构建、1093 个单元测试通过,点击音能否听到**待实机**(若无声需向 LL 申请 UI 音效入口) |
 | 0.4.113 | 11-20 | 提示框样式取样接入 `/tacztooltip diag <秒数>`，记录原生背包提示框布局、九宫格层和字体数据，以及背包和改装界面自绘配件框的实际布局。诊断默认关闭，每个窗口最多 12 行样式日志。见 [TIP-STYLE-DIAGNOSTICS](TIP-STYLE-DIAGNOSTICS.md)，**待实机采样** |
 | 0.4.114 | 11-20 | 背包配件首次悬停及 Shift 展开、收起均默认使用自绘提示框。诊断原生模式只使用所选文本已有的原生排版，排版与文本不匹配时同帧改走自绘。配件包名保留 Java 枪包配置的颜色，省略基岩版会当作颜色解析的下划线和删除线码。`ccrp:laser_peq15` 包名恢复青色，**待实机** |
-| 0.4.115 | 11-21 | 可重绑的 F9 在游戏 HUD 中开启 30 秒提示框样式采样，与 `/tacztooltip diag 30` 共用采样窗口。0.4.114 实机提示未知命令，现可用按键取样；快捷键和命令分别记录注册日志。见 [TIP-STYLE-DIAGNOSTICS](TIP-STYLE-DIAGNOSTICS.md)，**待实机** |
+| 0.4.115 | 11-21 | 可重绑的 F9 在游戏 HUD 中开启 30 秒提示框样式采样，与 `/tacztooltip diag 30` 共用采样窗口。0.4.114 实机提示未知命令，现可用按键取样；快捷键和命令分别记录注册日志。**hi2 实机已取样**，见 [TIP-STYLE-DIAGNOSTICS](TIP-STYLE-DIAGNOSTICS.md) |
 
 0.4.112 实测：用户确认改装按钮点击声和配件安装声可听到，卸下音和激光滑条松手声待确认。客户端改装日志累计收到 12 次成功结果，拒绝、错误和超时均为 0。反馈中的镭射图标和文字仍有差异。客户端实际使用 `tacz:laser_peq15`，图标取自默认包配置的 `tacz:attachment/slot/grip_td`，名称键缺翻译。Java 截图中的 `ccrp:laser_peq15` 已确认在 hi2 和 BDS 的枪包中，待同 ID 对照并确认颜色行。
 
@@ -332,7 +332,7 @@ PEQ-15 复核：实测所用 `tacz:laser_peq15` 的索引、显示配置、图�
 
 用户截图确认 0.4.112 的基岩版背包实际绘制了 `tacz:laser_peq15` 的颜色行，显示 `#FF6161`。该值与色相 0、饱和度 0.62 的滑条编码相符，截图无法确定写入时机。Java 截图底部明确标有 `AttachmentId: "ccrp:laser_peq15"`。同 ID 的图标、名称格式和提示内容仍待实机对照。
 
-11-21 实测：用户确认用 `/tacz give attachment ccrp:laser_peq15` 获得的镭射显示与 Java 一致。默认包的 `tacz:laser_peq15` 显示与物品栏可见性暂缓处理。0.4.114 已在 hi2（LeviLamina 26.60.8）启动，Shift 和提示框样式取样待实机。BDS 仍运行 LeviLamina 26.60.7 / TaCZ 0.4.112。
+11-21 实测：用户确认用 `/tacz give attachment ccrp:laser_peq15` 获得的镭射显示与 Java 一致。默认包的 `tacz:laser_peq15` 显示与物品栏可见性暂缓处理。hi2 已用 TaCZ 0.4.115 / LeviLamina 26.60.8 在单人世界完成采样。BDS 仍运行 LeviLamina 26.60.7 / TaCZ 0.4.112。
 | 0.4.86 | 11-14 | 第一人称经典皮肤手臂防崩恢复：回调单对象关联、析构失效、保护读取与诊断；64×32 回退默认臂；已实现/待实机，见 [SKIN-ARMS-0.4.86](SKIN-ARMS-0.4.86.md) |
 | 0.4.85 | 11-14 | 瞄具镜片 V1/V2：ACOG CPU 几何裁剪、黑镜面与 ADS 世界开窗；待实机，见 [SCOPE-LENS-V1V2-0.4.85](SCOPE-LENS-V1V2-0.4.85.md) |
 | 0.4.83 | 11-14 | 配件效果：扩容容量与装卸弹药、瞄具默认倍率/FOV、消音火焰与静态 ADS/后坐力/散布；待实机，见 [ATTACHMENT-EFFECTS-0.4.83](ATTACHMENT-EFFECTS-0.4.83.md) |
