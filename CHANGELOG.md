@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.114] - 2026-11-20
+
+### Fixed
+- Recognized inventory attachments now use the self-drawn tooltip from the first visible hover. Holding or releasing Shift updates the support list in the same tooltip path. The diagnostic native mode uses the engine's prepared layout when it matches the selected text and falls back in the same frame when it does not.
+- Attachment tooltips preserve the pack footer's Java color and omit Java-only underline and strikethrough codes that Bedrock reads as colors. This restores the cyan footer for `ccrp:laser_peq15`. In-game checks are pending.
+
 ## [0.4.113] - 2026-11-20
 
 ### Added
