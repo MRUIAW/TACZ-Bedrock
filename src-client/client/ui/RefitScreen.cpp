@@ -196,23 +196,30 @@ std::string slotLabel(int index, std::string const& locale) {
     return tr("tooltip.tacz.attachment." + std::string(gun::AttachmentTypes[static_cast<size_t>(index)].serialized), locale);
 }
 
-std::vector<std::string> attachmentTooltipLines(std::string const& id, std::string const& locale, bool shift, std::optional<int> laserColor) {
-    static std::string key;
-    static std::vector<std::string> lines;
+pack::AttachmentRichTooltip const& attachmentTooltipLines(std::string const& id, std::string const& locale,
+    std::optional<int> laserColor, std::vector<std::string> const& lore) {
+    static std::string cachedId, cachedLocale;
+    static uint64_t cachedGeneration = 0;
+    static std::optional<int> cachedLaser;
+    static std::vector<std::string> cachedLore;
+    static pack::AttachmentRichTooltip tooltip;
     auto const& packs = TaczMod::getInstance().gunPacks();
-    auto want = id + "|" + locale + "|" + std::to_string(packs.generation()) + (shift ? "|S" : "|-")
-        + "|" + (laserColor ? std::to_string(*laserColor) : std::string("-"));
-    if (want == key) return lines;
-    key = std::move(want);
-    lines.clear();
+    if (cachedId == id && cachedLocale == locale && cachedGeneration == packs.generation()
+        && cachedLaser == laserColor && cachedLore == lore) return tooltip;
+    pack::AttachmentRichTooltip next;
     if (auto parsed = pack::ResourceId::parse(id)) {
         pack::TooltipState state;
-        state.attachmentShift = shift;
         state.laserColor = laserColor;
-        lines = pack::buildItemTooltip(packs, pack::ItemIdentity{pack::ItemKind::Attachment, *parsed}, locale, state).lines;
+        next = pack::buildAttachmentTooltip(packs, *parsed, locale, state, {}, lore);
     }
-    if (lines.empty()) lines.push_back(id);
-    return lines;
+    if (next.upperLines.empty()) next.upperLines.push_back(id);
+    tooltip = std::move(next);
+    cachedId = id;
+    cachedLocale = locale;
+    cachedGeneration = packs.generation();
+    cachedLaser = laserColor;
+    cachedLore = lore;
+    return tooltip;
 }
 
 void setMessage(std::string value) {
@@ -590,30 +597,53 @@ void render(ll::event::UIRenderEvent& event) {
     std::vector<std::string> tip;
     std::string attachmentId;
     std::optional<int> tipLaserColor;
+    std::vector<std::string> tipLore;
     if (hover.kind == mdl::HitKind::Unload) tip.push_back(tr("tooltip.tacz.refit.unload", locale));
     else if (hover.kind == mdl::HitKind::Entry) {
         auto const& entry = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + hover.index)];
         attachmentId = entry.id;
+        auto const& stack = player->getInventory().getItem(entry.slot);
         gun::NbtReader read = [&](std::vector<std::string> const& path, std::string const& key, int mode) {
-            return nbt::readNbt(player->getInventory().getItem(entry.slot).mUserData.get(), path, key, mode);
+            return nbt::readNbt(stack.mUserData.get(), path, key, mode);
         };
         tipLaserColor = gun::laser::stored(read, "");
+        tipLore = stack.getCustomLore();
     }
     else if (hover.kind == mdl::HitKind::PageUp) tip.push_back(tr("gui.tacz.refit.page_up", locale));
     else if (hover.kind == mdl::HitKind::PageDown) tip.push_back(tr("gui.tacz.refit.page_down", locale));
     else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) {
         attachmentId = data->installedId[static_cast<size_t>(hoverSlot)];
+        auto const type = gun::AttachmentTypes[static_cast<size_t>(hoverSlot)].constant;
+        auto const* root = player->getSelectedItem().mUserData.get();
         gun::NbtReader read = [&](std::vector<std::string> const& path, std::string const& key, int mode) {
-            return nbt::readNbt(player->getSelectedItem().mUserData.get(), path, key, mode);
+            return nbt::readNbt(root, path, key, mode);
         };
-        tipLaserColor = gun::laser::stored(read, gun::AttachmentTypes[static_cast<size_t>(hoverSlot)].constant);
+        tipLaserColor = gun::laser::stored(read, type);
+        auto const key = "Attachment" + std::string(type);
+        if (root && root->contains(key, Tag::Compound)) {
+            auto const& installed = (*root)[key].get<CompoundTag>();
+            if (installed.contains("tag", Tag::Compound)) {
+                auto const& tag = installed["tag"].get<CompoundTag>();
+                if (tag.contains("display", Tag::Compound)) {
+                    auto const& display = tag["display"].get<CompoundTag>();
+                    if (display.contains("Lore", Tag::List))
+                        for (auto const& line : display["Lore"].get<ListTag>()) {
+                            if (line.is_string()) tipLore.push_back(line.get<StringTag>());
+                        }
+                }
+            }
+        }
     }
-    bool const tipShift = !attachmentId.empty() && shooter::tooltipShiftHeld();
-    if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, tipShift, tipLaserColor);
+    if (!attachmentId.empty()) {
+        auto const& attachment = attachmentTooltipLines(attachmentId, locale, tipLaserColor, tipLore);
+        hud::drawAttachmentTooltip(context, font, attachment, pointer.x, pointer.y, size.x, size.y, 1, attachmentId,
+            shooter::tooltipShiftHeld(), hud::TooltipSurface::Refit);
+        return;
+    }
     if (buttonTip && tip.empty()) tip.push_back(std::move(*buttonTip));
     if (diagramTip && tip.empty()) tip.push_back(std::move(*diagramTip));
     if (!tip.empty())
-        hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1, attachmentId, tipShift, hud::TooltipSurface::Refit);
+        hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1, {}, false, hud::TooltipSurface::Refit);
 }
 
 class RefitResultHandler final : public ll::network::PacketHandlerBase<RefitResultHandler, net::RefitResultPacket> {

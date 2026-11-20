@@ -45,28 +45,26 @@ struct BoxLayout {
     bool flippedLeft = false;
 };
 
-inline BoxLayout computeTooltipLayout(float cursorX, float cursorY, float rawTextW, float lineHeight,
-    std::size_t lineCount, float viewportW, float viewportH) {
-    if (!std::isfinite(cursorX) || !std::isfinite(cursorY) || !std::isfinite(rawTextW) || !std::isfinite(lineHeight)
-        || !std::isfinite(viewportW) || !std::isfinite(viewportH) || rawTextW <= 0.f || lineHeight <= 0.f || !lineCount) return {};
+inline BoxLayout computeTooltipLayout(float cursorX, float cursorY, float rawContentW, float rawContentH,
+    float viewportW, float viewportH) {
+    if (!std::isfinite(cursorX) || !std::isfinite(cursorY) || !std::isfinite(rawContentW) || !std::isfinite(rawContentH)
+        || !std::isfinite(viewportW) || !std::isfinite(viewportH) || rawContentW <= 0.f || rawContentH <= 0.f) return {};
 
     float const availableW = viewportW - 2.f * ViewportMargin;
     float const availableH = viewportH - 2.f * ViewportMargin;
     if (availableW <= 0.f || availableH <= 0.f) return {};
 
-    float const rawTextH = lineHeight * static_cast<float>(lineCount);
-    float const rawBoxW = rawTextW + (PadLeft + PadRight);
-    float const rawBoxH = rawTextH + (PadTop + PadBottom);
+    float const rawBoxW = rawContentW + (PadLeft + PadRight);
+    float const rawBoxH = rawContentH + (PadTop + PadBottom);
     if (!std::isfinite(rawBoxW) || !std::isfinite(rawBoxH)) return {};
 
     BoxLayout box;
     box.scale = std::min({1.f, availableW / rawBoxW, availableH / rawBoxH});
     if (box.scale <= 0.f) return {};
-    box.textW = rawTextW * box.scale;
-    box.textH = rawTextH * box.scale;
+    box.textW = rawContentW * box.scale;
+    box.textH = rawContentH * box.scale;
     box.boxW = rawBoxW * box.scale;
     box.boxH = rawBoxH * box.scale;
-    box.lineStep = lineHeight * box.scale;
 
     float const right = cursorX + OffsetX;
     float const left = cursorX - OffsetX - box.boxW;
@@ -78,6 +76,37 @@ inline BoxLayout computeTooltipLayout(float cursorX, float cursorY, float rawTex
     box.textX = box.boxX + PadLeft * box.scale;
     box.textY = box.boxY + PadTop * box.scale;
     return box;
+}
+
+inline BoxLayout computeTooltipLayout(float cursorX, float cursorY, float rawTextW, float lineHeight,
+    std::size_t lineCount, float viewportW, float viewportH) {
+    if (!std::isfinite(lineHeight) || lineHeight <= 0.f || !lineCount) return {};
+    auto box = computeTooltipLayout(cursorX, cursorY, rawTextW, lineHeight * static_cast<float>(lineCount), viewportW, viewportH);
+    box.lineStep = lineHeight * box.scale;
+    return box;
+}
+
+inline constexpr std::size_t SupportedGunColumns = 16;
+inline constexpr float SupportedGunIconSize = 16.f;
+inline constexpr float SupportedGunRowPitch = 18.f;
+inline constexpr float SupportInset = 2.f;
+inline constexpr float SupportBannerHeight = 11.f;
+
+struct AttachmentGridLayout {
+    float contentWidth, contentHeight;
+    float bannerY, iconsY, lowerTextY;
+};
+
+// All offsets are in unscaled GUI units relative to the tooltip content origin.
+inline AttachmentGridLayout computeAttachmentGridLayout(float textMaxWidth, float lineHeight,
+    std::size_t upperLines, std::size_t lowerLines, std::size_t gunCount) {
+    auto const columns = std::min(gunCount, SupportedGunColumns);
+    auto const rows = gunCount ? 1 + (gunCount - 1) / SupportedGunColumns : 0;
+    float const width = columns ? std::max(textMaxWidth, columns * SupportedGunIconSize + 2.f * SupportInset) : textMaxWidth;
+    float const bannerY = upperLines * lineHeight + 3.f;
+    float const iconsY = bannerY + SupportBannerHeight + 4.f;
+    float const lowerTextY = iconsY + (rows ? (rows - 1) * SupportedGunRowPitch + SupportedGunIconSize + 6.f : 0.f);
+    return {width, lowerTextY + lowerLines * lineHeight, bannerY, iconsY, lowerTextY};
 }
 
 struct NineSliceQuad {

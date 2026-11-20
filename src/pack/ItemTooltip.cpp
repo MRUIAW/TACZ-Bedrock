@@ -85,9 +85,9 @@ std::string nearestLegacyColor(int color) {
     }
     return std::string("§")+best;
 }
-void attachmentDetails(ItemTooltip& out,AttachmentEntry const& entry,AttachmentDisplay const* display,
-                       GunPackRegistry const& packs,std::string const& locale,bool shift,std::optional<int> laserColor) {
-    auto line=[&](std::string const& color,std::string const& key) { out.lines.push_back(color+packs.localize(key,locale)+"§r"); };
+void attachmentDetails(std::vector<std::string>& lines,AttachmentEntry const& entry,AttachmentDisplay const* display,
+                       GunPackRegistry const& packs,std::string const& locale,std::optional<int> laserColor) {
+    auto line=[&](std::string const& color,std::string const& key) { lines.push_back(color+packs.localize(key,locale)+"§r"); };
     auto const& data=entry.data;
     auto const& raw=data.modifier;
     auto signedLine=[&](std::string const& key,int direction,bool positivelyBetter) {
@@ -106,7 +106,7 @@ void attachmentDetails(ItemTooltip& out,AttachmentEntry const& entry,AttachmentD
     auto laserConfig=display ? gun::laser::configOf(display->raw) : std::nullopt;
     if (laserColor || laserConfig) {
         int rgb=gun::laser::rgb(laserColor ? *laserColor : laserConfig->defaultColor);
-        out.lines.push_back(nearestLegacyColor(rgb)+argument(packs.localize("tooltip.tacz.attachment.laser.color",locale),rgbHex(rgb))+"§r");
+        lines.push_back(nearestLegacyColor(rgb)+argument(packs.localize("tooltip.tacz.attachment.laser.color",locale),rgbHex(rgb))+"§r");
     }
     if (entry.index.type=="scope" && display && display->zoom) {
         std::string zoom;
@@ -116,7 +116,7 @@ void attachmentDetails(ItemTooltip& out,AttachmentEntry const& entry,AttachmentD
             if (text.find('.')==std::string::npos) text+=".0"; // Float.toString, e.g. x2.0
             zoom+="x"+text;
         }
-        out.lines.push_back("§6"+argument(packs.localize("tooltip.tacz.attachment.zoom",locale),zoom)+"§r");
+        lines.push_back("§6"+argument(packs.localize("tooltip.tacz.attachment.zoom",locale),zoom)+"§r");
     }
     if (entry.index.type=="extended_mag" && data.extendedMagLevel>=1 && data.extendedMagLevel<=3)
         line(data.extendedMagLevel==1 ? "§7" : data.extendedMagLevel==2 ? "§9" : "§d",
@@ -160,25 +160,65 @@ void attachmentDetails(ItemTooltip& out,AttachmentEntry const& entry,AttachmentD
         {"base","movement_speed"},{"aim","aim_speed"},{"reload","reload_speed"}}) {
         auto amount=number(movement,fieldName); signedLine(key,amount>0 ? 1 : amount<0 ? -1 : 0,true);
     }
-    if (!shift) line("§7","tooltip.tacz.attachment.yaw.shift");
-    else {
-        line("§7","tooltip.tacz.attachment.yaw.support");
-        auto tags=attachmentRuleTags(packs);
-        std::string type=entry.index.type;
-        for (auto const& names:gun::AttachmentTypes) if (names.serialized==type) { type=names.constant; break; }
-        size_t count=0;
-        for (auto const& [id,gun]:packs.guns())
-            if (gun::allowAttachment(id.toString(),entry.id.toString(),type,tags,&gun.data.allowAttachmentTypes)) {
-                if (count++<AttachmentGunNameLimit) out.lines.push_back("§7"+itemName(packs,{ItemKind::Gun,id},locale)+"§r");
-            }
-        if (count>AttachmentGunNameLimit)
-            out.lines.push_back("§7"+argument(packs.localize("tooltip.tacz.attachment.more_guns",locale),std::to_string(count-AttachmentGunNameLimit))+"§r");
+}
+
+template<class Visitor>
+void forEachSupportedGun(GunPackRegistry const& packs,AttachmentEntry const& entry,Visitor&& visit) {
+    auto const tags=attachmentRuleTags(packs);
+    auto const attachmentId=entry.id.toString();
+    std::string_view type=entry.index.type;
+    for (auto const& names:gun::AttachmentTypes) if (names.serialized==type) { type=names.constant; break; }
+    for (auto const& [id,gun]:packs.guns()) {
+        if (gun::allowAttachment(id.toString(),attachmentId,type,tags,&gun.data.allowAttachmentTypes)) visit(id);
     }
+}
+
+AttachmentRichTooltip attachmentText(GunPackRegistry const& packs,ResourceId const& id,AttachmentEntry const* entry,
+    std::string const& locale,TooltipState const& state,std::string const& customName) {
+    AttachmentRichTooltip out;
+    auto title=customName.empty() ? itemName(packs,{ItemKind::Attachment,id},locale) : stripFormatting(customName);
+    if (customName.empty() && entry && !entry->index.name.empty()) title=packs.localize(entry->index.name,locale);
+    out.upperLines.push_back("§r§f"+title+"§r");
+    if (!entry) return out;
+
+    if (!entry->index.tooltip.empty()) {
+        std::istringstream text(packs.localize(entry->index.tooltip,locale));
+        std::string part;
+        while (std::getline(text,part)) out.upperLines.push_back("§7"+part+"§r");
+    }
+    auto display=entry->index.display ? packs.attachmentDisplay(*entry->index.display) : nullptr;
+    attachmentDetails(out.upperLines,*entry,display,packs,locale,state.laserColor);
+    out.shiftHint="§7"+packs.localize("tooltip.tacz.attachment.yaw.shift",locale)+"§r";
+    out.supportBanner=packs.localize("tooltip.tacz.attachment.yaw.support",locale);
+    auto packName=packs.packDisplayName(id,locale);
+    if (!packName.empty()) out.lowerLines.push_back(attachmentPackFooter(packName)+"§r");
+    return out;
 }
 }
 std::string ItemTooltip::text() const {
     std::string out;
     for (auto const& line:lines) { if (!out.empty()) out+='\n'; out+=line; }
+    return out;
+}
+std::vector<std::string> AttachmentRichTooltip::textLines(bool shift) const {
+    auto lines=upperLines;
+    if (shift && supportBanner) lines.push_back("§7"+*supportBanner+"§r");
+    if (!shift && !shiftHint.empty()) lines.push_back(shiftHint);
+    lines.insert(lines.end(),lowerLines.begin(),lowerLines.end());
+    return lines;
+}
+AttachmentRichTooltip buildAttachmentTooltip(GunPackRegistry const& packs,ResourceId const& id,std::string const& locale,
+    TooltipState const& state,std::string const& customName,std::span<std::string const> lore) {
+    auto entry=packs.attachment(id);
+    auto out=attachmentText(packs,id,entry,locale,state,customName);
+    if (entry) forEachSupportedGun(packs,*entry,[&](ResourceId const& gun) {
+        out.supportedGuns.push_back({gun,itemIcon(packs,{ItemKind::Gun,gun})});
+    });
+    for (auto const& line:lore) out.lowerLines.push_back("§r§7"+line+"§r");
+    // Match the native hover's line splitting so multiline pack text or lore
+    // contributes its full height to the sections around the icon grid.
+    out.upperLines=tooltipLines(ItemTooltip{std::move(out.upperLines),std::nullopt}.text());
+    out.lowerLines=tooltipLines(ItemTooltip{std::move(out.lowerLines),std::nullopt}.text());
     return out;
 }
 std::vector<std::string> tooltipLines(std::string_view text) {
@@ -211,27 +251,31 @@ ItemTooltip buildItemTooltip(GunPackRegistry const& packs,ItemIdentity const& id
     ItemTooltip out;
     auto tr=[&](std::string const& key) { return packs.localize(key,locale); };
     auto line=[&](std::string s) { out.lines.push_back(std::move(s)+"§r"); };
+    if (identity.kind==ItemKind::Attachment) {
+        auto entry=packs.attachment(identity.id);
+        auto attachment=attachmentText(packs,identity.id,entry,locale,state,customName);
+        if (!entry || !state.attachmentShift) {
+            out.lines=attachment.textLines(false);
+            return out;
+        }
+        out.lines=std::move(attachment.upperLines);
+        line("§7"+*attachment.supportBanner);
+        size_t count=0;
+        forEachSupportedGun(packs,*entry,[&](ResourceId const& id) {
+            if (count++<AttachmentGunNameLimit) line("§7"+itemName(packs,{ItemKind::Gun,id},locale));
+        });
+        if (count>AttachmentGunNameLimit)
+            line("§7"+argument(tr("tooltip.tacz.attachment.more_guns"),std::to_string(count-AttachmentGunNameLimit)));
+        out.lines.insert(out.lines.end(),attachment.lowerLines.begin(),attachment.lowerLines.end());
+        return out;
+    }
     auto title=customName.empty() ? itemName(packs,identity,locale) : stripFormatting(customName);
     // Java AmmoItem.getName returns the translated component, including the
     // pack's formatting. Keep custom names/gun titles on the existing path.
     if (customName.empty() && identity.kind==ItemKind::Ammo)
         if (auto ammo=packs.ammo(identity.id)) title=tr(ammo->index.name);
-    if (customName.empty() && identity.kind==ItemKind::Attachment)
-        if (auto attachment=packs.attachment(identity.id); attachment && !attachment->index.name.empty()) title=tr(attachment->index.name);
     line("§r§f"+title);
     auto packName=packs.packDisplayName(identity.id,locale);
-    if (identity.kind==ItemKind::Attachment) {
-        if (auto attachment=packs.attachment(identity.id)) {
-            if (!attachment->index.tooltip.empty()) {
-                std::istringstream text(tr(attachment->index.tooltip)); std::string part;
-                while (std::getline(text,part)) line("§7"+part);
-            }
-            auto display=attachment->index.display ? packs.attachmentDisplay(*attachment->index.display) : nullptr;
-            attachmentDetails(out,*attachment,display,packs,locale,state.attachmentShift,state.laserColor);
-            if (!packName.empty()) line(attachmentPackFooter(packName));
-        }
-        return out;
-    }
     if (identity.kind==ItemKind::Ammo) {
         if (auto ammo=packs.ammo(identity.id); ammo && !ammo->index.tooltip.empty()) line("§7"+tr(ammo->index.tooltip));
         line("§9"+tr("itemGroup.tab.tacz.ammo"));
