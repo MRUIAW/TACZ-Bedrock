@@ -195,6 +195,7 @@ public:
         double hue = 0, saturation = 0;
         bool dirty = false;
         int seen = 0; // stored colour (24 bit) last read from the item
+        bool awaitingItemColor = false; // keep previewing an uploaded edit while the item still has the old colour
     };
 
     // Positions to show for `target`. A new entry starts from the stored colour. A clean entry follows the item
@@ -209,6 +210,7 @@ public:
         }
         if (!e->dirty && e->seen != seen) {
             e->seen = seen;
+            e->awaitingItemColor = false;
             if (laser::rgb(laser::encode(e->hue, e->saturation)) != seen) {
                 e->hue = laser::sliderValue(start.hue);
                 e->saturation = laser::sliderValue(start.saturation);
@@ -241,6 +243,7 @@ public:
         for (auto& e : entries_) {
             if (!e.dirty || e.target == keep) continue;
             e.dirty = false;
+            e.awaitingItemColor = laser::rgb(laser::encode(e.hue, e.saturation)) != e.seen;
             out.push_back({e.target, e.hue, e.saturation});
         }
         return out;

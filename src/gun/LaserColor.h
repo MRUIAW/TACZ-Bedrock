@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -115,6 +117,10 @@ inline std::optional<int> decodeInteger(std::string_view text) {
 struct Config {
     int defaultColor = static_cast<int>(0xFFFF0000u);
     bool canEdit = true;
+    int length = 25;
+    float width = 0.008f;
+    float thirdPersonLength = 2.f;
+    float thirdPersonWidth = 0.008f;
 };
 // nullopt when the display has no "laser" object (Java: laserConfig == null).
 inline std::optional<Config> configOf(nlohmann::json const& display) {
@@ -131,6 +137,21 @@ inline std::optional<Config> configOf(nlohmann::json const& display) {
         if (value->is_boolean()) config.canEdit = value->get<bool>();
         else if (value->is_string()) config.canEdit = value->get<std::string>() == "true";
     }
+    auto number = [&](char const* key, double fallback) {
+        auto value = it->find(key);
+        if (value == it->end() || !value->is_number()) return fallback;
+        auto result = value->get<double>();
+        return std::isfinite(result) ? result : 0.0;
+    };
+    auto dimension = [&](char const* key, float fallback) {
+        auto value = number(key, fallback);
+        return std::abs(value) <= std::numeric_limits<float>::max() ? static_cast<float>(value) : 0.f;
+    };
+    config.length = static_cast<int>(std::clamp(number("length", config.length), 0.0,
+        static_cast<double>(std::numeric_limits<int>::max())));
+    config.width = dimension("width", config.width);
+    config.thirdPersonLength = dimension("third_person_length", config.thirdPersonLength);
+    config.thirdPersonWidth = dimension("third_person_width", config.thirdPersonWidth);
     return config;
 }
 

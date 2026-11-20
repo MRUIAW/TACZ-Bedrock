@@ -28,6 +28,7 @@
 #include "client/sound/GunSound.h"
 #include "lua/AnimationStateMachine.h"
 #include "gun/DrawRules.h"
+#include "gun/LaserColor.h"
 #include "model/WalkDistance.h"
 #include "model/FunctionalBones.h"
 #include "model/AttachmentRenderState.h"
@@ -57,6 +58,8 @@ struct Session {
     std::optional<nbt::GunItemState> itemState;
     std::unique_ptr<CompoundTag> itemNbt;
     pack::RenderAttachments attachments{};
+    std::optional<int> gunLaserColor;
+    std::array<std::optional<int>, gun::RenderAttachmentSlots> attachmentLaserColors{};
     uint64_t attachmentGeneration=0;
     lua::AnimationContext context;
     pack::GunEntry const* entry = nullptr;
@@ -159,6 +162,8 @@ void refresh() {
     if (!hand.puttingAway) {
         session->itemState = gun;
         auto const& tag = player->getSelectedItem().mUserData;
+        auto read = [&](auto const& path, auto const& key, int mode) { return nbt::readNbt(tag.get(), path, key, mode); };
+        session->gunLaserColor = gun::laser::stored(read, "");
         // Native inventory writes replace/copy user data. Compare only the six compound
         // values against our existing immutable snapshot: pointer identity is insufficient.
         // No JSON traversal or resource lookup on unchanged frames, even when ammo changes.
@@ -172,13 +177,15 @@ void refresh() {
             changed=before!=after || (before && !(*previous)[key].get<CompoundTag>().equals((*tag)[key].get<CompoundTag>()));
         }
         if (changed) {
-            auto read=[&](auto const& path,auto const& key,int mode) { return nbt::readNbt(tag.get(),path,key,mode); };
             auto installed=gun::readInstalledAttachments(&data.allowAttachmentTypes,read);
             session->attachments=pack::resolveRenderAttachments(TaczMod::getInstance().gunPacks(),installed);
             static std::set<std::string> warned;
-            for (size_t i=0;i<installed.size();++i) if (!installed[i].empty() && !session->attachments[i]
-                && warned.insert(installed[i]).second)
-                logger().warn("[attachment-unavailable] id={} unknown or wrong slot; retaining default geometry (once)",installed[i]);
+            for (size_t i=0;i<installed.size();++i) {
+                session->attachmentLaserColors[i] = session->attachments[i]
+                    ? gun::laser::stored(read, gun::AttachmentTypes[i].constant) : std::nullopt;
+                if (!installed[i].empty() && !session->attachments[i] && warned.insert(installed[i]).second)
+                    logger().warn("[attachment-unavailable] id={} unknown or wrong slot; retaining default geometry (once)",installed[i]);
+            }
             session->attachmentGeneration=generation;
         }
         session->itemNbt = tag ? tag->clone() : nullptr;
@@ -413,6 +420,9 @@ void update() {
     published.muzzleFlashScale=session && session->itemState
         ? pack::attachmentFlashScale(TaczMod::getInstance().gunPacks(),session->entry->data,session->itemState->attachments) : 1.f;
     if (debug::freezePose && currentGun == publishedGun && published.world == world) return;
+    // Colour changes do not invalidate the gun's geometry or animated bone frame.
+    published.gunLaserColor = session ? session->gunLaserColor : std::nullopt;
+    published.attachmentLaserColors = session ? session->attachmentLaserColors : decltype(published.attachmentLaserColors){};
     model::GunRenderState renderState;
     pack::RenderAttachments attachments{};
     if (session) {

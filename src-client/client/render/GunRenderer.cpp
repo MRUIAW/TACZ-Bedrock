@@ -2,6 +2,8 @@
 
 #include <exception>
 #include <chrono>
+#include <limits>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -88,8 +90,12 @@
 #include "client/gameplay/ClientAim.h"
 #include "client/render/PlayerArms.h"
 #include "client/render/SkinTextureSource.h"
+#include "client/ui/RefitScreen.h"
+#include "model/AmmoVisual.h"
+#include "model/BulletHole.h"
 #include "model/GeoModel.h"
 #include "model/GunModelRules.h"
+#include "model/LaserBeam.h"
 #include "model/AttachmentPlacement.h"
 #include "model/ScopeWindow.h"
 #include "model/ScopePerformance.h"
@@ -229,6 +235,9 @@ struct GunVisual {
     model::shell::Queue shells;
     std::optional<pack::MuzzleFlash> muzzleSettings;
     int muzzleBone=-1;
+    int laserBone = -1;
+    std::vector<int> laserBones;
+    std::optional<gun::laser::Config> laserConfig;
     model::muzzle::State muzzle;
     std::unique_ptr<GunVisual> muzzleAsset;
     bool muzzleAssetAttempted=false,muzzleMissingLogged=false,muzzleBackendWarning=false;
@@ -364,6 +373,20 @@ model::muzzle::ResolutionDiagnostic muzzleResolutionDiagnostic; // guarded by ca
 model::muzzle::LayerDiagnostic muzzleLayerDiagnostic; // guarded by cacheMutex; not persisted
 model::muzzle::ResolutionDiagnostic muzzleRtxDrawDiagnostic; // guarded by cacheMutex; once per world
 
+struct LaserResources {
+    struct MeshEntry {
+        std::pair<uint32_t, bool> key;
+        mce::Mesh mesh;
+    };
+    std::list<MeshEntry> meshes; // most recently drawn first
+    std::unique_ptr<ResourceLocation> location;
+    std::weak_ptr<mce::TextureGroup> owner;
+    TextureVariant texture;
+    bool failed = false;
+};
+auto& laserResources = *new LaserResources;
+uint64_t laserLoggedWorld = 0;
+
 void releaseVisual(GunVisual& visual) {
     if (visual.muzzleAsset) releaseVisual(*visual.muzzleAsset);
     visual.muzzleAsset.reset(); visual.muzzle.clear();
@@ -385,6 +408,12 @@ void releaseVisual(GunVisual& visual) {
 void releaseResources(char const* reason) {
     muzzleOffsetCache.clear();
     for (auto& material:muzzleMaterials) material.reset();
+    laserResources.meshes.clear();
+    laserResources.texture = {};
+    if (auto owner = laserResources.owner.lock(); owner && laserResources.location) {
+        owner->unloadTexture(*laserResources.location, false);
+    }
+    laserResources = {};
     releasePlayerArms(reason);
     for (auto& [id, visual] : cache) {
         releaseVisual(visual);
@@ -603,6 +632,8 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId) {
         visual.shellSettings=display->shell;
         visual.muzzleSettings=display->muzzleFlash;
         visual.muzzleBone=visual.model.find("muzzle_flash");
+        visual.laserBone = model::laser::gunLaserBone(visual.model);
+        visual.laserConfig = gun::laser::configOf(display->raw);
         visual.enableTransparency=display->enableTransparency;
         visual.idleModelFov=display->modelFov;
         visual.zoomModelFov=display->zoomModelFov;
@@ -949,15 +980,26 @@ GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& i
     if (!inserted) { ++counters.cacheHits; return asset.failed ? nullptr : &asset; }
     ++counters.cacheMisses;
     try {
-        auto loaded=pack::loadAttachmentAssets(TaczMod::getInstance().gunPacks(),id);
+        auto const& packs = TaczMod::getInstance().gunPacks();
+        auto loaded=pack::loadAttachmentAssets(packs,id);
         asset.model=std::move(loaded.model);
+        asset.laserBones = model::laser::attachmentLaserBones(asset.model);
+        auto const* entry = packs.attachment(id);
+        if (entry && entry->index.display) {
+            if (auto const* display = packs.attachmentDisplay(*entry->index.display)) {
+                asset.laserConfig = gun::laser::configOf(display->raw);
+            }
+        }
         asset.acog=id==pack::ResourceId{"tacz","scope_acog_ta31"}
             && asset.model.find("ocular")>=0 && asset.model.find("scope_body")>=0 && asset.model.find("scope_view")>=0;
         asset.rigid=model::compileRigidGunModel(asset.model);
         auto visibility=asset.acog ? model::scope::acogVisibility : model::attachmentVisibility;
         model::evaluateBoneFrame(asset.model,asset.rigid,{},visibility,asset.frame);
         asset.vertices=model::bake(asset.model,visibility);
-        if (asset.vertices.empty()) throw std::runtime_error("empty physical attachment mesh");
+        if (asset.vertices.empty()) {
+            if (!asset.laserBones.empty()) return &asset;
+            throw std::runtime_error("empty physical attachment mesh");
+        }
         // Attachments use Java entityCutout, independently of gun display transparency.
         if (!uploadTexture(client,loaded.png,"attachment/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset))
             throw std::runtime_error("attachment texture upload failed");
@@ -1226,7 +1268,7 @@ size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& cont
         }
         if (!gun.frame.parentVisible[bone]) continue;
         auto* asset=attachmentVisualFor(context.mClientInstance,*pose.attachments[slot]);
-        if (!asset) continue;
+        if (!asset || asset->vertices.empty()) continue;
         try {
             if (path==0) {
                 if (!asset->mesh || asset->meshTwoSided!=twoSided) buildMesh(screen,*asset,twoSided);
@@ -1271,6 +1313,132 @@ size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& cont
     return calls;
 }
 
+void uploadLaserTexture(IClientInstance& client) {
+    auto png = TaczMod::getInstance().gunPacks().readFile(
+        "assets/tacz/textures/entity/beam.png", pack::ResourceLookup::Direct);
+    if (!png || png->size() > std::numeric_limits<int>::max()) throw std::runtime_error("missing or oversized beam PNG");
+    int width = 0, height = 0, channels = 0;
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+        stbi_load_from_memory(reinterpret_cast<stbi_uc const*>(png->data()), static_cast<int>(png->size()),
+            &width, &height, &channels, 4), stbi_image_free);
+    if (!pixels) throw std::runtime_error("invalid beam PNG");
+    mce::Image image(static_cast<uint32_t>(width), static_cast<uint32_t>(height), mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
+    image.mAlphaUsage = mce::AlphaUsage::Transparent;
+    image.setRawImage(mce::Blob(pixels.get(), static_cast<size_t>(width) * height * 4));
+
+    auto group = client.getTextureGroup();
+    if (!group) throw std::runtime_error("beam texture group unavailable");
+    auto name = fmt::format("tacz/runtime/{}/{}/laser-beam", resourceKey->world, resourceSerial);
+    laserResources.location = std::make_unique<ResourceLocation>(Core::PathView(name), ResourceFileSystem::Raw);
+    laserResources.owner = group;
+    auto& texture = uploadGunImage(*group, *laserResources.location, std::move(image));
+    laserResources.texture = mce::TexturePtr(texture, *laserResources.location, cg::TextureSetLayerType::Color);
+}
+
+mce::Mesh const& laserMesh(ScreenContext& screen, int color, bool fadeOut) {
+    auto key = std::pair{static_cast<uint32_t>(gun::laser::rgb(color)), fadeOut};
+    auto& meshes = laserResources.meshes;
+    auto cached = std::find_if(meshes.begin(), meshes.end(), [&](auto const& entry) { return entry.key == key; });
+    if (cached != meshes.end()) {
+        meshes.splice(meshes.begin(), meshes, cached);
+        return meshes.front().mesh;
+    }
+
+    auto vertices = model::laser::unitBeamVertices(fadeOut);
+    auto rgb = model::laser::normalizedRgb(color);
+    Tessellator batch(screen.tessellator.mBufferResourceService);
+    batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(vertices.size()), false);
+    for (auto const& v : vertices) {
+        batch.color(rgb.r, rgb.g, rgb.b, v.alpha);
+        batch.mNextUV[0] = v.uv;
+        batch.mNextUV[1] = model::ammo::lightUV(15);
+        batch.mNextNormal = glm::vec4(v.normal, 0);
+        batch.mNextPBRTextureIdx = 65535;
+        batch.vertex(v.pos.x, v.pos.y, v.pos.z);
+    }
+    constexpr auto fields = static_cast<SupplementaryFieldAutoGenerationMode>(3);
+    auto mesh = batch.end(Tessellator::UploadMode::Buffered, "tacz laser beam", fields);
+    if (!mesh.isValid() || mesh.mMeshData->mTangents->size() != vertices.size()) {
+        throw std::runtime_error("invalid beam mesh or tangents");
+    }
+    meshes.emplace_front(key, std::move(mesh));
+    constexpr size_t MeshLimit = 24;
+    if (meshes.size() > MeshLimit) meshes.pop_back();
+    return meshes.front().mesh;
+}
+
+struct LaserPreview {
+    std::optional<int> gun;
+    std::array<std::optional<int>, gun::RenderAttachmentSlots> attachments{};
+};
+
+void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& context, LocalPlayer& player,
+    GunVisual const& visual, anim::Snapshot const& pose, LaserPreview const& preview) {
+    if (laserResources.failed) return;
+    auto& client = context.mClientInstance;
+    auto& screen = context.mScreenContext;
+    mce::MaterialPtr const* material = nullptr;
+    size_t submitted = 0;
+    auto emit = [&](glm::mat4 const& anchor, model::laser::BeamDimensions dimensions, int color) {
+        if (!material) {
+            auto* light = client.getLightTexture();
+            if (!light) return;
+            material = gunMaterial(7, renderer, client);
+            if (!material) return;
+            if (!laserResources.location) uploadLaserTexture(client);
+            BrightnessPair full;
+            full.sky->mValue = 15;
+            full.block->mValue = 15;
+            ActorShaderManager::setupShaderParameters(screen, player.getDimensionBlockSource(), full, glm::vec4(1),
+                1.f, false, *light, Vec2{1, 1}, Vec4{0, 0, 0, 0});
+        }
+        auto const& mesh = laserMesh(screen, color, true);
+        auto matrix = screen.camera.worldMatrixStack->push(false);
+        matrix.stack->_isDirty = true;
+        matrix.mat->_m = matrix.mat->_m.get() * glm::scale(anchor, glm::vec3(dimensions.width, dimensions.width, dimensions.length));
+        try {
+            model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
+            mesh.renderMesh(screen, *material, laserResources.texture, 0, static_cast<uint>(mesh.mMeshData->mPositions->size()),
+                OffscreenCaptureDescription{}, nullptr);
+        } catch (...) { pop(matrix); throw; }
+        pop(matrix);
+        ++submitted;
+    };
+
+    try {
+        int bone = visual.laserBone;
+        if (bone >= 0 && visual.frame.parentVisible[bone]) {
+            if (auto dimensions = model::laser::firstPersonDimensions(visual.laserConfig)) {
+                int color = model::laser::resolveColor(preview.gun, gun::laser::resolve(pose.gunLaserColor, visual.laserConfig));
+                emit(visual.frame.world[bone], *dimensions, color);
+            }
+        }
+        for (size_t slot = 0; slot < pose.attachments.size(); ++slot) {
+            if (!pose.attachments[slot]) continue;
+            int locator = visual.model.find(std::string(gun::AttachmentTypes[slot].serialized) + "_pos");
+            if (locator < 0 || !visual.frame.parentVisible[locator]) continue;
+            auto* asset = attachmentVisualFor(client, *pose.attachments[slot]);
+            if (!asset || asset->laserBones.empty()) continue;
+            auto dimensions = model::laser::firstPersonDimensions(asset->laserConfig);
+            if (!dimensions) continue;
+            int color = model::laser::resolveColor(preview.attachments[slot],
+                gun::laser::resolve(pose.attachmentLaserColors[slot], asset->laserConfig));
+            auto placement = model::attachmentPlacement(visual.frame.world[locator]);
+            for (int beamBone : asset->laserBones) {
+                if (asset->frame.parentVisible[beamBone]) emit(placement * asset->frame.world[beamBone], *dimensions, color);
+            }
+        }
+    } catch (std::exception const& e) {
+        laserResources.failed = true;
+        logger().warn("[laser-beam] world={} resource={} render failed: {}", pose.world, resourceSerial, e.what());
+    }
+    if (submitted && laserLoggedWorld != pose.world) {
+        laserLoggedWorld = pose.world;
+        logger().info("[laser-beam] submitted {} beam(s) gun={} world={} backend={}",
+            submitted, pose.gun->toString(), pose.world, resourceKey->lighting);
+    }
+}
+
 bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, HandTurnBase const& handBase) {
     auto callStart=std::chrono::steady_clock::now();
     auto session = shooter::worldToken();
@@ -1282,6 +1450,16 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     auto* player = client.getLocalPlayer();
     if (!player) return false;
     auto gunId = pose.gun;
+    LaserPreview laserPreview;
+    // Read UI state before taking the GPU cache lock so the two locks never nest here.
+    if (!pose.puttingAway && model::refitview::controller().snapshot().open) {
+        laserPreview.gun = refit::previewLaserColor(*gunId, "");
+        for (size_t slot = 0; slot < pose.attachments.size(); ++slot) {
+            if (pose.attachments[slot]) {
+                laserPreview.attachments[slot] = refit::previewLaserColor(*gunId, gun::AttachmentTypes[slot].constant);
+            }
+        }
+    }
 
     auto& screen = context.mScreenContext;
     auto textures = client.getTextureGroup();
@@ -1679,6 +1857,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         counters.skin.lockBusy += skinAfter.lockBusy - skinBefore.lockBusy;
         counters.skin.pixelCopies += skinAfter.pixelCopies - skinBefore.pixelCopies;
         counters.skin.pixelBytes += skinAfter.pixelBytes - skinBefore.pixelBytes;
+        drawLaserBeams(renderer, context, *player, *visual, pose, laserPreview);
     } catch (...) {
         pop(world);
         throw;

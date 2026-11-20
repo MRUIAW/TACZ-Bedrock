@@ -839,4 +839,10 @@ void disable() {
     clearState();
     retired.reset();
 }
+
+std::optional<int> previewLaserColor(pack::ResourceId const& gunId, std::string_view slotType) {
+    std::lock_guard lock(mutex);
+    if (!scene || closing || openedGun != gunId) return std::nullopt;
+    return buttons::previewLaserColor(slotType);
+}
 } // namespace tacz::client::refit

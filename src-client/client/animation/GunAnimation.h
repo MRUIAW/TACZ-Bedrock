@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -51,6 +52,8 @@ struct Snapshot {
     animation::Pose pose;
     model::GunRenderState renderState;
     pack::RenderAttachments attachments{};
+    std::optional<int> gunLaserColor;
+    std::array<std::optional<int>, gun::RenderAttachmentSlots> attachmentLaserColors{};
     uint64_t        revision = 0;
     uint64_t shellEpoch=0; // changes even on switching slots with the same gun ID
     int dimension=0;

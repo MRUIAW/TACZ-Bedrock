@@ -2,6 +2,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <glm/vec2.hpp>
 #include "model/RefitScreenModel.h"
@@ -54,6 +55,9 @@ struct Upload {
 // Edited colours not uploaded yet, each returned once. all = false leaves out the target whose sliders are on
 // screen (it may still be edited); true is for closing.
 std::vector<Upload> takeUploads(bool all);
+
+// The edited colour for a render target. Call under the RefitScreen mutex.
+std::optional<int> previewLaserColor(std::string_view slotType);
 
 // Draws the columns and sliders. Returns the tooltip text while the pointer is over a button that has one.
 std::optional<std::string> draw(MinecraftUIRenderContext& context, Font& font, glm::vec2 pointer, bool enabled, std::string const& locale);

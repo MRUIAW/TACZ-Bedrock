@@ -193,6 +193,14 @@ std::vector<Upload> takeUploads(bool all) {
     return out;
 }
 
+std::optional<int> previewLaserColor(std::string_view slotType) {
+    auto target = slotType.empty() ? std::optional{mb::GunTarget} : gr::typeIndex(slotType);
+    if (!target) return std::nullopt;
+    auto entry = st.editor.get(*target);
+    if (!entry || (!entry->dirty && !entry->awaitingItemColor)) return std::nullopt;
+    return laser::rgb(laser::encode(entry->hue, entry->saturation));
+}
+
 std::optional<std::string> draw(MinecraftUIRenderContext& context, Font& font, glm::vec2 pointer, bool enabled, std::string const& locale) {
     if (st.panel.buttons.empty() && !st.panel.slidersShown) return std::nullopt;
     float const k = st.scale;

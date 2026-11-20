@@ -65,6 +65,7 @@ inline Visit gunVisibility(Bone const& bone, Bone const* parent, GunRenderState 
     }
     // Drawn by LeftHandRender / RightHandRender / MuzzleFlashRender / ShellRender instead.
     if (n == "lefthand_pos" || n == "righthand_pos" || n == "muzzle_flash" || detail::isShellNode(n)) return Visit::Hide;
+    if (n == "laser_beam") return Visit::Hide;
     // Only visible while an animation keyframes it (ModelAdditionalMagazineListener).
     if (n == "additional_magazine") return state.additionalMagazine ? Visit::Draw : Visit::Hide;
     if (n == "bullet_in_barrel") return state.bulletInBarrel ? Visit::Draw : Visit::Hide;
