@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.116] - 2026-11-21
+
+### Changed
+- Self-drawn attachment tooltips in the inventory and all hover tooltips on the refit screen now match Bedrock's live tooltip style. They capture the active `HoverTextRenderer` nine-slice layer and texture path at runtime (defaulting to `textures/ui/purpleBorder` from the active resource pack stack before any inventory hover), apply native `(textW + 9, textH + 8)` sizing and `+(5, 5)` text insets without shadow, flip to the left of the cursor near the right edge, and fall back to the solid frame only when texture data is unavailable.
+
 ## [0.4.115] - 2026-11-21
 
 ### Added

@@ -35,4 +35,4 @@
 
 - hi2 单人世界使用 TaCZ 0.4.115 / LeviLamina 26.60.8，UI 视口为 640×346，GUI 缩放为 6。F9 开启了 5 次采样，最后一轮正常到期。日志还确认进入世界后注册了 `/tacztooltip`，本轮使用 F9 采样。
 - `tacz:hk416d`、`tacz:762x39` 和 `minecraft:diamond` 的原生提示均记录到 `textures/ui/purpleBorder`。贴图为 16×16，九宫格四边均为 4，U/V 分割均为 `(0,0.25,0.75,1)`。字体缩放为 1，`wrapHeight=10`，无阴影。三个样本的框宽均比字号 1 的测宽多 9，框高分别为 138、38、18，对应 13、3、1 行。
-- 背包在 Shift 两种状态下均采到 `inventory-self`，展开和收起的瞬时画面需目测确认。改装界面采到收起的 `tacz:scope_acog_ta31` 和展开的 `ccrp:laser_peq15`，尚缺同一配件两种状态的对照。改装日志累计记录 2 次安装和 1 次卸下成功，音效是否听到待确认。
+- 背包在 Shift 两种状态下均采到 `inventory-self`，用户确认原地按住、松开 Shift 展开和收起过程无闪烁或跳框。改装界面采到收起的 `tacz:scope_acog_ta31` 和展开的 `ccrp:laser_peq15`。改装日志累计记录 2 次安装和 1 次卸下成功，卸下音效是否听到待确认。
