@@ -1,8 +1,10 @@
 #include "pack/ItemTooltip.h"
 #include "pack/AttachmentCompatibility.h"
 #include "gun/AttachmentEffects.h"
+#include "gun/LaserColor.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <iomanip>
 #include <sstream>
 namespace tacz::pack {
@@ -37,8 +39,28 @@ int modifierDirection(Json const& value,double sample,bool rounded=false) {
     if (rounded) result=std::floor(result+.5); // Java Math.round
     return result>sample ? 1 : result<sample ? -1 : 0;
 }
+std::string rgbHex(int color) {
+    char text[8]; std::snprintf(text,sizeof text,"#%06X",static_cast<unsigned>(color)&0xFFFFFFu);
+    return text;
+}
+// A tooltip line can only carry the 16 legacy formatting colours, so the 24-bit laser colour is
+// approximated by the nearest one (squared RGB distance). Black and dark blue are skipped: they
+// are unreadable on the dark tooltip box.
+std::string nearestLegacyColor(int color) {
+    struct Legacy { char code; int rgb; };
+    constexpr Legacy palette[]={{'2',0x00AA00},{'3',0x00AAAA},{'4',0xAA0000},{'5',0xAA00AA},{'6',0xFFAA00},
+        {'7',0xAAAAAA},{'8',0x555555},{'9',0x5555FF},{'a',0x55FF55},{'b',0x55FFFF},{'c',0xFF5555},{'d',0xFF55FF},{'e',0xFFFF55},{'f',0xFFFFFF}};
+    auto channel=[](int rgb,int shift) { return (rgb>>shift)&0xFF; };
+    char best='f'; long bestDistance=-1;
+    for (auto const& candidate:palette) {
+        long distance=0;
+        for (int shift:{16,8,0}) { long d=channel(color,shift)-channel(candidate.rgb,shift); distance+=d*d; }
+        if (bestDistance<0 || distance<bestDistance) { best=candidate.code; bestDistance=distance; }
+    }
+    return std::string("§")+best;
+}
 void attachmentDetails(ItemTooltip& out,AttachmentEntry const& entry,AttachmentDisplay const* display,
-                       GunPackRegistry const& packs,std::string const& locale,bool shift) {
+                       GunPackRegistry const& packs,std::string const& locale,bool shift,std::optional<int> laserColor) {
     auto line=[&](std::string const& color,std::string const& key) { out.lines.push_back(color+packs.localize(key,locale)+"§r"); };
     auto const& data=entry.data;
     auto const& raw=data.modifier;
@@ -54,6 +76,12 @@ void attachmentDetails(ItemTooltip& out,AttachmentEntry const& entry,AttachmentD
         signedLine("flash_hider",*data.flashHider>1 ? 1 : *data.flashHider<1 ? -1 : 0,false);
     if (data.smokeHider && std::isfinite(*data.smokeHider) && *data.smokeHider>=0)
         signedLine("smoke_hider",*data.smokeHider>1 ? 1 : *data.smokeHider<1 ? -1 : 0,false);
+    // Java: a stored colour wins, else the display's laser config default; no laser config and no stored colour = no line.
+    auto laserConfig=display ? gun::laser::configOf(display->raw) : std::nullopt;
+    if (laserColor || laserConfig) {
+        int rgb=gun::laser::rgb(laserColor ? *laserColor : laserConfig->defaultColor);
+        out.lines.push_back(nearestLegacyColor(rgb)+argument(packs.localize("tooltip.tacz.attachment.laser.color",locale),rgbHex(rgb))+"§r");
+    }
     if (entry.index.type=="scope" && display && display->zoom) {
         std::string zoom;
         for (float value:*display->zoom) {
@@ -173,7 +201,7 @@ ItemTooltip buildItemTooltip(GunPackRegistry const& packs,ItemIdentity const& id
                 while (std::getline(text,part)) line("§7"+part);
             }
             auto display=attachment->index.display ? packs.attachmentDisplay(*attachment->index.display) : nullptr;
-            attachmentDetails(out,*attachment,display,packs,locale,state.attachmentShift);
+            attachmentDetails(out,*attachment,display,packs,locale,state.attachmentShift,state.laserColor);
             if (!packName.empty()) line("§9§o"+packName);
         }
         return out;

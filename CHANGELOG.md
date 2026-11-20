@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.111] - 2026-11-20
+
+### Fixed
+- Laser attachments now show the laser colour line in their tooltip (Java `ClientAttachmentItemTooltip`): `Laser Color: #RRGGBB`, using the colour stored on the item when there is one and the display's `laser.default_color` otherwise, placed after the recoil push, flash hider and smoke hider lines and before the zoom line. Attachments without a laser config and without a stored colour show no line. The refit screen tooltip passes the installed or listed attachment's own colour.
+- Limitation: the tooltip text can only carry the 16 legacy colour codes, so the line is tinted with the nearest of them (black and dark blue are skipped because they are unreadable on the dark box). The hex text is exact. True 24-bit colouring would need per-line colour support in both tooltip renderers.
+- Not a bug: the title of `tacz:laser_peq15` shows the raw key `tacz.attachment.laser_peq15` because the default pack has no language entry for it, the same as Java.
+
 ## [0.4.110] - 2026-11-18
 
 ### Added
