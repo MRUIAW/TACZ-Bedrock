@@ -26,12 +26,13 @@ struct SliceStyle {
 
     bool valid() const {
         auto validBorder = [](float border) { return std::isfinite(border) && border >= 0.f; };
-        auto validUV = [](std::array<float, 4> const& cuts) {
+        auto validUV = [](std::array<float, 4> const& cuts, float first, float last) {
             return std::all_of(cuts.begin(), cuts.end(), [](float cut) {
                 return std::isfinite(cut) && cut >= 0.f && cut <= 1.f;
-            }) && std::is_sorted(cuts.begin(), cuts.end()) && cuts.back() > cuts.front();
+            }) && std::is_sorted(cuts.begin(), cuts.end())
+                && (first == 0.f || cuts[1] > cuts[0]) && cuts[2] > cuts[1] && (last == 0.f || cuts[3] > cuts[2]);
         };
-        return validBorder(w) && validBorder(e) && validBorder(n) && validBorder(s) && validUV(u) && validUV(v);
+        return validBorder(w) && validBorder(e) && validBorder(n) && validBorder(s) && validUV(u, w, e) && validUV(v, n, s);
     }
 };
 

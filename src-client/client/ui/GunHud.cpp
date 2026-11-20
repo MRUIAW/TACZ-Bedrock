@@ -1040,7 +1040,7 @@ bool drawTooltip(MinecraftUIRenderContext& context,Font& bitmapFont,std::span<st
     TooltipSurface surface,NinePatchLayer const* layer) {
     if (lines.empty() || !std::isfinite(alpha) || alpha<=0) return false;
 
-    float width=0;
+    float width = 1.f;
     for (auto const& line:lines) width=std::max(width,float(context.getLineLength(bitmapFont,line,1,false)));
     float const lineHeight=bitmapFont.getWrapHeight();
     auto const box=tip::computeTooltipLayout(cursorX,cursorY,width,lineHeight,lines.size(),viewportW,viewportH);
