@@ -1,9 +1,12 @@
 #include "client/ui/GunHud.h"
 #include "client/ui/UiImages.h"
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <limits>
 #include <memory>
@@ -70,6 +73,7 @@
 #include "ll/api/memory/Hook.h"
 #include "mc/client/gui/controls/renderers/InventoryItemRenderer.h"
 #include "mc/client/gui/controls/renderers/HoverTextRenderer.h"
+#include "mc/client/gui/components/NinePatchLayer.h"
 #include "mc/client/gui/controls/renderers/FlyingItem.h"
 #include "mc/client/gui/controls/renderers/FlyingItemRenderer.h"
 #include "mc/world/containers/SlotData.h"
@@ -149,6 +153,19 @@ int tooltipUpdateHookCode=-1;
 uint64_t tooltipUpdateStart=0,tooltipSlotUpdateStart=0; // tooltipDiagMutex
 unsigned tooltipDiagLines=0;
 std::set<std::string> tooltipDiagEdges;
+enum class TooltipStyleKind { Gun, Ammo, NativeAttachment, Other, Inventory, Refit, Count };
+constexpr unsigned TooltipStyleMaxLines=12;
+constexpr size_t TooltipStyleMaxTextBytes=4096;
+constexpr std::array TooltipStyleNames{"native-gun","native-ammo","native-attachment","native-other","inventory-self","refit-self"};
+std::array<unsigned,static_cast<size_t>(TooltipStyleKind::Count)> tooltipStyleSamples{};
+std::atomic<unsigned> tooltipStyleRemaining{0};
+std::map<std::string,pack::ItemKind,std::less<>> tooltipStyleItems; // tooltipDiagMutex
+uint64_t tooltipStyleWorld=0,tooltipStyleWindow=0; // tooltipDiagMutex
+
+bool tooltipStyleActive() {
+    return tooltipStyleRemaining.load(std::memory_order_relaxed) && nowMs()<tooltipDiagUntil.load(std::memory_order_relaxed);
+}
+
 void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t owner=0) {
     if (!tooltipDiagUntil.load(std::memory_order_relaxed)) return;
     std::lock_guard lock(tooltipDiagMutex);
@@ -162,7 +179,7 @@ void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t o
     // One summary per second plus a bounded set of edges, never per-frame logs.
     bool edge=std::string_view(phase)!="font" && tooltipDiagLines<16 && tooltipDiagEdges.insert(key).second;
     if (expired || now-tooltipDiagLast>=1000 || (edge && tooltipDiagLines<16)) {
-        if (tooltipDiagLines<60 || expired) { // reserve armed/END hook summaries within 64 total lines
+        if (tooltipDiagLines<60-TooltipStyleMaxLines || expired) { // reserve armed/END and style samples within 64 lines
             logger().info("[tooltip-diag] elapsedMs={} phase={} id/control={} owner={} shift={} queueShift={} asyncShift={} generate={} render={} font={} update={} slotUpdate={} updateHook={} thread={}{}",
                 now-tooltipDiagStart,phase,id,owner,shift,
                 ((GetKeyState(VK_LSHIFT)|GetKeyState(VK_RSHIFT))&0x8000)!=0,
@@ -180,6 +197,8 @@ void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t o
             tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateCalls.load()-tooltipUpdateStart,
             tooltipSlotUpdateCalls.load()-tooltipSlotUpdateStart,tooltipUpdateHookCode);
         tooltipDiagUntil=0;
+        tooltipStyleRemaining=0;
+        tooltipStyleItems.clear();
     }
 }
 std::atomic<bool> nativeAttachmentTooltip{true};
@@ -196,6 +215,141 @@ uint64_t tooltipWorld=0;
 thread_local bool tooltipRendering=false;
 struct TooltipImage { float x,y; std::string path; };
 thread_local std::optional<TooltipImage> tooltipImage;
+
+struct TooltipStyleTicket {
+    uint64_t window,world;
+    TooltipStyleKind kind;
+    bool shift;
+};
+
+unsigned tooltipStyleBit(TooltipStyleTicket const& ticket) {
+    return ticket.kind>=TooltipStyleKind::Inventory && ticket.shift ? 2 : 1;
+}
+
+std::optional<TooltipStyleTicket> tooltipStyleTicket(TooltipStyleKind kind,bool shift,std::string_view text={}) {
+    if (!tooltipStyleActive()) return std::nullopt;
+    auto const generation=shooter::worldToken();
+    std::lock_guard lock(tooltipDiagMutex);
+    if (!generation || !tooltipStyleActive()) return std::nullopt;
+    if (kind==TooltipStyleKind::Other && tooltipStyleWorld==generation && text.size()<=TooltipStyleMaxTextBytes) {
+        auto it=tooltipStyleItems.find(text);
+        if (it!=tooltipStyleItems.end()) {
+            switch (it->second) {
+            case pack::ItemKind::Gun: kind=TooltipStyleKind::Gun; break;
+            case pack::ItemKind::Ammo: kind=TooltipStyleKind::Ammo; break;
+            case pack::ItemKind::Attachment: kind=TooltipStyleKind::NativeAttachment; break;
+            }
+        }
+    }
+    TooltipStyleTicket const ticket{tooltipStyleWindow,generation,kind,shift};
+    if (tooltipStyleSamples[static_cast<size_t>(kind)] & tooltipStyleBit(ticket)) return std::nullopt;
+    return ticket;
+}
+
+void logTooltipStyle(TooltipStyleTicket const& ticket,std::string geometry,std::string details={}) {
+    std::lock_guard lock(tooltipDiagMutex);
+    if (ticket.window!=tooltipStyleWindow || ticket.world!=shooter::worldToken() || !tooltipStyleActive()) return;
+    auto& samples=tooltipStyleSamples[static_cast<size_t>(ticket.kind)];
+    auto const bit=tooltipStyleBit(ticket);
+    if (samples & bit) return;
+    samples|=bit;
+    tooltipStyleRemaining.fetch_sub(details.empty() ? 1 : 2,std::memory_order_relaxed);
+    auto const source=TooltipStyleNames[static_cast<size_t>(ticket.kind)];
+    logger().info("[tooltip-style] world={} source={} shift={} {}",ticket.world,source,ticket.shift,geometry);
+    if (!details.empty()) logger().info("[tooltip-style] world={} source={} shift={} {}",ticket.world,source,ticket.shift,details);
+}
+
+struct TooltipStyleFontDraw {
+    size_t bytes;
+    std::array<unsigned char,16> prefix;
+    float x,y;
+    mce::Color color,reset,dark;
+    bool shadow,darken;
+    float padding,wrapHeight,fontScale;
+    std::optional<int> widthAtOne;
+};
+
+struct TooltipStyleFontSample {
+    std::array<TooltipStyleFontDraw,2> draws{};
+    size_t count=0;
+};
+
+thread_local TooltipStyleFontSample* tooltipStyleFontSample=nullptr;
+struct TooltipStyleFontScope {
+    TooltipStyleFontSample* previous;
+    explicit TooltipStyleFontScope(TooltipStyleFontSample* sample) : previous(tooltipStyleFontSample) { tooltipStyleFontSample=sample; }
+    ~TooltipStyleFontScope() { tooltipStyleFontSample=previous; }
+};
+
+std::string tooltipStyleColor(mce::Color color) { return fmt::format("({},{},{},{})",color.r,color.g,color.b,color.a); }
+
+std::string tooltipStyleFontDetails(TooltipStyleFontSample const& font) {
+    fmt::memory_buffer result;
+    fmt::format_to(std::back_inserter(result),"fontDrawsCaptured={}",font.count);
+    for (size_t i=0;i<font.count;++i) {
+        auto const& line=font.draws[i];
+        fmt::format_to(std::back_inserter(result)," draw{}={{bytes={} prefixHex=",i,line.bytes);
+        for (size_t j=0;j<std::min(line.bytes,line.prefix.size());++j)
+            fmt::format_to(std::back_inserter(result),"{:02x}",line.prefix[j]);
+        fmt::format_to(std::back_inserter(result)," xy=({},{}) rgba={} reset={} dark={} shadow={} darken={} padding={} wrapHeight={} fontScale={} widthAtOne={}}}",
+            line.x,line.y,tooltipStyleColor(line.color),tooltipStyleColor(line.reset),tooltipStyleColor(line.dark),line.shadow,line.darken,
+            line.padding,line.wrapHeight,line.fontScale,line.widthAtOne ? std::to_string(*line.widthAtOne) : "unavailable");
+    }
+    return fmt::to_string(result);
+}
+
+size_t tooltipStyleLineCount(std::string_view text) {
+    return text.empty() ? 0 : 1+static_cast<size_t>(std::count(text.begin(),text.end(),'\n'));
+}
+
+std::string tooltipStyleLayer(NinePatchLayer const* layer) {
+    if (!layer) return "layer=absent";
+    auto const& desc=layer->desc.get();
+    auto const& texture=layer->texture.get();
+    auto const& location=texture.mResourceLocationPtr;
+    auto const& data=texture.mClientTexture;
+    auto const* image=data ? &data->mTextureDescription.get() : nullptr;
+    std::string_view path;
+    if (location) path=static_cast<std::string const&>(location->mPath.get());
+    fmt::memory_buffer result;
+    fmt::format_to(std::back_inserter(result),"layer=present layerWH=({},{}) excluded={} resource={:?} fs={} textureData={} textureWH=({},{}) imageWH=({},{}) bordersWENS=({},{},{},{}) u=({},{},{},{}) v=({},{},{},{})",
+        layer->w,layer->h,layer->excluded,path.substr(0,256),location ? static_cast<int>(location->mFileSystem) : -1,
+        static_cast<bool>(data),image ? image->mWidth : 0,image ? image->mHeight : 0,
+        desc.imgW,desc.imgH,desc.w,desc.e,desc.n,desc.s,desc.u0,desc.u1,desc.u2,desc.u3,desc.v0,desc.v1,desc.v2,desc.v3);
+    if (std::isfinite(layer->w) && std::isfinite(layer->h) && layer->w>0 && layer->h>0) {
+        for (size_t i=0;i<std::size(layer->quads);++i) {
+            auto const& quad=layer->quads[i].get();
+            fmt::format_to(std::back_inserter(result)," q{}=({},{},{},{}|{},{},{},{})",i,
+                quad.x0,quad.y0,quad.x1,quad.y1,quad.u0,quad.v0,quad.u1,quad.v1);
+        }
+    }
+    return fmt::to_string(result);
+}
+
+void logNativeTooltipStyle(TooltipStyleTicket const& ticket,HoverTextRenderer const& renderer,UIControl const& owner,
+    IClientInstance& client,int pass,TooltipStyleFontSample const& font) {
+    auto const& content=renderer.mContent.get();
+    auto const& formatted=renderer.mFormattedContent.get();
+    if (content.empty() || !(owner.mAlpha>0)) return;
+    auto const box=renderer.mBoxDimensions.get();
+    if (!font.count && !(std::isfinite(box.x) && std::isfinite(box.y) && box.x>0 && box.y>0)) return;
+    auto const cursor=renderer.mCursorPosition.get(),offset=renderer.mOffset.get();
+    auto const gui=client.getGuiData();
+    auto const viewport=gui->mScreenSizeData->clientUIScreenSize.get();
+    logTooltipStyle(ticket,fmt::format("control={:?} pass={} alpha={} viewport=({},{}) guiScale={} maxWidth={} cursor=({},{}) rendererOffset=({},{}) rendererBox=({},{}) contentBytes={} contentLines={} formattedBytes={} formattedLines={} {}",
+        std::string_view(owner.mName.get()).substr(0,128),pass,owner.mAlpha,viewport.x,viewport.y,gui->mGuiScale,
+        renderer.mMaxWidth,cursor.x,cursor.y,offset.x,offset.y,box.x,box.y,content.size(),tooltipStyleLineCount(content),
+        formatted.size(),tooltipStyleLineCount(formatted),tooltipStyleLayer(renderer.mLayer.get())),tooltipStyleFontDetails(font));
+}
+
+void logSelfDrawnTooltipStyle(TooltipStyleTicket const& ticket,IClientInstance& client,std::string_view id,glm::vec2 cursor,
+    float x,float y,float w,float h,float textW,float textH,float inset,float wrapHeight,float scale,float alpha,size_t lines) {
+    auto const gui=client.getGuiData();
+    auto const viewport=gui->mScreenSizeData->clientUIScreenSize.get();
+    logTooltipStyle(ticket,fmt::format("id={:?} viewport=({},{}) guiScale={} cursor=({},{}) boxXYWH=({},{},{},{}) boxOffset=({},{}) textXYWH=({},{},{},{}) lines={} inset={} wrapHeight={} lineAdvance={} scale={} alpha={}",
+        id.substr(0,128),viewport.x,viewport.y,gui->mGuiScale,cursor.x,cursor.y,x,y,w,h,x-cursor.x,y-cursor.y,
+        x+inset,y+inset,textW,textH,lines,inset,wrapHeight,wrapHeight*scale,scale,alpha));
+}
 
 class HitHandler final : public ll::network::PacketHandlerBase<HitHandler,net::HitFeedbackPacket> {
 public:
@@ -568,6 +722,12 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipFont,ll::memory::HookPriority::Normal,Font,&Fon
     ScreenContext& screen,std::string_view str,float x,float y,mce::Color const& color,bool ignore,bool darken,bool symbol,
     mce::MaterialPtr const* material,int caret,bool shadow,float padding,mce::Color const& reset,mce::Color const& dark,
     float outline,float caretY,OffscreenCaptureDescription const& capture,bool normals) {
+    if (auto* sample=tooltipStyleFontSample; sample && !str.empty() && sample->count<sample->draws.size()) {
+        auto& draw=sample->draws[sample->count++];
+        draw={str.size(),{},x,y,color,reset,dark,shadow,darken,padding,getWrapHeight(),getScaleFactor(),std::nullopt};
+        std::copy_n(str.begin(),std::min(str.size(),draw.prefix.size()),draw.prefix.begin());
+        if (str.size()<=TooltipStyleMaxTextBytes) draw.widthAtOne=getLineLength(str,1,symbol);
+    }
     if (tooltipRendering && tooltipDiagUntil.load(std::memory_order_relaxed)) tooltipTrace("font","drawCached",shooter::tooltipShiftHeld());
     if (tooltipRendering && !tooltipImage && shooter::worldToken()) {
         std::lock_guard lock(cacheMutex);
@@ -583,6 +743,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipFont,ll::memory::HookPriority::Normal,Font,&Fon
 }
 LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTextRenderer,&HoverTextRenderer::$render,void,
     MinecraftUIRenderContext& context,IClientInstance& client,UIControl& owner,int pass) {
+    TooltipStyleFontScope isolate(nullptr);
     if (!enabled || !shooter::worldToken() || !shooter::ownsClient(&client)) { origin(context,client,owner,pass); return; }
     bool shift=shooter::tooltipShiftHeld();
     tooltipTrace("render",owner.mName.get(),shift,reinterpret_cast<uintptr_t>(&owner));
@@ -599,14 +760,24 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
     tooltipTrace(attachment ? "matched" : "native",
         owner.mName.get()+":contentBytes="+std::to_string(mContent->size())+":formattedBytes="+std::to_string(mFormattedContent->size()),
         shift,reinterpret_cast<uintptr_t>(&owner));
+    auto renderNative=[&](std::optional<TooltipStyleTicket> const& style) {
+        if (!style) { origin(context,client,owner,pass); return; }
+        TooltipStyleFontSample fontSample;
+        {
+            TooltipStyleFontScope capture(&fontSample);
+            origin(context,client,owner,pass);
+        }
+        logNativeTooltipStyle(*style,*this,owner,client,pass,fontSample);
+    };
     if (attachment && nativeAttachmentTooltip) {
         // Let the native renderer lay out and paint the box: swap the cached
         // source text for the Shift variant and drop the cached layout.
         auto const& want=attachment->select(shift);
         bool changed=mContent.get()!=want;
+        auto const style=tooltipStyleTicket(TooltipStyleKind::NativeAttachment,shift);
         if (changed) { mContent.get()=want; mFormattedContent.get().clear(); mBoxDimensions.get()={0.f,0.f}; }
         tooltipImage.reset();
-        origin(context,client,owner,pass);
+        renderNative(style);
         tooltipTrace("native-box",owner.mName.get()+":changed="+std::to_string(changed)+":formattedBytes="+std::to_string(mFormattedContent->size())
             +":box="+std::to_string(mBoxDimensions.get().x)+"x"+std::to_string(mBoxDimensions.get().y),shift,reinterpret_cast<uintptr_t>(&owner));
         if (changed && mFormattedContent->empty()) {
@@ -636,6 +807,9 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
                 auto cursor=mCursorPosition.get();
                 float x=std::clamp(cursor.x+12.f,4.f,viewport.x-width-8.f);
                 float y=std::clamp(cursor.y+8.f,4.f,viewport.y-height-8.f);
+                if (auto style=tooltipStyleTicket(TooltipStyleKind::Inventory,shift))
+                    logSelfDrawnTooltipStyle(*style,client,owner.mName.get(),cursor,x-5,y-5,width+10,height+10,
+                        width,height,5,lineHeight,scale,alpha,lines.size());
                 context.fillRectangle(RectangleArea{x-5,x+width+5,y-5,y+height+5},mce::Color{.06f,.02f,.09f,.95f},alpha);
                 mce::Color const border{.31f,0.f,1.f,.55f};
                 context.fillRectangle(RectangleArea{x-4,x+width+4,y-4,y-3},border,alpha);
@@ -656,7 +830,10 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
     }
     tooltipImage.reset();
     struct Scope { Scope(){tooltipRendering=true;} ~Scope(){tooltipRendering=false;} } scope;
-    origin(context,client,owner,pass);
+    std::optional<TooltipStyleTicket> style;
+    if (tooltipStyleActive() && !mContent->empty())
+        style=tooltipStyleTicket(attachment ? TooltipStyleKind::NativeAttachment : TooltipStyleKind::Other,shift,mContent.get());
+    renderNative(style);
     if (!tooltipImage) return;
     auto icon=std::move(*tooltipImage); tooltipImage.reset();
     context.flushText(0,std::nullopt);
@@ -789,12 +966,17 @@ void enable() {
                 tooltipUpdateStart=tooltipUpdateCalls.load();
                 tooltipSlotUpdateStart=tooltipSlotUpdateCalls.load();
                 tooltipDiagLines=0; tooltipDiagEdges.clear();
+                ++tooltipStyleWindow;
+                tooltipStyleWorld=0;
+                tooltipStyleItems.clear();
+                tooltipStyleSamples.fill(0);
+                tooltipStyleRemaining=params.seconds ? TooltipStyleMaxLines : 0;
                 tooltipDiagStart=tooltipDiagLast=nowMs();
                 if (params.seconds) tooltipDiagUntil=tooltipDiagStart+params.seconds*1000;
                 logger().info("[tooltip-diag] armed seconds={} maxLines=64 (default off; read-only)",params.seconds);
                 logger().info("[tooltip] hooks update={} calls={} windowCalls=0 slotUpdateCalls=0 code={} phase={}",
                     tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateHookCode,params.seconds ? "armed" : "stop");
-                output.success("TACZ tooltipdiag seconds="+std::to_string(params.seconds)+"; see [tooltip-diag] in client log");
+                output.success("TACZ tooltipdiag seconds="+std::to_string(params.seconds)+". See [tooltip-diag] and [tooltip-style] in client log");
             });
         command.overload<TooltipModeParams>().text("mode").required("native")
             .execute([](CommandOrigin const&,CommandOutput& output,TooltipModeParams const& params) {
@@ -857,9 +1039,31 @@ void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants) {
     attachmentTooltips[std::move(expanded)]=std::move(variants);
 }
 void traceTooltipGeneration(std::string const& id,bool shift) { tooltipTrace("generate",id,shift); }
+void rememberTooltipStyleItem(std::string const& text,pack::ItemKind kind) {
+    if (!tooltipStyleActive() || text.empty() || text.size()>TooltipStyleMaxTextBytes) return;
+    auto const generation=shooter::worldToken();
+    std::lock_guard lock(tooltipDiagMutex);
+    if (!generation || !tooltipStyleActive()) return;
+    if (tooltipStyleWorld!=generation) {
+        tooltipStyleWorld=generation;
+        tooltipStyleItems.clear();
+    }
+    if (tooltipStyleItems.size()>=32 && !tooltipStyleItems.contains(text)) tooltipStyleItems.erase(tooltipStyleItems.begin());
+    tooltipStyleItems.insert_or_assign(text,kind);
+}
+void traceRefitTooltipStyle(IClientInstance& client,std::string_view id,bool shift,float cursorX,float cursorY,
+    float boxX,float boxY,float boxW,float boxH,float textW,float textH,float wrapHeight,float scale,size_t lines) {
+    if (auto style=tooltipStyleTicket(TooltipStyleKind::Refit,shift))
+        logSelfDrawnTooltipStyle(*style,client,id,{cursorX,cursorY},boxX,boxY,boxW,boxH,textW,textH,4,wrapHeight,scale,1,lines);
+}
 void disable() {
     enabled=false;
-    tooltipDiagUntil=0;
+    {
+        std::lock_guard lock(tooltipDiagMutex);
+        tooltipDiagUntil=0;
+        tooltipStyleRemaining=0;
+        tooltipStyleItems.clear();
+    }
     if (tooltipCommand) ll::event::EventBus::getInstance().removeListener(tooltipCommand);
     tooltipCommand=nullptr;
     if (slotHook) PackSlotIcon::unhook(); slotHook=false;

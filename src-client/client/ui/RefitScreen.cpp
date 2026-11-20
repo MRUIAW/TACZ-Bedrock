@@ -44,6 +44,7 @@
 #include "client/gameplay/ClientShooter.h"
 #include "client/ui/ActionBar.h"
 #include "client/ui/GunDiagram.h"
+#include "client/ui/GunHud.h"
 #include "client/ui/RefitButtons.h"
 #include "client/ui/RefitSounds.h"
 #include "client/ui/UiImages.h"
@@ -608,7 +609,8 @@ void render(ll::event::UIRenderEvent& event) {
         };
         tipLaserColor = gun::laser::stored(read, gun::AttachmentTypes[static_cast<size_t>(hoverSlot)].constant);
     }
-    if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, shooter::tooltipShiftHeld(), tipLaserColor);
+    bool const tipShift = !attachmentId.empty() && shooter::tooltipShiftHeld();
+    if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, tipShift, tipLaserColor);
     if (buttonTip && tip.empty()) tip.push_back(std::move(*buttonTip));
     if (diagramTip && tip.empty()) tip.push_back(std::move(*diagramTip));
     if (!tip.empty()) {
@@ -619,6 +621,9 @@ void render(ll::event::UIRenderEvent& event) {
         if (!(scale > 0)) scale = 1;
         float height = lineHeight * static_cast<float>(tip.size()) * scale;
         auto box = mdl::tooltipBox(pointer.x, pointer.y, width * scale, height, size.x, size.y);
+        if (!attachmentId.empty())
+            hud::traceRefitTooltipStyle(context.mClient, attachmentId, tipShift, pointer.x, pointer.y,
+                box.x, box.y, box.w, box.h, width * scale, height, lineHeight, scale, tip.size());
         fill(context, box, mce::Color{.06f, .02f, .09f, 1.f}, .95f);
         mce::Color const border{.31f, 0.f, 1.f, 1.f};
         fill(context, {box.x + 1, box.y + 1, box.w - 2, 1}, border, .55f);

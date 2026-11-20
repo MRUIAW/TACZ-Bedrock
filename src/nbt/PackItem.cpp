@@ -172,6 +172,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
             tooltip.lines.front()+=pack::tooltipIdentityMarker(identity->id.toString());
         for (auto const& lore:getCustomLore()) tooltip.lines.push_back("§r§7"+lore+"§r");
         auto text=tooltip.text();
+        client::hud::rememberTooltipStyleItem(text,identity->kind);
         if (tooltip.ammoIcon) client::hud::rememberTooltip(text,*tooltip.ammoIcon);
         if (identity->kind==pack::ItemKind::Attachment) {
             auto otherState=state; otherState.attachmentShift=!state.attachmentShift;
