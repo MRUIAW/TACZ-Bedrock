@@ -119,6 +119,27 @@ TEST_CASE("Index and display use listed resources while textures and pack info u
     CHECK(tooltip.lines[2]=="§9§oOwner pack§r"); // item ID namespace, not index/display source
     CHECK(pack::itemIcon(packs,{pack::ItemKind::Ammo,id})=="assets/remote/textures/new.png");
 }
+TEST_CASE("Attachment pack footer preserves Java colour when Java decorations collide with Bedrock colours") {
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(source("attachment-footer",{
+        {"data/fixture/index/attachments/laser.json",R"({"name":"fixture.laser","display":"fixture:laser","data":"fixture:laser","type":"laser"})"},
+        {"data/fixture/data/attachments/laser.json",R"({})"},
+        {"assets/fixture/display/attachments/laser.json",R"({"laser":{"default_color":"#FF0000"}})"},
+        {"assets/fixture/gunpack_info.json",R"({"name":"fixture.pack"})"},
+        {"assets/fixture/lang/en_us.json",R"({"fixture.laser":"§3Laser","fixture.pack":"§3§nPack"})"},
+        {"assets/fixture/lang/zh_cn.json",R"({"fixture.laser":"§3Laser","fixture.pack":"§3§NPack§M Name§r Rest"})"}}));
+    auto packs=load(std::move(sources));
+    pack::ItemIdentity identity{pack::ItemKind::Attachment,{"fixture","laser"}};
+    auto collapsed=pack::buildItemTooltip(packs,identity,"en_us");
+    REQUIRE(collapsed.lines.size()==4);
+    CHECK(collapsed.lines.front()=="§r§f§3Laser§r");
+    CHECK(collapsed.lines[1]=="§4Laser Color: #FF0000§r");
+    CHECK(collapsed.lines.back()=="§9§o§r§3Pack§r");
+    auto expanded=pack::buildItemTooltip(packs,identity,"zh_cn",{.attachmentShift=true});
+    CHECK(expanded.lines.back()=="§9§o§r§3Pack Name§r§9§o Rest§r");
+    CHECK(pack::tooltipLines(expanded.text()).back()==expanded.lines.back());
+    CHECK(packs.packDisplayName(identity.id,"en_us")=="§3§nPack");
+}
 TEST_CASE("Language stacks merge keys in Forge order and namespace ownership is independent of pack order") {
     for (bool reversed:{false,true}) {
         std::vector<std::unique_ptr<pack::PackSource>> sources;

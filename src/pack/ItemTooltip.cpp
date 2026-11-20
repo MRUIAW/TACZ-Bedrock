@@ -43,6 +43,32 @@ std::string rgbHex(int color) {
     char text[8]; std::snprintf(text,sizeof text,"#%06X",static_cast<unsigned>(color)&0xFFFFFFu);
     return text;
 }
+std::string attachmentPackFooter(std::string_view name) {
+    constexpr std::string_view base="§9§o";
+    constexpr std::string_view prefix="§";
+    std::string footer(base);
+    while (!name.empty()) {
+        if (!name.starts_with(prefix) || name.size()==prefix.size()) {
+            footer+=name.front();
+            name.remove_prefix(1);
+            continue;
+        }
+        char code=name[prefix.size()];
+        if (code>='A' && code<='Z') code+='a'-'A';
+        // Java underline and strikethrough are different colours in Bedrock.
+        if (code=='r') {
+            footer+="§r";
+            footer+=base;
+        } else if (code!='m' && code!='n') {
+            // Java colours clear preceding decorations, including the footer's base italic.
+            if (std::string_view("0123456789abcdef").find(code)!=std::string_view::npos) footer+="§r";
+            footer+=prefix;
+            footer+=code;
+        }
+        name.remove_prefix(prefix.size()+1);
+    }
+    return footer;
+}
 // A tooltip line can only carry the 16 legacy formatting colours, so the 24-bit laser colour is
 // approximated by the nearest one (squared RGB distance). Black and dark blue are skipped: they
 // are unreadable on the dark tooltip box.
@@ -202,7 +228,7 @@ ItemTooltip buildItemTooltip(GunPackRegistry const& packs,ItemIdentity const& id
             }
             auto display=attachment->index.display ? packs.attachmentDisplay(*attachment->index.display) : nullptr;
             attachmentDetails(out,*attachment,display,packs,locale,state.attachmentShift,state.laserColor);
-            if (!packName.empty()) line("§9§o"+packName);
+            if (!packName.empty()) line(attachmentPackFooter(packName));
         }
         return out;
     }
