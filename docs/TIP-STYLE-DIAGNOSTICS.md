@@ -1,10 +1,10 @@
 # 提示框样式实机取样
 
-`/tacztooltip diag <秒数>` 启用日志取样，默认关闭。秒数允许 0–60，`0` 立即停止并清空窗口，正数开启新窗口。每个窗口最多 12 行 `[tooltip-style]`，包含在原有的 64 行总限额内。样式取样沿用背包的 `HoverTextRenderer::$render` 和 `Font::$drawCached` 入口，以及改装界面的现有绘制分支。
+取样默认关闭。进入世界并回到正常游玩画面（HUD）后，按一次 **F9** 开启新的 30 秒取样窗口。可在「设置 → 键盘和鼠标」里重新绑定 `tacz_tooltip_diag`。主菜单、暂停菜单、聊天、背包和改装界面内按键都不会开启窗口。每个窗口最多 12 行 `[tooltip-style]`，计入原有的 64 行总限额。样式取样沿用背包的 `HoverTextRenderer::$render` 和 `Font::$drawCached` 入口，以及改装界面的现有绘制分支。
 
-## 实机步骤
+## 按键取样步骤
 
-1. 在有 TACZ 默认枪包的隔离测试世界中使用键鼠，授予自己测试物品。把枪、弹药、钻石和配件分别放在背包中间的相邻槽位。记下客户端版本、资源包顺序、窗口尺寸和 GUI 缩放设置。
+1. 完全退出并重新启动客户端，进入有 TACZ 默认枪包的测试世界。准备 AK47、弹药、钻石和 TA31，可使用已有物品。把物品放在背包中间相邻的槽位，记下客户端版本、资源包顺序、窗口尺寸和 GUI 缩放设置。如需补齐物品，可用以下命令。
 
    ```text
    /tacz give gun tacz:ak47
@@ -13,11 +13,15 @@
    /tacz give attachment tacz:scope_acog_ta31
    ```
 
-2. 完全退出并重新启动客户端。进入测试世界后直接输入 `/tacztooltip diag 30`，先不要执行 `mode` 命令。打开背包，在中间依次悬停 AK47、弹药和钻石，每个停留至少一秒。首次悬停 TA31 前按住 Shift，保持鼠标在同一槽位，依次松开、再按住 Shift。确认第一帧可见的配件提示框已经是自绘的，展开和收起均保持同一画风，没有原生框闪现或空白帧。预期看到 `source=native-gun`、`source=native-ammo`、`source=native-other`，以及 `shift=true` 和 `shift=false` 各一条 `source=inventory-self`。每个原生样本有布局/层和字体两条日志。保持诊断开启时，反复悬停同类物品并确认只有首次符合条件的样本输出。`native-other` 也用于未匹配到 TACZ 分类的原生内容，故障排查时可每个物品单独开一个窗口。再用新窗口重开背包，首次悬停 TA31 时松开 Shift，然后原地按住、松开 Shift，确认收起的第一帧也使用自绘。
-3. 关闭背包，主手持 AK47。再次输入 `/tacztooltip diag 30`，关闭聊天后按 `Z` 打开改装界面。点瞄具槽使右侧显示可装配列表，悬停 TA31。松开 Shift 和按住 Shift 各悬停一次，预期两条 `source=refit-self`，两条的 `id` 都是 `tacz:scope_acog_ta31`。核对配件列表、提示框和既有改装音效的表现。
-4. 退出改装界面，输入 `/tacztooltip mode 1` 和 `/tacztooltip diag 30`。重开背包，按住 Shift 后首次悬停 TA31，然后原地松开 Shift。再执行 `mode 1` 并反向测试，先收起悬停，再原地按住 Shift。原生已有对应排版时可看到 `native-attachment`。若原生缓存的原文与当前所选文本不同，应当帧切换为 `inventory-self`，避免显示旧文本或空白。用 `[tooltip-diag]` 的 `native-box`（`changed`、`ready`）和 `[item-tooltip]` 的回退日志核对。回退后继续悬停应维持自绘，可用 `mode 1` 重试。若原文相同但排版仍未就绪，该次使用自绘并保留原生请求。两种模式下均复查相邻枪、弹药和钻石的原生提示。
-5. 每次更改 GUI 缩放或资源包后，用新的诊断窗口重复步骤 2 和 3。同一物品的截图应分别覆盖背包中间和右下角位置。若要取右下角的数值，把物品移到那里，然后重新执行 `/tacztooltip diag 30` 再悬停。确认原生枪、弹药和钻石的提示框、自绘配件的内容及 Shift 展开行为与基线一致。
-6. 用 `/tacztooltip diag 5` 验证窗口过期后再次悬停无样式日志，再用 `/tacztooltip diag 30` 和 `/tacztooltip diag 0` 验证手动停止。保留每个窗口从 `armed` 到 `END` 或 `phase=stop` 的客户端日志及对应截图。用 `/tacztooltip mode 0` 恢复默认自绘模式，再悬停 TA31 验证两种 Shift 状态。
+2. 关闭所有界面回到 HUD，按一次 F9，随即打开背包。在 30 秒内依次悬停 AK47、弹药和钻石，每个停留至少一秒。首次悬停 TA31 前按住 Shift，保持鼠标在同一槽位，依次松开、再按住 Shift。确认第一帧可见的配件提示框已经是自绘的，展开和收起均保持同一画风，没有原生框闪现或空白帧。预期看到 `source=native-gun`、`source=native-ammo`、`source=native-other`，以及 `shift=true` 和 `shift=false` 各一条 `source=inventory-self`。每个原生样本有布局/层和字体两条日志。保持诊断开启时，反复悬停同类物品并确认只有首次符合条件的样本输出。`native-other` 也用于未匹配到 TACZ 分类的原生内容，故障排查时可每个物品单独开一个窗口。关闭背包，回到 HUD 按 F9 再重开背包，首次悬停 TA31 时松开 Shift，然后原地按住、松开 Shift，确认收起的第一帧也使用自绘。
+3. 关闭背包，主手持 AK47。在 HUD 按 F9，再按 `Z` 打开改装界面。点瞄具槽使右侧显示可装配列表，悬停 TA31。松开 Shift 和按住 Shift 各悬停一次，预期两条 `source=refit-self`，两条的 `id` 都是 `tacz:scope_acog_ta31`。核对配件列表、提示框和既有改装音效的表现。
+4. 每次更改 GUI 缩放或资源包后，重复步骤 2 和 3。同一物品的截图应分别覆盖背包中间和右下角位置。要取右下角的数值，先把物品移到那里，关闭背包回到 HUD，按 F9 后再打开背包悬停。确认原生枪、弹药和钻石的提示框、自绘配件的内容及 Shift 展开行为与基线一致。
+5. 等待 30 秒后再次悬停，确认窗口过期后没有新的 `[tooltip-style]`。随后分别在聊天、暂停菜单、背包和改装界面中按 F9，确认客户端日志没有出现新的 `trigger=key`。保留每个窗口从 `[tooltip-diag] armed seconds=30 maxLines=64 trigger=key` 到 `END` 的客户端日志及对应截图。启动时的 `[tooltip-key] registered=true` 表示键已加入注册队列。`[tooltip-command] listener subscribed=true` 表示已订阅客户端命令注册事件，`[tooltip-command] registered name=tacztooltip` 表示回调已注册该命令。
+
+## 可选命令检查
+
+- 命令可用时，`/tacztooltip diag <秒数>` 使用同一取样窗口。秒数允许 0–60，正数开启新窗口，`0` 立即停止并清空窗口。用 `/tacztooltip diag 5` 检查过期，用 `/tacztooltip diag 30` 后接 `/tacztooltip diag 0` 检查手动停止。命令日志带 `trigger=command`，停止时另有 `phase=stop`。
+- 要比较原生配件框，执行 `/tacztooltip mode 1` 后关闭聊天，回到 HUD 按 F9 并重开背包。按住 Shift 后首次悬停 TA31，然后原地松开 Shift。再执行 `mode 1` 并反向测试，先收起悬停，再原地按住 Shift。原生已有对应排版时可看到 `native-attachment`。若原生缓存的原文与当前所选文本不同，应当帧切换为 `inventory-self`，避免显示旧文本或空白。用 `[tooltip-diag]` 的 `native-box`（`changed`、`ready`）和 `[item-tooltip]` 的回退日志核对。回退后继续悬停应维持自绘，可用 `mode 1` 重试。若原文相同但排版仍未就绪，该次使用自绘并保留原生请求。两种模式下均复查相邻枪、弹药和钻石的原生提示。用 `/tacztooltip mode 0` 恢复默认自绘模式，再悬停 TA31 验证两种 Shift 状态。
 
 ## 读数
 

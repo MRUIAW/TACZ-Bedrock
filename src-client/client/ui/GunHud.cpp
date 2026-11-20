@@ -23,6 +23,7 @@
 #include "ll/api/command/CommandHandle.h"
 #include "ll/api/command/CommandRegistrar.h"
 #include "ll/api/event/render/UIRenderEvent.h"
+#include "ll/api/input/KeyRegistry.h"
 #include "ll/api/io/Logger.h"
 #include "ll/api/thread/ClientThreadExecutor.h"
 #include "mc/client/game/IClientInstance.h"
@@ -161,6 +162,25 @@ std::array<unsigned,static_cast<size_t>(TooltipStyleKind::Count)> tooltipStyleSa
 std::atomic<unsigned> tooltipStyleRemaining{0};
 std::map<std::string,pack::ItemKind,std::less<>> tooltipStyleItems; // tooltipDiagMutex
 uint64_t tooltipStyleWorld=0,tooltipStyleWindow=0; // tooltipDiagMutex
+
+void armTooltipDiagnostics(int seconds, std::string_view trigger) {
+    std::lock_guard lock(tooltipDiagMutex);
+    tooltipDiagUntil=0;
+    tooltipBuildCalls=tooltipRenderCalls=tooltipFontCalls=0;
+    tooltipUpdateStart=tooltipUpdateCalls.load();
+    tooltipSlotUpdateStart=tooltipSlotUpdateCalls.load();
+    tooltipDiagLines=0; tooltipDiagEdges.clear();
+    ++tooltipStyleWindow;
+    tooltipStyleWorld=0;
+    tooltipStyleItems.clear();
+    tooltipStyleSamples.fill(0);
+    tooltipStyleRemaining=seconds ? TooltipStyleMaxLines : 0;
+    tooltipDiagStart=tooltipDiagLast=nowMs();
+    if (seconds) tooltipDiagUntil=tooltipDiagStart+seconds*1000;
+    logger().info("[tooltip-diag] armed seconds={} maxLines=64 trigger={} (default off; read-only)",seconds,trigger);
+    logger().info("[tooltip] hooks update={} calls={} windowCalls=0 slotUpdateCalls=0 code={} phase={}",
+        tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateHookCode,seconds ? "armed" : "stop");
+}
 
 bool tooltipStyleActive() {
     return tooltipStyleRemaining.load(std::memory_order_relaxed) && nowMs()<tooltipDiagUntil.load(std::memory_order_relaxed);
@@ -955,6 +975,22 @@ void draw(MinecraftUIRenderContext& context) {
     }
 }
 } // namespace
+void load() {
+    constexpr auto KeyName="tacz_tooltip_diag";
+    try {
+        auto& key=ll::input::KeyRegistry::getInstance().getOrCreateKey(KeyName,{VK_F9});
+        key.registerButtonDownHandler([](FocusImpact focus,IClientInstance& current) {
+            if (!enabled || focus!=FocusImpact::Neutral || !shooter::ownsClient(&current)) return;
+            if (!current.getLevel() || !current.getLocalPlayer() || !current.isInWorldAndNotShowingAnyMenuScreens()
+                || !current.getScreenName().starts_with("hud_screen")) return;
+            armTooltipDiagnostics(30,"key");
+        });
+        logger().info("[tooltip-key] registered=true name={} default=F9",key.getFullName());
+    } catch (...) {
+        logger().warn("[tooltip-key] registered=false name={} default=F9",KeyName);
+    }
+}
+
 bool drawUiImage(MinecraftUIRenderContext& context,std::string const& path,glm::vec2 pos,glm::vec2 size,
     mce::Color color,float alpha,glm::vec2 uv,glm::vec2 span) {
     std::lock_guard lock(cacheMutex);
@@ -969,22 +1005,7 @@ void enable() {
         command.overload<TooltipDiagParams>().text("diag").required("seconds")
             .execute([](CommandOrigin const&,CommandOutput& output,TooltipDiagParams const& params) {
                 if (params.seconds<0 || params.seconds>60) return output.error("tooltipdiag: seconds must be 0..60 (0 stops; default off)");
-                std::lock_guard lock(tooltipDiagMutex);
-                tooltipDiagUntil=0;
-                tooltipBuildCalls=tooltipRenderCalls=tooltipFontCalls=0;
-                tooltipUpdateStart=tooltipUpdateCalls.load();
-                tooltipSlotUpdateStart=tooltipSlotUpdateCalls.load();
-                tooltipDiagLines=0; tooltipDiagEdges.clear();
-                ++tooltipStyleWindow;
-                tooltipStyleWorld=0;
-                tooltipStyleItems.clear();
-                tooltipStyleSamples.fill(0);
-                tooltipStyleRemaining=params.seconds ? TooltipStyleMaxLines : 0;
-                tooltipDiagStart=tooltipDiagLast=nowMs();
-                if (params.seconds) tooltipDiagUntil=tooltipDiagStart+params.seconds*1000;
-                logger().info("[tooltip-diag] armed seconds={} maxLines=64 (default off; read-only)",params.seconds);
-                logger().info("[tooltip] hooks update={} calls={} windowCalls=0 slotUpdateCalls=0 code={} phase={}",
-                    tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateHookCode,params.seconds ? "armed" : "stop");
+                armTooltipDiagnostics(params.seconds,"command");
                 output.success("TACZ tooltipdiag seconds="+std::to_string(params.seconds)+". See [tooltip-diag] and [tooltip-style] in client log");
             });
         command.overload<TooltipModeParams>().text("mode").required("native")
@@ -994,7 +1015,9 @@ void enable() {
                 logger().info("[item-tooltip] attachment tooltip mode native={}",params.native);
                 output.success(params.native ? "Attachment tooltip: native box requested" : "Attachment tooltip: self-drawn box");
             });
+        logger().info("[tooltip-command] registered name=tacztooltip");
     });
+    logger().info("[tooltip-command] listener subscribed={}",bool(tooltipCommand));
     slotHook=PackSlotIcon::hook()==0;
     slotUpdateHook=PackSlotUpdate::hook()==0;
     batchHook=PackSlotBatch::hook()==0;

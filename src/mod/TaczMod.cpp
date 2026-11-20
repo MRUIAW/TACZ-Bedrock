@@ -39,6 +39,7 @@ bool TaczMod::load() {
     // This observer never queries client/world services or uploads anything at the menu.
     client::render::enableSkinTextureSource();
     client::refit::load();
+    client::hud::load();
 #else
     getSelf().getLogger().info("Loading TACZ {} (server)...", TACZ_VERSION);
 #endif

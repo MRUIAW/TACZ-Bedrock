@@ -4,6 +4,7 @@
 #include <string_view>
 class IClientInstance;
 namespace tacz::client::hud {
+void load();
 void enable();
 void disable();
 void releaseWorld(IClientInstance const* client); // only cached owners, no service lookup
