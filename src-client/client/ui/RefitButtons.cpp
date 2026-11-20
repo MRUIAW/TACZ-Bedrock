@@ -14,6 +14,7 @@
 #include "gun/AttachmentVariants.h"
 #include "mod/TaczMod.h"
 #include "model/RefitButtons.h"
+#include "model/RefitSounds.h"
 
 namespace tacz::client::refit::buttons {
 namespace {
@@ -159,6 +160,8 @@ void update(tacz::model::refit::Layout const& layout, glm::vec2 size, Held const
 
 bool covers(float x, float y) { return mb::hit(st.panel, x, y).kind != mb::HitKind::None; }
 
+bool overSlider(float x, float y) { return tacz::model::refitsounds::sliderReleaseClicks(mb::hit(st.panel, x, y).kind); }
+
 Action press(float x, float y, bool enabled) {
     Action action;
     auto hit = mb::hit(st.panel, x, y);
@@ -166,7 +169,9 @@ Action press(float x, float y, bool enabled) {
     action.consumed = true;
     if (hit.kind == mb::HitKind::Button) {
         auto const& button = st.panel.buttons[static_cast<size_t>(hit.button)];
-        if (!enabled || !button.enabled || st.panel.slot < 0) return action;
+        if (!button.enabled || st.panel.slot < 0) return action;
+        action.clicked = true;
+        if (!enabled) return action;
         action.kind = button.target == mb::Target::Variant ? Action::Kind::SetVariant : Action::Kind::SetAdapter;
         action.type = gr::slotType(st.panel.slot);
         action.id = button.id;

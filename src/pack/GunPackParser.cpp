@@ -336,6 +336,36 @@ GunMeleeData parseGunMelee(json const& j) {
     return data;
 }
 
+// The "sounds" map of a gun or attachment display: a string id, or an object with id, volume, pitch and random ranges.
+void parseSoundMap(json const& j, std::map<std::string, ResourceId>& sounds, std::map<std::string, SoundData>& soundData) {
+    auto* entries = object(j, "sounds");
+    if (!entries) return;
+    for (auto const& [key, value] : entries->items()) {
+        // An empty id is a valid (path-less) ResourceLocation in Java and simply plays
+        // nothing; several default-pack displays use it to silence a sound.
+        if (value.is_null() || (value.is_string() && value.get<std::string>().empty())) continue;
+        if (!value.is_object()) {
+            sounds.emplace(key, toResourceId(value, "sounds." + key));
+            continue;
+        }
+        auto id = value.find("id");
+        if (id == value.end() || !id->is_string()) throw ParseError("sounds." + key + ": string id required");
+        auto soundId = toResourceId(*id, "sounds." + key + ".id");
+        SoundData sound;
+        // SoundData's hand-written Gson deserializer rejects explicit null,
+        // unlike the usual POJO readers; numeric strings use getAsFloat too.
+        if (value.contains("volume")) sound.volume = numeric<float>(value.at("volume"), "volume");
+        if (value.contains("pitch")) sound.pitch = numeric<float>(value.at("pitch"), "pitch");
+        if (value.contains("volume_random_range")) sound.volumeRandomRange = numeric<float>(value.at("volume_random_range"), "volume_random_range");
+        if (value.contains("pitch_random_range")) sound.pitchRandomRange = numeric<float>(value.at("pitch_random_range"), "pitch_random_range");
+        if ((sound.volume && *sound.volume < 0) || (sound.pitch && *sound.pitch <= 0)
+            || sound.volumeRandomRange < 0 || sound.pitchRandomRange < 0)
+            throw ParseError("sounds." + key + ": invalid volume, pitch or random range");
+        sounds.emplace(key, std::move(soundId));
+        soundData.emplace(key, sound);
+    }
+}
+
 } // namespace
 
 AttachmentIndexData parseAttachmentIndex(nlohmann::json const& j) {
@@ -378,6 +408,7 @@ AttachmentDisplay parseAttachmentDisplay(nlohmann::json const& j) {
     floats("zoom",out.zoom); floats("views_fov",out.viewsFov);
     if (auto a=array(j,"views")) { out.views.emplace(); for (auto const& v:*a) out.views->push_back(numeric<int>(v,"views")); }
     read(j,"mode",out.variantMode);
+    parseSoundMap(j,out.sounds,out.soundData);
     // Vector3fSerializer: a JSON array whose first three entries are numbers.
     if (auto a=array(j,"mount_offset")) {
         if (a->size()<3) throw ParseError("field 'mount_offset' needs three numbers");
@@ -707,32 +738,7 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
     std::string countStyle;
     read(j,"ammo_count_style",countStyle);
     display.ammoPercent=countStyle=="percent";
-    if (auto* sounds = object(j, "sounds")) {
-        for (auto const& [key, value] : sounds->items()) {
-            // An empty id is a valid (path-less) ResourceLocation in Java and simply plays
-            // nothing; several default-pack displays use it to silence a sound.
-            if (value.is_null() || (value.is_string() && value.get<std::string>().empty())) continue;
-            if (!value.is_object()) {
-                display.sounds.emplace(key, toResourceId(value, "sounds." + key));
-                continue;
-            }
-            auto id = value.find("id");
-            if (id == value.end() || !id->is_string()) throw ParseError("sounds." + key + ": string id required");
-            auto soundId = toResourceId(*id, "sounds." + key + ".id");
-            SoundData sound;
-            // SoundData's hand-written Gson deserializer rejects explicit null,
-            // unlike the usual POJO readers; numeric strings use getAsFloat too.
-            if (value.contains("volume")) sound.volume = numeric<float>(value.at("volume"), "volume");
-            if (value.contains("pitch")) sound.pitch = numeric<float>(value.at("pitch"), "pitch");
-            if (value.contains("volume_random_range")) sound.volumeRandomRange = numeric<float>(value.at("volume_random_range"), "volume_random_range");
-            if (value.contains("pitch_random_range")) sound.pitchRandomRange = numeric<float>(value.at("pitch_random_range"), "pitch_random_range");
-            if ((sound.volume && *sound.volume < 0) || (sound.pitch && *sound.pitch <= 0)
-                || sound.volumeRandomRange < 0 || sound.pitchRandomRange < 0)
-                throw ParseError("sounds." + key + ": invalid volume, pitch or random range");
-            display.sounds.emplace(key, std::move(soundId));
-            display.soundData.emplace(key, sound);
-        }
-    }
+    parseSoundMap(j, display.sounds, display.soundData);
     // GunDisplayInstance: sounds every gun gets unless the display names its own.
     for (auto const& [key, path] : std::initializer_list<std::pair<char const*, char const*>>{
              {"dry_fire",      "dry_fire"                       },

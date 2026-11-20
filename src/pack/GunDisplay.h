@@ -10,6 +10,7 @@
 
 #include "pack/ResourceId.h"
 #include "pack/AdsPreset.h"
+#include "pack/SoundData.h"
 
 // assets/<ns>/display/guns/*.json (TACZ client/resource/pojo/display/gun/GunDisplay).
 // Only the fields the renderer uses so far; the rest stays in `raw`.
@@ -28,18 +29,6 @@ struct ShellDisplay {
 struct MuzzleFlash {
     std::optional<ResourceId> texture;
     float scale=1.f;
-};
-
-struct SoundData {
-    std::optional<float> volume, pitch;
-    float volumeRandomRange = 0, pitchRandomRange = 0;
-    // Unit samples in [0,1); caller supplies independent uniform draws.
-    float resolveVolume(float fallback, float unit) const {
-        return std::max(0.f, volume.value_or(fallback) + (unit * 2 - 1) * volumeRandomRange);
-    }
-    float resolvePitch(float fallback, float unit) const {
-        return std::max(.0001f, pitch.value_or(fallback) + (unit * 2 - 1) * pitchRandomRange);
-    }
 };
 
 struct GunDisplay {

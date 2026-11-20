@@ -159,6 +159,7 @@ void GunPackRegistry::clear() {
     mDataScripts.clear();
     mAssetScripts.clear();
     mAssetPaths.clear();
+    mAttachmentAssetIssues.clear();
     mAssetIssues.clear();
 }
 
@@ -452,6 +453,20 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
             info(message); // optional missing sounds are not a gun-data load failure
             mAssetIssues.emplace(id,std::move(missing));
         }
+    }
+    for (auto const& [id,attachment]:mAttachments) {
+        auto const* display=attachment.index.display ? attachmentDisplay(*attachment.index.display) : nullptr;
+        if (!display) continue;
+        std::vector<std::string> missing;
+        for (auto const& [key,sound]:display->sounds) {
+            auto path=assetPath(sound,"tacz_sounds",".ogg");
+            if (!hasFile(path)) missing.push_back("sound="+sound.toString()+" ("+path+")");
+        }
+        if (missing.empty()) continue;
+        std::string message="[attachment-assets] "+id.toString()+" missing: ";
+        for (size_t i=0;i<missing.size();++i) message+=(i ? "; " : "")+missing[i];
+        info(message); // a missing install/uninstall sound only stays silent
+        mAttachmentAssetIssues.emplace(id,std::move(missing));
     }
     info(
         "Loaded " + std::to_string(mGuns.size()) + " gun(s), " + std::to_string(mAmmo.size()) + " ammo type(s), "
