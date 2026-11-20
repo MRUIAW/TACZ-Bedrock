@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.115] - 2026-11-21
+
+### Added
+- Press F9 from the in-world HUD to start 30 seconds of tooltip style diagnostics. The key can be rebound and samples the same data as `/tacztooltip diag 30`. Startup logs report the key and command registration separately. In-game key delivery is pending verification.
+
 ## [0.4.114] - 2026-11-20
 
 ### Fixed
