@@ -586,8 +586,7 @@ void render(ll::event::UIRenderEvent& event) {
     for (auto& op : texts) text(context, font, op.x, op.y, std::move(op.value), op.color);
     context.flushText(0, std::nullopt);
 
-    // Temporary stand-in for Java's native item tooltip box: attachment hovers draw the same lines the
-    // inventory tooltip shows (pack::buildItemTooltip, Shift toggles the supported-guns list) in a self-drawn box.
+    // Attachment hovers share the inventory tooltip content and Shift behavior.
     std::vector<std::string> tip;
     std::string attachmentId;
     std::optional<int> tipLaserColor;
@@ -613,34 +612,8 @@ void render(ll::event::UIRenderEvent& event) {
     if (!attachmentId.empty()) tip = attachmentTooltipLines(attachmentId, locale, tipShift, tipLaserColor);
     if (buttonTip && tip.empty()) tip.push_back(std::move(*buttonTip));
     if (diagramTip && tip.empty()) tip.push_back(std::move(*diagramTip));
-    if (!tip.empty()) {
-        float const lineHeight = std::max(1.f, font.getWrapHeight());
-        float width = 1;
-        for (auto const& line : tip) width = std::max(width, measure(line));
-        float scale = std::min({1.f, (size.x - 16) / width, (size.y - 16) / (lineHeight * static_cast<float>(tip.size()))});
-        if (!(scale > 0)) scale = 1;
-        float height = lineHeight * static_cast<float>(tip.size()) * scale;
-        auto box = mdl::tooltipBox(pointer.x, pointer.y, width * scale, height, size.x, size.y);
-        if (!attachmentId.empty())
-            hud::traceRefitTooltipStyle(context.mClient, attachmentId, tipShift, pointer.x, pointer.y,
-                box.x, box.y, box.w, box.h, width * scale, height, lineHeight, scale, tip.size());
-        fill(context, box, mce::Color{.06f, .02f, .09f, 1.f}, .95f);
-        mce::Color const border{.31f, 0.f, 1.f, 1.f};
-        fill(context, {box.x + 1, box.y + 1, box.w - 2, 1}, border, .55f);
-        fill(context, {box.x + 1, box.bottom() - 2, box.w - 2, 1}, border, .55f);
-        fill(context, {box.x + 1, box.y + 2, 1, box.h - 4}, border, .55f);
-        fill(context, {box.right() - 2, box.y + 2, 1, box.h - 4}, border, .55f);
-        context.flushImages(White, 1, HashedString{"ui_fillColor"});
-        TextMeasureData const lineMeasure{scale, 0, false, false, false, ::ui::TextAlignment::Left};
-        CaretMeasureData const caret{-1, false};
-        float y = box.y + 4;
-        for (auto& line : tip) {
-            context.drawText(font, RectangleArea{box.x + 4, box.x + 5 + width * scale, y, y + lineHeight * scale}, std::move(line), White, 1,
-                ::ui::TextAlignment::Left, lineMeasure, caret);
-            y += lineHeight * scale;
-        }
-        context.flushText(0, std::nullopt);
-    }
+    if (!tip.empty())
+        hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1, attachmentId, tipShift, hud::TooltipSurface::Refit);
 }
 
 class RefitResultHandler final : public ll::network::PacketHandlerBase<RefitResultHandler, net::RefitResultPacket> {

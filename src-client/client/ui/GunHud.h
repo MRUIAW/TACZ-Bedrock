@@ -1,8 +1,12 @@
 #pragma once
 #include "pack/ItemTooltip.h"
+#include <span>
 #include <string>
 #include <string_view>
+class Font;
 class IClientInstance;
+class MinecraftUIRenderContext;
+class NinePatchLayer;
 namespace tacz::client::hud {
 void load();
 void enable();
@@ -12,6 +16,8 @@ void rememberTooltip(std::string text,std::string icon);
 void traceTooltipGeneration(std::string const& id,bool shift);
 void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants);
 void rememberTooltipStyleItem(std::string const& text,pack::ItemKind kind);
-void traceRefitTooltipStyle(IClientInstance& client,std::string_view id,bool shift,float cursorX,float cursorY,
-    float boxX,float boxY,float boxW,float boxH,float textW,float textH,float wrapHeight,float scale,size_t lines);
+enum class TooltipSurface { Inventory, Refit };
+bool drawTooltip(MinecraftUIRenderContext& context,Font& bitmapFont,std::span<std::string const> lines,
+    float cursorX,float cursorY,float viewportW,float viewportH,float alpha,std::string_view id,bool shift,
+    TooltipSurface surface,NinePatchLayer const* layer=nullptr);
 } // namespace tacz::client::hud

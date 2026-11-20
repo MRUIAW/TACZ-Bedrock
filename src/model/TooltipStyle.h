@@ -1,0 +1,119 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+namespace tacz::model::tooltip {
+
+inline constexpr float PadLeft = 5.f;
+inline constexpr float PadRight = 4.f;
+inline constexpr float PadTop = 5.f;
+inline constexpr float PadBottom = 3.f;
+inline constexpr float OffsetX = 10.f;
+inline constexpr float OffsetY = -10.f;
+inline constexpr float ViewportMargin = 0.5f;
+
+struct SliceStyle {
+    float w = 4.f, e = 4.f, n = 4.f, s = 4.f;
+    std::array<float, 4> u{0.f, 0.25f, 0.75f, 1.f};
+    std::array<float, 4> v{0.f, 0.25f, 0.75f, 1.f};
+    std::uint32_t excluded = 0;
+
+    bool operator==(SliceStyle const&) const = default;
+
+    bool valid() const {
+        auto validBorder = [](float border) { return std::isfinite(border) && border >= 0.f; };
+        auto validUV = [](std::array<float, 4> const& cuts) {
+            return std::all_of(cuts.begin(), cuts.end(), [](float cut) {
+                return std::isfinite(cut) && cut >= 0.f && cut <= 1.f;
+            }) && std::is_sorted(cuts.begin(), cuts.end()) && cuts.back() > cuts.front();
+        };
+        return validBorder(w) && validBorder(e) && validBorder(n) && validBorder(s) && validUV(u) && validUV(v);
+    }
+};
+
+inline constexpr SliceStyle DefaultSliceStyle{};
+
+struct BoxLayout {
+    float boxX = 0, boxY = 0, boxW = 0, boxH = 0;
+    float textX = 0, textY = 0, textW = 0, textH = 0;
+    float lineStep = 0, scale = 0;
+    bool flippedLeft = false;
+};
+
+inline BoxLayout computeTooltipLayout(float cursorX, float cursorY, float rawTextW, float lineHeight,
+    std::size_t lineCount, float viewportW, float viewportH) {
+    if (!std::isfinite(cursorX) || !std::isfinite(cursorY) || !std::isfinite(rawTextW) || !std::isfinite(lineHeight)
+        || !std::isfinite(viewportW) || !std::isfinite(viewportH) || rawTextW <= 0.f || lineHeight <= 0.f || !lineCount) return {};
+
+    float const availableW = viewportW - 2.f * ViewportMargin;
+    float const availableH = viewportH - 2.f * ViewportMargin;
+    if (availableW <= 0.f || availableH <= 0.f) return {};
+
+    float const rawTextH = lineHeight * static_cast<float>(lineCount);
+    float const rawBoxW = rawTextW + (PadLeft + PadRight);
+    float const rawBoxH = rawTextH + (PadTop + PadBottom);
+    if (!std::isfinite(rawBoxW) || !std::isfinite(rawBoxH)) return {};
+
+    BoxLayout box;
+    box.scale = std::min({1.f, availableW / rawBoxW, availableH / rawBoxH});
+    if (box.scale <= 0.f) return {};
+    box.textW = rawTextW * box.scale;
+    box.textH = rawTextH * box.scale;
+    box.boxW = rawBoxW * box.scale;
+    box.boxH = rawBoxH * box.scale;
+    box.lineStep = lineHeight * box.scale;
+
+    float const right = cursorX + OffsetX;
+    float const left = cursorX - OffsetX - box.boxW;
+    box.flippedLeft = right + box.boxW > viewportW - ViewportMargin && left >= ViewportMargin;
+    box.boxX = std::clamp(box.flippedLeft ? left : right, ViewportMargin,
+        std::max(ViewportMargin, viewportW - ViewportMargin - box.boxW));
+    box.boxY = std::clamp(cursorY + OffsetY, ViewportMargin,
+        std::max(ViewportMargin, viewportH - ViewportMargin - box.boxH));
+    box.textX = box.boxX + PadLeft * box.scale;
+    box.textY = box.boxY + PadTop * box.scale;
+    return box;
+}
+
+struct NineSliceQuad {
+    float x, y, w, h, u, v, du, dv;
+};
+
+struct NineSliceBatch {
+    std::array<NineSliceQuad, 9> quads{};
+    std::size_t count = 0;
+};
+
+inline NineSliceBatch buildNineSliceQuads(float boxX, float boxY, float boxW, float boxH, SliceStyle const& style) {
+    NineSliceBatch batch;
+    if (!(boxW > 0.f && boxH > 0.f) || !std::isfinite(boxX) || !std::isfinite(boxY)
+        || !std::isfinite(boxX + boxW) || !std::isfinite(boxY + boxH) || !style.valid()) return batch;
+
+    auto cuts = [](float origin, float size, float first, float last) -> std::array<float, 4> {
+        double const borderSum = static_cast<double>(first) + last;
+        if (size < borderSum) {
+            float const split = static_cast<float>(size * (first / borderSum));
+            return {origin, origin + split, origin + split, origin + size};
+        }
+        return {origin, origin + first, origin + (size - last), origin + size};
+    };
+    auto const x = cuts(boxX, boxW, style.w, style.e);
+    auto const y = cuts(boxY, boxH, style.n, style.s);
+
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t col = 0; col < 3; ++col) {
+            auto const idx = row * 3 + col;
+            if (style.excluded & (1u << idx)) continue;
+            NineSliceQuad const quad{x[col], y[row], x[col + 1] - x[col], y[row + 1] - y[row],
+                style.u[col], style.v[row], style.u[col + 1] - style.u[col], style.v[row + 1] - style.v[row]};
+            if (quad.w > 0.f && quad.h > 0.f && quad.du > 0.f && quad.dv > 0.f) batch.quads[batch.count++] = quad;
+        }
+    }
+    return batch;
+}
+
+} // namespace tacz::model::tooltip
