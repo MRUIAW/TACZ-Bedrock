@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <optional>
 #include <span>
 #include "model/GeoModel.h"
 
@@ -39,5 +41,6 @@ bool reusable(Batch const&,Batch const&);
 enum class Part { Physical, Body, Ocular, Ring, Hidden };
 Part part(GeoModel const&, int bone);
 Visit acogVisibility(Bone const&, Bone const*);
-glm::mat4 aimInverse(GeoModel const& gun, GeoModel const& attachment);
+glm::mat4 aimInverse(GeoModel const& gun, GeoModel const& attachment,
+    std::optional<std::array<float, 3>> const& mountOffset = std::nullopt);
 } // namespace tacz::model::scope

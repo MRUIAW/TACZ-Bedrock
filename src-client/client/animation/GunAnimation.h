@@ -58,6 +58,7 @@ struct Snapshot {
     uint64_t shellEpoch=0; // changes even on switching slots with the same gun ID
     int dimension=0;
     float muzzleFlashScale=1;
+    pack::RenderAttachments slotAdapters{};
 };
 Snapshot snapshot();
 std::optional<std::vector<model::shell::Request>> takeShellRequests(uint64_t world,uint64_t epoch);

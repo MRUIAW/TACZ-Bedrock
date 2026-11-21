@@ -29,6 +29,7 @@
 #include "lua/AnimationStateMachine.h"
 #include "gun/DrawRules.h"
 #include "gun/LaserColor.h"
+#include "gun/SlotAdapters.h"
 #include "model/WalkDistance.h"
 #include "model/FunctionalBones.h"
 #include "model/AttachmentRenderState.h"
@@ -58,6 +59,7 @@ struct Session {
     std::optional<nbt::GunItemState> itemState;
     std::unique_ptr<CompoundTag> itemNbt;
     pack::RenderAttachments attachments{};
+    pack::RenderAttachments slotAdapters{};
     std::optional<int> gunLaserColor;
     std::array<std::optional<int>, gun::RenderAttachmentSlots> attachmentLaserColors{};
     uint64_t attachmentGeneration=0;
@@ -162,27 +164,38 @@ void refresh() {
     if (!hand.puttingAway) {
         session->itemState = gun;
         auto const& tag = player->getSelectedItem().mUserData;
-        auto read = [&](auto const& path, auto const& key, int mode) { return nbt::readNbt(tag.get(), path, key, mode); };
+        gun::NbtReader read = [&](auto const& path, auto const& key, int mode) { return nbt::readNbt(tag.get(), path, key, mode); };
         session->gunLaserColor = gun::laser::stored(read, "");
-        // Native inventory writes replace/copy user data. Compare only the six compound
-        // values against our existing immutable snapshot: pointer identity is insufficient.
-        // No JSON traversal or resource lookup on unchanged frames, even when ammo changes.
-        auto generation=TaczMod::getInstance().gunPacks().generation();
-        bool changed=session->attachmentGeneration!=generation;
+        // Compare the attachment and adapter compounds against our immutable snapshot.
+        // Native inventory writes can replace user data even when only ammo changes.
+        auto const& packs=TaczMod::getInstance().gunPacks();
+        auto generation=packs.generation();
         auto previous=session->itemNbt.get();
-        for (size_t i=0;!changed && i<gun::RenderAttachmentSlots;++i) {
-            auto key="Attachment"+std::string(gun::AttachmentTypes[i].constant);
+        auto compoundChanged=[&](std::string const& key) {
             bool before=previous && previous->contains(key,Tag::Compound);
             bool after=tag && tag->contains(key,Tag::Compound);
-            changed=before!=after || (before && !(*previous)[key].get<CompoundTag>().equals((*tag)[key].get<CompoundTag>()));
+            return before!=after || (before && !(*previous)[key].get<CompoundTag>().equals((*tag)[key].get<CompoundTag>()));
+        };
+        bool changed=session->attachmentGeneration!=generation || compoundChanged(std::string(gun::adapter::StoreKey));
+        for (size_t i=0;!changed && i<gun::RenderAttachmentSlots;++i) {
+            changed=compoundChanged("Attachment"+std::string(gun::AttachmentTypes[i].constant));
         }
         if (changed) {
             auto installed=gun::readInstalledAttachments(&data.allowAttachmentTypes,read);
-            session->attachments=pack::resolveRenderAttachments(TaczMod::getInstance().gunPacks(),installed);
+            session->attachments=pack::resolveRenderAttachments(packs,installed);
+            session->slotAdapters={};
+            auto gunId=gun->gunId.toString();
             static std::set<std::string> warned;
             for (size_t i=0;i<installed.size();++i) {
+                auto slotType=gun::AttachmentTypes[i].constant;
                 session->attachmentLaserColors[i] = session->attachments[i]
-                    ? gun::laser::stored(read, gun::AttachmentTypes[i].constant) : std::nullopt;
+                    ? gun::laser::stored(read, slotType) : std::nullopt;
+                if (session->attachments[i]) {
+                    auto effective=gun::adapter::effective(gunId,slotType,session->attachments[i]->toString(),
+                        read,packs.ruleTags(),packs.adapterRules());
+                    auto id=effective ? pack::ResourceId::parse(*effective) : std::nullopt;
+                    if (id && packs.slotAdapter(*id)) session->slotAdapters[i]=std::move(id);
+                }
                 if (!installed[i].empty() && !session->attachments[i] && warned.insert(installed[i]).second)
                     logger().warn("[attachment-unavailable] id={} unknown or wrong slot; retaining default geometry (once)",installed[i]);
             }
@@ -425,21 +438,25 @@ void update() {
     published.attachmentLaserColors = session ? session->attachmentLaserColors : decltype(published.attachmentLaserColors){};
     model::GunRenderState renderState;
     pack::RenderAttachments attachments{};
+    pack::RenderAttachments slotAdapters{};
     if (session) {
         renderState.bulletInBarrel=session->context.barrel;
         renderState.ammoCount=session->context.ammo;
         renderState.extendedMagLevel=session->context.magExtent;
         renderState.additionalMagazine=model::additionalMagazineKeyed(pose);
         attachments=session->attachments;
+        slotAdapters=session->slotAdapters;
         model::applyAttachmentRenderState(renderState,TaczMod::getInstance().gunPacks(),attachments);
     }
-    if (pose != published.pose || renderState != published.renderState || attachments != published.attachments || currentGun != publishedGun || hand.puttingAway != published.puttingAway || published.world != world) {
+    if (pose != published.pose || renderState != published.renderState || attachments != published.attachments
+        || slotAdapters != published.slotAdapters || currentGun != publishedGun || hand.puttingAway != published.puttingAway || published.world != world) {
         published.world = world;
         published.gun = currentGun;
         published.puttingAway = hand.puttingAway;
         published.pose = std::move(pose);
         published.renderState=renderState;
         published.attachments=std::move(attachments);
+        published.slotAdapters=std::move(slotAdapters);
         ++published.revision;
         publishedGun = currentGun;
     }

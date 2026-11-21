@@ -348,9 +348,10 @@ Visit acogVisibility(Bone const& b,Bone const*) {
     auto n=std::string_view(b.name);
     return n.starts_with("scope_view") || n.starts_with("division") || n.starts_with("laser_beam") ? Visit::Hide : Visit::Draw;
 }
-glm::mat4 aimInverse(GeoModel const& gun,GeoModel const& attachment) {
+glm::mat4 aimInverse(GeoModel const& gun,GeoModel const& attachment,std::optional<std::array<float, 3>> const& mountOffset) {
     // positioningInverse handles each independent root's 24-pixel offset.
-    return positioningInverse(attachment,attachment.path(attachment.find("scope_view")))
+    return glm::translate(positioningInverse(attachment,attachment.path(attachment.find("scope_view"))),
+        -attachmentMountOffset(mountOffset))
         *positioningInverse(gun,gun.path(gun.find("scope_pos")));
 }
 } // namespace tacz::model::scope

@@ -191,6 +191,7 @@ struct GunVisual {
     bool loggedAimProjection = false;
     std::vector<model::Vertex>        vertices; // baked rest pose, kept to rebuild the mesh
     model::GeoModel                   model;
+    std::optional<std::array<float, 3>> mountOffset;
     model::RigidGunModel              rigid;
     model::BoneFrame                  frame;
     uint64_t                          frameRevision=0;
@@ -277,6 +278,7 @@ struct VisualKey {
 };
 auto& cache     = *new std::map<VisualKey, GunVisual>;
 auto& attachmentCache = *new std::map<pack::ResourceId,GunVisual>;
+auto& adapterCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& materials = *new std::array<std::optional<mce::MaterialPtr>, MaterialCount>;
 
 // Refit screen 3D view (Java FirstPersonRenderGunEvent REFIT_OPENING_DYNAMICS). Render thread, under cacheMutex.
@@ -349,6 +351,7 @@ std::optional<model::RenderResourceKey> resourceKey;
 uint64_t resourceSerial = 0;
 std::optional<pack::ResourceId> lastFovGun;
 pack::RenderAttachments lastWindowAttachments{};
+pack::RenderAttachments lastWindowSlotAdapters{};
 uint64_t textureSerial = 0;
 int boundSampler=-1;
 struct RenderCounters {
@@ -425,7 +428,10 @@ void releaseResources(char const* reason) {
     cache.clear();
     for (auto& [id,visual]:attachmentCache) releaseVisual(visual);
     attachmentCache.clear();
+    for (auto& [id,visual]:adapterCache) releaseVisual(visual);
+    adapterCache.clear();
     lastWindowAttachments={};
+    lastWindowSlotAdapters={};
     for (auto& slot : materials) slot.reset();
     resourceKey.reset();
     loggedRevision = -1;
@@ -1013,10 +1019,34 @@ GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& i
     }
 }
 
+GunVisual* slotAdapterVisualFor(IClientInstance& client,pack::ResourceId const& id) {
+    auto [it,inserted]=adapterCache.try_emplace(id);
+    auto& asset=it->second;
+    if (!inserted) { ++counters.cacheHits; return asset.failed ? nullptr : &asset; }
+    ++counters.cacheMisses;
+    try {
+        auto loaded=pack::loadSlotAdapterAssets(TaczMod::getInstance().gunPacks(),id);
+        asset.model=std::move(loaded.model);
+        asset.mountOffset=loaded.mountOffset;
+        asset.rigid=model::compileRigidGunModel(asset.model);
+        model::evaluateBoneFrame(asset.model,asset.rigid,{},model::attachmentVisibility,asset.frame);
+        asset.vertices=model::bake(asset.model,model::attachmentVisibility);
+        if (asset.vertices.empty()) throw std::runtime_error("empty physical slot adapter mesh");
+        if (!uploadTexture(client,loaded.png,"slot_adapter/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset))
+            throw std::runtime_error("slot adapter texture upload failed");
+        return &asset;
+    } catch (std::exception const& e) {
+        logger().warn("[slot-adapter-unavailable] id={} {}; no substitute model/texture (once per resource scope)",id.toString(),e.what());
+        asset.failed=true;
+        return nullptr;
+    }
+}
+
 struct ScopeFrame {
     bool merged=false;
     model::scope::Window ocular,window;
     glm::mat4 clipFromGun{1};
+    glm::mat4 mount{1};
     model::scope::Stats stats;
     size_t uploads=0,groups=0,reused=0;
     std::array<double,6> ms{}; // bounds, clipping, upload, submit, Buffered end subset, group preparation
@@ -1198,20 +1228,21 @@ size_t drawWindowBatch(ScreenContext& screen,GunVisual& asset,model::scope::Batc
     }
     return calls;
 }
-ScopeFrame scopeFrame(ScreenContext& screen,GunVisual const& gun,GunVisual const& asset,glm::mat4 const& selectedBase,float progress) {
+ScopeFrame scopeFrame(ScreenContext& screen,GunVisual const& gun,GunVisual const& asset,glm::mat4 const& selectedBase,
+    float progress,std::optional<std::array<float, 3>> const& mountOffset) {
     ScopeFrame out;
     out.merged=scopePerformance.mergedRanges();
     auto viewBase=screen.camera.viewMatrixStack->top()._m.get()*selectedBase;
     auto projection=screen.camera.projectionMatrixStack->top()._m.get();
     out.clipFromGun=projection*viewBase*gun.transform;
     int locator=gun.model.find("scope_pos");
-    auto mount=model::attachmentPlacement(gun.frame.world[locator]);
-    auto clip=out.clipFromGun*mount;
+    out.mount=model::attachmentPlacement(gun.frame.world[locator],mountOffset);
+    auto clip=out.clipFromGun*out.mount;
     for (auto const& group:asset.rigid.groups) if (model::scope::part(asset.model,group.bone)==model::scope::Part::Ocular) {
         auto contour=model::scope::projectQuads(group.vertices,clip*asset.frame.world[group.bone]);
         out.ocular.insert(out.ocular.end(),contour.begin(),contour.end());
     }
-    auto origin=viewBase*gun.modelView*mount*asset.frame.world[asset.model.find("ocular")]*glm::vec4(0,0,0,1);
+    auto origin=viewBase*gun.modelView*out.mount*asset.frame.world[asset.model.find("ocular")]*glm::vec4(0,0,0,1);
     // Transport per-draw projection correction into view space; eye-box vertices
     // themselves are already in view space, exactly as Java's z=-90 fan.
     if (std::abs(glm::determinant(viewBase))>1e-10f && std::abs(glm::determinant(gun.modelView))>1e-10f) {
@@ -1221,16 +1252,16 @@ ScopeFrame scopeFrame(ScreenContext& screen,GunVisual const& gun,GunVisual const
     }
     return out;
 }
-size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& gun,GunVisual& asset,
+size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& asset,
     ScopeFrame& frame,bool twoSided,int materialIndex,bool alphaCompatibility) {
     int cutout=materialIndex==7 ? 6 : materialIndex;
     auto* material=gunMaterial(cutout,renderer,context.mClientInstance);
     if (!material) return 0;
     auto& screen=context.mScreenContext;
     auto const& texture=(cutout==4 || cutout==5) ? TextureVariant{} : alphaCompatibility ? asset.cutoutTexture : asset.texture;
-    auto mount=model::attachmentPlacement(gun.frame.world[gun.model.find("scope_pos")]);
     auto matrix=screen.camera.worldMatrixStack->push(false); matrix.stack->_isDirty=true;
-    matrix.mat->_m=matrix.mat->_m.get()*mount;
+    matrix.mat->_m=matrix.mat->_m.get()*frame.mount;
+    auto clip=frame.clipFromGun*frame.mount;
     size_t calls=0;
     model::scope::Window const empty;
     model::scope::Batch batch;
@@ -1241,8 +1272,8 @@ size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gu
             for (size_t i=0;i<asset.rigid.groups.size();++i) if (model::scope::part(asset.model,asset.rigid.groups[i].bone)==phase) {
                 auto const& mask=phase==model::scope::Part::Body ? frame.ocular
                     : phase==model::scope::Part::Ocular ? frame.window : empty;
-                if (frame.merged) appendWindowGroup(asset,i,frame.clipFromGun*mount,mask,frame,batch,draws);
-                else calls+=drawWindowGroup(screen,asset,i,frame.clipFromGun*mount,mask,twoSided,*material,texture,frame);
+                if (frame.merged) appendWindowGroup(asset,i,clip,mask,frame,batch,draws);
+                else calls+=drawWindowGroup(screen,asset,i,clip,mask,twoSided,*material,texture,frame);
             }
         if (frame.merged) calls+=drawWindowBatch(screen,asset,std::move(batch),draws,twoSided,*material,texture,frame);
     } catch (...) { pop(matrix); throw; }
@@ -1258,50 +1289,38 @@ size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& cont
     auto cutout=materialIndex==7 ? 6 : materialIndex;
     auto* material=gunMaterial(cutout,renderer,context.mClientInstance);
     if (!material) return 0;
-    for (size_t slot=0;slot<pose.attachments.size();++slot) {
-        if (!pose.attachments[slot]) continue;
-        if (slot==0 && scopeDrawn) continue;
-        auto locator=std::string(gun::AttachmentTypes[slot].serialized)+"_pos";
-        int bone=gun.model.find(locator);
-        if (bone<0) {
-            if (!gun.attachmentLocatorWarnings[slot]) logger().warn("[attachment-unavailable] gun={} locator={} missing; no guessed placement",pose.gun->toString(),locator);
-            gun.attachmentLocatorWarnings[slot]=true;
-            continue;
-        }
-        if (!gun.frame.parentVisible[bone]) continue;
-        auto* asset=attachmentVisualFor(context.mClientInstance,*pose.attachments[slot]);
-        if (!asset || asset->vertices.empty()) continue;
+    auto drawMesh=[&](GunVisual& asset,pack::ResourceId const& id,glm::mat4 const& placement) {
         try {
             if (path==0) {
-                if (!asset->mesh || asset->meshTwoSided!=twoSided) buildMesh(screen,*asset,twoSided);
-                if (!asset->mesh->isValid()) throw std::runtime_error("invalid attachment GPU mesh");
+                if (!asset.mesh || asset.meshTwoSided!=twoSided) buildMesh(screen,asset,twoSided);
+                if (!asset.mesh->isValid()) throw std::runtime_error("invalid attachment GPU mesh");
             } else {
-                ensureRigidMeshes(screen,*asset,twoSided);
-                for (auto const& group:asset->rigidMeshes[twoSided ? 1 : 0])
+                ensureRigidMeshes(screen,asset,twoSided);
+                for (auto const& group:asset.rigidMeshes[twoSided ? 1 : 0])
                     if (!group->mesh || !group->mesh->isValid()) throw std::runtime_error("invalid attachment GPU group");
             }
         } catch (std::exception const& e) {
-            asset->failed=true;
-            logger().warn("[attachment-unavailable] id={} {}; no substitute mesh (once per resource scope)",pose.attachments[slot]->toString(),e.what());
-            continue;
+            asset.failed=true;
+            logger().warn("[attachment-unavailable] id={} {}; no substitute mesh (once per resource scope)",id.toString(),e.what());
+            return;
         }
         auto const& texture=(cutout==4 || cutout==5) ? TextureVariant{}
-            : alphaCompatibility ? asset->cutoutTexture : asset->texture;
+            : alphaCompatibility ? asset.cutoutTexture : asset.texture;
         auto matrix=screen.camera.worldMatrixStack->push(false);
         matrix.stack->_isDirty=true;
-        matrix.mat->_m=matrix.mat->_m.get()*model::attachmentPlacement(gun.frame.world[bone]);
+        matrix.mat->_m=matrix.mat->_m.get()*placement;
         try {
             if (path==0) {
-                asset->mesh->renderMesh(screen,*material,texture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr);
+                asset.mesh->renderMesh(screen,*material,texture,0,asset.vertexCount,OffscreenCaptureDescription{},nullptr);
                 ++calls; ++counters.draws;
             } else {
-                auto const& meshes=asset->rigidMeshes[twoSided ? 1 : 0];
-                for (size_t i=0;i<asset->rigid.groups.size();++i) {
-                    auto const& group=asset->rigid.groups[i];
-                    if (!model::drawableRigidBone(asset->frame,group.bone) || !meshes[i]->mesh->isValid()) continue;
+                auto const& meshes=asset.rigidMeshes[twoSided ? 1 : 0];
+                for (size_t i=0;i<asset.rigid.groups.size();++i) {
+                    auto const& group=asset.rigid.groups[i];
+                    if (!model::drawableRigidBone(asset.frame,group.bone) || !meshes[i]->mesh->isValid()) continue;
                     auto local=screen.camera.worldMatrixStack->push(false);
                     local.stack->_isDirty=true;
-                    local.mat->_m=local.mat->_m.get()*model::localMeshMatrix(asset->frame.world[group.bone],meshes[i]->origin);
+                    local.mat->_m=local.mat->_m.get()*model::localMeshMatrix(asset.frame.world[group.bone],meshes[i]->origin);
                     try {
                         meshes[i]->mesh->renderMesh(screen,*material,texture,0,meshes[i]->count,OffscreenCaptureDescription{},nullptr);
                         ++calls; ++counters.draws;
@@ -1311,6 +1330,24 @@ size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& cont
             }
         } catch (...) { pop(matrix); throw; }
         pop(matrix);
+    };
+    for (size_t slot=0;slot<pose.attachments.size();++slot) {
+        if (!pose.attachments[slot]) continue;
+        auto locator=std::string(gun::AttachmentTypes[slot].serialized)+"_pos";
+        int bone=gun.model.find(locator);
+        if (bone<0) {
+            if (!gun.attachmentLocatorWarnings[slot]) logger().warn("[attachment-unavailable] gun={} locator={} missing; no guessed placement",pose.gun->toString(),locator);
+            gun.attachmentLocatorWarnings[slot]=true;
+            continue;
+        }
+        if (!gun.frame.parentVisible[bone]) continue;
+        auto const& locatorWorld=gun.frame.world[bone];
+        auto* adapter=pose.slotAdapters[slot] ? slotAdapterVisualFor(context.mClientInstance,*pose.slotAdapters[slot]) : nullptr;
+        if (adapter) drawMesh(*adapter,*pose.slotAdapters[slot],model::attachmentPlacement(locatorWorld));
+        if (slot==0 && scopeDrawn) continue;
+        auto* asset=attachmentVisualFor(context.mClientInstance,*pose.attachments[slot]);
+        if (asset && !asset->vertices.empty()) drawMesh(*asset,*pose.attachments[slot],
+            model::attachmentPlacement(locatorWorld,adapter ? adapter->mountOffset : std::nullopt));
     }
     return calls;
 }
@@ -1457,7 +1494,8 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
             if (!dimensions) continue;
             int color = model::laser::resolveColor(preview.attachments[slot],
                 gun::laser::resolve(pose.attachmentLaserColors[slot], asset->laserConfig));
-            auto placement = model::attachmentPlacement(visual.frame.world[locator]);
+            auto* adapter = pose.slotAdapters[slot] ? slotAdapterVisualFor(client, *pose.slotAdapters[slot]) : nullptr;
+            auto placement = model::attachmentPlacement(visual.frame.world[locator], adapter ? adapter->mountOffset : std::nullopt);
             for (int beamBone : asset->laserBones) {
                 if (asset->frame.parentVisible[beamBone]) emit(placement * asset->frame.world[beamBone], *dimensions, color);
             }
@@ -1540,11 +1578,12 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         return pose.puttingAway;
     }
     if (lastFovGun!=gunId) visual->modelFovAt.reset();
-    if (lastFovGun!=gunId || lastWindowAttachments!=pose.attachments) {
+    if (lastFovGun!=gunId || lastWindowAttachments!=pose.attachments || lastWindowSlotAdapters!=pose.slotAdapters) {
         for (auto& [id,v]:cache) { v.windowMeshes.clear(); v.windowBatch.reset(); }
         for (auto& [id,v]:attachmentCache) { v.windowMeshes.clear(); v.windowBatch.reset(); }
     }
     lastWindowAttachments=pose.attachments;
+    lastWindowSlotAdapters=pose.slotAdapters;
     lastFovGun=gunId;
     auto refit=refitFrame();
     if (refit.active()) logRefitFrame(refit,*gunId);
@@ -1576,13 +1615,18 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         visual->frameTurn=rootTurn;
     }
     GunVisual* scopeAsset=nullptr;
-    if (pose.attachments[0] && *pose.attachments[0]==pack::ResourceId{"tacz","scope_acog_ta31"}) {
+    GunVisual* scopeAdapter=nullptr;
+    GunVisual* aimAsset=nullptr;
+    if (pose.attachments[0] && (pose.slotAdapters[0] || *pose.attachments[0]==pack::ResourceId{"tacz","scope_acog_ta31"})) {
         int locator=visual->model.find("scope_pos");
         if (locator>=0 && visual->frame.parentVisible[locator]) {
             auto* asset=attachmentVisualFor(client,*pose.attachments[0]);
             if (asset && asset->acog) scopeAsset=asset;
+            if (pose.slotAdapters[0]) scopeAdapter=slotAdapterVisualFor(client,*pose.slotAdapters[0]);
+            if (scopeAsset || scopeAdapter) aimAsset=asset;
         }
     }
+    auto scopeMountOffset=scopeAdapter ? scopeAdapter->mountOffset : std::nullopt;
     bool twoSided = debug::gunTwoSided;
     if (!scopeAsset && path==0 && (!visual->mesh || pose.revision != visual->animationRevision || visual->meshTurn!=rootTurn || twoSided != visual->meshTwoSided)) {
         auto start = std::chrono::steady_clock::now();
@@ -1695,7 +1739,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         && aiming.resources==packGeneration;
     auto progress = sameAimGun ? aiming.progress : 0.f;
     auto viewProgress = sameAimGun ? aiming.viewProgress : 0.f;
-    auto aimView=scopeAsset ? model::scope::aimInverse(visual->model,scopeAsset->model) : visual->ironView;
+    auto aimView=aimAsset ? model::scope::aimInverse(visual->model,aimAsset->model,scopeMountOffset) : visual->ironView;
     auto placement = model::firstPersonAimTransform(visual->idleView, aimView, viewProgress,visual->ads.path);
     if (refit.active()) {
         auto viewOf=[&](int type) -> glm::mat4 const& {
@@ -1821,9 +1865,9 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     size_t gunCalls=0,armCalls=0;
     std::optional<ScopeFrame> scope;
     try {
-        if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,refit.active() ? 0.f : progress); // no sight window while the gun is shown in the refit view
+        if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,refit.active() ? 0.f : progress,scopeMountOffset); // no sight window while the gun is shown in the refit view
         if (scope) {
-            gunCalls+=drawScope(renderer,context,*visual,*scopeAsset,*scope,twoSided,materialIndex,alphaCompatibility);
+            gunCalls+=drawScope(renderer,context,*scopeAsset,*scope,twoSided,materialIndex,alphaCompatibility);
             model::scope::Batch batch;
             std::vector<WindowDraw> draws;
             auto drawGroup=[&](size_t i) {

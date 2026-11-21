@@ -52,13 +52,13 @@
 #include "gun/AttachmentInstall.h"
 #include "gun/AttachmentVariants.h"
 #include "gun/RefitProtocol.h"
+#include "gun/SlotAdapters.h"
 #include "model/RefitScreenModel.h"
 #include "model/RefitView.h"
 #include "mod/TaczMod.h"
 #include "nbt/GunItem.h"
 #include "nbt/PackItem.h"
 #include "net/RefitPackets.h"
-#include "pack/AttachmentCompatibility.h"
 #include "pack/ItemTooltip.h"
 #include "pack/PackItems.h"
 
@@ -110,8 +110,6 @@ struct InventoryCache {
     std::string signature;
     std::vector<mdl::InventoryEntry> all;
 } cache;
-std::optional<gun::AttachmentTagTable> ruleTags;
-uint64_t ruleTagsGeneration = 0;
 
 std::mutex inboxMutex;
 std::vector<proto::Result> inbox;
@@ -249,9 +247,15 @@ void refreshInventory(Player& player, View const& view, std::string const& local
     auto const& packs = TaczMod::getInstance().gunPacks();
     int gunSlot = player.getSelectedItemSlot();
     auto gunId = view.state.gunId.toString();
+    auto const& gunTag = player.getSelectedItem().mUserData;
+    gun::NbtReader read = [&](auto const& path, auto const& key, int mode) { return nbt::readNbt(gunTag.get(), path, key, mode); };
     struct Raw { int slot, count; pack::ResourceId id; };
     std::vector<Raw> raw;
     auto signature = gunId + "|" + locale + "|" + std::to_string(packs.generation()) + "|" + std::to_string(gunSlot);
+    for (size_t slot = 0; slot < gun::RenderAttachmentSlots; ++slot) {
+        auto adapter = gun::adapter::selectedFor(gunId, gun::AttachmentTypes[slot].constant, read, packs.ruleTags(), packs.adapterRules());
+        signature += "|" + adapter.value_or("");
+    }
     auto& inventory = player.getInventory();
     int size = std::min(inventory.getContainerSize(), proto::MaxInventorySlot + 1);
     for (int slot = 0; slot < size; ++slot) {
@@ -265,10 +269,7 @@ void refreshInventory(Player& player, View const& view, std::string const& local
     if (signature == cache.signature) return;
     cache.signature = std::move(signature);
     cache.all.clear();
-    if (!ruleTags || ruleTagsGeneration != packs.generation()) {
-        ruleTags = pack::attachmentRuleTags(packs);
-        ruleTagsGeneration = packs.generation();
-    }
+    auto adapterAllow = gun::adapter::makeAdapterAllow(read, packs.ruleTags(), packs.adapterRules());
     for (auto const& item : raw) {
         auto const* attachment = packs.attachment(item.id);
         if (!attachment) continue;
@@ -277,7 +278,8 @@ void refreshInventory(Player& player, View const& view, std::string const& local
         entry.slot = item.slot;
         entry.count = item.count;
         entry.isAttachment = !type.empty();
-        entry.allowed = entry.isAttachment && gun::allowAttachment(gunId, item.id.toString(), type, *ruleTags, &view.entry->data.allowAttachmentTypes);
+        entry.allowed = entry.isAttachment && gun::allowAttachment(gunId, item.id.toString(), type, packs.ruleTags(),
+            &view.entry->data.allowAttachmentTypes, adapterAllow);
         entry.type = std::move(type);
         entry.sort = attachment->index.sort;
         entry.id = item.id.toString();
