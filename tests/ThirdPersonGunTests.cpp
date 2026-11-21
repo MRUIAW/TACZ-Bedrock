@@ -72,6 +72,29 @@ void checkFinitePlacement(glm::mat4 const& placement) {
     }
 }
 
+void checkMatrix(glm::mat4 const& actual, glm::mat4 const& expected) {
+    for (int column = 0; column < actual.length(); ++column) {
+        for (int row = 0; row < actual[column].length(); ++row) {
+            CAPTURE(column);
+            CAPTURE(row);
+            CHECK(actual[column][row] == doctest::Approx(expected[column][row]).epsilon(1e-6));
+        }
+    }
+}
+
+model::GeoModel rotatedHandModel() {
+    return model::parseGeoModel(pack::parseJsonText(R"({
+        "format_version": "1.12.0",
+        "minecraft:geometry": [{
+            "description": {"texture_width": 16, "texture_height": 16},
+            "bones": [
+                {"name": "root", "pivot": [5, 18, -3]},
+                {"name": "thirdperson_hand", "parent": "root", "pivot": [10, 9, 8], "rotation": [24, -36, 57]}
+            ]
+        }]
+    })"));
+}
+
 void checkHandOrigin(model::GeoModel const& geo, glm::mat4 const& placement) {
     auto const hand = geo.find("thirdperson_hand");
     REQUIRE(hand >= 0);
@@ -166,11 +189,59 @@ TEST_CASE("Matrix basis normalization leaves zero, tiny, and NaN columns untouch
     }
 }
 
-TEST_CASE("Third-person attachment placement matches the hand basis") {
-    auto const expected = glm::scale(glm::translate(glm::mat4(1.f), {0.f, 1.5f, 0.f}), {-1.f, -1.f, 1.f});
-    auto const placement = model::thirdPersonAttachmentPlacement();
-    CHECK(placement == model::thirdPersonHandBasis());
-    CHECK(placement == expected);
+TEST_CASE("Third-person attachment placement applies the Java item display transform before the hand basis") {
+    auto const expectedBasis = glm::scale(glm::translate(glm::mat4(1.f), {0.f, 1.5f, 0.f}), {-1.f, -1.f, 1.f});
+    CHECK(model::thirdPersonHandBasis() == expectedBasis);
+
+    // Java models/item/attachment.json has translation [0, 1, 1] in pixels and uniform scale 0.55.
+    auto const translation = glm::translate(glm::mat4(1.f), {0.f, 1.f / 16.f, 1.f / 16.f});
+    auto const scale = glm::scale(glm::mat4(1.f), glm::vec3(0.55f));
+    CHECK(model::thirdPersonAttachmentPlacement() == translation * scale * model::thirdPersonHandBasis());
+}
+
+TEST_CASE("Default third-person hand alignment is identity") {
+    CHECK(model::handAlignmentMatrix({}) == glm::mat4(1.f));
+
+    auto const alignment = model::defaultThirdPersonHandAlignment();
+    CHECK(alignment.translation == glm::vec3(0.f));
+    CHECK(alignment.rotationDeg == glm::vec3(0.f));
+}
+
+TEST_CASE("Third-person hand alignment prepends translation and XYZ rotation to gun and attachment placement") {
+    model::HandAlignment const alignment{{0.25f, -0.5f, 0.75f}, {90.f, 30.f, -90.f}};
+    auto const cos30 = std::sqrt(3.f) / 2.f;
+    // Columns of T * Rx(90) * Ry(30) * Rz(-90).
+    glm::mat4 const expected(
+        {0.f, 0.f, -1.f, 0.f}, {cos30, 0.5f, 0.f, 0.f}, {0.5f, -cos30, 0.f, 0.f}, {0.25f, -0.5f, 0.75f, 1.f}
+    );
+    checkMatrix(model::handAlignmentMatrix(alignment), expected);
+
+    auto const geo = rotatedHandModel();
+    constexpr std::array scale{0.6f, 0.8f, 0.5f};
+    checkMatrix(model::thirdPersonPlacement(geo, scale, alignment), expected * model::thirdPersonPlacement(geo, scale));
+    checkMatrix(model::thirdPersonAttachmentPlacement(alignment), expected * model::thirdPersonAttachmentPlacement());
+}
+
+TEST_CASE("Third-person hand alignment zeroes individual non-finite translation and rotation components") {
+    model::HandAlignment const valid{{0.25f, -0.5f, 0.75f}, {25.f, -35.f, 45.f}};
+    constexpr auto infinity = std::numeric_limits<float>::infinity();
+    for (auto invalid : {std::numeric_limits<float>::quiet_NaN(), infinity, -infinity}) {
+        CAPTURE(invalid);
+        for (int axis = 0; axis < valid.translation.length(); ++axis) {
+            CAPTURE(axis);
+            auto input = valid;
+            auto expected = valid;
+            input.translation[axis] = invalid;
+            expected.translation[axis] = 0.f;
+            CHECK(model::handAlignmentMatrix(input) == model::handAlignmentMatrix(expected));
+
+            input = valid;
+            expected = valid;
+            input.rotationDeg[axis] = invalid;
+            expected.rotationDeg[axis] = 0.f;
+            CHECK(model::handAlignmentMatrix(input) == model::handAlignmentMatrix(expected));
+        }
+    }
 }
 
 TEST_CASE("Third-person positioning inverse is identity for an empty bone path") {
@@ -178,16 +249,7 @@ TEST_CASE("Third-person positioning inverse is identity for an empty bone path")
 }
 
 TEST_CASE("Third-person placement maps a rotated child bone to the hand origin with non-uniform scale") {
-    auto const geo = model::parseGeoModel(pack::parseJsonText(R"({
-        "format_version": "1.12.0",
-        "minecraft:geometry": [{
-            "description": {"texture_width": 16, "texture_height": 16},
-            "bones": [
-                {"name": "root", "pivot": [5, 18, -3]},
-                {"name": "thirdperson_hand", "parent": "root", "pivot": [10, 9, 8], "rotation": [24, -36, 57]}
-            ]
-        }]
-    })"));
+    auto const geo = rotatedHandModel();
     constexpr std::array scale{0.6f, 0.8f, 0.5f};
     checkHandOrigin(geo, model::thirdPersonPlacement(geo, scale));
 }
