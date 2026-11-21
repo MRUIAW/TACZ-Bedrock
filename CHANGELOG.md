@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.122] - 2026-11-22
+
+### Fixed
+- Normalized Bedrock's pre-scaled third-person hand matrix basis before applying `transform.scale.thirdperson`, fixing undersized third-person gun models.
+
+### Added
+- Third-person 3D rendering for held standalone attachment items and 3D ammo boxes (using `display/ammo` models and `transform.scale.thirdperson`, with automatic 2D fallback for ammo without 3D models).
+
 ## [0.4.121] - 2026-11-22
 
 ### Added
