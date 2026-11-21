@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.120] - 2026-11-21
+
+### Fixed
+- The refit screen attachment list now filters by the active slot adapter selected on each gun slot and refreshes immediately when the slot adapter changes, hiding incompatible attachments.
+
+### Added
+- First-person 3D rendering for active slot adapters (such as riser rails like `tacz:riser_rail_high`), applying each adapter's `mount_offset` to the installed attachment, attachment laser beams, and ADS scope sight alignment.
+
 ## [0.4.119] - 2026-11-21
 
 ### Fixed
