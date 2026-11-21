@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.119] - 2026-11-21
+
+### Fixed
+- First-person additive laser beams (`entity_beam_additive`) now bind the uploaded white `beam.png` texture instead of an empty texture variant. This prevents RenderDragon from sampling the `#FF00FF` missing-texture checkerboard, which turned `#FFFFFF` white lasers magenta/pink and made pure green lasers invisible.
+
 ## [0.4.118] - 2026-11-21
 
 ### Fixed
