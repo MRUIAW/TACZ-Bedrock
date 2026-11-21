@@ -1414,8 +1414,8 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
             if (!additive) {
                 material = gunMaterial(7, renderer, client);
                 if (!material) return;
-                if (!laserResources.location) uploadLaserTexture(client);
             }
+            if (!laserResources.location) uploadLaserTexture(client);
             BrightnessPair full;
             full.sky->mValue = 15;
             full.block->mValue = 15;
@@ -1429,7 +1429,7 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
         matrix.mat->_m = matrix.mat->_m.get() * glm::scale(anchor, glm::vec3(dimensions.width, dimensions.width, dimensions.length));
         try {
             if (additive) {
-                mesh.renderMesh(screen, *material, TextureVariant{}, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
+                mesh.renderMesh(screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
             } else {
                 model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
                 mesh.renderMesh(screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
