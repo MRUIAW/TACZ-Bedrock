@@ -30,6 +30,9 @@ struct MuzzleFlash {
     std::optional<ResourceId> texture;
     float scale=1.f;
 };
+struct TransformScale {
+    std::optional<std::array<float, 3>> thirdperson, ground, fixed;
+};
 
 struct GunDisplay {
     std::optional<ResourceId> model;      // geo_models/<path>.json
@@ -56,6 +59,7 @@ struct GunDisplay {
     std::optional<ShellEjection>      shell;
     std::optional<MuzzleFlash>        muzzleFlash;
     nlohmann::json                    raw;
+    TransformScale                    transformScale;
 };
 
 // "assets/<ns>/<dir>/<path><ext>", the file a resource id points at.

@@ -1,0 +1,59 @@
+#pragma once
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "model/GeoModel.h"
+
+namespace tacz::model {
+
+inline bool isThirdPersonWorldPass(uint8_t flags) {
+    constexpr uint8_t firstPersonPass = 1 << 0;
+    constexpr uint8_t worldPass = 1 << 1;
+    constexpr uint8_t uiPass = 1 << 2;
+    return (flags & worldPass) && !(flags & (firstPersonPass | uiPass));
+}
+
+inline glm::vec3 sanitizeTransformScale(std::optional<std::array<float, 3>> const& raw) {
+    if (!raw) return {1, 1, 1};
+    for (float component : *raw) {
+        if (!std::isfinite(component) || component <= 0.f) return {1, 1, 1};
+    }
+    return {(*raw)[0], (*raw)[1], (*raw)[2]};
+}
+
+inline glm::mat4 thirdPersonPositioningInverse(GeoModel const& model, std::vector<int> const& path, glm::vec3 const& scale) {
+    auto matrix = glm::translate(glm::mat4(1.f), {0, 1.5f, 0});
+    for (auto it = path.rbegin(); it != path.rend(); ++it) {
+        auto const& part = model.bones[*it];
+        matrix = glm::rotate(matrix, -part.rotation.x, {1, 0, 0});
+        matrix = glm::rotate(matrix, -part.rotation.y, {0, 1, 0});
+        matrix = glm::rotate(matrix, -part.rotation.z, {0, 0, 1});
+        // GeoModel stores the converted Java BedrockPart offsets and radians.
+        auto offset = -part.pivot / 16.f;
+        if (part.parent < 0) offset.y += 1.5f;
+        matrix = glm::translate(matrix, offset * scale);
+    }
+    return glm::translate(matrix, {0, -1.5f, 0});
+}
+
+inline glm::mat4 thirdPersonHandBasis() {
+    // Use the incoming hand matrix as the item origin. Convert the y-down model
+    // convention with the same half-turn as Java, in hand-local block units.
+    return glm::scale(glm::translate(glm::mat4(1.f), {0, 1.5f, 0}), {-1, -1, 1});
+}
+
+inline glm::mat4 thirdPersonPlacement(GeoModel const& model, std::optional<std::array<float, 3>> const& scale) {
+    auto sanitized = sanitizeTransformScale(scale);
+    auto matrix = thirdPersonHandBasis() * thirdPersonPositioningInverse(model, model.path(model.find("thirdperson_hand")), sanitized);
+    matrix = glm::translate(matrix, {0, 1.5f, 0});
+    matrix = glm::scale(matrix, sanitized);
+    return glm::translate(matrix, {0, -1.5f, 0});
+}
+
+} // namespace tacz::model

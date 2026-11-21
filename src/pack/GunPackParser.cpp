@@ -110,6 +110,19 @@ json const* array(json const& obj, std::string_view key) {
     return &*it;
 }
 
+std::optional<std::array<float, 3>> readVector3(json const& obj, std::string_view key) {
+    auto* values = array(obj, key);
+    if (!values) return std::nullopt;
+    if (values->size() < 3) fail(key, "an array with three numeric components");
+    std::array<float, 3> out;
+    for (size_t i = 0; i < out.size(); ++i) {
+        // Vector3fSerializer uses GsonHelper, which requires NUMBER primitives.
+        if (!(*values)[i].is_number()) fail(key, "a numeric vector");
+        out[i] = (*values)[i].get<float>();
+    }
+    return out;
+}
+
 json raw(json const& obj, std::string_view key) {
     auto it = obj.find(key);
     return it == obj.end() ? json{} : *it;
@@ -698,14 +711,7 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
     if (auto* shell=object(j,"shell")) {
         ShellEjection settings;
         auto vector=[&](char const* name,std::array<float,3>& out) {
-            if (auto* values=array(*shell,name)) {
-                if (values->size()<3) fail(name,"an array with three numeric components");
-                for (size_t i=0;i<3;++i) {
-                    // Vector3fSerializer uses GsonHelper, which requires NUMBER primitives.
-                    if (!(*values)[i].is_number()) fail(name,"a numeric vector");
-                    out[i]=(*values)[i].get<float>();
-                }
-            }
+            if (auto values=readVector3(*shell,name)) out=*values;
         };
         vector("initial_velocity",settings.initialVelocity);
         vector("random_velocity",settings.randomVelocity);
@@ -713,6 +719,13 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
         vector("angular_velocity",settings.angularVelocity);
         read(*shell,"living_time",settings.livingTime);
         display.shell=settings;
+    }
+    if (auto* transform = object(j, "transform")) {
+        if (auto* scale = object(*transform, "scale")) {
+            display.transformScale = {
+                readVector3(*scale, "thirdperson"), readVector3(*scale, "ground"), readVector3(*scale, "fixed")
+            };
+        }
     }
     read(j, "model", display.model);
     read(j, "texture", display.texture);
