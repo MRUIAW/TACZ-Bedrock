@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.123] - 2026-11-22
+
+### Fixed
+- Applied Java `models/item/attachment.json` third-person display transform (`translation=[0, 1/16, 1/16]`, `scale=0.55`) to held standalone attachments and unified third-person hand-alignment transforms across guns, attachments, and ammo.
+
+### Added
+- Added client-local `/tacz3p align` diagnostic command and first-draw hand basis logging for verifying third-person hand alignment.
+
 ## [0.4.122] - 2026-11-22
 
 ### Fixed
