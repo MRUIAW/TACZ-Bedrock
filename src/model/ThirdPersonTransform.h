@@ -19,6 +19,20 @@ inline bool isThirdPersonWorldPass(uint8_t flags) {
     return (flags & worldPass) && !(flags & (firstPersonPass | uiPass));
 }
 
+inline glm::vec3 matrixBasisScale(glm::mat4 const& m) {
+    return {glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2]))};
+}
+
+inline glm::mat4 normalizeMatrixBasisScale(glm::mat4 m) {
+    auto scale = matrixBasisScale(m);
+    for (int i = 0; i < 3; ++i) {
+        if (std::isfinite(scale[i]) && scale[i] > 1e-4f) {
+            m[i] = glm::vec4(glm::vec3(m[i]) / scale[i], m[i].w);
+        }
+    }
+    return m;
+}
+
 inline glm::vec3 sanitizeTransformScale(std::optional<std::array<float, 3>> const& raw) {
     if (!raw) return {1, 1, 1};
     for (float component : *raw) {
@@ -46,6 +60,10 @@ inline glm::mat4 thirdPersonHandBasis() {
     // Use the incoming hand matrix as the item origin. Convert the y-down model
     // convention with the same half-turn as Java, in hand-local block units.
     return glm::scale(glm::translate(glm::mat4(1.f), {0, 1.5f, 0}), {-1, -1, 1});
+}
+
+inline glm::mat4 thirdPersonAttachmentPlacement() {
+    return thirdPersonHandBasis();
 }
 
 inline glm::mat4 thirdPersonPlacement(GeoModel const& model, std::optional<std::array<float, 3>> const& scale) {

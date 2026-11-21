@@ -19,7 +19,15 @@ struct SlotAdapterAssets {
     std::string png;
     std::optional<std::array<float, 3>> mountOffset;
 };
+struct AmmoModelAssets {
+    ResourceId modelId, textureId;
+    model::GeoModel model;
+    std::string png;
+    std::optional<std::array<float, 3>> thirdPersonScale;
+};
 // Missing fields/files and invalid geometry throw to the resource-scoped negative cache.
 AttachmentAssets loadAttachmentAssets(GunPackRegistry const&,ResourceId const&);
 SlotAdapterAssets loadSlotAdapterAssets(GunPackRegistry const&,ResourceId const&);
+// Returns nullopt when model or texture is undeclared. Malformed assets throw ParseError.
+std::optional<AmmoModelAssets> loadAmmoModelAssets(GunPackRegistry const&, ResourceId const&);
 }

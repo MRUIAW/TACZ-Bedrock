@@ -119,6 +119,7 @@
 #include "client/render/CameraBones.h"
 #include "mod/TaczMod.h"
 #include "nbt/GunItem.h"
+#include "nbt/PackItem.h"
 #include "pack/GunPackParser.h"
 #include "pack/ShellAssets.h"
 #include "pack/MuzzleAssets.h"
@@ -183,6 +184,7 @@ struct GunVisual {
     std::vector<std::vector<model::Vertex>> windowSource;
     bool acog=false;
     bool                              failed = false; // logged once; retry after resource-scope refresh
+    bool                              noModel = false;
     glm::mat4                         transform{1.0f};
     glm::mat4                         modelView{1.0f};
     glm::mat4                         idleView{1}, ironView{1};
@@ -288,6 +290,7 @@ struct VisualKey {
 auto& cache     = *new std::map<VisualKey, GunVisual>;
 auto& attachmentCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& adapterCache = *new std::map<pack::ResourceId,GunVisual>;
+auto& ammoCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& materials = *new std::array<std::optional<mce::MaterialPtr>, MaterialCount>;
 
 // Refit screen 3D view (Java FirstPersonRenderGunEvent REFIT_OPENING_DYNAMICS). Render thread, under cacheMutex.
@@ -360,6 +363,7 @@ std::optional<model::RenderResourceKey> resourceKey;
 uint64_t resourceSerial = 0;
 uint64_t firstPersonResourceSerial = 0;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonFallbackSerial;
+std::optional<uint64_t> thirdPersonAttachmentDrawSerial, thirdPersonAmmoDrawSerial;
 std::optional<pack::ResourceId> lastFovGun;
 pack::RenderAttachments lastWindowAttachments{};
 pack::RenderAttachments lastWindowSlotAdapters{};
@@ -449,6 +453,8 @@ void releaseGunVisuals(char const* reason) {
     attachmentCache.clear();
     for (auto& [id,visual]:adapterCache) releaseVisual(visual);
     adapterCache.clear();
+    for (auto& [id,visual]:ammoCache) releaseVisual(visual);
+    ammoCache.clear();
     for (auto& slot : materials) slot.reset();
     resourceKey.reset();
 }
@@ -1071,6 +1077,33 @@ GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& i
     } catch (std::exception const& e) {
         logger().warn("[attachment-unavailable] id={} {}; no substitute model/texture (once per resource scope)",id.toString(),e.what());
         asset.failed=true;
+        return nullptr;
+    }
+}
+
+GunVisual* ammoVisualFor(IClientInstance& client, pack::GunPackRegistry const& packs, pack::ResourceId const& id) {
+    auto [it, inserted] = ammoCache.try_emplace(id);
+    auto& asset = it->second;
+    if (!inserted) return asset.failed || asset.noModel ? nullptr : &asset;
+    try {
+        auto loaded = pack::loadAmmoModelAssets(packs, id);
+        if (!loaded) {
+            asset.noModel = true;
+            return nullptr;
+        }
+        asset.model = std::move(loaded->model);
+        asset.thirdPersonScale = loaded->thirdPersonScale;
+        asset.rigid = model::compileRigidGunModel(asset.model);
+        if (asset.rigid.groups.empty()) throw std::runtime_error("empty ammo mesh");
+        model::evaluateBoneFrame(asset.model, asset.rigid, {},
+            [](model::Bone const&, model::Bone const*) { return model::Visit::Draw; }, asset.frame);
+        if (!uploadTexture(client, loaded->png, "ammo/" + loaded->textureId.ns + "/" + loaded->textureId.path, asset)) {
+            throw std::runtime_error("ammo texture upload failed");
+        }
+        return &asset;
+    } catch (std::exception const& e) {
+        logger().warn("[ammo-unavailable] id={} {} (once per resource scope)", id.toString(), e.what());
+        asset.failed = true;
         return nullptr;
     }
 }
@@ -2045,6 +2078,19 @@ bool thirdPersonFallback(std::string_view reason) {
     return false;
 }
 
+// Caller holds cacheMutex and retains the texture and buffer services during the draw.
+bool ensureRenderResourceScope(model::RenderResourceKey const& key, pack::GunPackRegistry const& packs) {
+    if (key.world != shooter::worldToken() || !key.ready()) return false;
+    bindGunVisuals(key, debug::gunSampler.load(), packs.generation());
+    return true;
+}
+
+bool prepareThirdPersonMeshes(ScreenContext& screen, GunVisual& asset, bool twoSided) {
+    ensureRigidMeshes(screen, asset, twoSided, false);
+    auto const& meshes = asset.rigidMeshes[twoSided ? 1 : 0];
+    return std::all_of(meshes.begin(), meshes.end(), [](auto const& group) { return group->mesh && group->mesh->isValid(); });
+}
+
 bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
     ItemStack const& item, bool posAndRotSetByJSON, ItemContextFlags itemFlags, bool useMatrixAsIs,
     bool renderingMainHand, nbt::GunItemState const& gunState, uint64_t world) {
@@ -2056,9 +2102,8 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
     auto key = gunResourceKey(client, world, textures.get(), buffers.get());
 
     std::lock_guard lock(cacheMutex);
-    if (world != shooter::worldToken() || !key.ready()) return thirdPersonFallback("world render resources unavailable");
     auto const& packs = TaczMod::getInstance().gunPacks();
-    bindGunVisuals(key, debug::gunSampler.load(), packs.generation());
+    if (!ensureRenderResourceScope(key, packs)) return thirdPersonFallback("world render resources unavailable");
     auto* visual = visualFor(client, gunState.gunId, false);
     auto const* gunEntry = packs.gun(gunState.gunId);
     if (!visual || !gunEntry) return thirdPersonFallback("gun visual unavailable");
@@ -2075,12 +2120,9 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
 
     bool twoSided = debug::gunTwoSided;
     size_t variant = twoSided ? 1 : 0;
-    auto prepareMeshes = [&](GunVisual& asset) {
-        ensureRigidMeshes(screen, asset, twoSided, false);
-        return std::all_of(asset.rigidMeshes[variant].begin(), asset.rigidMeshes[variant].end(),
-            [](auto const& group) { return group->mesh && group->mesh->isValid(); });
-    };
-    if (visual->rigid.groups.empty() || !prepareMeshes(*visual)) return thirdPersonFallback("gun rigid meshes unavailable");
+    if (visual->rigid.groups.empty() || !prepareThirdPersonMeshes(screen, *visual, twoSided)) {
+        return thirdPersonFallback("gun rigid meshes unavailable");
+    }
     auto const* cutout = gunMaterial(6, renderer, client);
     if (!cutout) return thirdPersonFallback("held cutout material unavailable");
     auto const* blend = debug::gunBlend && visual->enableTransparency ? gunMaterial(7, renderer, client) : nullptr;
@@ -2102,22 +2144,27 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
         auto& assets = mounted[slot];
         assets.bone = bone;
         assets.attachment = attachmentVisualFor(client, *attachments[slot], false);
-        if (!assets.attachment || !prepareMeshes(*assets.attachment)) return thirdPersonFallback("attachment rigid meshes unavailable");
+        if (!assets.attachment || !prepareThirdPersonMeshes(screen, *assets.attachment, twoSided)) {
+            return thirdPersonFallback("attachment rigid meshes unavailable");
+        }
         auto effective = gun::adapter::effective(gunId, type.constant, attachments[slot]->toString(), read,
             packs.ruleTags(), packs.adapterRules());
         auto adapterId = effective ? pack::ResourceId::parse(*effective) : std::nullopt;
         if (adapterId && packs.slotAdapter(*adapterId)) {
             assets.adapter = slotAdapterVisualFor(client, *adapterId, false);
-            if (!assets.adapter || !prepareMeshes(*assets.adapter)) return thirdPersonFallback("slot adapter rigid meshes unavailable");
+            if (!assets.adapter || !prepareThirdPersonMeshes(screen, *assets.adapter, twoSided)) {
+                return thirdPersonFallback("slot adapter rigid meshes unavailable");
+            }
         }
     }
 
     model::setupHeldLighting(renderer, screen, context, entity);
+    auto rawTop = screen.camera.worldMatrixStack->top()._m.get();
     auto worldMatrix = screen.camera.worldMatrixStack->push(false);
     worldMatrix.stack->_isDirty = true;
     size_t gunDraws = 0, attachmentDraws = 0, adapterDraws = 0;
     try {
-        worldMatrix.mat->_m = worldMatrix.mat->_m.get() * model::thirdPersonPlacement(visual->model, visual->thirdPersonScale);
+        worldMatrix.mat->_m = model::normalizeMatrixBasisScale(rawTop) * model::thirdPersonPlacement(visual->model, visual->thirdPersonScale);
         auto const& meshes = visual->rigidMeshes[variant];
         auto drawGroup = [&](size_t i) {
             gunDraws += drawRigidGroup(screen, tpFrame, visual->rigid.groups[i].bone, *meshes[i],
@@ -2157,11 +2204,78 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
     if (!gunDraws && !attachmentDraws && !adapterDraws) return thirdPersonFallback("no visible rigid groups");
     if (thirdPersonDrawSerial != resourceSerial) {
         thirdPersonDrawSerial = resourceSerial;
-        logger().info("[3p-gun] first draw gun={} local={} mainHand={} flags=0x{:x} json={} matrixAsIs={} attachments={} adapters={}",
+        auto scale = model::matrixBasisScale(rawTop);
+        logger().info("[3p-gun] first draw gun={} local={} mainHand={} flags=0x{:x} json={} matrixAsIs={} attachments={} adapters={} basisScale=({:.3f},{:.3f},{:.3f})",
             gunId, &entity == client.getLocalPlayer(), renderingMainHand, static_cast<uint8_t>(itemFlags), posAndRotSetByJSON,
-            useMatrixAsIs, attachmentDraws, adapterDraws);
+            useMatrixAsIs, attachmentDraws, adapterDraws, scale.x, scale.y, scale.z);
     }
     return true;
+}
+
+// Caller holds cacheMutex. The rest frame is shared with mounted attachments or owned by the ammo cache.
+bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
+    ItemContextFlags flags, bool mainHand, pack::ResourceId const& id, GunVisual& visual, glm::mat4 const& placement,
+    char const* kind, std::optional<uint64_t>& drawSerial) {
+    auto& client = context.mClientInstance;
+    auto& screen = context.mScreenContext;
+    auto const* cutout = gunMaterial(6, renderer, client);
+    bool twoSided = debug::gunTwoSided;
+    if (!cutout || !prepareThirdPersonMeshes(screen, visual, twoSided)) return false;
+
+    model::setupHeldLighting(renderer, screen, context, entity);
+    auto rawTop = screen.camera.worldMatrixStack->top()._m.get();
+    auto matrix = screen.camera.worldMatrixStack->push(false);
+    matrix.stack->_isDirty = true;
+    bool drawn = false;
+    try {
+        matrix.mat->_m = model::normalizeMatrixBasisScale(rawTop) * placement;
+        auto const& meshes = visual.rigidMeshes[twoSided ? 1 : 0];
+        for (size_t i = 0; i < meshes.size(); ++i) {
+            if (drawRigidGroup(screen, visual.frame, visual.rigid.groups[i].bone, *meshes[i], *cutout, visual.cutoutTexture)) {
+                drawn = true;
+            }
+        }
+    } catch (...) { pop(matrix); throw; }
+    pop(matrix);
+
+    if (drawn && drawSerial != resourceSerial) {
+        drawSerial = resourceSerial;
+        auto scale = model::matrixBasisScale(rawTop);
+        logger().info("[3p-item] first draw kind={} id={} local={} mainHand={} flags=0x{:x} basisScale=({:.3f},{:.3f},{:.3f})",
+            kind, id.toString(), &entity == client.getLocalPlayer(), mainHand, static_cast<uint8_t>(flags), scale.x, scale.y, scale.z);
+    }
+    return drawn;
+}
+
+bool drawThirdPersonAttachment(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
+    ItemContextFlags flags, bool mainHand, pack::ResourceId const& id) {
+    auto* visual = attachmentVisualFor(context.mClientInstance, id, false);
+    return visual && !visual->vertices.empty() && drawThirdPersonItem(renderer, context, entity, flags, mainHand, id,
+        *visual, model::thirdPersonAttachmentPlacement(), "attachment", thirdPersonAttachmentDrawSerial);
+}
+
+bool drawThirdPersonAmmo(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
+    ItemContextFlags flags, bool mainHand, pack::ResourceId const& id, pack::GunPackRegistry const& packs) {
+    auto* visual = ammoVisualFor(context.mClientInstance, packs, id);
+    return visual && drawThirdPersonItem(renderer, context, entity, flags, mainHand, id,
+        *visual, model::thirdPersonPlacement(visual->model, visual->thirdPersonScale), "ammo", thirdPersonAmmoDrawSerial);
+}
+
+bool drawThirdPersonStandaloneItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
+    ItemContextFlags flags, bool mainHand, pack::ItemIdentity const& identity, uint64_t world) {
+    auto& client = context.mClientInstance;
+    if (identity.kind == pack::ItemKind::Gun || !shooter::ownsClient(&client)) return false;
+    auto textures = client.getTextureGroup();
+    auto buffers = context.mScreenContext.tessellator.mBufferResourceService.lock();
+    auto key = gunResourceKey(client, world, textures.get(), buffers.get());
+
+    std::lock_guard lock(cacheMutex);
+    auto const& packs = TaczMod::getInstance().gunPacks();
+    if (!ensureRenderResourceScope(key, packs)) return false;
+    if (identity.kind == pack::ItemKind::Attachment) {
+        return drawThirdPersonAttachment(renderer, context, entity, flags, mainHand, identity.id);
+    }
+    return drawThirdPersonAmmo(renderer, context, entity, flags, mainHand, identity.id, packs);
 }
 
 LL_TYPE_INSTANCE_HOOK(
@@ -2189,6 +2303,8 @@ LL_TYPE_INSTANCE_HOOK(
             if (!renderingMainHand) return;
             if (drawThirdPersonGun(*this, renderContext, entity, item, posAndRotSetByJSON, itemFlags, useMatrixAsIs,
                 renderingMainHand, *gunState, world)) return;
+        } else if (auto identity = nbt::readItemIdentity(item)) {
+            if (drawThirdPersonStandaloneItem(*this, renderContext, entity, itemFlags, renderingMainHand, *identity, world)) return;
         }
     } catch (std::exception const& e) {
         std::lock_guard lock(cacheMutex);
