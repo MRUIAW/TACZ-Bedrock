@@ -382,10 +382,11 @@ struct LaserResources {
     std::unique_ptr<ResourceLocation> location;
     std::weak_ptr<mce::TextureGroup> owner;
     TextureVariant texture;
+    std::optional<mce::MaterialPtr> additiveMaterial;
     bool failed = false;
+    bool loggedSubmission = false;
 };
 auto& laserResources = *new LaserResources;
-uint64_t laserLoggedWorld = 0;
 
 void releaseVisual(GunVisual& visual) {
     if (visual.muzzleAsset) releaseVisual(*visual.muzzleAsset);
@@ -408,6 +409,7 @@ void releaseVisual(GunVisual& visual) {
 void releaseResources(char const* reason) {
     muzzleOffsetCache.clear();
     for (auto& material:muzzleMaterials) material.reset();
+    laserResources.additiveMaterial.reset();
     laserResources.meshes.clear();
     laserResources.texture = {};
     if (auto owner = laserResources.owner.lock(); owner && laserResources.location) {
@@ -1313,6 +1315,28 @@ size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& cont
     return calls;
 }
 
+mce::MaterialPtr const* laserAdditiveMaterial(int lighting) {
+    auto& material = laserResources.additiveMaterial;
+    bool firstLookup = !material;
+    if (firstLookup) {
+        material.emplace(mce::RenderMaterialGroup::switchable(), HashedString{model::laser::AdditiveMaterial});
+    }
+    auto* info = material->mRenderMaterialInfoPtr.get();
+    auto* native = info ? info->mPtr.get() : nullptr;
+    if (firstLookup) {
+        if (native) {
+            logger().info("[laser-material] material={} src={} dst={} blend={} depthWrite={} backend={}",
+                native->mFullMaterialName.get(), static_cast<int>(native->blendStateDescription->blendSource),
+                static_cast<int>(native->blendStateDescription->blendDestination), native->blendStateDescription->enableBlend,
+                static_cast<int>(native->depthStencilStateDescription->depthWriteMask), lighting);
+        } else {
+            logger().warn("[laser-material] material={} group={} backend={} unresolved",
+                model::laser::AdditiveMaterial, model::laser::AdditiveMaterialGroupName, lighting);
+        }
+    }
+    return native ? &*material : nullptr;
+}
+
 void uploadLaserTexture(IClientInstance& client) {
     auto png = TaczMod::getInstance().gunPacks().readFile(
         "assets/tacz/textures/entity/beam.png", pack::ResourceLookup::Direct);
@@ -1377,29 +1401,39 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
     if (laserResources.failed) return;
     auto& client = context.mClientInstance;
     auto& screen = context.mScreenContext;
+    int lighting = resourceKey->lighting;
     mce::MaterialPtr const* material = nullptr;
+    bool additive = false;
     size_t submitted = 0;
     auto emit = [&](glm::mat4 const& anchor, model::laser::BeamDimensions dimensions, int color) {
         if (!material) {
             auto* light = client.getLightTexture();
             if (!light) return;
-            material = gunMaterial(7, renderer, client);
-            if (!material) return;
-            if (!laserResources.location) uploadLaserTexture(client);
+            if (model::laser::usesAdditiveMaterial(lighting)) material = laserAdditiveMaterial(lighting);
+            additive = material != nullptr;
+            if (!additive) {
+                material = gunMaterial(7, renderer, client);
+                if (!material) return;
+                if (!laserResources.location) uploadLaserTexture(client);
+            }
             BrightnessPair full;
             full.sky->mValue = 15;
             full.block->mValue = 15;
             ActorShaderManager::setupShaderParameters(screen, player.getDimensionBlockSource(), full, glm::vec4(1),
-                1.f, false, *light, Vec2{1, 1}, Vec4{0, 0, 0, 0});
+                1.f, additive, *light, Vec2{1, 1}, Vec4{0, 0, 0, 0});
         }
         auto const& mesh = laserMesh(screen, color, true);
+        auto vertexCount = static_cast<uint>(mesh.mMeshData->mPositions->size());
         auto matrix = screen.camera.worldMatrixStack->push(false);
         matrix.stack->_isDirty = true;
         matrix.mat->_m = matrix.mat->_m.get() * glm::scale(anchor, glm::vec3(dimensions.width, dimensions.width, dimensions.length));
         try {
-            model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
-            mesh.renderMesh(screen, *material, laserResources.texture, 0, static_cast<uint>(mesh.mMeshData->mPositions->size()),
-                OffscreenCaptureDescription{}, nullptr);
+            if (additive) {
+                mesh.renderMesh(screen, *material, TextureVariant{}, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
+            } else {
+                model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
+                mesh.renderMesh(screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
+            }
         } catch (...) { pop(matrix); throw; }
         pop(matrix);
         ++submitted;
@@ -1432,10 +1466,10 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
         laserResources.failed = true;
         logger().warn("[laser-beam] world={} resource={} render failed: {}", pose.world, resourceSerial, e.what());
     }
-    if (submitted && laserLoggedWorld != pose.world) {
-        laserLoggedWorld = pose.world;
-        logger().info("[laser-beam] submitted {} beam(s) gun={} world={} backend={}",
-            submitted, pose.gun->toString(), pose.world, resourceKey->lighting);
+    if (submitted && !laserResources.loggedSubmission) {
+        laserResources.loggedSubmission = true;
+        logger().info("[laser-beam] submitted {} beam(s) gun={} world={} backend={} path={}",
+            submitted, pose.gun->toString(), pose.world, lighting, additive ? "additive" : "blend-fallback");
     }
 }
 

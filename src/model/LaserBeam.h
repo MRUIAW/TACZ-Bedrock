@@ -14,6 +14,10 @@
 
 namespace tacz::model::laser {
 
+inline constexpr char AdditiveMaterial[] = "entity_beam_additive";
+inline constexpr char AdditiveMaterialGroupName[] = "switchable";
+inline constexpr bool usesAdditiveMaterial(int lighting) { return lighting != 1; }
+
 inline constexpr bool isGunLaserBone(std::string_view name) {
     return name == "laser_beam";
 }
