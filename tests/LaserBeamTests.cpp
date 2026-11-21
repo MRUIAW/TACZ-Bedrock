@@ -5,6 +5,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -300,6 +301,14 @@ TEST_CASE("firstPersonDimensions matches default laser config and rejects non-po
         cfg.width = badWidth;
         CHECK_FALSE(model::laser::firstPersonDimensions(cfg).has_value());
     }
+}
+
+TEST_CASE("Laser beam uses the switchable additive material in Normal and Deferred lighting") {
+    CHECK(std::string_view(model::laser::AdditiveMaterial) == "entity_beam_additive");
+    CHECK(std::string_view(model::laser::AdditiveMaterialGroupName) == "switchable");
+    CHECK(model::laser::usesAdditiveMaterial(0)); // Normal
+    CHECK(model::laser::usesAdditiveMaterial(2)); // Deferred
+    CHECK_FALSE(model::laser::usesAdditiveMaterial(1)); // RTX
 }
 
 TEST_CASE("unitBeamVertices builds a 32-vertex double-sided unit tube with fadeOut alpha and negated back normals") {
