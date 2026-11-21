@@ -12,6 +12,25 @@
 
 namespace tacz::model {
 
+struct HandAlignment {
+    glm::vec3 translation{0.f}; // Blocks in normalized hand-local space.
+    glm::vec3 rotationDeg{0.f}; // Euler XYZ degrees in normalized hand-local space.
+};
+
+inline glm::mat4 handAlignmentMatrix(HandAlignment const& align) {
+    auto finiteOrZero = [](float value) { return std::isfinite(value) ? value : 0.f; };
+    auto matrix = glm::translate(glm::mat4(1.f), {
+        finiteOrZero(align.translation.x), finiteOrZero(align.translation.y), finiteOrZero(align.translation.z)});
+    matrix = glm::rotate(matrix, glm::radians(finiteOrZero(align.rotationDeg.x)), {1, 0, 0});
+    matrix = glm::rotate(matrix, glm::radians(finiteOrZero(align.rotationDeg.y)), {0, 1, 0});
+    return glm::rotate(matrix, glm::radians(finiteOrZero(align.rotationDeg.z)), {0, 0, 1});
+}
+
+inline HandAlignment defaultThirdPersonHandAlignment() {
+    // Bedrock rightItem compensation starts at identity pending live matrix measurements.
+    return {};
+}
+
 inline bool isThirdPersonWorldPass(uint8_t flags) {
     constexpr uint8_t firstPersonPass = 1 << 0;
     constexpr uint8_t worldPass = 1 << 1;
@@ -62,13 +81,18 @@ inline glm::mat4 thirdPersonHandBasis() {
     return glm::scale(glm::translate(glm::mat4(1.f), {0, 1.5f, 0}), {-1, -1, 1});
 }
 
-inline glm::mat4 thirdPersonAttachmentPlacement() {
-    return thirdPersonHandBasis();
+inline glm::mat4 thirdPersonAttachmentPlacement(HandAlignment const& align = HandAlignment{}) {
+    // Java attachment.json applies this display transform before AttachmentItemRenderer.
+    auto display = glm::translate(glm::mat4(1.f), {0, 1.f / 16.f, 1.f / 16.f});
+    display = glm::scale(display, glm::vec3(0.55f));
+    return handAlignmentMatrix(align) * display * thirdPersonHandBasis();
 }
 
-inline glm::mat4 thirdPersonPlacement(GeoModel const& model, std::optional<std::array<float, 3>> const& scale) {
+inline glm::mat4 thirdPersonPlacement(GeoModel const& model, std::optional<std::array<float, 3>> const& scale,
+    HandAlignment const& align = HandAlignment{}) {
     auto sanitized = sanitizeTransformScale(scale);
-    auto matrix = thirdPersonHandBasis() * thirdPersonPositioningInverse(model, model.path(model.find("thirdperson_hand")), sanitized);
+    auto matrix = handAlignmentMatrix(align) * thirdPersonHandBasis()
+        * thirdPersonPositioningInverse(model, model.path(model.find("thirdperson_hand")), sanitized);
     matrix = glm::translate(matrix, {0, 1.5f, 0});
     matrix = glm::scale(matrix, sanitized);
     return glm::translate(matrix, {0, -1.5f, 0});
