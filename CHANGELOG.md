@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.121] - 2026-11-22
+
+### Added
+- Third-person held gun 3D rendering via `ItemInHandRenderer::renderItem`, drawing the gun's 3D geometry with `transform.scale.thirdperson` and `thirdperson_hand` positioning alongside installed attachments and slot adapters for both local third-person view and remote players.
+
+### Removed
+- Disabled the non-functional `DataDrivenRenderer::$render` third-person probe hook from 0.4.110.
+
 ## [0.4.120] - 2026-11-21
 
 ### Fixed
