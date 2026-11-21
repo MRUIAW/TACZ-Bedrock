@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.118] - 2026-11-21
+
+### Fixed
+- First-person 3D laser beams now render with Bedrock's native `entity_beam_additive` material (`SourceAlpha / One` additive blending, `DisableDepthWrite`, fullbright vertex color fade) on Normal and Deferred backends instead of opaque-start alpha blend, matching Java's translucent laser appearance. RTX and unresolved material lookups retain the textured fallback.
+
 ## [0.4.117] - 2026-11-21
 
 ### Added
