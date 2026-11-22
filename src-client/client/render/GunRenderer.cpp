@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <variant>
 #include <type_traits>
@@ -113,6 +114,7 @@
 #include "model/GunModelRules.h"
 #include "model/ItemCardMesh.h"
 #include "model/ItemFrameTransform.h"
+#include "model/LabPbrConverter.h"
 #include "model/LaserBeam.h"
 #include "model/PackItemTransforms.h"
 #include "model/AttachmentPlacement.h"
@@ -266,6 +268,7 @@ struct GunVisual {
     } diagnostics;
     std::unique_ptr<ResourceLocation> textureLocation;
     std::unique_ptr<ResourceLocation> cutoutLocation;
+    std::vector<std::unique_ptr<ResourceLocation>> pbrLocations;
     TextureVariant                    texture;
     TextureVariant                    cutoutTexture;
     std::weak_ptr<mce::TextureGroup>   textureOwner;
@@ -321,6 +324,7 @@ auto& attachmentCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& adapterCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& ammoCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& materials = *new std::array<std::optional<mce::MaterialPtr>, MaterialCount>;
+std::set<pack::ResourceId> loggedPbrTextures; // guarded by cacheMutex
 
 // Refit screen 3D view (Java FirstPersonRenderGunEvent REFIT_OPENING_DYNAMICS). Render thread, under cacheMutex.
 struct RefitFrame {
@@ -454,6 +458,10 @@ void releaseVisual(GunVisual& visual) {
     auto owner=visual.textureOwner.lock();
     if (owner && visual.cutoutLocation) owner->unloadTexture(*visual.cutoutLocation,false);
     if (owner && visual.textureLocation) owner->unloadTexture(*visual.textureLocation,false);
+    if (owner) {
+        for (auto const& loc : visual.pbrLocations) owner->unloadTexture(*loc, false);
+    }
+    visual.pbrLocations.clear();
 }
 
 void releaseFirstPersonResources(char const* reason) {
@@ -489,6 +497,7 @@ void releaseGunVisuals(char const* reason) {
     adapterCache.clear();
     for (auto& [id,visual]:ammoCache) releaseVisual(visual);
     ammoCache.clear();
+    loggedPbrTextures.clear();
     for (auto& slot : materials) slot.reset();
     resourceKey.reset();
 }
@@ -532,8 +541,57 @@ BedrockTexture& uploadGunImage(mce::TextureGroup& group,ResourceLocation const& 
         resourceSerial,previousMips,data ? data->mTextureDescription->mMipCount : 0);
     return texture;
 }
+
+using PbrConverter = std::vector<uint8_t> (*)(std::span<uint8_t const>, int, int);
+
+std::shared_ptr<BedrockTextureData> uploadPbrCompanion(
+    mce::TextureGroup& group, GunVisual& visual, pack::ResourceId const& sourceId, std::string const& runtimeName,
+    std::string const& cutoutName, std::string_view labSuffix, std::string_view bedrockSuffix, PbrConverter convert
+) {
+    std::shared_ptr<BedrockTextureData> convertedData;
+    try {
+        auto const& packs = TaczMod::getInstance().gunPacks();
+        auto png = packs.readFile(model::pbrCompanionAssetPath(sourceId, labSuffix), pack::ResourceLookup::Direct);
+        if (!png) return {};
+        if (png->empty() || png->size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+            throw std::runtime_error("invalid companion PNG size");
+        }
+
+        int width = 0, height = 0;
+        std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(
+            stbi_load_from_memory(reinterpret_cast<stbi_uc const*>(png->data()), static_cast<int>(png->size()),
+                &width, &height, nullptr, 4), stbi_image_free);
+        if (!decoded) throw std::runtime_error(stbi_failure_reason());
+
+        std::span<uint8_t const> rgba(decoded.get(), static_cast<size_t>(width) * height * 4);
+        auto converted = convert(rgba, width, height);
+        if (converted.empty()) return {};
+
+        auto upload = [&](std::span<uint8_t const> pixels, std::string locationName, std::string_view suffix) -> BedrockTexture& {
+            mce::Image image(static_cast<uint32>(width), static_cast<uint32>(height),
+                mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::Data);
+            image.mAlphaUsage = mce::AlphaUsage::Data;
+            image.setRawImage(mce::Blob(pixels.data(), pixels.size()));
+            locationName.append(suffix);
+            visual.pbrLocations.push_back(
+                std::make_unique<ResourceLocation>(Core::PathView(locationName), ResourceFileSystem::Raw));
+            return uploadGunImage(group, *visual.pbrLocations.back(), std::move(image));
+        };
+
+        convertedData = upload(converted, runtimeName, bedrockSuffix).mBedrockTextureData;
+        upload(rgba, runtimeName, labSuffix);
+        if (!cutoutName.empty()) upload(rgba, cutoutName, labSuffix);
+    } catch (std::exception const& e) {
+        logger().warn("[gun-pbr] id={} suffix={} {}", sourceId.toString(), labSuffix, e.what());
+    }
+    return convertedData;
+}
+
 // Decodes a pack PNG and uploads it under a Raw (in-memory) resource location.
-bool uploadTexture(IClientInstance& client, std::string const& png, std::string const& name, GunVisual& visual) {
+bool uploadTexture(
+    IClientInstance& client, std::string const& png, std::string const& name, GunVisual& visual,
+    std::optional<pack::ResourceId> pbrSourceId = std::nullopt
+) {
     int   w = 0, h = 0, channels = 0;
     auto* pixels = stbi_load_from_memory(
         reinterpret_cast<stbi_uc const*>(png.data()),
@@ -564,20 +622,40 @@ bool uploadTexture(IClientInstance& client, std::string const& png, std::string 
     auto runtimeName = fmt::format("tacz/runtime/{}/{}/{}/{}", resourceKey->world, resourceSerial, ++textureSerial, name);
     visual.textureLocation = std::make_unique<ResourceLocation>(Core::PathView(runtimeName), ResourceFileSystem::Raw);
     auto& texture          = uploadGunImage(*group,*visual.textureLocation,std::move(image));
-    visual.texture         = mce::TexturePtr(texture, *visual.textureLocation, cg::TextureSetLayerType::Color);
     visual.textureOwner = group;
     bool fractional=std::find(visual.alphaClasses.begin(),visual.alphaClasses.end(),model::AlphaClass::Fractional)!=visual.alphaClasses.end();
+    std::string cutoutName;
+    BedrockTexture* masked = nullptr;
     if (fractional) {
         std::vector<uint8_t> mask(rgba.begin(),rgba.end());
         model::javaCutoutMask(mask);
         mce::Image cutout(static_cast<uint32>(w),static_cast<uint32>(h),mce::ImageFormat::RGBA8Unorm,mce::ImageUsage::SRGB);
         cutout.mAlphaUsage=mce::AlphaUsage::Transparent;
         cutout.setRawImage(mce::Blob(mask.data(),mask.size()));
-        auto maskName=runtimeName+"/java-cutout";
-        visual.cutoutLocation=std::make_unique<ResourceLocation>(Core::PathView(maskName),ResourceFileSystem::Raw);
-        auto& masked=uploadGunImage(*group,*visual.cutoutLocation,std::move(cutout));
-        visual.cutoutTexture=mce::TexturePtr(masked,*visual.cutoutLocation,cg::TextureSetLayerType::Color);
-    } else visual.cutoutTexture=visual.texture;
+        cutoutName=runtimeName+"/java-cutout";
+        visual.cutoutLocation=std::make_unique<ResourceLocation>(Core::PathView(cutoutName),ResourceFileSystem::Raw);
+        masked=&uploadGunImage(*group,*visual.cutoutLocation,std::move(cutout));
+    }
+    if (pbrSourceId) {
+        auto normal = uploadPbrCompanion(*group, visual, *pbrSourceId, runtimeName, cutoutName,
+            "_n", "_normal", model::convertLabPbrNormalToBedrock);
+        auto mers = uploadPbrCompanion(*group, visual, *pbrSourceId, runtimeName, cutoutName,
+            "_s", "_mer", model::convertLabPbrSpecularToMers);
+        if (normal) {
+            texture.mBedrockNormalTextureData = normal;
+            if (masked) masked->mBedrockNormalTextureData = normal;
+        }
+        if (mers) {
+            texture.mBedrockMERSTextureData = mers;
+            if (masked) masked->mBedrockMERSTextureData = mers;
+        }
+        if ((normal || mers) && loggedPbrTextures.insert(*pbrSourceId).second) {
+            logger().info("[gun-pbr] attached id={} normal={} mers={}", pbrSourceId->toString(), bool(normal), bool(mers));
+        }
+    }
+    visual.texture = mce::TexturePtr(texture, *visual.textureLocation, cg::TextureSetLayerType::Color);
+    if (masked) visual.cutoutTexture=mce::TexturePtr(*masked,*visual.cutoutLocation,cg::TextureSetLayerType::Color);
+    else visual.cutoutTexture=visual.texture;
     logger().info("[gun-alpha] {} displayTransparency={} fullyOpaqueGroups={} alphaGroups={} fractionalGroups={} JavaCutoutThreshold=.1 maskUploaded={} (backend filtering/RTX acceptance pending)",
         name,visual.enableTransparency,visual.opaqueGroups.size(),visual.alphaGroups.size(),
         std::count(visual.alphaClasses.begin(),visual.alphaClasses.end(),model::AlphaClass::Fractional),fractional);
@@ -755,7 +833,7 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId, boo
         }
         logger().info("Gun model {}: {} bones, {} rigid groups; model={} texture={}",displayId.toString(),geo.bones.size(),
             visual.rigid.groups.size(),display->model->toString(),display->texture->toString());
-        if (!uploadTexture(client, *png, display->texture->ns + "/" + display->texture->path, visual)) {
+        if (!uploadTexture(client, *png, display->texture->ns + "/" + display->texture->path, visual, *display->texture)) {
             throw std::runtime_error("texture upload failed");
         }
         return &visual;
@@ -781,7 +859,7 @@ GunVisual* shellAssetFor(ScreenContext& screen,IClientInstance& client,GunVisual
         // Generic ammo geometry: no gun functional bones/additional magazine instancing.
         asset.rigid.groups.push_back({-1,false,asset.vertices});
         gpuStarted=true;
-        if (!uploadTexture(client,loaded.png,"shell/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset))
+        if (!uploadTexture(client,loaded.png,"shell/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset,loaded.textureId))
             throw std::runtime_error("shell texture upload failed");
         buildMesh(screen,asset,false); // immutable shared mesh, no per-instance/frame upload
         if (!asset.mesh || !asset.mesh->isValid()) throw std::runtime_error("invalid shell GPU mesh");
@@ -1107,7 +1185,7 @@ GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& i
             throw std::runtime_error("empty physical attachment mesh");
         }
         // Attachments use Java entityCutout, independently of gun display transparency.
-        if (!uploadTexture(client,loaded.png,"attachment/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset))
+        if (!uploadTexture(client,loaded.png,"attachment/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset,loaded.textureId))
             throw std::runtime_error("attachment texture upload failed");
         return &asset;
     } catch (std::exception const& e) {
@@ -1125,6 +1203,7 @@ GunVisual* ammoVisualFor(IClientInstance& client, pack::GunPackRegistry const& p
         auto loaded = pack::loadAmmoModelAssets(packs, id);
         std::string png;
         std::string textureName;
+        std::optional<pack::ResourceId> pbrSourceId;
         if (loaded) {
             asset.model = std::move(loaded->model);
             asset.thirdPersonScale = loaded->thirdPersonScale;
@@ -1132,6 +1211,7 @@ GunVisual* ammoVisualFor(IClientInstance& client, pack::GunPackRegistry const& p
             asset.fixedScale = loaded->fixedScale;
             png = std::move(loaded->png);
             textureName = "ammo/" + loaded->textureId.ns + "/" + loaded->textureId.path;
+            pbrSourceId = std::move(loaded->textureId);
         } else {
             auto icon = pack::itemIcon(packs, {pack::ItemKind::Ammo, id});
             if (!icon) {
@@ -1158,7 +1238,7 @@ GunVisual* ammoVisualFor(IClientInstance& client, pack::GunPackRegistry const& p
         if (asset.rigid.groups.empty()) throw std::runtime_error("empty ammo mesh");
         model::evaluateBoneFrame(asset.model, asset.rigid, {},
             [](model::Bone const&, model::Bone const*) { return model::Visit::Draw; }, asset.frame);
-        if (!uploadTexture(client, png, textureName, asset)) {
+        if (!uploadTexture(client, png, textureName, asset, std::move(pbrSourceId))) {
             throw std::runtime_error("ammo texture upload failed");
         }
         return &asset;
@@ -1182,7 +1262,7 @@ GunVisual* slotAdapterVisualFor(IClientInstance& client,pack::ResourceId const& 
         model::evaluateBoneFrame(asset.model,asset.rigid,{},model::attachmentVisibility,asset.frame);
         asset.vertices=model::bake(asset.model,model::attachmentVisibility);
         if (asset.vertices.empty()) throw std::runtime_error("empty physical slot adapter mesh");
-        if (!uploadTexture(client,loaded.png,"slot_adapter/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset))
+        if (!uploadTexture(client,loaded.png,"slot_adapter/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset,loaded.textureId))
             throw std::runtime_error("slot adapter texture upload failed");
         return &asset;
     } catch (std::exception const& e) {
