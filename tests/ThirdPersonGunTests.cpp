@@ -16,6 +16,8 @@
 
 #include "gun/ItemFrameRules.h"
 #include "model/AmmoVisual.h"
+#include "model/ItemFrameTransform.h"
+#include "model/PackItemTransforms.h"
 #include "model/ThirdPersonTransform.h"
 #include "pack/AttachmentAssets.h"
 #include "pack/GunPackLoader.h"
@@ -85,6 +87,13 @@ void checkMatrix(glm::mat4 const& actual, glm::mat4 const& expected) {
     }
 }
 
+void checkVector(glm::vec3 const& actual, glm::vec3 const& expected) {
+    for (int axis = 0; axis < actual.length(); ++axis) {
+        CAPTURE(axis);
+        CHECK(actual[axis] == doctest::Approx(expected[axis]).epsilon(1e-6));
+    }
+}
+
 glm::mat4 bedrockItemRotation() {
     auto rotation = glm::rotate(glm::mat4(1.f), glm::radians(60.f), {0.f, 0.f, 1.f});
     rotation = glm::rotate(rotation, glm::radians(-90.f), {1.f, 0.f, 0.f});
@@ -104,7 +113,8 @@ model::GeoModel rotatedLocatorModel() {
             "bones": [
                 {"name": "root", "pivot": [5, 18, -3]},
                 {"name": "thirdperson_hand", "parent": "root", "pivot": [10, 9, 8], "rotation": [24, -36, 57]},
-                {"name": "ground", "parent": "root", "pivot": [-4, 2, 6], "rotation": [-15, 30, 45]}
+                {"name": "ground", "parent": "root", "pivot": [-4, 2, 6], "rotation": [-15, 30, 45]},
+                {"name": "fixed", "parent": "root", "pivot": [7, 12, -5], "rotation": [35, 65, -20]}
             ]
         }]
     })"));
@@ -141,6 +151,47 @@ TEST_CASE("Item frame block names match exact Bedrock frame names") {
     CHECK_FALSE(gun::isItemFrameBlockName("minecraft:frame_extra"));
     CHECK_FALSE(gun::isItemFrameBlockName("FRAME"));
     CHECK_FALSE(gun::isItemFrameBlockName("other:frame"));
+}
+
+TEST_CASE("Item frame surfaces center the item and point local positive Z outward on every face") {
+    struct Face {
+        glm::vec3 normal;
+        glm::vec3 position;
+    };
+    constexpr std::array<Face, 6> faces{{
+        {{0.f, -1.f, 0.f}, {0.5f, 15.f / 16.f, 0.5f}}, // Down
+        {{0.f, 1.f, 0.f}, {0.5f, 1.f / 16.f, 0.5f}},   // Up
+        {{0.f, 0.f, -1.f}, {0.5f, 0.5f, 15.f / 16.f}}, // North
+        {{0.f, 0.f, 1.f}, {0.5f, 0.5f, 1.f / 16.f}},   // South
+        {{-1.f, 0.f, 0.f}, {15.f / 16.f, 0.5f, 0.5f}}, // West
+        {{1.f, 0.f, 0.f}, {1.f / 16.f, 0.5f, 0.5f}},   // East
+    }};
+    constexpr float itemRotationDeg = 45.f;
+    auto const itemRotation = glm::rotate(glm::mat4(1.f), glm::radians(itemRotationDeg), {0.f, 0.f, 1.f});
+    for (int facing = 0; facing < static_cast<int>(faces.size()); ++facing) {
+        CAPTURE(facing);
+        auto const& face = faces[facing];
+        auto const surface = model::itemFrameSurfaceTransform(facing, itemRotationDeg);
+        checkVector(glm::vec3(surface[3]), face.position);
+        checkVector(glm::normalize(glm::vec3(surface[2])), face.normal);
+        checkVector(model::matrixBasisScale(surface), glm::vec3(0.5f));
+        checkMatrix(surface, model::itemFrameSurfaceTransform(facing, 0.f) * itemRotation);
+    }
+}
+
+TEST_CASE("Item frame surfaces fall back to North for invalid facings and zero for non-finite rotation") {
+    auto const north = model::itemFrameSurfaceTransform(2, 45.f);
+    for (int facing : {-1, 99}) {
+        CAPTURE(facing);
+        checkMatrix(model::itemFrameSurfaceTransform(facing, 45.f), north);
+    }
+
+    auto const unrotated = model::itemFrameSurfaceTransform(4, 0.f);
+    constexpr auto infinity = std::numeric_limits<float>::infinity();
+    for (float rotation : {std::numeric_limits<float>::quiet_NaN(), infinity, -infinity}) {
+        CAPTURE(rotation);
+        checkMatrix(model::itemFrameSurfaceTransform(4, rotation), unrotated);
+    }
 }
 
 TEST_CASE("Third-person gun rendering requires a world pass without first-person or UI flags") {
@@ -233,6 +284,37 @@ TEST_CASE("Ground attachment placement applies the Java ground display transform
     auto const translation = glm::translate(glm::mat4(1.f), {0.f, 2.f / 16.f, 0.f});
     auto const scale = glm::scale(glm::mat4(1.f), glm::vec3(0.5f));
     CHECK(model::groundAttachmentPlacement() == translation * scale * model::thirdPersonHandBasis());
+}
+
+TEST_CASE("First-person right hand anchor is a translation with an identity basis") {
+    auto const expected = glm::translate(glm::mat4(1.f), {0.56f, -0.52f, -0.72f});
+    checkMatrix(model::firstPersonRightHandAnchor(), expected);
+}
+
+TEST_CASE("First-person attachment placement applies the Java display transform at the right hand anchor") {
+    glm::mat4 const identity(1.f);
+    auto const translation = glm::translate(identity, {1.13f / 16.f, 3.2f / 16.f, 1.13f / 16.f});
+    auto const yaw = glm::rotate(identity, glm::radians(-90.f), {0.f, 1.f, 0.f});
+    auto const roll = glm::rotate(identity, glm::radians(25.f), {0.f, 0.f, 1.f});
+    auto const scale = glm::scale(identity, glm::vec3(0.68f));
+    auto const expected = model::firstPersonRightHandAnchor() * translation * yaw * roll * scale
+        * model::thirdPersonHandBasis();
+    checkMatrix(model::firstPersonAttachmentPlacement(), expected);
+}
+
+TEST_CASE("First-person ammo placement applies the Java display scale at the right hand anchor") {
+    auto const scale = glm::scale(glm::mat4(1.f), glm::vec3(0.5f));
+    auto const expected = model::firstPersonRightHandAnchor() * scale * model::thirdPersonHandBasis();
+    checkMatrix(model::firstPersonAmmoPlacement(), expected);
+}
+
+TEST_CASE("Fixed attachment placement applies the Java fixed display rotation before the attachment renderer") {
+    glm::mat4 const identity(1.f);
+    auto const display = glm::rotate(identity, glm::radians(180.f), {0.f, 1.f, 0.f});
+    auto const translation = glm::translate(identity, {0.f, 1.5f, 0.f});
+    auto const scale = glm::scale(identity, {-1.f, -1.f, 1.f});
+    auto const rendererRotation = glm::rotate(identity, glm::radians(-90.f), {0.f, 1.f, 0.f});
+    checkMatrix(model::fixedAttachmentPlacement(), display * translation * scale * rendererRotation);
 }
 
 TEST_CASE("Default third-person hand alignment has zero translation and rotation") {
@@ -335,7 +417,15 @@ TEST_CASE("Ground placement maps a rotated ground locator to the origin with non
     }
 }
 
-TEST_CASE("TACZ 1.2.0 HK416D display scales and hand and ground placements load from the gun pack") {
+TEST_CASE("Fixed placement maps a rotated fixed locator to the origin with non-uniform scale") {
+    auto const geo = rotatedLocatorModel();
+    constexpr std::array scale{0.6f, 0.8f, 0.5f};
+    auto const placement = model::fixedPlacement(geo, scale);
+    checkLocatorOrigin(geo, placement, "fixed");
+    checkVector(model::matrixBasisScale(placement), {scale[0], scale[1], scale[2]});
+}
+
+TEST_CASE("TACZ 1.2.0 HK416D display scales and hand, ground, and fixed placements load from the gun pack") {
     std::vector<std::unique_ptr<pack::PackSource>> packs;
     packs.push_back(pack::openFolderPack(defaultPackPath()));
     pack::GunPackRegistry registry;
@@ -363,9 +453,13 @@ TEST_CASE("TACZ 1.2.0 HK416D display scales and hand and ground placements load 
     auto const ground = model::groundPlacement(geo, display->transformScale.ground);
     checkFinitePlacement(ground);
     checkLocatorOrigin(geo, ground, "ground");
+
+    auto const fixed = model::fixedPlacement(geo, display->transformScale.fixed);
+    checkLocatorOrigin(geo, fixed, "fixed");
+    checkVector(model::matrixBasisScale(fixed), glm::vec3(1.2f));
 }
 
-TEST_CASE("TACZ 1.2.0 556x45 ammo model assets load and align with the hand and ground") {
+TEST_CASE("TACZ 1.2.0 556x45 ammo model assets load and align in hand, ground, and fixed placements") {
     std::vector<std::unique_ptr<pack::PackSource>> packs;
     packs.push_back(pack::openFolderPack(defaultPackPath()));
     pack::GunPackRegistry registry;
@@ -377,12 +471,14 @@ TEST_CASE("TACZ 1.2.0 556x45 ammo model assets load and align with the hand and 
     pack::ResourceId const expectedTexture{"tacz", "ammo/uv/556x45"};
     constexpr std::string_view pngSignature = "\x89PNG\r\n\x1a\n";
     constexpr std::array expectedScale{0.4f, 0.4f, 0.4f};
+    constexpr std::array expectedFixed{0.75f, 0.75f, 0.75f};
     CHECK(assets->modelId == expectedModel);
     CHECK(assets->textureId == expectedTexture);
     CHECK_FALSE(assets->model.bones.empty());
     CHECK(assets->png.starts_with(pngSignature));
     CHECK(assets->thirdPersonScale == expectedScale);
     CHECK(assets->groundScale == expectedScale);
+    CHECK(assets->fixedScale == expectedFixed);
 
     auto const placement = model::thirdPersonPlacement(assets->model, assets->thirdPersonScale);
     checkFinitePlacement(placement);
@@ -391,6 +487,10 @@ TEST_CASE("TACZ 1.2.0 556x45 ammo model assets load and align with the hand and 
     auto const ground = model::groundPlacement(assets->model, assets->groundScale);
     checkFinitePlacement(ground);
     checkLocatorOrigin(assets->model, ground, "ground");
+
+    auto const fixed = model::fixedPlacement(assets->model, assets->fixedScale);
+    checkLocatorOrigin(assets->model, fixed, "fixed");
+    checkVector(model::matrixBasisScale(fixed), glm::vec3(0.75f));
     CHECK(pack::loadAmmoModelAssets(registry, {"tacz", "unknown_ammo"}) == std::nullopt);
 }
 
