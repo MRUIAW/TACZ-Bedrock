@@ -153,29 +153,36 @@ TEST_CASE("Item frame block names match exact Bedrock frame names") {
     CHECK_FALSE(gun::isItemFrameBlockName("other:frame"));
 }
 
-TEST_CASE("Item frame surfaces center the item and point local positive Z outward on every face") {
+TEST_CASE("Item frame surfaces offset the item from the wall and point local negative Z outward on every face") {
     struct Face {
         glm::vec3 normal;
-        glm::vec3 position;
+        float rotationDeg;
     };
     constexpr std::array<Face, 6> faces{{
-        {{0.f, -1.f, 0.f}, {0.5f, 15.f / 16.f, 0.5f}}, // Down
-        {{0.f, 1.f, 0.f}, {0.5f, 1.f / 16.f, 0.5f}},   // Up
-        {{0.f, 0.f, -1.f}, {0.5f, 0.5f, 15.f / 16.f}}, // North
-        {{0.f, 0.f, 1.f}, {0.5f, 0.5f, 1.f / 16.f}},   // South
-        {{-1.f, 0.f, 0.f}, {15.f / 16.f, 0.5f, 0.5f}}, // West
-        {{1.f, 0.f, 0.f}, {1.f / 16.f, 0.5f, 0.5f}},   // East
+        {{0.f, -1.f, 0.f}, 90.f}, // Down
+        {{0.f, 1.f, 0.f}, -90.f}, // Up
+        {{0.f, 0.f, -1.f}, 180.f}, // North
+        {{0.f, 0.f, 1.f}, 0.f}, // South
+        {{-1.f, 0.f, 0.f}, -90.f}, // West
+        {{1.f, 0.f, 0.f}, 90.f}, // East
     }};
     constexpr float itemRotationDeg = 45.f;
-    auto const itemRotation = glm::rotate(glm::mat4(1.f), glm::radians(itemRotationDeg), {0.f, 0.f, 1.f});
+    constexpr glm::mat4 identity(1.f);
+    constexpr glm::vec3 scale(0.5f);
+    auto const itemRotation = glm::rotate(identity, glm::radians(itemRotationDeg), {0.f, 0.f, 1.f});
+    auto const itemFlip = glm::rotate(identity, glm::radians(180.f), {0.f, 1.f, 0.f});
+    auto const itemScale = glm::scale(identity, scale);
     for (int facing = 0; facing < static_cast<int>(faces.size()); ++facing) {
         CAPTURE(facing);
         auto const& face = faces[facing];
+        auto const origin = glm::vec3(0.5f) - (5.5f / 16.f) * face.normal;
+        auto const facingAxis = facing < 2 ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f);
+        auto const facingRotation = glm::rotate(identity, glm::radians(face.rotationDeg), facingAxis);
         auto const surface = model::itemFrameSurfaceTransform(facing, itemRotationDeg);
-        checkVector(glm::vec3(surface[3]), face.position);
-        checkVector(glm::normalize(glm::vec3(surface[2])), face.normal);
-        checkVector(model::matrixBasisScale(surface), glm::vec3(0.5f));
-        checkMatrix(surface, model::itemFrameSurfaceTransform(facing, 0.f) * itemRotation);
+        checkVector(glm::vec3(surface[3]), origin);
+        checkVector(glm::normalize(-glm::vec3(surface[2])), face.normal);
+        checkVector(model::matrixBasisScale(surface), scale);
+        checkMatrix(surface, glm::translate(identity, origin) * facingRotation * itemRotation * itemFlip * itemScale);
     }
 }
 
