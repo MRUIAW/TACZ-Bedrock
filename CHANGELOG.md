@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.129] - 2026-11-22
+
+### Added
+- First-person 3D rendering for held standalone attachment items and 3D ammo boxes in `ItemInHandRenderer::renderFirstPerson`, matching Java `attachment.json` and `ammo.json` first-person display transforms.
+- Item frame (`minecraft:frame` / `minecraft:glow_frame`) 3D rendering via `BlockActorRenderDispatcher::render` for framed TaCZ guns (with installed attachments and slot adapters), standalone attachments, and 3D ammo boxes using `fixed` locators and `transform.scale.fixed`.
+
 ## [0.4.128] - 2026-11-22
 
 ### Fixed
