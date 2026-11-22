@@ -303,6 +303,31 @@ TEST_CASE("firstPersonDimensions matches default laser config and rejects non-po
     }
 }
 
+TEST_CASE("thirdPersonDimensions uses third-person settings and rejects invalid dimensions") {
+    auto const defaults = model::laser::thirdPersonDimensions();
+    REQUIRE(defaults.has_value());
+    CHECK(defaults->length == 2.f);
+    CHECK(defaults->width == 0.008f);
+
+    gun::laser::Config const custom{.length = 0, .width = 0.f, .thirdPersonLength = 3.5f, .thirdPersonWidth = 0.012f};
+    auto const dimensions = model::laser::thirdPersonDimensions(custom);
+    REQUIRE(dimensions.has_value());
+    CHECK(dimensions->length == 3.5f);
+    CHECK(dimensions->width == 0.012f);
+
+    constexpr auto infinity = std::numeric_limits<float>::infinity();
+    for (float invalid : {0.f, -0.5f, std::numeric_limits<float>::quiet_NaN(), infinity, -infinity}) {
+        CAPTURE(invalid);
+        auto config = custom;
+        config.thirdPersonLength = invalid;
+        CHECK(model::laser::thirdPersonDimensions(config) == std::nullopt);
+
+        config = custom;
+        config.thirdPersonWidth = invalid;
+        CHECK(model::laser::thirdPersonDimensions(config) == std::nullopt);
+    }
+}
+
 TEST_CASE("Laser beam uses the switchable additive material in Normal and Deferred lighting") {
     CHECK(std::string_view(model::laser::AdditiveMaterial) == "entity_beam_additive");
     CHECK(std::string_view(model::laser::AdditiveMaterialGroupName) == "switchable");
@@ -399,6 +424,50 @@ TEST_CASE("normalizedRgb masks to 24-bit RGB and resolveColor prefers live previ
     CHECK(model::laser::resolveColor(std::nullopt, itemColor) == static_cast<int>(0xFFFF6161u));
     CHECK(model::laser::resolveColor(0x00FF80, itemColor) == 0x00FF80);
     CHECK(model::laser::resolveColor(0x000000, itemColor) == 0x000000);
+}
+
+TEST_CASE("Laser color readers accept integer tags at the gun root and in the requested attachment slot") {
+    constexpr std::string_view slotConstant = "LASER";
+    constexpr int gunColor = -16711936;
+    constexpr int attachmentColor = 0;
+    nlohmann::json tags = {
+        {"LaserColor", gunColor},
+        {"AttachmentLASER", {{"tag", {{"LaserColor", attachmentColor}}}}},
+    };
+    gun::NbtReader const read = [&tags](auto const& path, auto const& key, int mode) -> nlohmann::json {
+        auto const* compound = &std::as_const(tags);
+        for (auto const& part : path) {
+            auto const child = compound->find(part);
+            if (child == compound->end() || !child->is_object()) return {};
+            compound = &*child;
+        }
+        auto const value = compound->find(key);
+        if (value == compound->end()) return {};
+        if (mode == 1) return *value;
+        if (value->is_object()) return 10;
+        if (value->is_number_integer()) return 3;
+        if (value->is_number_float()) return 6;
+        if (value->is_string()) return 8;
+        return {};
+    };
+
+    CHECK(gun::laser::readGunColor(read) == gunColor);
+    CHECK(gun::laser::readAttachmentColor(read, slotConstant) == attachmentColor);
+    CHECK(gun::laser::readAttachmentColor(read, "SCOPE") == std::nullopt);
+
+    auto& attachmentTag = tags["AttachmentLASER"]["tag"];
+    for (auto const& nonInteger : {nlohmann::json("42"), nlohmann::json(42.0)}) {
+        CAPTURE(nonInteger);
+        tags["LaserColor"] = nonInteger;
+        attachmentTag["LaserColor"] = nonInteger;
+        CHECK(gun::laser::readGunColor(read) == std::nullopt);
+        CHECK(gun::laser::readAttachmentColor(read, slotConstant) == std::nullopt);
+    }
+
+    tags.erase("LaserColor");
+    attachmentTag.erase("LaserColor");
+    CHECK(gun::laser::readGunColor(read) == std::nullopt);
+    CHECK(gun::laser::readAttachmentColor(read, slotConstant) == std::nullopt);
 }
 
 TEST_CASE("LaserEditor awaitingItemColor preserves live preview across server RTT until item NBT updates") {

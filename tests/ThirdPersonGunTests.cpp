@@ -8,11 +8,13 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "model/AmmoVisual.h"
 #include "model/ThirdPersonTransform.h"
 #include "pack/AttachmentAssets.h"
 #include "pack/GunPackLoader.h"
@@ -93,33 +95,35 @@ glm::mat4 javaItemInHandLayerRotation() {
     return glm::rotate(rotation, glm::radians(180.f), {0.f, 1.f, 0.f});
 }
 
-model::GeoModel rotatedHandModel() {
+model::GeoModel rotatedLocatorModel() {
     return model::parseGeoModel(pack::parseJsonText(R"({
         "format_version": "1.12.0",
         "minecraft:geometry": [{
             "description": {"texture_width": 16, "texture_height": 16},
             "bones": [
                 {"name": "root", "pivot": [5, 18, -3]},
-                {"name": "thirdperson_hand", "parent": "root", "pivot": [10, 9, 8], "rotation": [24, -36, 57]}
+                {"name": "thirdperson_hand", "parent": "root", "pivot": [10, 9, 8], "rotation": [24, -36, 57]},
+                {"name": "ground", "parent": "root", "pivot": [-4, 2, 6], "rotation": [-15, 30, 45]}
             ]
         }]
     })"));
 }
 
-void checkHandOrigin(model::GeoModel const& geo, glm::mat4 const& placement) {
-    auto const hand = geo.find("thirdperson_hand");
-    REQUIRE(hand >= 0);
+void checkLocatorOrigin(model::GeoModel const& geo, glm::mat4 const& placement, std::string const& name) {
+    CAPTURE(name);
+    auto const locator = geo.find(name);
+    REQUIRE(locator >= 0);
 
     glm::mat4 restTransform(1.f);
-    for (int bone : geo.path(hand)) {
+    for (int bone : geo.path(locator)) {
         restTransform *= model::partTransform(geo.bones[bone]);
     }
     auto const restOrigin = restTransform * glm::vec4(0.f, 0.f, 0.f, 1.f);
-    auto const inHandSpace = placement * restOrigin;
-    CHECK(inHandSpace.x == doctest::Approx(0.f).epsilon(1e-5));
-    CHECK(inHandSpace.y == doctest::Approx(0.f).epsilon(1e-5));
-    CHECK(inHandSpace.z == doctest::Approx(0.f).epsilon(1e-5));
-    CHECK(inHandSpace.w == doctest::Approx(1.f).epsilon(1e-5));
+    auto const placedOrigin = placement * restOrigin;
+    CHECK(placedOrigin.x == doctest::Approx(0.f).epsilon(1e-5));
+    CHECK(placedOrigin.y == doctest::Approx(0.f).epsilon(1e-5));
+    CHECK(placedOrigin.z == doctest::Approx(0.f).epsilon(1e-5));
+    CHECK(placedOrigin.w == doctest::Approx(1.f).epsilon(1e-5));
 }
 
 } // namespace
@@ -210,6 +214,12 @@ TEST_CASE("Third-person attachment placement applies the Java item display trans
     CHECK(model::thirdPersonAttachmentPlacement() == translation * scale * model::thirdPersonHandBasis());
 }
 
+TEST_CASE("Ground attachment placement applies the Java ground display transform before the hand basis") {
+    auto const translation = glm::translate(glm::mat4(1.f), {0.f, 2.f / 16.f, 0.f});
+    auto const scale = glm::scale(glm::mat4(1.f), glm::vec3(0.5f));
+    CHECK(model::groundAttachmentPlacement() == translation * scale * model::thirdPersonHandBasis());
+}
+
 TEST_CASE("Default third-person hand alignment has zero translation and rotation") {
     CHECK(model::handAlignmentMatrix({}) == glm::mat4(1.f));
 
@@ -259,7 +269,7 @@ TEST_CASE("Third-person hand alignment prepends translation and XYZ rotation to 
     );
     checkMatrix(model::handAlignmentMatrix(alignment), expected);
 
-    auto const geo = rotatedHandModel();
+    auto const geo = rotatedLocatorModel();
     constexpr std::array scale{0.6f, 0.8f, 0.5f};
     checkMatrix(model::thirdPersonPlacement(geo, scale, alignment), expected * model::thirdPersonPlacement(geo, scale));
     checkMatrix(model::thirdPersonAttachmentPlacement(alignment), expected * model::thirdPersonAttachmentPlacement());
@@ -292,12 +302,25 @@ TEST_CASE("Third-person positioning inverse is identity for an empty bone path")
 }
 
 TEST_CASE("Third-person placement maps a rotated child bone to the hand origin with non-uniform scale") {
-    auto const geo = rotatedHandModel();
+    auto const geo = rotatedLocatorModel();
     constexpr std::array scale{0.6f, 0.8f, 0.5f};
-    checkHandOrigin(geo, model::thirdPersonPlacement(geo, scale));
+    checkLocatorOrigin(geo, model::thirdPersonPlacement(geo, scale), "thirdperson_hand");
 }
 
-TEST_CASE("TACZ 1.2.0 HK416D display scales and third-person placement load from the gun pack") {
+TEST_CASE("Ground placement maps a rotated ground locator to the origin with non-uniform scale") {
+    auto const geo = rotatedLocatorModel();
+    constexpr std::array scale{0.6f, 0.8f, 0.5f};
+    auto const placement = model::groundPlacement(geo, scale);
+    checkLocatorOrigin(geo, placement, "ground");
+
+    auto const basisScale = model::matrixBasisScale(placement);
+    for (int axis = 0; axis < basisScale.length(); ++axis) {
+        CAPTURE(axis);
+        CHECK(basisScale[axis] == doctest::Approx(scale[axis]).epsilon(1e-6));
+    }
+}
+
+TEST_CASE("TACZ 1.2.0 HK416D display scales and hand and ground placements load from the gun pack") {
     std::vector<std::unique_ptr<pack::PackSource>> packs;
     packs.push_back(pack::openFolderPack(defaultPackPath()));
     pack::GunPackRegistry registry;
@@ -320,10 +343,14 @@ TEST_CASE("TACZ 1.2.0 HK416D display scales and third-person placement load from
     auto const geo = model::parseGeoModel(pack::parseJsonText(*geometry));
     auto const placement = model::thirdPersonPlacement(geo, display->transformScale.thirdperson);
     checkFinitePlacement(placement);
-    checkHandOrigin(geo, placement);
+    checkLocatorOrigin(geo, placement, "thirdperson_hand");
+
+    auto const ground = model::groundPlacement(geo, display->transformScale.ground);
+    checkFinitePlacement(ground);
+    checkLocatorOrigin(geo, ground, "ground");
 }
 
-TEST_CASE("TACZ 1.2.0 556x45 ammo model assets load and align with the third-person hand") {
+TEST_CASE("TACZ 1.2.0 556x45 ammo model assets load and align with the hand and ground") {
     std::vector<std::unique_ptr<pack::PackSource>> packs;
     packs.push_back(pack::openFolderPack(defaultPackPath()));
     pack::GunPackRegistry registry;
@@ -340,11 +367,87 @@ TEST_CASE("TACZ 1.2.0 556x45 ammo model assets load and align with the third-per
     CHECK_FALSE(assets->model.bones.empty());
     CHECK(assets->png.starts_with(pngSignature));
     CHECK(assets->thirdPersonScale == expectedScale);
+    CHECK(assets->groundScale == expectedScale);
 
     auto const placement = model::thirdPersonPlacement(assets->model, assets->thirdPersonScale);
     checkFinitePlacement(placement);
-    checkHandOrigin(assets->model, placement);
+    checkLocatorOrigin(assets->model, placement, "thirdperson_hand");
+
+    auto const ground = model::groundPlacement(assets->model, assets->groundScale);
+    checkFinitePlacement(ground);
+    checkLocatorOrigin(assets->model, ground, "ground");
     CHECK(pack::loadAmmoModelAssets(registry, {"tacz", "unknown_ammo"}) == std::nullopt);
+}
+
+TEST_CASE("Dropped item bob and spin follow the age and phase offset") {
+    auto const initial = model::droppedItemBobSpin(0.f, 0.f);
+    CHECK(initial.y == 0.25f);
+    CHECK(initial.yawRad == 0.f);
+
+    constexpr float ageTicks = 17.5f;
+    constexpr float bobOffset = 0.75f;
+    auto const pose = model::droppedItemBobSpin(ageTicks, bobOffset);
+    CHECK(pose.y == doctest::Approx(std::sin(ageTicks * 0.1f + bobOffset) * 0.1f + 0.25f));
+    CHECK(pose.yawRad == doctest::Approx(ageTicks * 0.05f + bobOffset));
+}
+
+TEST_CASE("Dropped item bob and spin replace each non-finite input with zero") {
+    constexpr float ageTicks = 17.5f;
+    constexpr float bobOffset = 0.75f;
+    auto const zeroAge = model::droppedItemBobSpin(0.f, bobOffset);
+    auto const zeroOffset = model::droppedItemBobSpin(ageTicks, 0.f);
+    constexpr auto infinity = std::numeric_limits<float>::infinity();
+    for (float invalid : {std::numeric_limits<float>::quiet_NaN(), infinity, -infinity}) {
+        CAPTURE(invalid);
+        auto const invalidAge = model::droppedItemBobSpin(invalid, bobOffset);
+        CHECK(invalidAge.y == zeroAge.y);
+        CHECK(invalidAge.yawRad == zeroAge.yawRad);
+
+        auto const invalidOffset = model::droppedItemBobSpin(ageTicks, invalid);
+        CHECK(invalidOffset.y == zeroOffset.y);
+        CHECK(invalidOffset.yawRad == zeroOffset.yawRad);
+    }
+
+    auto const bothInvalid = model::droppedItemBobSpin(std::numeric_limits<float>::quiet_NaN(), infinity);
+    CHECK(bothInvalid.y == 0.25f);
+    CHECK(bothInvalid.yawRad == 0.f);
+}
+
+TEST_CASE("Java tracer vertices form centered halo and core cubes with separate UV regions") {
+    auto const vertices = model::ammo::buildJavaTracerVertices();
+    REQUIRE(vertices.size() == 48);
+
+    auto checkLayer = [](std::span<model::Vertex const> layer, float halfExtent, float minU, float maxU) {
+        auto minPosition = layer.front().pos;
+        auto maxPosition = minPosition;
+        auto minUv = layer.front().uv;
+        auto maxUv = minUv;
+        for (std::size_t i = 0; i < layer.size(); ++i) {
+            CAPTURE(i);
+            auto const& vertex = layer[i];
+            for (int axis = 0; axis < vertex.pos.length(); ++axis) {
+                CAPTURE(axis);
+                CHECK(std::isfinite(vertex.pos[axis]));
+                CHECK(std::isfinite(vertex.normal[axis]));
+            }
+            CHECK(vertex.uv.x >= minU);
+            CHECK(vertex.uv.x <= maxU);
+            CHECK(vertex.uv.y >= 0.f);
+            CHECK(vertex.uv.y <= 0.5f);
+            minPosition = glm::min(minPosition, vertex.pos);
+            maxPosition = glm::max(maxPosition, vertex.pos);
+            minUv = glm::min(minUv, vertex.uv);
+            maxUv = glm::max(maxUv, vertex.uv);
+        }
+        CHECK(minPosition == glm::vec3(-halfExtent));
+        CHECK(maxPosition == glm::vec3(halfExtent));
+        CHECK(minUv == glm::vec2(minU, 0.f));
+        CHECK(maxUv == glm::vec2(maxU, 0.5f));
+    };
+
+    std::span<model::Vertex const> const mesh(vertices);
+    checkLayer(mesh.first<24>(), 0.5f, 0.f, 0.5f);
+    checkLayer(mesh.last<24>(), 7.f / 16.f, 0.5f, 1.f);
 }
 
 TEST_CASE("Third-person ammo model loading handles 2D displays and rejects malformed scale") {
