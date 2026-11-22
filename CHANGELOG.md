@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.136] - 2026-11-23
+
+### Fixed
+- Fixed hotbar gun, ammo, and attachment icons flashing back to vanilla placeholders during Screen Animations when opening or closing the inventory/pause menu by resolving `hotbar_items` on non-container scenes regardless of the top screen name.
+- Restored full Java third-person muzzle smoke velocity (`smoke->speed`, removing the accidental `0.4x` hand-scale clamp) and softened lit additive smoke alpha (`220 -> 135`) to match Java's horizontal spread distance and translucency.
+
 ## [0.4.135] - 2026-11-23
 
 ### Fixed
