@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.124] - 2026-11-22
+
+### Fixed
+- Applied a default -90° Y-axis (90° clockwise) third-person hand-alignment rotation for guns, standalone attachments, and standalone ammo to match Bedrock's `rightItem` hand orientation.
+
+### Removed
+- Removed the non-functional `/tacz3p align` client command registration.
+
 ## [0.4.123] - 2026-11-22
 
 ### Fixed
