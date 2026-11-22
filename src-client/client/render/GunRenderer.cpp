@@ -102,6 +102,7 @@
 #include "client/render/SkinTextureSource.h"
 #include "client/render/ThirdPersonPose.h"
 #include "client/ui/RefitScreen.h"
+#include "gun/HitInput.h"
 #include "gun/ItemFrameRules.h"
 #include "gun/SlotAdapters.h"
 #include "model/AmmoVisual.h"
@@ -1643,6 +1644,44 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
     }
 }
 
+void emitFirstPersonSmoke(BaseActorRenderContext& context, LocalPlayer& player, GunVisual const& visual,
+    anim::Snapshot const& pose, glm::mat4 const& base) {
+    auto& client = context.mClientInstance;
+    auto const& settings = visual.muzzleSettings;
+    if (!settings || settings->type != pack::MuzzleFlash::Type::Renew || !settings->firstPersonSmoke
+        || client.getOptions().getPlayerViewPerspective() != 0) return;
+    auto shots = anim::takeWorldMuzzleShots(pose.world, *pose.gun, true);
+    if (shots.empty()) return;
+
+    auto const& packs = TaczMod::getInstance().gunPacks();
+    auto const* entry = packs.gun(*pose.gun);
+    auto item = nbt::readGun(player.getSelectedItem());
+    if (!entry || !item || item->gunId != *pose.gun) return;
+    if (auto const* muzzle = pack::attachmentEffectData(packs, entry->data, item->attachments, 1)) {
+        auto const* silence = gun::effectField(*muzzle, "silence");
+        auto const* useSilence = silence ? gun::effectField(*silence, "use_silence_sound") : nullptr;
+        if ((useSilence && *useSilence == true) || gun::effectNumber(gun::effectField(*muzzle, "smoke_hider"), 1.) <= 0.) return;
+    }
+
+    auto rotation = player.getRotation(); // pitch in x, yaw in z
+    auto forward = glm::vec3(gun::directionFromRotation({rotation.x, rotation.z}));
+    glm::vec3 position;
+    if (auto muzzle = muzzleOffsetCache.get({pose.world, pose.shellEpoch, resourceSerial, pose.dimension}, pose.frame, *pose.gun)) {
+        auto cameraPos = context.mScreenContext.camera.mPosition.get();
+        position = cameraPos + glm::vec3(base * glm::vec4(muzzle->tracerView, 1.f));
+    } else {
+        auto eye = player.getHeadPos();
+        position = glm::vec3(eye.x, eye.y, eye.z) + 0.7f * forward;
+    }
+
+    auto now = shellWallMillis();
+    for (auto at : shots) {
+        if (now - at > model::muzzle::DurationMs) continue;
+        emitRuntimeParticle(client, settings->firstPersonSmoke->toString(), Vec3{position.x, position.y, position.z},
+            settings->scale, settings->smokeScale, settings->initialSpeedScale, settings->smokeParticleCount, forward);
+    }
+}
+
 bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, HandTurnBase const& handBase) {
     auto callStart=std::chrono::steady_clock::now();
     auto session = shooter::worldToken();
@@ -2059,6 +2098,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         throw;
     }
     pop(world);
+    if (!pose.puttingAway && pose.dimension == static_cast<int>(player->getDimensionId()))
+        emitFirstPersonSmoke(context, *player, *visual, pose, selectedBase);
     auto now=std::chrono::steady_clock::now();
     auto drawMs=std::chrono::duration<double,std::milli>(now-drawStart).count();
     auto totalMs=std::chrono::duration<double,std::milli>(now-callStart).count();
@@ -2388,23 +2429,25 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     } catch (...) { pop(worldMatrix); throw; }
     pop(worldMatrix);
     if (!gunDraws && !attachmentDraws && !adapterDraws) return fallback("no visible rigid groups");
-    if (!frame && !dropped && renderingMainHand && entity == client.getLocalPlayer()) {
+    if (!frame && !dropped && renderingMainHand && entity == client.getLocalPlayer()
+        && client.getOptions().getPlayerViewPerspective() != 0) {
         auto shots = anim::takeWorldMuzzleShots(world, gunState.gunId);
         auto const& settings = visual->muzzleSettings;
         int bone = visual->muzzleBone;
-        if (!shots.empty() && client.getOptions().getPlayerViewPerspective() != 0 && settings
+        if (!shots.empty() && settings
             && settings->type == pack::MuzzleFlash::Type::Renew && bone >= 0 && tpFrame.parentVisible[bone]) {
             auto camera = context.mImpl->mCameraPosition.get();
-            auto muzzle = (placement * tpFrame.world[bone])[3];
-            Vec3 pos{camera.x + muzzle.x, camera.y + muzzle.y, camera.z + muzzle.z};
+            auto muzzle = placement * tpFrame.world[bone];
+            auto origin = muzzle[3];
+            Vec3 pos{camera.x + origin.x, camera.y + origin.y, camera.z + origin.z};
+            auto forward = -glm::vec3(muzzle[2]); // GeoModel barrel forward is local -Z.
             float flashScale = settings->scale * pack::attachmentFlashScale(packs, gunEntry->data, gunState.attachments);
             auto now = shellWallMillis();
-            // Expire shots whose muzzle was never drawn, e.g. while in first person.
             for (auto at : shots) {
                 if (now - at > model::muzzle::DurationMs) continue;
                 if (settings->thirdPersonSmoke)
                     emitRuntimeParticle(client, settings->thirdPersonSmoke->toString(), pos, settings->scale,
-                        settings->smokeScale, settings->initialSpeedScale, settings->smokeParticleCount);
+                        settings->smokeScale, settings->initialSpeedScale, settings->smokeParticleCount, forward);
                 if (settings->thirdPersonFlash && flashScale > 0.f)
                     emitRuntimeParticle(client, settings->thirdPersonFlash->toString(), pos, flashScale,
                         settings->smokeScale, settings->initialSpeedScale, settings->smokeParticleCount);

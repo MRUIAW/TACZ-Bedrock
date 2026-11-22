@@ -1,5 +1,7 @@
 #include "pack/ParticleTranslation.h"
 
+#include <cmath>
+
 namespace tacz::pack {
 namespace {
 
@@ -24,6 +26,20 @@ std::string bedrockMaterial(std::string_view material) {
 }
 
 } // namespace
+
+SmokeDirectionBasis computeSmokeDirectionBasis(glm::vec3 rawDir) {
+    SmokeDirectionBasis result;
+    if (!std::isfinite(rawDir.x) || !std::isfinite(rawDir.y) || !std::isfinite(rawDir.z)) return result;
+    auto length = std::hypot(double(rawDir.x), double(rawDir.y), double(rawDir.z));
+    if (length <= 1e-6f) return result;
+
+    result.dir = glm::vec3(glm::dvec3(rawDir) / length);
+    auto lateral = std::hypot(result.dir.x, result.dir.y);
+    if (lateral > 1e-6f) result.u = {-result.dir.y / lateral, result.dir.x / lateral, 0.f};
+    result.v = glm::cross(result.dir, result.u);
+    result.valid = true;
+    return result;
+}
 
 bool isParticleAssetId(ResourceId const& id) {
     if (!ResourceId::parse(id.toString()) || id.ns == "." || id.ns == "..") return false;

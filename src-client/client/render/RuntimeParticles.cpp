@@ -254,6 +254,31 @@ void setVariable(MolangVariableMap& variables, char const* name, float value) {
     variables.setMolangVariable(key.getHash(), key.c_str(), MolangScriptArg(value), false);
 }
 
+void setSmokeDirection(MolangVariableMap& variables, pack::SmokeDirectionBasis const& basis) {
+    setVariable(variables, "variable.smoke_dir_n", basis.valid ? 1.f : 0.f);
+    if (!basis.valid) return;
+
+    setVariable(variables, "variable.smoke_angle_mode", 1.f);
+    setVariable(variables, "variable.smoke_spread", 22.f); // Molang angles are in degrees.
+    auto setVector = [&](char const* prefix, int index, glm::vec3 value) {
+        auto name = std::string(prefix) + char('0' + index) + "_x";
+        setVariable(variables, name.c_str(), value.x);
+        name.back() = 'y';
+        setVariable(variables, name.c_str(), value.y);
+        name.back() = 'z';
+        setVariable(variables, name.c_str(), value.z);
+    };
+    setVector("variable.smoke_dir", 0, basis.dir);
+    setVector("variable.smoke_u", 0, basis.u);
+    setVector("variable.smoke_v", 0, basis.v);
+    // Initialize all slots so Molang always has finite inputs for its direction expressions.
+    for (int index = 1; index < 4; ++index) {
+        setVector("variable.smoke_dir", index, glm::vec3(0.f));
+        setVector("variable.smoke_u", index, glm::vec3(0.f));
+        setVector("variable.smoke_v", index, glm::vec3(0.f));
+    }
+}
+
 } // namespace
 
 void syncRuntimeParticles(IClientInstance& client, uint64_t worldToken) {
@@ -268,7 +293,8 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
 }
 
 bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 const& pos,
-    float muzzleScale, float smokeScale, float initialSpeedScale, float smokeParticleCount) {
+    float muzzleScale, float smokeScale, float initialSpeedScale, float smokeParticleCount,
+    std::optional<glm::vec3> forwardDir) {
     auto world = shooter::worldToken();
     if (!world || !shooter::ownsClient(&client) || !std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z))
         return false;
@@ -294,7 +320,7 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
         setVariable(*variables, "variable.smoke_vel", std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f);
         setVariable(*variables, "variable.muzzle_speed", std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f);
         setVariable(*variables, "variable.smoke_count", std::isfinite(smokeParticleCount) ? smokeParticleCount : 0.f);
-        setVariable(*variables, "variable.smoke_dir_n", 0.f);
+        setSmokeDirection(*variables, forwardDir ? pack::computeSmokeDirectionBasis(*forwardDir) : pack::SmokeDirectionBasis{});
         system->addParticleEffect(effect->name, pos, *variables);
         if (!state.emitted) {
             state.emitted = true;

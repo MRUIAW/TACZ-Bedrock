@@ -114,7 +114,7 @@ std::optional<pack::ResourceId> publishedGun;
 model::shell::Mailbox shellMailbox;
 model::shell::DiagnosticBudget shellDiagnostics;
 model::muzzle::Mailbox muzzleMailbox;
-std::vector<int64_t> worldMuzzleShots;
+std::vector<int64_t> worldMuzzleShots, firstPersonMuzzleShots;
 model::shell::DiagnosticBudget muzzleDiagnostics;
 uint64_t muzzleSerial=0;
 uint64_t shellEpoch=1;
@@ -126,6 +126,7 @@ void resetShells() {
     shellDiagnostics={};
     muzzleMailbox.clear(); muzzleDiagnostics={};
     worldMuzzleShots.clear();
+    firstPersonMuzzleShots.clear();
 }
 
 nlohmann::json readNbt(std::vector<std::string> const& path, std::string const& key, int mode) {
@@ -569,6 +570,7 @@ void discardShellRequests() {
     std::lock_guard lock(mutex);
     shellMailbox.clear(); muzzleMailbox.clear(); // resource reload invalidates both effects
     worldMuzzleShots.clear();
+    firstPersonMuzzleShots.clear();
 }
 void armShellDiagnostics(int count) {
     std::lock_guard lock(mutex);
@@ -582,17 +584,19 @@ uint64_t presentedShot(pack::ResourceId const& gun,uint64_t expectedEpoch) {
     static std::uniform_real_distribution<double> unit(0.,1.);
     float rotation=static_cast<float>(unit(rng)*360.);
     auto client = ll::service::getClientInstance();
-    bool thirdPerson = client && shooter::ownsClient(&*client) && client->getOptions().getPlayerViewPerspective() != 0;
+    bool ownsClient = client && shooter::ownsClient(&*client);
+    bool firstPerson = ownsClient && client->getOptions().getPlayerViewPerspective() == 0;
     std::lock_guard lock(mutex);
     if (expectedEpoch && expectedEpoch!=shellEpoch) return 0; // no old-dimension scheduled burst flash
     bool diagnostic=muzzleDiagnostics.take(shooter::worldToken(),at);
     model::muzzle::Request shot{++muzzleSerial,at,rotation,diagnostic};
     muzzleMailbox.event(model::muzzle::Mailbox::Event::Shot,shot); // Java's shared onShoot mark
-    // Retain separate requests for bursts that complete before the next world draw.
-    if (thirdPerson) {
+    // Retain each burst round for the render pass active when the shot was fired.
+    if (ownsClient) {
         constexpr size_t MaxPendingWorldShots = 32;
-        if (worldMuzzleShots.size() >= MaxPendingWorldShots) worldMuzzleShots.erase(worldMuzzleShots.begin());
-        worldMuzzleShots.push_back(at);
+        auto& shots = firstPerson ? firstPersonMuzzleShots : worldMuzzleShots;
+        if (shots.size() >= MaxPendingWorldShots) shots.erase(shots.begin());
+        shots.push_back(at);
     }
     if (diagnostic) logger().info("[muzzle-request] gun={} serial={} triggerMs={} rotation={} origin=awaiting-first-render",
         gun.toString(),shot.serial,at,rotation);
@@ -607,11 +611,11 @@ std::optional<model::muzzle::Request> takeMuzzleRequest(uint64_t world,uint64_t 
     if (!world || world!=shooter::worldToken() || epoch!=shellEpoch) return {};
     return muzzleMailbox.take();
 }
-std::vector<int64_t> takeWorldMuzzleShots(uint64_t world, pack::ResourceId const& gun) {
+std::vector<int64_t> takeWorldMuzzleShots(uint64_t world, pack::ResourceId const& gun, bool firstPerson) {
     std::lock_guard lock(mutex);
     if (!world || world != shooter::worldToken() || published.world != world || published.shellEpoch != shellEpoch
         || published.puttingAway || published.gun != gun) return {};
-    return std::exchange(worldMuzzleShots, {});
+    return std::exchange(firstPerson ? firstPersonMuzzleShots : worldMuzzleShots, {});
 }
 void armMuzzleDiagnostics(int count) {
     std::lock_guard lock(mutex);
@@ -645,6 +649,7 @@ void clear() {
     shellDiagnostics={};
     muzzleMailbox.clear(); muzzleDiagnostics={};
     worldMuzzleShots.clear();
+    firstPersonMuzzleShots.clear();
     missingShellSettings.clear(); missingShellLocators.clear();
     request.reset();
     published.pose.clear();

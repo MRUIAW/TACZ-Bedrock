@@ -4,11 +4,21 @@
 #include <string>
 #include <string_view>
 
+#include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
 #include "pack/ResourceId.h"
 
 namespace tacz::pack {
+
+struct SmokeDirectionBasis {
+    glm::vec3 dir{0, 0, 1};
+    glm::vec3 u{1, 0, 0};
+    glm::vec3 v{0, 1, 0};
+    bool valid = false;
+};
+
+SmokeDirectionBasis computeSmokeDirectionBasis(glm::vec3 rawDir);
 
 struct TranslatedParticle {
     std::string identifier;
