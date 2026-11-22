@@ -36,10 +36,15 @@
 #include "mc/client/gui/GuiData.h"
 #include "mc/client/gui/TextMeasureData.h"
 #include "mc/client/gui/controls/VisualTree.h"
+#include "mc/client/gui/screens/ComponentRenderBatch.h"
 #include "mc/client/gui/screens/ScreenView.h"
 #include "mc/client/player/LocalPlayer.h"
+#include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/client/renderer/RenderMaterialGroup.h"
+#include "mc/client/renderer/actor/ItemRenderer.h"
 #include "mc/client/renderer/game/GameRenderer.h"
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
+#include "mc/client/renderer/texture/TextureUVCoordinateSet.h"
 #include "mc/client/renderer/TextureGroup.h"
 #include "mc/client/gui/screens/ScreenContext.h"
 #include "mc/client/renderer/Tessellator.h"
@@ -58,8 +63,12 @@
 #include "mc/deps/core_graphics/ImageBuffer.h"
 #include "mc/deps/core_graphics/TextureSetLayerType.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
+#include "mc/deps/minecraft_renderer/renderer/MaterialPtr.h"
+#include "mc/deps/minecraft_renderer/renderer/Mesh.h"
 #include "mc/deps/minecraft_renderer/renderer/TexturePtr.h"
 #include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
+#include "mc/deps/minecraft_renderer/resources/ServerTexture.h"
+#include "mc/deps/renderer/ShaderColor.h"
 #include "mc/world/item/ItemStack.h"
 #include "client/animation/GunAnimation.h"
 #include "client/gameplay/ClientAim.h"
@@ -137,6 +146,7 @@ unsigned loggedTextureUploads=0,tooltipUploadsRemaining=0; // cacheMutex
 std::optional<std::chrono::nanoseconds> tooltipUploadFrame;
 uintptr_t clientOwner=0;
 std::optional<model::RenderResourceKey> resourceKey;
+bool loggedGuiIcon=false; // cacheMutex, reset with the texture scope
 struct TooltipBackground {
     std::string resourcePath="textures/ui/purpleBorder";
     ResourceFileSystem fs=ResourceFileSystem::UserPackage;
@@ -419,8 +429,9 @@ void releaseTextures() {
         if (owner && image.location) owner->unloadTexture(*image.location,false);
     }
     images.clear(); textureOwner.reset(); resourceKey.reset(); iconScreens.clear(); iconDiagnostics.clear();
+    loggedGuiIcon=false;
 }
-Texture* texture(MinecraftUIRenderContext& context,std::string const& path,unsigned* uploadBudget=nullptr) {
+Texture* texture(mce::TextureGroup& group,std::string const& path,unsigned* uploadBudget=nullptr) {
     if (auto it=images.find(path);it!=images.end()) return it->second.failed ? nullptr : &it->second;
     if (uploadBudget) {
         if (!*uploadBudget) return nullptr;
@@ -441,8 +452,7 @@ Texture* texture(MinecraftUIRenderContext& context,std::string const& path,unsig
     image.setRawImage(mce::Blob(pixels,size_t(w)*h*4));
     auto name="tacz/ui/"+std::to_string(world)+"/"+std::to_string(++serial);
     result.location=std::make_unique<ResourceLocation>(Core::PathView(name),ResourceFileSystem::Raw);
-    std::shared_ptr<mce::TextureGroup> group=context.mTextureGroup;
-    auto& uploaded=group->uploadTexture(*result.location,cg::ImageBuffer(std::move(image)));
+    auto& uploaded=group.uploadTexture(*result.location,cg::ImageBuffer(std::move(image)));
     result.pointer.emplace(uploaded,*result.location,cg::TextureSetLayerType::Color);
     result.failed=false;
     if (loggedTextureUploads<TextureUploadLogLimit) {
@@ -451,11 +461,18 @@ Texture* texture(MinecraftUIRenderContext& context,std::string const& path,unsig
     }
     return &result;
 }
+Texture* texture(MinecraftUIRenderContext& context,std::string const& path,unsigned* uploadBudget=nullptr) {
+    return texture(*context.mTextureGroup,path,uploadBudget);
+}
+mce::TexturePtr const* iconTexture(mce::TextureGroup& group,std::string const& path) {
+    auto const* icon=texture(group,path);
+    auto const* data=icon && icon->pointer ? icon->pointer->mClientTexture.get() : nullptr;
+    return data && data->mClientTexture.get() && data->mIsMissingTexture!=IsMissingTexture::Yes ? &*icon->pointer : nullptr;
+}
 bool image(MinecraftUIRenderContext& context,std::string const& path,glm::vec2 pos,glm::vec2 size,
     mce::Color color=White,float alpha=1,glm::vec2 uv={0,0},glm::vec2 span={1,1}) {
-    auto icon=texture(context,path); if (!icon || !icon->pointer) return false;
-    std::shared_ptr<BedrockTextureData const> data=icon->pointer->mClientTexture;
-    if (!data) return false;
+    auto const* icon=iconTexture(*context.mTextureGroup,path); if (!icon) return false;
+    auto const* data=icon->mClientTexture.get();
     context.drawImage(*data->mClientTexture,pos,size,uv,span,false);
     context.flushImages(color,alpha,HashedString{"ui_textured_and_glcolor"});
     return true;
@@ -486,21 +503,21 @@ void configure() {
         std::ofstream out{path}; out<<config.dump(2)<<'\n';
     } catch (std::exception const& e) { logger().warn("[hud] config unavailable: {}; using dot_1",e.what()); crosshair="dot_1"; }
 }
-model::RenderResourceKey makeRenderResourceKey(MinecraftUIRenderContext& context,uint64_t generation) {
-    ScreenContext& screenContext=context.mScreenContext;
+model::RenderResourceKey makeRenderResourceKey(IClientInstance& client,ScreenContext& screenContext,
+    mce::TextureGroup const* group,uint64_t generation) {
     auto buffers=screenContext.tessellator.mBufferResourceService.lock();
     auto* builder=renderDragonFrameBuilder();
     int lighting=builder && builder->isRayTracingEnabled() ? 1 : builder && builder->isDeferredEnabled() ? 2 : 0;
-    IClientInstance& client=context.mClient;
-    return {generation,reinterpret_cast<uintptr_t>(&client),reinterpret_cast<uintptr_t>(context.mTextureGroup.get()),
+    return {generation,reinterpret_cast<uintptr_t>(&client),reinterpret_cast<uintptr_t>(group),
         reinterpret_cast<uintptr_t>(buffers.get()),reinterpret_cast<uintptr_t>(builder),lighting};
 }
-bool bindImages(MinecraftUIRenderContext& context) { // cacheMutex held by caller
+model::RenderResourceKey makeRenderResourceKey(MinecraftUIRenderContext& context,uint64_t generation) {
+    return makeRenderResourceKey(context.mClient,context.mScreenContext,context.mTextureGroup.get(),generation);
+}
+bool bindImages(IClientInstance& client,ScreenContext& screen,std::shared_ptr<mce::TextureGroup> const& group) { // cacheMutex held by caller
     auto generation=shooter::worldToken(); if (!generation || !enabled) return false;
-    IClientInstance& client=context.mClient;
-    if (!shooter::ownsClient(&client)) return false;
-    std::shared_ptr<mce::TextureGroup> group=context.mTextureGroup; if (!group) return false;
-    auto const key=makeRenderResourceKey(context,generation);
+    if (!group || !shooter::ownsClient(&client)) return false;
+    auto const key=makeRenderResourceKey(client,screen,group.get(),generation);
     if (!enabled || generation!=shooter::worldToken()) return false;
     if (!key.ready()) { releaseTextures(); return false; }
     if (!resourceKey || *resourceKey!=key) {
@@ -515,6 +532,9 @@ bool bindImages(MinecraftUIRenderContext& context) { // cacheMutex held by calle
         logger().info("[hud] bind world={} client={} textureGroup={} lighting={}",world,clientOwner,key.textures,key.lighting);
     }
     return true;
+}
+bool bindImages(MinecraftUIRenderContext& context) {
+    return bindImages(context.mClient,context.mScreenContext,context.mTextureGroup);
 }
 
 tip::SliceStyle tooltipSlice(NinePatchLayer const& layer) {
@@ -879,6 +899,178 @@ LL_TYPE_STATIC_HOOK(PackFlyingIcon,ll::memory::HookPriority::Normal,FlyingItemRe
     origin(context,client,item,x,y,scale,zOrder);
 }
 static_assert(std::is_same_v<decltype(&PackFlyingIcon::detour),NativeFlyingDraw>);
+
+using GuiItemDraw=void (ItemRenderer::*)(BaseActorRenderContext&,ItemStack const&,int,float,float,bool,float,float,float,int);
+using GuiItemChunkDraw=void (ItemRenderer::*)(BaseActorRenderContext&,ItemRenderChunkType,ItemStack const&,
+    float,float,float,float,float,int,bool,int,std::optional<TextureUVCoordinateSet> const&);
+using SharedMeshBatchHook=void (MinecraftUIRenderContext::*)(ComponentRenderBatch&);
+static_assert(std::is_same_v<decltype(&ItemRenderer::renderGuiItemNew),GuiItemDraw>);
+static_assert(std::is_same_v<decltype(&ItemRenderer::renderGuiItemInChunk),GuiItemChunkDraw>);
+static_assert(std::is_same_v<decltype(&MinecraftUIRenderContext::$beginSharedMeshBatch),SharedMeshBatchHook>);
+static_assert(std::is_same_v<decltype(&MinecraftUIRenderContext::$endSharedMeshBatch),SharedMeshBatchHook>);
+// The 26.60.9 SDK declares an empty enum. Lamium submits flat atlas.items icons as chunk 2.
+constexpr auto FlatItemChunk=static_cast<ItemRenderChunkType>(2);
+
+struct DeferredGuiIcon {
+    pack::ItemIdentity identity;
+    std::string path;
+    float x,y,scale,alpha;
+    int zOrder;
+};
+struct GuiIconBatch {
+    MinecraftUIRenderContext* context;
+    ComponentRenderBatch const* nativeBatch;
+    uint64_t world;
+    float alpha;
+    int depth;
+    std::optional<model::RenderResourceKey> resources;
+    std::vector<DeferredGuiIcon> icons;
+};
+// cacheMutex also lets world teardown clear render-thread queues from the client thread.
+std::map<DWORD,std::vector<GuiIconBatch>> guiIconBatches;
+std::atomic<bool> guiIconBatchReady{false};
+bool guiItemHook=false,guiItemChunkHook=false,guiBatchBeginHook=false,guiBatchEndHook=false;
+
+bool validGuiIconGeometry(float x,float y,float scale) {
+    float const size=16.f*scale;
+    return size>0 && std::isfinite(size) && std::isfinite(x) && std::isfinite(y)
+        && std::isfinite(x+size) && std::isfinite(y+size);
+}
+float guiIconUnit(float value,float nanValue) {
+    return std::isnan(value) ? nanValue : std::clamp(value,0.f,1.f);
+}
+void logGuiIconDraw(char const* path,pack::ItemIdentity const& identity,int zOrder,int batchDepth) noexcept {
+    if (loggedGuiIcon) return;
+    loggedGuiIcon=true;
+    try {
+        constexpr std::array kinds{"gun","ammo","attachment"};
+        logger().info("[gui-icon] first draw path={} kind={} id={} zOrder={} depth={}",path,
+            kinds[static_cast<size_t>(identity.kind)],identity.id.toString(),zOrder,batchDepth);
+    } catch (...) {}
+}
+
+bool drawDirectGuiIcon(ScreenContext& screen,mce::MaterialPtr const& material,mce::TexturePtr const& texture,
+    float x,float y,float scale,float alpha,float light) {
+    // Use independent geometry and the caller's UI matrices. The screen tessellator can be in use by a batch.
+    Tessellator quad(screen.tessellator.mBufferResourceService);
+    quad.begin({},mce::PrimitiveMode::QuadList,4,false);
+    quad.color(1,1,1,1);
+    float const size=16.f*scale;
+    quad.mNextUV[0]=glm::vec2{0,1}; quad.vertex(x,y+size,0);
+    quad.mNextUV[0]=glm::vec2{1,1}; quad.vertex(x+size,y+size,0);
+    quad.mNextUV[0]=glm::vec2{1,0}; quad.vertex(x+size,y,0);
+    quad.mNextUV[0]=glm::vec2{0,0}; quad.vertex(x,y,0);
+    auto mesh=quad.end(Tessellator::UploadMode::Buffered,"tacz gui item icon",SupplementaryFieldAutoGenerationMode::None);
+    if (!mesh.isValid()) return false;
+
+    ShaderColor& shader=screen.currentShaderColor;
+    struct RestoreColor {
+        ShaderColor& shader;
+        mce::Color previous;
+        ~RestoreColor() { shader.color=previous; shader.dirty=true; }
+    } const restore{shader,shader.color};
+    shader.color=mce::Color{light,light,light,alpha};
+    shader.dirty=true;
+    mesh.renderMesh(screen,material,texture,0,4,OffscreenCaptureDescription{},nullptr);
+    return true;
+}
+
+LL_TYPE_INSTANCE_HOOK(PackGuiItem,ll::memory::HookPriority::Normal,ItemRenderer,&ItemRenderer::renderGuiItemNew,void,
+    BaseActorRenderContext& context,ItemStack const& item,int frame,float x,float y,bool foil,float transparency,float light,float scale,int zOrder) {
+    IClientInstance& client=context.mClientInstance;
+    if (enabled && shooter::ownsClient(&client) && validGuiIconGeometry(x,y,scale)) try {
+        auto identity=nbt::readItemIdentity(item);
+        auto path=identity ? pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity) : std::nullopt;
+        if (path) {
+            std::lock_guard lock(cacheMutex);
+            ScreenContext& screen=context.mScreenContext;
+            auto group=client.getTextureGroup();
+            if (bindImages(client,screen,group)) {
+                auto const* icon=iconTexture(*group,*path);
+                if (icon) {
+                    mce::MaterialPtr const material(mce::RenderMaterialGroup::common(),HashedString{"ui_textured_and_glcolor"});
+                    if (material.mRenderMaterialInfoPtr) {
+                        if (foil) return;
+                        if (drawDirectGuiIcon(screen,material,*icon,x,y,scale,guiIconUnit(transparency,0),guiIconUnit(light,1))) {
+                            logGuiIconDraw("direct",*identity,zOrder,zOrder);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    } catch (...) {}
+    origin(context,item,frame,x,y,foil,transparency,light,scale,zOrder);
+}
+
+LL_TYPE_INSTANCE_HOOK(PackGuiItemChunk,ll::memory::HookPriority::Normal,ItemRenderer,&ItemRenderer::renderGuiItemInChunk,void,
+    BaseActorRenderContext& context,ItemRenderChunkType chunk,ItemStack const& item,float x,float y,float light,float alpha,
+    float scale,int frame,bool allowAnimation,int zOrder,std::optional<TextureUVCoordinateSet> const& customUv) {
+    if (guiIconBatchReady && enabled && chunk==FlatItemChunk && shooter::worldToken() && validGuiIconGeometry(x,y,scale)) try {
+        auto identity=nbt::readItemIdentity(item);
+        auto path=identity ? pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity) : std::nullopt;
+        if (path) {
+            std::lock_guard lock(cacheMutex);
+            if (auto it=guiIconBatches.find(GetCurrentThreadId());it!=guiIconBatches.end()) {
+                auto& batch=it->second.back();
+                auto& ui=*batch.context;
+                IClientInstance& client=context.mClientInstance;
+                ScreenContext& screen=context.mScreenContext;
+                if (batch.world==shooter::worldToken() && &static_cast<IClientInstance&>(ui.mClient)==&client
+                    && &static_cast<ScreenContext&>(ui.mScreenContext)==&screen && bindImages(ui)
+                    && (!batch.resources || batch.resources==resourceKey) && iconTexture(*ui.mTextureGroup,*path)) {
+                    batch.icons.push_back({std::move(*identity),std::move(*path),x,y,scale,guiIconUnit(alpha*batch.alpha,0),zOrder});
+                    batch.resources=resourceKey;
+                    return;
+                }
+            }
+        }
+    } catch (...) {}
+    origin(context,chunk,item,x,y,light,alpha,scale,frame,allowAnimation,zOrder,customUv);
+}
+
+LL_TYPE_INSTANCE_HOOK(PackGuiBatchBegin,ll::memory::HookPriority::Normal,MinecraftUIRenderContext,
+    &MinecraftUIRenderContext::$beginSharedMeshBatch,void,ComponentRenderBatch& renderBatch) {
+    origin(renderBatch);
+    if (!guiIconBatchReady || !enabled) return;
+    try {
+        std::lock_guard lock(cacheMutex);
+        auto const generation=shooter::worldToken();
+        IClientInstance& client=mClient;
+        if (!enabled || !generation || !shooter::ownsClient(&client)) return;
+        auto const& key=renderBatch.mBatchKey.get();
+        auto const thread=GetCurrentThreadId();
+        auto& stack=guiIconBatches[thread];
+        try { stack.push_back({this,&renderBatch,generation,key.mAlpha,key.mDepth,{}, {}}); }
+        catch (...) { guiIconBatches.erase(thread); }
+    } catch (...) {}
+}
+
+LL_TYPE_INSTANCE_HOOK(PackGuiBatchEnd,ll::memory::HookPriority::Normal,MinecraftUIRenderContext,
+    &MinecraftUIRenderContext::$endSharedMeshBatch,void,ComponentRenderBatch& renderBatch) {
+    origin(renderBatch);
+    if (!guiIconBatchReady || !enabled) return;
+    try {
+        std::lock_guard lock(cacheMutex);
+        auto it=guiIconBatches.find(GetCurrentThreadId());
+        if (it==guiIconBatches.end()) return;
+        auto& stack=it->second;
+        if (stack.back().context!=this || stack.back().nativeBatch!=&renderBatch) return;
+        auto batch=std::move(stack.back());
+        stack.pop_back();
+        if (stack.empty()) guiIconBatches.erase(it);
+        if (batch.icons.empty() || batch.world!=shooter::worldToken() || !bindImages(*this) || batch.resources!=resourceKey) return;
+
+        // Equal z-order uses the caller's submission order, usually at the batch's depth.
+        std::stable_sort(batch.icons.begin(),batch.icons.end(),[](auto const& a,auto const& b){return a.zOrder<b.zOrder;});
+        for (auto const& icon:batch.icons) try {
+            float const size=16.f*icon.scale;
+            if (image(*this,icon.path,{icon.x,icon.y},{size,size},White,icon.alpha))
+                logGuiIconDraw("batch",icon.identity,icon.zOrder,batch.depth);
+        } catch (...) {}
+    } catch (...) {}
+}
+
 using TooltipFontSignature=void (Font::*)(ScreenContext&,std::string_view,float,float,mce::Color const&,bool,bool,bool,mce::MaterialPtr const*,int,bool,float,mce::Color const&,mce::Color const&,float,float,OffscreenCaptureDescription const&,bool);
 static_assert(std::is_same_v<decltype(&Font::$drawCached),TooltipFontSignature>);
 static_assert(std::is_same_v<decltype(&HoverTextRenderer::$render),void (HoverTextRenderer::*)(MinecraftUIRenderContext&,IClientInstance&,UIControl&,int)>);
@@ -1247,6 +1439,17 @@ void enable() {
     try { tooltipUpdateHookCode=PackTooltipUpdate::hook(); }
     catch (...) { tooltipUpdateHookCode=-1; }
     tooltipUpdateHook=tooltipUpdateHookCode==0;
+    auto installGuiHook=[](auto hook) {
+        try { return hook(true)==0; }
+        catch (...) { return false; }
+    };
+    guiItemHook=installGuiHook(&PackGuiItem::hook);
+    guiItemChunkHook=installGuiHook(&PackGuiItemChunk::hook);
+    guiBatchBeginHook=installGuiHook(&PackGuiBatchBegin::hook);
+    guiBatchEndHook=installGuiHook(&PackGuiBatchEnd::hook);
+    guiIconBatchReady=guiItemChunkHook && guiBatchBeginHook && guiBatchEndHook;
+    logger().info("[gui-icon] renderGuiItemNew={} renderGuiItemInChunk={} beginSharedMeshBatch={} endSharedMeshBatch={}",
+        guiItemHook,guiItemChunkHook,guiBatchBeginHook,guiBatchEndHook);
     logger().info("[tooltip] hooks update={} calls={} code={} observeOnly=true",tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateHookCode);
     logger().info("[item-icons] update={} render={} batchRoute={} tooltipFont={} tooltipPaint={} (actual screen draws logged separately)",slotUpdateHook,slotHook,batchHook,tooltipFontHook,tooltipPaintHook);
     logger().info("[item-icons] flatPasses={} flying={} clone={} cursor=controller-group-match",passesHook,flyingHook,cloneHook);
@@ -1263,6 +1466,7 @@ void releaseWorld(IClientInstance const* client) {
     std::lock_guard lock(cacheMutex);
     if (tooltipBackground && tooltipBackground->key.client==reinterpret_cast<uintptr_t>(client)) tooltipBackground.reset();
     if (clientOwner && clientOwner!=reinterpret_cast<uintptr_t>(client)) return;
+    guiIconBatches.clear();
     releaseTextures(); world=0; clientOwner=0; countAt=-1; ammoGun.clear(); marker={};
     heatScale=.25f;
     tooltipIcons.clear(); attachmentTooltips.clear(); tooltipWorld=0; tooltipImage.reset();
@@ -1323,6 +1527,11 @@ void rememberTooltipStyleItem(std::string const& text,pack::ItemKind kind) {
 }
 void disable() {
     enabled=false;
+    guiIconBatchReady=false;
+    if (guiItemHook) PackGuiItem::unhook(); guiItemHook=false;
+    if (guiItemChunkHook) PackGuiItemChunk::unhook(); guiItemChunkHook=false;
+    if (guiBatchBeginHook) PackGuiBatchBegin::unhook(); guiBatchBeginHook=false;
+    if (guiBatchEndHook) PackGuiBatchEnd::unhook(); guiBatchEndHook=false;
     {
         std::lock_guard lock(tooltipDiagMutex);
         tooltipDiagUntil=0;
@@ -1347,6 +1556,7 @@ void disable() {
     listener=nullptr;
     std::lock_guard lock(cacheMutex);
     tooltipBackground.reset();
+    guiIconBatches.clear();
     releaseTextures(); world=0; clientOwner=0; countAt=-1; marker={};
     tooltipIcons.clear(); attachmentTooltips.clear(); tooltipWorld=0; tooltipImage.reset();
     slotIdentities.clear();
