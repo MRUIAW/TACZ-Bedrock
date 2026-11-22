@@ -226,12 +226,28 @@ TEST_CASE("Third-person hand basis conversion is a proper rotation from Bedrock 
     checkMatrix(bedrockItemRotation() * rotation, javaItemInHandLayerRotation());
 }
 
-TEST_CASE("Third-person Java hand matrix preserves world translation and replaces the Bedrock item transform") {
-    auto const translation = glm::translate(glm::mat4(1.f), {1.5f, -2.f, 0.75f});
-    auto const scale = glm::scale(glm::mat4(1.f), glm::vec3(0.3515625f));
-    auto const rawWorldMatrix = translation * scale * bedrockItemRotation();
+TEST_CASE("Third-person Java hand matrix restores player scale and moves the item to the right hand palm") {
+    constexpr float playerScale = 0.9375f;
+    constexpr glm::vec3 handBoneOffset(-5.f / 16.f, 0.f, 0.f);
+    constexpr glm::vec3 rawTranslation(1.5f, -2.f, 0.75f);
+    auto const translation = glm::translate(glm::mat4(1.f), rawTranslation);
+    auto const bedrockScale = glm::scale(glm::mat4(1.f), glm::vec3(playerScale * 0.375f));
+    auto const javaScale = glm::scale(glm::mat4(1.f), glm::vec3(playerScale));
+    auto const rotatedBone = glm::rotate(glm::mat4(1.f), glm::radians(90.f), {0.f, 0.f, 1.f});
 
-    checkMatrix(model::thirdPersonJavaHandMatrix(rawWorldMatrix), translation * javaItemInHandLayerRotation());
+    for (auto const& rightItemBoneSpace : {glm::mat4(1.f), rotatedBone}) {
+        auto const rawWorldMatrix = translation * rightItemBoneSpace * bedrockScale * bedrockItemRotation();
+        auto const actual = model::thirdPersonJavaHandMatrix(rawWorldMatrix);
+        auto const basisScale = model::matrixBasisScale(actual);
+        for (int axis = 0; axis < basisScale.length(); ++axis) {
+            CAPTURE(axis);
+            CHECK(basisScale[axis] == doctest::Approx(playerScale).epsilon(1e-6));
+        }
+
+        auto const worldOffset = glm::mat3(rightItemBoneSpace) * (playerScale * handBoneOffset);
+        auto const expectedTranslation = glm::translate(glm::mat4(1.f), rawTranslation + worldOffset);
+        checkMatrix(actual, expectedTranslation * rightItemBoneSpace * javaItemInHandLayerRotation() * javaScale);
+    }
 }
 
 TEST_CASE("Third-person hand alignment prepends translation and XYZ rotation to gun and attachment placement") {
