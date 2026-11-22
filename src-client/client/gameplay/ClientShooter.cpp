@@ -59,6 +59,7 @@
 #include "client/gameplay/ClientInputHandoff.h"
 #include "client/gameplay/ClientRecoil.h"
 #include "client/render/GunRenderer.h"
+#include "client/render/RuntimeParticles.h"
 #include "client/ui/GunHud.h"
 #include "client/ui/ActionBar.h"
 #include "gun/ShootRules.h"
@@ -925,6 +926,10 @@ LL_TYPE_INSTANCE_HOOK(ShooterFrameHook, ll::memory::HookPriority::Normal, Minecr
         frame();
         updateCameraRecoil();
         anim::update();
+        if (auto world = worldSession.current()) {
+            auto client = ll::service::getClientInstance();
+            if (client && ownsClient(&*client)) render::syncRuntimeParticles(*client, world);
+        }
         render::diagnoseFrame();
     } catch (std::exception const& e) {
         logger().error("Shooter frame failed: {}", e.what());

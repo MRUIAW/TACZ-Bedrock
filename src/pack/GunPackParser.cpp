@@ -706,6 +706,23 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
         MuzzleFlash settings;
         read(*flash,"texture",settings.texture);
         read(*flash,"scale",settings.scale);
+        std::string type;
+        read(*flash,"type",type);
+        if (type == "renew") settings.type = MuzzleFlash::Type::Renew;
+        read(*flash,"smoke_scale",settings.smokeScale);
+        read(*flash,"initial_speed_scale",settings.initialSpeedScale);
+        read(*flash,"smoke_particle_count",settings.smokeParticleCount);
+        // A missing key uses TaCZ's default definition. Explicit null disables the effect.
+        auto readParticle = [&](char const* key, std::optional<ResourceId>& id) {
+            if (flash->contains(key)) {
+                id.reset();
+                read(*flash,key,id);
+            }
+        };
+        readParticle("first_person_flash",settings.firstPersonFlash);
+        readParticle("first_person_smoke",settings.firstPersonSmoke);
+        readParticle("third_person_flash",settings.thirdPersonFlash);
+        readParticle("third_person_smoke",settings.thirdPersonSmoke);
         display.muzzleFlash=settings;
     }
     if (auto* shell=object(j,"shell")) {

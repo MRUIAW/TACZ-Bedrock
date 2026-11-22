@@ -8,6 +8,7 @@
 #include "pack/GunPackParser.h"
 #include "pack/BuiltinAssets.h"
 #include "pack/GunAnimations.h"
+#include "pack/ParticleTranslation.h"
 
 namespace tacz::pack {
 namespace {
@@ -155,6 +156,7 @@ void GunPackRegistry::clear() {
     mVariants.clear(); mSlotAdapters.clear(); mVariantDisplays.clear(); mSlotAdapterDisplays.clear();
     mRuleTags.clear(); mVariantRules.clear(); mAdapterRules.clear();
     mGunDisplays.clear();
+    mParticleDefinitions.clear();
     mAmmoSlots.clear(); mAmmoShells.clear(); mLanguages.clear(); mLanguageOrigins.clear(); mPackDisplayNames.clear();
     mDataScripts.clear();
     mAssetScripts.clear();
@@ -216,6 +218,10 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
     }
     info("Found " + std::to_string(mPacks.size()) + " possible gunpack(s)");
     for (auto const& source:valid) for (auto const& file:source->list("assets/")) mAssetPaths.insert(file);
+    for (auto const& file : mAssetPaths) {
+        if (auto id = fileToId(file, "assets/", "particle_definitions", ".particle.json"))
+            mParticleDefinitions.insert(std::move(*id));
+    }
 
     auto parseAll = [&](std::string_view root, std::string_view dir, auto&& parse) {
         using Value = decltype(parse(std::declval<nlohmann::json const&>()));
@@ -382,6 +388,12 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
         if (selected==presets.end() && preset!=legacyId && warnedPresets.insert(preset).second)
             warn("Missing ADS preset "+preset.toString()+" referenced by gun display "+id.toString()+"; falling back to tacz:legacy");
         display.ads=resolveAdsPreset(selected==presets.end() ? legacy : selected->second.first,display.adsOverrides);
+        if (auto const& flash = display.muzzleFlash) {
+            for (auto const* id : {&flash->firstPersonFlash, &flash->firstPersonSmoke,
+                     &flash->thirdPersonFlash, &flash->thirdPersonSmoke}) {
+                if (*id) mParticleDefinitions.insert(**id);
+            }
+        }
         mGunDisplays.emplace(id,std::move(display));
     }
 
@@ -524,6 +536,11 @@ GunDisplay const* GunPackRegistry::gunDisplay(ResourceId const& id) const {
 
 std::optional<std::string> GunPackRegistry::readFile(std::string_view path) const {
     return readFile(path,ResourceLookup::Direct);
+}
+
+std::optional<std::string> GunPackRegistry::readParticleDefinition(ResourceId const& id) const {
+    if (!isParticleAssetId(id)) return std::nullopt;
+    return readFile(assetPath(id, "particle_definitions", ".particle.json"), ResourceLookup::Direct);
 }
 
 std::set<std::string> GunPackRegistry::listFiles(std::string_view prefix) const {

@@ -98,6 +98,7 @@
 #include "client/gameplay/ClientShooter.h"
 #include "client/gameplay/ClientAim.h"
 #include "client/render/PlayerArms.h"
+#include "client/render/RuntimeParticles.h"
 #include "client/render/SkinTextureSource.h"
 #include "client/render/ThirdPersonPose.h"
 #include "client/ui/RefitScreen.h"
@@ -115,6 +116,7 @@
 #include "model/ScopeWindow.h"
 #include "model/ScopePerformance.h"
 #include "pack/AttachmentAssets.h"
+#include "pack/AttachmentEffects.h"
 #include "model/HeldLighting.h"
 #include "model/RenderResourceKey.h"
 #include "model/Aiming.h"
@@ -2386,6 +2388,29 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     } catch (...) { pop(worldMatrix); throw; }
     pop(worldMatrix);
     if (!gunDraws && !attachmentDraws && !adapterDraws) return fallback("no visible rigid groups");
+    if (!frame && !dropped && renderingMainHand && entity == client.getLocalPlayer()) {
+        auto shots = anim::takeWorldMuzzleShots(world, gunState.gunId);
+        auto const& settings = visual->muzzleSettings;
+        int bone = visual->muzzleBone;
+        if (!shots.empty() && client.getOptions().getPlayerViewPerspective() != 0 && settings
+            && settings->type == pack::MuzzleFlash::Type::Renew && bone >= 0 && tpFrame.parentVisible[bone]) {
+            auto camera = context.mImpl->mCameraPosition.get();
+            auto muzzle = (placement * tpFrame.world[bone])[3];
+            Vec3 pos{camera.x + muzzle.x, camera.y + muzzle.y, camera.z + muzzle.z};
+            float flashScale = settings->scale * pack::attachmentFlashScale(packs, gunEntry->data, gunState.attachments);
+            auto now = shellWallMillis();
+            // Expire shots whose muzzle was never drawn, e.g. while in first person.
+            for (auto at : shots) {
+                if (now - at > model::muzzle::DurationMs) continue;
+                if (settings->thirdPersonSmoke)
+                    emitRuntimeParticle(client, settings->thirdPersonSmoke->toString(), pos, settings->scale,
+                        settings->smokeScale, settings->initialSpeedScale, settings->smokeParticleCount);
+                if (settings->thirdPersonFlash && flashScale > 0.f)
+                    emitRuntimeParticle(client, settings->thirdPersonFlash->toString(), pos, flashScale,
+                        settings->smokeScale, settings->initialSpeedScale, settings->smokeParticleCount);
+            }
+        }
+    }
     if (frame) {
         logItemFrameDraw("gun", gunId, *frame);
     } else if (dropped) {
@@ -2917,6 +2942,7 @@ void disable() {
     if (bobHooked) HandViewBobHook::unhook();
     bobHooked = false;
     std::lock_guard lock(cacheMutex);
+    releaseRuntimeParticles();
     if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (mod disable)");
     scopePerformance.set(0);
     releaseResources("mod disable");
@@ -2924,6 +2950,7 @@ void disable() {
 
 void releaseWorld(IClientInstance const* client) {
     std::lock_guard lock(cacheMutex);
+    releaseRuntimeParticles(client);
     // endWorld validates the owning client before calling, even if no gun was drawn.
     if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (world exit)");
     clearSkinTextureSource();

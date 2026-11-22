@@ -27,8 +27,18 @@ struct ShellDisplay {
     std::optional<ResourceId> model, texture;
 };
 struct MuzzleFlash {
+    enum class Type { Default, Renew };
+
     std::optional<ResourceId> texture;
     float scale=1.f;
+    Type type=Type::Default;
+    float smokeScale=0.f;
+    float initialSpeedScale=1.f;
+    float smokeParticleCount=0.f;
+    std::optional<ResourceId> firstPersonFlash=ResourceId{"tacz", "muzzle_flash"};
+    std::optional<ResourceId> firstPersonSmoke=ResourceId{"tacz", "muzzle_flash_smoke"};
+    std::optional<ResourceId> thirdPersonFlash=ResourceId{"tacz", "muzzle_flash"};
+    std::optional<ResourceId> thirdPersonSmoke=ResourceId{"tacz", "muzzle_flash_smoke"};
 };
 struct TransformScale {
     std::optional<std::array<float, 3>> thirdperson, ground, fixed;

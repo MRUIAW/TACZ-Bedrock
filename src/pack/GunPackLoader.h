@@ -119,6 +119,8 @@ public:
         auto it=mAmmoShells.find(id); return it==mAmmoShells.end() ? nullptr : &it->second;
     }
     [[nodiscard]] GunDisplay const* gunDisplay(ResourceId const& id) const;
+    [[nodiscard]] std::set<ResourceId> const& particleDefinitions() const { return mParticleDefinitions; }
+    [[nodiscard]] std::optional<std::string> readParticleDefinition(ResourceId const& id) const;
     [[nodiscard]] std::optional<ResourceId> ammoSlot(ResourceId const& id) const {
         auto it=mAmmoSlots.find(id); return it==mAmmoSlots.end() ? std::nullopt : std::optional(it->second);
     }
@@ -164,6 +166,7 @@ private:
     gun::variant::Table                      mVariantRules;
     gun::adapter::Table                      mAdapterRules;
     std::map<ResourceId, GunDisplay>         mGunDisplays;
+    std::set<ResourceId>                    mParticleDefinitions;
     std::map<ResourceId,ResourceId>          mAmmoSlots;
     std::map<ResourceId,ShellDisplay>        mAmmoShells;
     LanguageTable                          mLanguages;

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "model/Animation.h"
 #include "model/GunModelRules.h"
@@ -67,6 +68,7 @@ void armShellDiagnostics(int count); // next 0..64 requests, 20 seconds, current
 uint64_t presentedShot(pack::ResourceId const& gun,uint64_t expectedEpoch=0); // successful round; returns effect scope for burst follow-ups
 bool effectScopeCurrent(uint64_t world,uint64_t epoch);
 std::optional<model::muzzle::Request> takeMuzzleRequest(uint64_t world,uint64_t epoch);
+std::vector<int64_t> takeWorldMuzzleShots(uint64_t world, pack::ResourceId const& gun);
 void armMuzzleDiagnostics(int count);
 struct HudState {
     uint64_t world=0;
