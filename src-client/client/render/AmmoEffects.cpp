@@ -178,13 +178,20 @@ struct Visual {
     pack::AmmoVisualAssets assets;
     glm::vec3 tracerColour{1};
     glm::dvec3 velocity{};
+    glm::dvec3 simPrevPos{},simPos{};
     int rotationAge=-1,particleAge=-1;
     uint64_t seen=0;
     bool driven=false,diagnostic=false,drawLogged=false;
+    bool hasSimPos=false,actorRemoved=false;
     f::CaptureGate firstGate;
     gun::tracer::FirstPersonLock firstTracer;
     model::tracerdiag::Shot tracerDiagnostic;
     bool velocityFallback=true;
+
+    void markRemoved() {
+        hasSimPos=false;
+        actorRemoved=true;
+    }
 };
 struct Asset {
     bool failed=false,tracer=false;
@@ -299,6 +306,7 @@ public:
             if (p.message->removed) {
                 if (auto it=state.visuals.find(p.message->serial);it!=state.visuals.end() &&
                     it->second.message.runtime==p.message->runtime && it->second.message.unique==p.message->unique) {
+                    it->second.markRemoved();
                     it->second.firstGate.cancel();
                     cancelFirstLocked(p.message->serial,f::DropReason::Removed);
                 }
@@ -561,16 +569,22 @@ mce::Mesh& meshFor(Asset& asset,ScreenContext& screen,int sky) {
     auto [it,inserted]=asset.meshes.try_emplace(sky);
     if (!inserted) return *it->second;
     auto vertices=model::packedRepeatUVQuads(asset.cpu.vertices);
+    // Match energySwirl's double-sided halo and core with reversed copies of each quad.
+    size_t vertexCount=vertices.size()*(asset.tracer ? 2 : 1);
     Tessellator batch(screen.tessellator.mBufferResourceService);
-    batch.begin({},mce::PrimitiveMode::QuadList,int(vertices.size()),false); batch.color(asset.colour.r,asset.colour.g,asset.colour.b,1);
-    for (auto const& v:vertices) {
+    batch.begin({},mce::PrimitiveMode::QuadList,int(vertexCount),false); batch.color(asset.colour.r,asset.colour.g,asset.colour.b,1);
+    auto emit=[&](model::Vertex const& v,float normalSign) {
         batch.mNextUV[0]=v.uv; batch.mNextUV[1]=a::lightUV(asset.tracer ? 15 : sky);
-        batch.mNextNormal=glm::vec4(v.normal,0); batch.mNextPBRTextureIdx=65535;
+        batch.mNextNormal=glm::vec4(v.normal*normalSign,0); batch.mNextPBRTextureIdx=65535;
         batch.vertex(v.pos.x,v.pos.y,v.pos.z);
+    };
+    for (size_t q=0;q<vertices.size();q+=4) {
+        for (size_t k=0;k<4;++k) emit(vertices[q+k],1.f);
+        if (asset.tracer) for (size_t k=4;k-- > 0;) emit(vertices[q+k],-1.f);
     }
     constexpr auto fields=static_cast<SupplementaryFieldAutoGenerationMode>(3);
     it->second=std::make_unique<mce::Mesh>(batch.end(Tessellator::UploadMode::Buffered,"tacz ammo",fields));
-    if (!it->second->isValid() || it->second->mMeshData->mTangents->size()!=vertices.size()) throw std::runtime_error("ammo mesh/tangents invalid");
+    if (!it->second->isValid() || it->second->mMeshData->mTangents->size()!=vertexCount) throw std::runtime_error("ammo mesh/tangents invalid");
     return *it->second;
 }
 struct MatrixScope {
@@ -644,8 +658,10 @@ void endTick(ClientLevel& level) {
         }
         if (auto* pending=state.firstSegments.find(it->first);pending && pending->state==f::State::Pending && state.tick>pending->captureTick)
             cancelFirstLocked(it->first,f::DropReason::NoActor); // no matching driver callback this tick: never fallback replay
-        if (!v.driven) {
-            if (auto* actor=resolve(level,v)) try {
+        if (!v.driven && !v.actorRemoved) {
+            auto* actor=resolve(level,v);
+            if (actor && actor->mRemoved) v.markRemoved();
+            else if (actor) try {
                 step(v,actor,vector(actor->getPosition()),v.message.velocity,v.message.age,"fallback");
             } catch (std::exception const& e) {
                 diagnosticOnce("emission:"+v.message.ammo,e.what()); v.assets.particle.reset();
@@ -666,6 +682,7 @@ void driverArrived(uint64_t serial,uint64_t runtime,int64_t unique,int age) {
 void cancelFirst(uint64_t serial,uint64_t runtime,int64_t unique,FirstCancel reason) {
     std::lock_guard lock(mutex);
     if (auto it=state.visuals.find(serial);it!=state.visuals.end() && it->second.message.runtime==runtime && it->second.message.unique==unique) {
+        if (reason!=FirstCancel::Correction) it->second.markRemoved();
         it->second.firstGate.cancel();
         cancelFirstLocked(serial,reason==FirstCancel::Correction ? f::DropReason::Correction :
             reason==FirstCancel::Removed ? f::DropReason::Removed : f::DropReason::Expired);
@@ -693,6 +710,8 @@ void beforeDrive(uint64_t serial,uint64_t runtime,int64_t unique,Actor* actor,gl
         try {
             auto& v=it->second;
             if (v.message.runtime==runtime && v.message.unique==unique) {
+                if (actor && actor->mRemoved) v.markRemoved();
+                if (v.actorRemoved) return;
                 if (!actor) captureFirst(v,position,velocity,age,firstAllowed);
                 else v.firstGate.beforeDrive(age,v.message.age,true,false,false,firstAllowed);
                 replayFirst(v,actor,age,firstAllowed);
@@ -703,6 +722,16 @@ void beforeDrive(uint64_t serial,uint64_t runtime,int64_t unique,Actor* actor,gl
             diagnosticOnce("emission:"+it->second.message.ammo,e.what()); it->second.assets.particle.reset();
         }
     }
+}
+void afterDrive(uint64_t serial,uint64_t runtime,int64_t unique,glm::dvec3 previous,glm::dvec3 position) {
+    std::lock_guard lock(mutex);
+    auto it=state.visuals.find(serial);
+    if (it==state.visuals.end()) return;
+    auto& v=it->second;
+    if (v.actorRemoved || v.message.runtime!=runtime || v.message.unique!=unique) return;
+    v.simPrevPos=previous;
+    v.simPos=position;
+    v.hasSimPos=true;
 }
 void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
     if (!shooter::worldToken() || !shooter::ownsClient(&context.mClientInstance) || !context.mImpl) return;
@@ -722,12 +751,16 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
     auto const& material=lighting && moving ? moving->mBlockMaterials[int(BlockRenderLayer::RenderlayerBlend)].get() : context.mItemInHandRenderer.mMatBlendBlock.get();
     auto camera=context.mImpl->mCameraPosition.get(); auto base=stack.top()._m.get();
     for (auto& [serial,v]:state.visuals) {
-        auto* actor=level->getRuntimeEntity(ActorRuntimeID{v.message.runtime},false);
-        if (!actor || actor->getOrCreateUniqueID().rawID!=v.message.unique || actor->mRemoved) continue;
-        if (renderer.mActorRenderQueue->find(gsl::not_null<Actor*>{actor})==renderer.mActorRenderQueue->end()) continue;
-        auto position=actor->getInterpolatedPosition(context.mFrameAlpha);
-        auto& region=actor->getDimensionBlockSource();
-        if ((v.message.tracer || state.tracerForce) && !state.tracerFailed) try {
+        if (v.actorRemoved) continue;
+        auto* actor=resolve(*level,v);
+        if (actor && actor->mRemoved) { v.markRemoved(); continue; }
+        bool actorDrawable=actor && renderer.mActorRenderQueue->find(gsl::not_null<Actor*>{actor})!=renderer.mActorRenderQueue->end();
+        bool drawTracer=(v.message.tracer || state.tracerForce) && !state.tracerFailed;
+        if (!actorDrawable && !(drawTracer && v.hasSimPos && v.message.dimension==state.dimension)) continue;
+        auto position=actorDrawable ? actor->getInterpolatedPosition(context.mFrameAlpha)
+            : native(glm::mix(v.simPrevPos,v.simPos,double(context.mFrameAlpha)));
+        auto& region=actorDrawable ? actor->getDimensionBlockSource() : player->getDimensionBlockSource();
+        if (drawTracer) try {
             auto* owner=level->fetchEntity(ActorUniqueID{v.message.owner},false);
             if (owner && !owner->mRemoved && int(owner->getDimensionId())==state.dimension) {
                 // getHeadPos already links through server hit detection in both builds.
@@ -776,7 +809,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                             lighting,additive ? "additive" : "blend-fallback",vertices);
                     }
                 }
-                if (v.tracerDiagnostic.active && std::chrono::steady_clock::now()<state.tracerDeadline && firstActorValid(v,actor,client)) {
+                if (actorDrawable && v.tracerDiagnostic.active && std::chrono::steady_clock::now()<state.tracerDeadline && firstActorValid(v,actor,client)) {
                     // Interpolated position spans previous/current simulation ticks.
                     // The constant -1 cancels in deltas; never divide by frame count or wall-clock FPS.
                     auto sample=v.tracerDiagnostic.observe(submitted,double(state.tick)-1+double(context.mFrameAlpha),vector(position));
@@ -790,7 +823,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
         } catch (std::exception const& e) {
             state.tracerFailed=true; diagnosticOnce("tracer-failed",std::string("tracer disabled until resource/lifecycle reset: ")+e.what());
         }
-        if (!moving) continue;
+        if (!actorDrawable || !moving) continue;
         auto* asset=assetFor(v,client); if (!asset) continue;
         auto brightness=region.getBrightnessPair(BlockPos{native(a::lightProbe(vector(position)))});
         brightness.block->mValue=15;
