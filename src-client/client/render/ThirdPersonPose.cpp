@@ -62,19 +62,6 @@ bool isArm(std::string_view name, bool right) {
     return right ? name == "rightArm" || name == "rightarm" : name == "leftArm" || name == "leftarm";
 }
 
-bool inheritsArmPose(
-    BoneOrientation const& bone, SkeletalHierarchyIndex currentHierarchy, BoneOrientationMap const& orientations, bool right
-) {
-    // The vanilla sleeves are children of their respective arms and already inherit their rotation.
-    if (bone.mRotationRelativeMode != BoneAnimationRelativeMode::Parent || bone.mParentBoneIndex < 0) return false;
-    auto parentHierarchy = bone.mParentSkeletalHierarchyIndex;
-    if (parentHierarchy == SkeletalHierarchyIndex::Unknown) parentHierarchy = currentHierarchy;
-    auto hierarchy = orientations.find(parentHierarchy);
-    auto index = static_cast<std::size_t>(bone.mParentBoneIndex);
-    return hierarchy != orientations.end() && index < hierarchy->second.size()
-        && isArm(hierarchy->second[index].mName->getString(), right);
-}
-
 LL_TYPE_INSTANCE_HOOK(
     ThirdPersonPoseHook,
     ll::memory::HookPriority::Normal,
@@ -132,12 +119,6 @@ LL_TYPE_INSTANCE_HOOK(
             if (isArm(name, true)) {
                 rotation = &pose.rightArm;
             } else if (isArm(name, false)) {
-                rotation = &pose.leftArm;
-            } else if ((name == "rightSleeve" || name == "rightsleeve")
-                && !inheritsArmPose(bone, hierarchy, destBoneOrientationMap, true)) {
-                rotation = &pose.rightArm;
-            } else if ((name == "leftSleeve" || name == "leftsleeve")
-                && !inheritsArmPose(bone, hierarchy, destBoneOrientationMap, false)) {
                 rotation = &pose.leftArm;
             }
             if (!rotation) continue;
