@@ -176,7 +176,7 @@ TEST_CASE("Item frame surfaces offset the item from the wall and point local neg
     for (int facing = 0; facing < static_cast<int>(faces.size()); ++facing) {
         CAPTURE(facing);
         auto const& face = faces[facing];
-        auto const origin = glm::vec3(0.5f) - (6.5f / 16.f) * face.normal;
+        auto const origin = glm::vec3(0.5f) - (7.f / 16.f) * face.normal;
         auto const facingAxis = facing < 2 ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f);
         auto const facingRotation = glm::rotate(identity, glm::radians(face.rotationDeg), facingAxis);
         auto const surface = model::itemFrameSurfaceTransform(facing, itemRotationDeg);

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -111,5 +112,49 @@ TEST_CASE("Gun pack particle translation rejects missing and invalid particle ef
     }) {
         CAPTURE(json);
         CHECK(pack::translateGunPackParticle(pack::parseJsonText(json), runtimePrefix) == std::nullopt);
+    }
+}
+
+TEST_CASE("Smoke direction basis is orthonormal for a non-unit forward direction") {
+    glm::vec3 const forward{3.f, 4.f, 12.f};
+    auto const basis = pack::computeSmokeDirectionBasis(forward);
+    REQUIRE(basis.valid);
+
+    auto const unit = doctest::Approx(1.f).epsilon(1e-6);
+    auto const zero = doctest::Approx(0.f).epsilon(1e-6);
+    CHECK(glm::length(basis.dir) == unit);
+    CHECK(glm::length(basis.u) == unit);
+    CHECK(glm::length(basis.v) == unit);
+    CHECK(glm::dot(basis.dir, glm::normalize(forward)) == unit);
+    CHECK(glm::dot(basis.dir, basis.u) == zero);
+    CHECK(glm::dot(basis.dir, basis.v) == zero);
+    CHECK(glm::dot(basis.u, basis.v) == zero);
+    CHECK(basis.v == glm::cross(basis.dir, basis.u));
+}
+
+TEST_CASE("Smoke direction basis uses positive X for either Z-axis direction") {
+    for (float z : {-1.f, 1.f}) {
+        CAPTURE(z);
+        glm::vec3 const forward{0.f, 0.f, z};
+        auto const basis = pack::computeSmokeDirectionBasis(forward);
+        REQUIRE(basis.valid);
+        CHECK(basis.dir == forward);
+        CHECK(basis.u == glm::vec3(1.f, 0.f, 0.f));
+        CHECK(basis.v == glm::cross(basis.dir, basis.u));
+    }
+}
+
+TEST_CASE("Smoke direction basis rejects zero, tiny, and non-finite directions") {
+    constexpr std::array directions{
+        glm::vec3{0.f, 0.f, 0.f},
+        glm::vec3{1e-7f, 0.f, 0.f},
+        glm::vec3{0.f, std::numeric_limits<float>::quiet_NaN(), 0.f},
+        glm::vec3{0.f, 0.f, std::numeric_limits<float>::infinity()},
+    };
+    for (auto const& forward : directions) {
+        CAPTURE(forward.x);
+        CAPTURE(forward.y);
+        CAPTURE(forward.z);
+        CHECK_FALSE(pack::computeSmokeDirectionBasis(forward).valid);
     }
 }
