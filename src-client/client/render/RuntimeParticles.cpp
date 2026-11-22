@@ -56,7 +56,6 @@
 #include "client/gameplay/ClientShooter.h"
 #include "mod/TaczMod.h"
 #include "pack/GunPackParser.h"
-#include "pack/ParticleTranslation.h"
 
 namespace tacz::client::render {
 namespace {
@@ -254,13 +253,12 @@ void setVariable(MolangVariableMap& variables, char const* name, float value) {
     variables.setMolangVariable(key.getHash(), key.c_str(), MolangScriptArg(value), false);
 }
 
-void setSmokeDirection(MolangVariableMap& variables, pack::SmokeDirectionBasis const& basis) {
-    setVariable(variables, "variable.smoke_dir_n", basis.valid ? 1.f : 0.f);
-    if (!basis.valid) return;
-
-    setVariable(variables, "variable.smoke_angle_mode", 1.f);
-    setVariable(variables, "variable.smoke_spread", 22.f); // Molang angles are in degrees.
-    auto setVector = [&](char const* prefix, int index, glm::vec3 value) {
+void setSmokeDirections(MolangVariableMap& variables, std::optional<pack::WorldSmokeDirections> const& directions) {
+    auto count = directions ? std::min(directions->count, directions->bases.size()) : 0;
+    setVariable(variables, "variable.smoke_dir_n", static_cast<float>(count));
+    setVariable(variables, "variable.smoke_angle_mode", count && directions->angleMode ? 1.f : 0.f);
+    setVariable(variables, "variable.smoke_spread", count ? directions->spread : 0.f);
+    auto setVector = [&](char const* prefix, std::size_t index, glm::vec3 value) {
         auto name = std::string(prefix) + char('0' + index) + "_x";
         setVariable(variables, name.c_str(), value.x);
         name.back() = 'y';
@@ -268,14 +266,12 @@ void setSmokeDirection(MolangVariableMap& variables, pack::SmokeDirectionBasis c
         name.back() = 'z';
         setVariable(variables, name.c_str(), value.z);
     };
-    setVector("variable.smoke_dir", 0, basis.dir);
-    setVector("variable.smoke_u", 0, basis.u);
-    setVector("variable.smoke_v", 0, basis.v);
     // Initialize all slots so Molang always has finite inputs for its direction expressions.
-    for (int index = 1; index < 4; ++index) {
-        setVector("variable.smoke_dir", index, glm::vec3(0.f));
-        setVector("variable.smoke_u", index, glm::vec3(0.f));
-        setVector("variable.smoke_v", index, glm::vec3(0.f));
+    for (std::size_t index = 0; index < pack::MaxSmokeDirections; ++index) {
+        auto const* basis = index < count ? &directions->bases[index] : nullptr;
+        setVector("variable.smoke_dir", index, basis ? basis->dir : glm::vec3(0.f));
+        setVector("variable.smoke_u", index, basis ? basis->u : glm::vec3(0.f));
+        setVector("variable.smoke_v", index, basis ? basis->v : glm::vec3(0.f));
     }
 }
 
@@ -294,7 +290,7 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
 
 bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 const& pos,
     float muzzleScale, float smokeScale, float initialSpeedScale, float smokeParticleCount,
-    std::optional<glm::vec3> forwardDir) {
+    std::optional<pack::WorldSmokeDirections> const& smokeDirections) {
     auto world = shooter::worldToken();
     if (!world || !shooter::ownsClient(&client) || !std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z))
         return false;
@@ -320,7 +316,7 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
         setVariable(*variables, "variable.smoke_vel", std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f);
         setVariable(*variables, "variable.muzzle_speed", std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f);
         setVariable(*variables, "variable.smoke_count", std::isfinite(smokeParticleCount) ? smokeParticleCount : 0.f);
-        setSmokeDirection(*variables, forwardDir ? pack::computeSmokeDirectionBasis(*forwardDir) : pack::SmokeDirectionBasis{});
+        setSmokeDirections(*variables, smokeDirections);
         system->addParticleEffect(effect->name, pos, *variables);
         if (!state.emitted) {
             state.emitted = true;

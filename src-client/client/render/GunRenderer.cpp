@@ -1,5 +1,6 @@
 #include "client/render/GunRenderer.h"
 
+#include <algorithm>
 #include <exception>
 #include <chrono>
 #include <cmath>
@@ -390,6 +391,7 @@ std::optional<model::RenderResourceKey> resourceKey;
 uint64_t resourceSerial = 0;
 uint64_t firstPersonResourceSerial = 0;
 std::optional<uint64_t> firstPersonAttachmentDrawSerial, firstPersonAmmoDrawSerial;
+std::optional<uint64_t> firstPersonSmokeSerial;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonFallbackSerial;
 std::optional<uint64_t> thirdPersonAttachmentDrawSerial, thirdPersonAmmoDrawSerial;
 std::optional<uint64_t> thirdPersonLaserSerial, thirdPersonLaserFailureSerial, thirdPersonNonHandSerial;
@@ -1644,8 +1646,50 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
     }
 }
 
+struct MuzzleSmoke {
+    std::optional<pack::SmokeDirectionConfig> direction;
+    float size;
+    float speed;
+    float count;
+};
+
+std::optional<MuzzleSmoke> resolveMuzzleSmoke(pack::GunPackRegistry const& packs, pack::GunData const& gunData,
+    gun::InstalledAttachments const& installed, pack::MuzzleFlash const& settings) {
+    constexpr size_t muzzleSlot = 1;
+    auto const* muzzle = pack::attachmentEffectData(packs, gunData, installed, muzzleSlot);
+    if (installed[muzzleSlot].empty()) {
+        auto const* builtin = gun::effectField(gunData.builtinAttachments, gun::AttachmentTypes[muzzleSlot].serialized);
+        // Java uses the display attachment for an empty slot. String shorthand names that same attachment.
+        auto const* display = builtin && builtin->is_object() ? gun::effectField(*builtin, "display_attachment") : builtin;
+        if (display && display->is_string()) {
+            gun::InstalledAttachments builtinMuzzle{};
+            builtinMuzzle[muzzleSlot] = display->get_ref<std::string const&>();
+            muzzle = pack::attachmentEffectData(packs, gunData, builtinMuzzle, muzzleSlot);
+        }
+    }
+
+    auto multiplier = [&](std::string_view key) {
+        auto value = static_cast<float>(muzzle ? gun::effectNumber(gun::effectField(*muzzle, key), 1.) : 1.);
+        return std::isfinite(value) ? value : 1.f;
+    };
+    auto hider = multiplier("smoke_hider");
+    if (hider <= 0.f) return std::nullopt;
+    auto direction = muzzle ? pack::parseSmokeDirectionConfig(*muzzle) : std::nullopt;
+    auto speedScale = multiplier("smoke_speed_scale");
+    auto countScale = multiplier("smoke_count_scale");
+    auto scaleOrDefault = [](float value, float defaultValue, float multiplier) {
+        return multiplier == 1.f ? value : (value > 0.f ? value : defaultValue) * multiplier;
+    };
+    return MuzzleSmoke{
+        direction ? direction : settings.smokeDirection,
+        scaleOrDefault(settings.smokeScale, 1.f, hider),
+        settings.initialSpeedScale * (speedScale >= 0.f ? speedScale : 1.f),
+        scaleOrDefault(settings.smokeParticleCount, 15.f, countScale >= 0.f ? countScale : 1.f),
+    };
+}
+
 void emitFirstPersonSmoke(BaseActorRenderContext& context, LocalPlayer& player, GunVisual const& visual,
-    anim::Snapshot const& pose, glm::mat4 const& base) {
+    anim::Snapshot const& pose) {
     auto& client = context.mClientInstance;
     auto const& settings = visual.muzzleSettings;
     if (!settings || settings->type != pack::MuzzleFlash::Type::Renew || !settings->firstPersonSmoke
@@ -1657,28 +1701,35 @@ void emitFirstPersonSmoke(BaseActorRenderContext& context, LocalPlayer& player, 
     auto const* entry = packs.gun(*pose.gun);
     auto item = nbt::readGun(player.getSelectedItem());
     if (!entry || !item || item->gunId != *pose.gun) return;
-    if (auto const* muzzle = pack::attachmentEffectData(packs, entry->data, item->attachments, 1)) {
-        auto const* silence = gun::effectField(*muzzle, "silence");
-        auto const* useSilence = silence ? gun::effectField(*silence, "use_silence_sound") : nullptr;
-        if ((useSilence && *useSilence == true) || gun::effectNumber(gun::effectField(*muzzle, "smoke_hider"), 1.) <= 0.) return;
-    }
+    auto smoke = resolveMuzzleSmoke(packs, entry->data, item->attachments, *settings);
+    if (!smoke) return;
 
     auto rotation = player.getRotation(); // pitch in x, yaw in z
-    auto forward = glm::vec3(gun::directionFromRotation({rotation.x, rotation.z}));
-    glm::vec3 position;
+    auto camToWorld = glm::rotate(glm::mat4(1.f), glm::radians(-(rotation.z + 180.f)), glm::vec3(0, 1, 0));
+    camToWorld = glm::rotate(camToWorld, glm::radians(-rotation.x), glm::vec3(1, 0, 0));
+    auto back = glm::vec3(camToWorld[2]);
+    auto directions = pack::resolveWorldSmokeDirections(smoke->direction, glm::vec3(camToWorld[0]), glm::vec3(camToWorld[1]), back);
+
+    auto head = player.getHeadPos();
+    auto interpolated = player.getInterpolatedPosition(context.mFrameAlpha);
+    auto current = player.getPosition();
+    auto eye = glm::vec3(head.x, head.y, head.z)
+        + glm::vec3(interpolated.x - current.x, interpolated.y - current.y, interpolated.z - current.z);
+    auto position = eye - 0.7f * back;
     if (auto muzzle = muzzleOffsetCache.get({pose.world, pose.shellEpoch, resourceSerial, pose.dimension}, pose.frame, *pose.gun)) {
-        auto cameraPos = context.mScreenContext.camera.mPosition.get();
-        position = cameraPos + glm::vec3(base * glm::vec4(muzzle->tracerView, 1.f));
-    } else {
-        auto eye = player.getHeadPos();
-        position = glm::vec3(eye.x, eye.y, eye.z) + 0.7f * forward;
+        position = eye + glm::vec3(camToWorld * glm::vec4(muzzle->tracerView, 0.f));
     }
 
+    auto id = settings->firstPersonSmoke->toString();
     auto now = shellWallMillis();
     for (auto at : shots) {
         if (now - at > model::muzzle::DurationMs) continue;
-        emitRuntimeParticle(client, settings->firstPersonSmoke->toString(), Vec3{position.x, position.y, position.z},
-            settings->scale, settings->smokeScale, settings->initialSpeedScale, settings->smokeParticleCount, forward);
+        if (emitRuntimeParticle(client, id, Vec3{position.x, position.y, position.z},
+            settings->scale, smoke->size, smoke->speed, smoke->count, directions) && firstPersonSmokeSerial != resourceSerial) {
+            firstPersonSmokeSerial = resourceSerial;
+            logger().info("[runtime-particle] emitted fp id={} pos=({:.3f},{:.3f},{:.3f}) dirs={} spread={}",
+                id, position.x, position.y, position.z, directions.count, directions.spread);
+        }
     }
 }
 
@@ -2099,7 +2150,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     pop(world);
     if (!pose.puttingAway && pose.dimension == static_cast<int>(player->getDimensionId()))
-        emitFirstPersonSmoke(context, *player, *visual, pose, selectedBase);
+        emitFirstPersonSmoke(context, *player, *visual, pose);
     auto now=std::chrono::steady_clock::now();
     auto drawMs=std::chrono::duration<double,std::milli>(now-drawStart).count();
     auto totalMs=std::chrono::duration<double,std::milli>(now-callStart).count();
@@ -2440,14 +2491,22 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             auto muzzle = placement * tpFrame.world[bone];
             auto origin = muzzle[3];
             Vec3 pos{camera.x + origin.x, camera.y + origin.y, camera.z + origin.z};
-            auto forward = -glm::vec3(muzzle[2]); // GeoModel barrel forward is local -Z.
+            auto smoke = resolveMuzzleSmoke(packs, gunEntry->data, gunState.attachments, *settings);
+            std::optional<pack::WorldSmokeDirections> directions;
+            float speedScale = 1.f;
+            if (settings->thirdPersonSmoke && smoke) {
+                auto basis = model::normalizeMatrixBasisScale(muzzle);
+                directions = pack::resolveWorldSmokeDirections(smoke->direction,
+                    glm::vec3(basis[0]), glm::vec3(basis[1]), glm::vec3(basis[2]));
+                speedScale = std::clamp(glm::length(glm::vec3(muzzle[2])), 0.4f, 1.f);
+            }
             float flashScale = settings->scale * pack::attachmentFlashScale(packs, gunEntry->data, gunState.attachments);
             auto now = shellWallMillis();
             for (auto at : shots) {
                 if (now - at > model::muzzle::DurationMs) continue;
-                if (settings->thirdPersonSmoke)
+                if (directions)
                     emitRuntimeParticle(client, settings->thirdPersonSmoke->toString(), pos, settings->scale,
-                        settings->smokeScale, settings->initialSpeedScale, settings->smokeParticleCount, forward);
+                        smoke->size, smoke->speed * speedScale, smoke->count, directions);
                 if (settings->thirdPersonFlash && flashScale > 0.f)
                     emitRuntimeParticle(client, settings->thirdPersonFlash->toString(), pos, flashScale,
                         settings->smokeScale, settings->initialSpeedScale, settings->smokeParticleCount);

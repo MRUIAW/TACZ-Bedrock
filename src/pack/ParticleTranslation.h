@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,6 +13,17 @@
 
 namespace tacz::pack {
 
+inline constexpr std::size_t MaxSmokeDirections = 4;
+
+struct SmokeDirectionConfig {
+    std::size_t count = 0;
+    std::array<glm::vec3, MaxSmokeDirections> directions{}; // +X right, +Y up, -Z forward
+    float spread = 0.35f;
+    bool angleMode = false;
+};
+
+std::optional<SmokeDirectionConfig> parseSmokeDirectionConfig(nlohmann::json const& obj);
+
 struct SmokeDirectionBasis {
     glm::vec3 dir{0, 0, 1};
     glm::vec3 u{1, 0, 0};
@@ -19,6 +32,16 @@ struct SmokeDirectionBasis {
 };
 
 SmokeDirectionBasis computeSmokeDirectionBasis(glm::vec3 rawDir);
+
+struct WorldSmokeDirections {
+    std::size_t count = 0;
+    std::array<SmokeDirectionBasis, MaxSmokeDirections> bases{};
+    float spread = 0.f;
+    bool angleMode = false;
+};
+
+WorldSmokeDirections resolveWorldSmokeDirections(std::optional<SmokeDirectionConfig> const& config,
+    glm::vec3 right, glm::vec3 up, glm::vec3 back);
 
 struct TranslatedParticle {
     std::string identifier;

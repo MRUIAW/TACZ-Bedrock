@@ -10,6 +10,7 @@
 
 #include "pack/ResourceId.h"
 #include "pack/AdsPreset.h"
+#include "pack/ParticleTranslation.h"
 #include "pack/SoundData.h"
 
 // assets/<ns>/display/guns/*.json (TACZ client/resource/pojo/display/gun/GunDisplay).
@@ -39,6 +40,7 @@ struct MuzzleFlash {
     std::optional<ResourceId> firstPersonSmoke=ResourceId{"tacz", "muzzle_flash_smoke"};
     std::optional<ResourceId> thirdPersonFlash=ResourceId{"tacz", "muzzle_flash"};
     std::optional<ResourceId> thirdPersonSmoke=ResourceId{"tacz", "muzzle_flash_smoke"};
+    std::optional<SmokeDirectionConfig> smokeDirection;
 };
 struct TransformScale {
     std::optional<std::array<float, 3>> thirdperson, ground, fixed;

@@ -712,6 +712,7 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
         read(*flash,"smoke_scale",settings.smokeScale);
         read(*flash,"initial_speed_scale",settings.initialSpeedScale);
         read(*flash,"smoke_particle_count",settings.smokeParticleCount);
+        settings.smokeDirection=parseSmokeDirectionConfig(*flash);
         // A missing key uses TaCZ's default definition. Explicit null disables the effect.
         auto readParticle = [&](char const* key, std::optional<ResourceId>& id) {
             if (flash->contains(key)) {

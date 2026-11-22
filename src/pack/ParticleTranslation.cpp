@@ -1,6 +1,8 @@
 #include "pack/ParticleTranslation.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace tacz::pack {
 namespace {
@@ -25,7 +27,59 @@ std::string bedrockMaterial(std::string_view material) {
     return "particles_alpha";
 }
 
+float smokeNumber(Json const& value) {
+    return value.is_number() ? value.get<float>() : std::numeric_limits<float>::quiet_NaN();
+}
+
+bool inRange(float value, float low, float high) {
+    return std::isfinite(value) && value >= low && value <= high;
+}
+
+std::optional<glm::vec3> angleDirection(Json const& value) {
+    auto plane = smokeNumber(field(value, "plane_angle"));
+    auto out = smokeNumber(field(value, "out_angle"));
+    if (!inRange(plane, -180.f, 180.f) || !inRange(out, -90.f, 90.f)) return std::nullopt;
+
+    auto p = glm::radians(double(plane));
+    auto o = glm::radians(double(out));
+    return glm::vec3(std::cos(o) * std::cos(p), std::cos(o) * std::sin(p), -std::sin(o));
+}
+
+std::optional<glm::vec3> legacyDirection(Json const& value) {
+    if (!value.is_array() || value.size() != 3) return std::nullopt;
+    auto basis = computeSmokeDirectionBasis({smokeNumber(value[0]), smokeNumber(value[1]), smokeNumber(value[2])});
+    if (!basis.valid) return std::nullopt;
+    return basis.dir;
+}
+
+std::optional<SmokeDirectionConfig> parseSmokeDirections(Json const& value, bool multiple, bool angleMode, float spread) {
+    SmokeDirectionConfig result;
+    result.count = multiple ? std::min(value.size(), MaxSmokeDirections) : 1;
+    if (!result.count) return std::nullopt;
+    result.spread = spread;
+    result.angleMode = angleMode;
+    for (std::size_t i = 0; i < result.count; ++i) {
+        auto const& direction = multiple ? value[i] : value;
+        auto parsed = angleMode ? angleDirection(direction) : legacyDirection(direction);
+        if (!parsed) return std::nullopt;
+        result.directions[i] = *parsed;
+    }
+    return result;
+}
+
 } // namespace
+
+std::optional<SmokeDirectionConfig> parseSmokeDirectionConfig(Json const& obj) {
+    auto const& angles = field(obj, "smoke_directions");
+    auto spreadAngle = smokeNumber(field(obj, "smoke_spread_angle"));
+    if (auto config = parseSmokeDirections(angles, angles.is_array(), true,
+        inRange(spreadAngle, 0.f, 180.f) ? spreadAngle : 20.f)) return config;
+
+    auto const& vectors = field(obj, "smoke_direction");
+    auto spread = smokeNumber(field(obj, "smoke_spread"));
+    return parseSmokeDirections(vectors, vectors.is_array() && !vectors.empty() && vectors[0].is_array(), false,
+        inRange(spread, 0.f, std::numeric_limits<float>::max()) ? spread : 0.35f);
+}
 
 SmokeDirectionBasis computeSmokeDirectionBasis(glm::vec3 rawDir) {
     SmokeDirectionBasis result;
@@ -39,6 +93,25 @@ SmokeDirectionBasis computeSmokeDirectionBasis(glm::vec3 rawDir) {
     result.v = glm::cross(result.dir, result.u);
     result.valid = true;
     return result;
+}
+
+WorldSmokeDirections resolveWorldSmokeDirections(std::optional<SmokeDirectionConfig> const& config,
+    glm::vec3 right, glm::vec3 up, glm::vec3 back) {
+    if (config && config->count > 0 && config->count <= MaxSmokeDirections
+        && inRange(config->spread, 0.f, config->angleMode ? 180.f : std::numeric_limits<float>::max())) {
+        WorldSmokeDirections result{config->count, {}, config->spread, config->angleMode};
+        for (std::size_t i = 0; i < result.count; ++i) {
+            auto local = config->directions[i];
+            result.bases[i] = computeSmokeDirectionBasis(local.x * right + local.y * up + local.z * back);
+        }
+        if (std::ranges::all_of(result.bases.begin(), result.bases.begin() + result.count,
+            [](SmokeDirectionBasis const& basis) { return basis.valid; })) return result;
+    }
+
+    // A 180-degree cone samples the entire sphere uniformly.
+    auto axis = computeSmokeDirectionBasis(-back);
+    if (!axis.valid) axis = computeSmokeDirectionBasis({0.f, 0.f, 1.f});
+    return {1, {axis}, 180.f, true};
 }
 
 bool isParticleAssetId(ResourceId const& id) {
