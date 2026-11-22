@@ -135,13 +135,27 @@ void uploadParticleTexture(pack::GunPackRegistry const& packs, pack::TranslatedP
             &width, &height, nullptr, 4), stbi_image_free);
     if (!pixels) throw std::runtime_error("invalid particle PNG");
 
+    auto byteCount = size_t(width) * size_t(height) * 4;
+    if (particle.bedrockMaterial == "particles_blend"
+        && particle.componentsJson.contains("minecraft:particle_appearance_lighting")) {
+        constexpr int targetAlpha = 210;
+        int maxAlpha = 0;
+        for (size_t i = 3; i < byteCount; i += 4) maxAlpha = std::max(maxAlpha, int(pixels.get()[i]));
+        if (maxAlpha > 0 && maxAlpha <= 96) {
+            for (size_t i = 3; i < byteCount; i += 4) {
+                auto& alpha = pixels.get()[i];
+                alpha = static_cast<stbi_uc>((alpha * targetAlpha + maxAlpha / 2) / maxAlpha);
+            }
+        }
+    }
+
     auto& texture = state.textures.emplace(path, Texture{
         std::make_unique<ResourceLocation>(Core::PathView(path), ResourceFileSystem::UserPackage)
     }).first->second;
     auto upload = [&](mce::TextureGroup& group) {
         mce::Image image(uint32_t(width), uint32_t(height), mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
         image.mAlphaUsage = mce::AlphaUsage::Transparent;
-        image.setRawImage(mce::Blob(pixels.get(), size_t(width) * size_t(height) * 4));
+        image.setRawImage(mce::Blob(pixels.get(), byteCount));
         auto& uploaded = group.uploadTexture(*texture.location, cg::ImageBuffer(std::move(image)));
         if (!uploaded.mBedrockTextureData.get()) throw std::runtime_error("particle texture upload failed");
     };

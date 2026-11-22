@@ -114,6 +114,14 @@ WorldSmokeDirections resolveWorldSmokeDirections(std::optional<SmokeDirectionCon
     return {1, {axis}, 180.f, true};
 }
 
+float firstPersonWorldParticleScale(float modelFovDeg, float worldFovDeg) {
+    if (!(modelFovDeg > 0.f && modelFovDeg < 180.f && worldFovDeg > 0.f && worldFovDeg < 180.f)) return 1.f;
+
+    auto modelHalfTangent = std::tan(glm::radians(double(modelFovDeg) / 2.));
+    auto worldHalfTangent = std::tan(glm::radians(double(worldFovDeg) / 2.));
+    return static_cast<float>(std::clamp(worldHalfTangent / modelHalfTangent, 1., 2.5));
+}
+
 bool isParticleAssetId(ResourceId const& id) {
     if (!ResourceId::parse(id.toString()) || id.ns == "." || id.ns == "..") return false;
     std::string_view path = id.path;
@@ -134,9 +142,11 @@ std::optional<TranslatedParticle> translateGunPackParticle(Json const& raw, std:
     if (!ResourceId::parse(identifier) || !components.is_object()) return std::nullopt;
 
     auto const& render = field(description, "basic_render_parameters");
+    auto material = text(field(render, "material"));
+    bool lit = components.contains("minecraft:particle_appearance_lighting");
     TranslatedParticle out;
     out.identifier = identifier;
-    out.bedrockMaterial = bedrockMaterial(text(field(render, "material")));
+    out.bedrockMaterial = lit && material == "particles_add" ? "particles_blend" : bedrockMaterial(material);
     auto const& texture = field(render, "texture");
     if (!texture.is_null()) {
         out.textureId = ResourceId::parse(text(texture));
@@ -145,7 +155,9 @@ std::optional<TranslatedParticle> translateGunPackParticle(Json const& raw, std:
         auto runtimeId = *out.textureId;
         if (runtimeId.path.ends_with(".png")) runtimeId.path.resize(runtimeId.path.size() - 4);
         if (!isParticleAssetId(runtimeId)) return std::nullopt;
-        out.runtimeTexturePath = "textures/particle/tacz_runtime/" + std::string(runtimePrefix) + "/"
+        // An effect sharing this source PNG may still need its original alpha.
+        auto textureVariant = lit && out.bedrockMaterial == "particles_blend" ? "-lit-blend/" : "/";
+        out.runtimeTexturePath = "textures/particle/tacz_runtime/" + std::string(runtimePrefix) + textureVariant
             + runtimeId.ns + "/" + runtimeId.path;
     }
 

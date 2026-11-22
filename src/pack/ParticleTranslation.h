@@ -43,6 +43,9 @@ struct WorldSmokeDirections {
 WorldSmokeDirections resolveWorldSmokeDirections(std::optional<SmokeDirectionConfig> const& config,
     glm::vec3 right, glm::vec3 up, glm::vec3 back);
 
+// Invalid FOVs use the neutral scale.
+float firstPersonWorldParticleScale(float modelFovDeg, float worldFovDeg);
+
 struct TranslatedParticle {
     std::string identifier;
     std::string bedrockMaterial;

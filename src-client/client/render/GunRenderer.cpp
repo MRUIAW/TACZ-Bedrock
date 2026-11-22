@@ -1689,7 +1689,7 @@ std::optional<MuzzleSmoke> resolveMuzzleSmoke(pack::GunPackRegistry const& packs
 }
 
 void emitFirstPersonSmoke(BaseActorRenderContext& context, LocalPlayer& player, GunVisual const& visual,
-    anim::Snapshot const& pose) {
+    anim::Snapshot const& pose, float fov) {
     auto& client = context.mClientInstance;
     auto const& settings = visual.muzzleSettings;
     if (!settings || settings->type != pack::MuzzleFlash::Type::Renew || !settings->firstPersonSmoke
@@ -1721,11 +1721,13 @@ void emitFirstPersonSmoke(BaseActorRenderContext& context, LocalPlayer& player, 
     }
 
     auto id = settings->firstPersonSmoke->toString();
+    auto worldFov = aim::worldRenderFov().value_or(fov);
+    auto smokeSize = (smoke->size > 0.f ? smoke->size : 1.f) * pack::firstPersonWorldParticleScale(fov, worldFov) * 1.45f;
     auto now = shellWallMillis();
     for (auto at : shots) {
         if (now - at > model::muzzle::DurationMs) continue;
         if (emitRuntimeParticle(client, id, Vec3{position.x, position.y, position.z},
-            settings->scale, smoke->size, smoke->speed, smoke->count, directions) && firstPersonSmokeSerial != resourceSerial) {
+            settings->scale, smokeSize, smoke->speed, smoke->count, directions) && firstPersonSmokeSerial != resourceSerial) {
             firstPersonSmokeSerial = resourceSerial;
             logger().info("[runtime-particle] emitted fp id={} pos=({:.3f},{:.3f},{:.3f}) dirs={} spread={}",
                 id, position.x, position.y, position.z, directions.count, directions.spread);
@@ -2150,7 +2152,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     pop(world);
     if (!pose.puttingAway && pose.dimension == static_cast<int>(player->getDimensionId()))
-        emitFirstPersonSmoke(context, *player, *visual, pose);
+        emitFirstPersonSmoke(context, *player, *visual, pose, fov);
     auto now=std::chrono::steady_clock::now();
     auto drawMs=std::chrono::duration<double,std::milli>(now-drawStart).count();
     auto totalMs=std::chrono::duration<double,std::milli>(now-callStart).count();
@@ -2504,9 +2506,11 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             auto now = shellWallMillis();
             for (auto at : shots) {
                 if (now - at > model::muzzle::DurationMs) continue;
-                if (directions)
+                if (directions) {
+                    auto smokeSize = (smoke->size > 0.f ? smoke->size : 1.f) * 1.6f;
                     emitRuntimeParticle(client, settings->thirdPersonSmoke->toString(), pos, settings->scale,
-                        smoke->size, smoke->speed * speedScale, smoke->count, directions);
+                        smokeSize, smoke->speed * speedScale, smoke->count, directions);
+                }
                 if (settings->thirdPersonFlash && flashScale > 0.f)
                     emitRuntimeParticle(client, settings->thirdPersonFlash->toString(), pos, flashScale,
                         settings->smokeScale, settings->initialSpeedScale, settings->smokeParticleCount);
