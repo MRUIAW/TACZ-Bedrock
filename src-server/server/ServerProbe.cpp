@@ -438,10 +438,12 @@ void registerCommands() {
             player->sendMessage("[TACZ] Gave 1 x "+args.id->toString());
             output.success("Gave attachment: "+args.id->toString());
         });
-    auto giveAmmo=[](Player& player,pack::ResourceId const& id,int count) {
+    auto giveAmmo=[](Player& player,pack::ResourceId const& id,int count,CommandOutput& output) {
         int left=std::clamp(count,1,64*36),given=0;
         given=nbt::giveAmmo(player,id,left); left-=given;
         player.sendMessage("[TACZ] Gave "+std::to_string(given)+" x "+id.toString()+(left ? " (item registration or overflow drop failed)" : ""));
+        if (given == 0) return output.error("Inventory full or tacz item BP unavailable");
+        output.success("Gave " + std::to_string(given) + " x " + id.toString());
     };
     command.overload<GiveAmmoParams>().text("give").text("ammo").required("ammoIdAndCount")
         .execute([giveAmmo](CommandOrigin const& origin,CommandOutput& output,GiveAmmoParams const& params) {
@@ -452,7 +454,7 @@ void registerCommands() {
                 return output.error("Usage: /tacz give ammo <ammoId> [count]");
             if (!args.id || !TaczMod::getInstance().gunPacks().ammo(*args.id)) return output.error("Unknown ammo id");
             if (args.error==pack::GiveAmmoError::InvalidCount) return output.error("count: 1..2304");
-            giveAmmo(*player,*args.id,args.count);
+            giveAmmo(*player,*args.id,args.count,output);
         });
     // /tacz ammo <count> : real TACZ ammo for the held gun, including legacy guns.
     command.overload<AmmoParams>()
@@ -468,7 +470,7 @@ void registerCommands() {
                 return output.error("Hold a gun first");
             }
             if (params.count<1 || params.count>64*36) return output.error("count: 1..2304");
-            giveAmmo(*player,*entry->data.ammoId,params.count);
+            giveAmmo(*player,*entry->data.ammoId,params.count,output);
         });
     auto giveGun=[](CommandOrigin const& origin, CommandOutput& output, SetGunParams const& params) {
             auto* player = originPlayer(origin);
@@ -481,6 +483,7 @@ void registerCommands() {
             }
             if (!nbt::giveGun(*player,gun->id)) return output.error("Inventory full or tacz item BP unavailable");
             player->sendMessage("[TACZ] Gave "+gun->id.toString()+" (creative-tab initial NBT)");
+            output.success("Gave gun: " + gun->id.toString());
     };
     command.overload<SetGunParams>().text("give").text("gun").required("gunId").execute(giveGun);
     // Compatibility command alias; old vanilla stacks with GunId still work.
