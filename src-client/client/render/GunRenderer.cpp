@@ -2519,12 +2519,10 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             Vec3 pos{camera.x + origin.x, camera.y + origin.y, camera.z + origin.z};
             auto smoke = resolveMuzzleSmoke(packs, gunEntry->data, gunState.attachments, *settings);
             std::optional<pack::WorldSmokeDirections> directions;
-            float speedScale = 1.f;
             if (settings->thirdPersonSmoke && smoke) {
                 auto basis = model::normalizeMatrixBasisScale(muzzle);
                 directions = pack::resolveWorldSmokeDirections(smoke->direction,
                     glm::vec3(basis[0]), glm::vec3(basis[1]), glm::vec3(basis[2]));
-                speedScale = std::clamp(glm::length(glm::vec3(muzzle[2])), 0.4f, 1.f);
             }
             float flashScale = settings->scale * pack::attachmentFlashScale(packs, gunEntry->data, gunState.attachments);
             auto now = shellWallMillis();
@@ -2532,7 +2530,7 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
                 if (now - at > model::muzzle::DurationMs) continue;
                 if (directions) {
                     emitRuntimeParticle(client, settings->thirdPersonSmoke->toString(), pos, settings->scale,
-                        smoke->size, smoke->speed * speedScale, smoke->count, directions);
+                        smoke->size, smoke->speed, smoke->count, directions);
                 }
                 if (settings->thirdPersonFlash && flashScale > 0.f)
                     emitRuntimeParticle(client, settings->thirdPersonFlash->toString(), pos, flashScale,

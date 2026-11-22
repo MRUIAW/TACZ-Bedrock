@@ -138,7 +138,7 @@ void uploadParticleTexture(pack::GunPackRegistry const& packs, pack::TranslatedP
     auto byteCount = size_t(width) * size_t(height) * 4;
     if (particle.bedrockMaterial == "particles_add"
         && particle.componentsJson.contains("minecraft:particle_appearance_lighting")) {
-        constexpr int targetAlpha = 220;
+        constexpr int targetAlpha = 135;
         int maxAlpha = 0;
         for (size_t i = 3; i < byteCount; i += 4) maxAlpha = std::max(maxAlpha, int(pixels.get()[i]));
         if (maxAlpha > 0 && maxAlpha <= 96) {
