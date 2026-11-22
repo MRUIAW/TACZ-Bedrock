@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.126] - 2026-11-22
+
+### Fixed
+- Undid Bedrock's inward +5px (`+5/16` bone-space X) 2D held-item translation and restored the 0.9375 player model scale in `thirdPersonJavaHandMatrix`, aligning third-person guns, standalone attachments, and standalone ammo to the player's right hand palm.
+
 ## [0.4.125] - 2026-11-22
 
 ### Fixed
