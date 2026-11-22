@@ -33,11 +33,15 @@
 
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/game/MinecraftGame.h"
+#include "mc/client/multiplayer/ClientLevel.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/deps/input/HIDController.h"
 #include "mc/deps/input/MouseAction.h"
 #include "mc/legacy/ActorRuntimeID.h"
+#include "mc/world/level/BlockSource.h"
 #include "mc/world/level/Level.h"
+#include "mc/world/level/block/Block.h"
+#include "mc/world/phys/HitResult.h"
 #include "mc/world/actor/player/Inventory.h"
 #include "mc/network/packet/MobEquipmentPacket.h"
 #include "mc/locale/I18n.h"
@@ -60,6 +64,7 @@
 #include "gun/ShootRules.h"
 #include "gun/InputSwallow.h"
 #include "gun/InputHandoff.h"
+#include "gun/ItemFrameRules.h"
 #include "gun/Sprint.h"
 #include "gun/DrawRules.h"
 #include "gun/ClientWorldSession.h"
@@ -284,6 +289,18 @@ bool inGameplay() {
     if (!worldSession.current()) return false;
     auto client = ll::service::getClientInstance();
     return client && &*client == joinedClient.load() && client->getLocalPlayer() && client->getScreenName().starts_with("hud_screen");
+}
+
+bool targetsItemFrame() {
+    auto client = ll::service::getClientInstance();
+    if (!client || !worldSession.current() || &*client != joinedClient.load()) return false;
+    auto* level = client->getLevel();
+    auto* region = client->getRegion();
+    if (!level || !region) return false;
+    auto const& hit = level->getHitResult();
+    if (hit.mType != HitResultType::Tile) return false;
+    auto const& type = region->getBlock(hit.mBlock).getBlockType();
+    return gun::isItemFrameBlockName(type.mNameInfo->mFullName->getString());
 }
 
 // ShootKey tests IGun, not whether its data/display is known or ready to fire.
@@ -1073,8 +1090,11 @@ void enable() {
         std::lock_guard lock(inputhandoff::mutex());
         if (inputhandoff::synthetic()) return; // native up must pass without changing physical/TACZ latches
         if (event.actionButtonId() == MouseAction::ActionRight) {
+            bool down = event.buttonData() == MouseAction::DataDown;
             bool gameplay = inGameplay();
-            if (aim::mouse(event.buttonData() == MouseAction::DataDown, gameplay, gameplay && heldGun().has_value())) event.cancel();
+            bool gunHeld = down && gameplay && heldGun().has_value();
+            bool itemFrameInteraction = down && gameplay && (gunHeld || hasMainHandGun()) && targetsItemFrame();
+            if (aim::mouse(down, gameplay, gunHeld, itemFrameInteraction)) event.cancel();
             return;
         }
         if (event.actionButtonId() != MouseAction::ActionLeft) return;

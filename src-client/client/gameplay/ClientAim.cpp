@@ -272,10 +272,12 @@ LL_TYPE_INSTANCE_HOOK(AimFocusHook, ll::memory::HookPriority::Normal, MinecraftG
 }
 }
 
-bool mouse(bool down, bool gameplay, bool gunHeld) {
-    physicalRight = down && gameplay;
-    bool was = rightDown.exchange(down && gameplay);
-    bool swallowPress = down && gameplay && gunHeld;
+bool mouse(bool down, bool gameplay, bool gunHeld, bool itemFrameInteraction) {
+    // A frame interaction keeps the whole press in vanilla, including across selection changes.
+    bool aimDown = down && gameplay && !itemFrameInteraction;
+    physicalRight = aimDown;
+    bool was = rightDown.exchange(aimDown);
+    bool swallowPress = aimDown && gunHeld;
     auto decision = gun::swallowDecision(down, swallowPress, swallowed.load());
     swallowed = decision.pressSwallowed;
     if (swallowPress && !was) ++togglePresses;
