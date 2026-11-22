@@ -269,9 +269,9 @@ void setVariable(MolangVariableMap& variables, char const* name, float value) {
 
 void setSmokeDirections(MolangVariableMap& variables, std::optional<pack::WorldSmokeDirections> const& directions) {
     auto count = directions ? std::min(directions->count, directions->bases.size()) : 0;
-    setVariable(variables, "variable.smoke_dir_n", static_cast<float>(count));
-    setVariable(variables, "variable.smoke_angle_mode", count && directions->angleMode ? 1.f : 0.f);
-    setVariable(variables, "variable.smoke_spread", count ? directions->spread : 0.f);
+    setVariable(variables, "smoke_dir_n", static_cast<float>(count));
+    setVariable(variables, "smoke_angle_mode", count && directions->angleMode ? 1.f : 0.f);
+    setVariable(variables, "smoke_spread", count ? directions->spread : 0.f);
     auto setVector = [&](char const* prefix, std::size_t index, glm::vec3 value) {
         auto name = std::string(prefix) + char('0' + index) + "_x";
         setVariable(variables, name.c_str(), value.x);
@@ -283,9 +283,9 @@ void setSmokeDirections(MolangVariableMap& variables, std::optional<pack::WorldS
     // Initialize all slots so Molang always has finite inputs for its direction expressions.
     for (std::size_t index = 0; index < pack::MaxSmokeDirections; ++index) {
         auto const* basis = index < count ? &directions->bases[index] : nullptr;
-        setVector("variable.smoke_dir", index, basis ? basis->dir : glm::vec3(0.f));
-        setVector("variable.smoke_u", index, basis ? basis->u : glm::vec3(0.f));
-        setVector("variable.smoke_v", index, basis ? basis->v : glm::vec3(0.f));
+        setVector("smoke_dir", index, basis ? basis->dir : glm::vec3(0.f));
+        setVector("smoke_u", index, basis ? basis->u : glm::vec3(0.f));
+        setVector("smoke_v", index, basis ? basis->v : glm::vec3(0.f));
     }
 }
 
@@ -325,11 +325,11 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
 
         auto variables = MolangSerializer::deserializeVariableMap(Json::Value(Json::ValueType::ArrayValue));
         if (!variables) throw std::runtime_error("native empty Molang map creation failed");
-        setVariable(*variables, "variable.muzzle_scale", std::isfinite(muzzleScale) ? muzzleScale : 1.f);
-        setVariable(*variables, "variable.smoke_size", std::isfinite(smokeScale) && smokeScale > 0.f ? smokeScale : 0.f);
-        setVariable(*variables, "variable.smoke_vel", std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f);
-        setVariable(*variables, "variable.muzzle_speed", std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f);
-        setVariable(*variables, "variable.smoke_count", std::isfinite(smokeParticleCount) ? smokeParticleCount : 0.f);
+        setVariable(*variables, "muzzle_scale", std::isfinite(muzzleScale) ? muzzleScale : 1.f);
+        setVariable(*variables, "smoke_size", std::isfinite(smokeScale) && smokeScale > 0.f ? smokeScale : 0.f);
+        setVariable(*variables, "smoke_vel", std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f);
+        setVariable(*variables, "muzzle_speed", std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f);
+        setVariable(*variables, "smoke_count", std::isfinite(smokeParticleCount) ? smokeParticleCount : 0.f);
         setSmokeDirections(*variables, smokeDirections);
         system->addParticleEffect(effect->name, pos, *variables);
         if (!state.emitted) {
