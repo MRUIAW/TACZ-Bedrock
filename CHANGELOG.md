@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.137] - 2026-11-23
+
+### Fixed
+- Removed the erroneous `variable.` prefix when populating Bedrock `MolangVariableMap` keys in `RuntimeParticles.cpp` so runtime Snowstorm particles (`tacz:muzzle_flash_smoke`, `tacz:muzzle_flash`) actually read `smoke_dir_n`, `smoke_dir0..3`, `smoke_spread`, `smoke_vel`, `smoke_size`, `smoke_count`, and `muzzle_scale`.
+- Propagated ancestor `UIControl::mAlpha` when drawing custom pack slot icons in `GunHud.cpp` so hotbar guns, ammo, and attachments fade smoothly with Screen Animations.
+- Added missing `output.success(...)` calls to `/tacz give gun`, `/tacz setgun`, `/tacz give ammo`, and `/tacz ammo` (reported during Arke shader compatibility testing) so `/execute`, command blocks, and scripts treat successful runs as succeeded.
+
 ## [0.4.136] - 2026-11-23
 
 ### Fixed
