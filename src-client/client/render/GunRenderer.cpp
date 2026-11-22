@@ -2143,7 +2143,7 @@ using MountedAttachments = std::array<MountedAssets, gun::RenderAttachmentSlots>
 
 void drawThirdPersonLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
     GunVisual const& visual, model::BoneFrame const& tpFrame, MountedAttachments const& mounted,
-    gun::NbtReader const& read, std::string const& gunId) {
+    gun::NbtReader const& read, std::string const& gunId, LaserPreview const& preview) {
     if (thirdPersonLaserFailureSerial == resourceSerial) return;
     LaserDraw draw{renderer, context, entity};
     try {
@@ -2151,7 +2151,8 @@ void drawThirdPersonLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderCont
         // Functional bones hide their own cubes. Their parents control whether the effect is visible.
         if (bone >= 0 && tpFrame.parentVisible[bone]) {
             if (auto dimensions = model::laser::thirdPersonDimensions(visual.laserConfig)) {
-                int color = gun::laser::resolve(gun::laser::readGunColor(read), visual.laserConfig);
+                int color = model::laser::resolveColor(preview.gun,
+                    gun::laser::resolve(gun::laser::readGunColor(read), visual.laserConfig));
                 draw.emit(tpFrame.world[bone], *dimensions, color);
             }
         }
@@ -2161,8 +2162,9 @@ void drawThirdPersonLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderCont
             auto const& attachment = *assets.attachment;
             auto dimensions = model::laser::thirdPersonDimensions(attachment.laserConfig);
             if (!dimensions) continue;
-            int color = gun::laser::resolve(gun::laser::readAttachmentColor(read, gun::AttachmentTypes[slot].constant),
-                attachment.laserConfig);
+            int color = model::laser::resolveColor(preview.attachments[slot],
+                gun::laser::resolve(gun::laser::readAttachmentColor(read, gun::AttachmentTypes[slot].constant),
+                    attachment.laserConfig));
             auto placement = model::attachmentPlacement(tpFrame.world[assets.bone],
                 assets.adapter ? assets.adapter->mountOffset : std::nullopt);
             for (int beamBone : attachment.laserBones) {
@@ -2200,6 +2202,17 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
     bool renderingMainHand, nbt::GunItemState const& gunState, uint64_t world, DroppedPlacement const* dropped = nullptr) {
     auto& client = context.mClientInstance;
     if (!shooter::ownsClient(&client)) return false;
+    LaserPreview laserPreview;
+    // Read UI state before taking the GPU cache lock so the two locks never nest here.
+    if (&entity == client.getLocalPlayer() && model::refitview::controller().snapshot().open) {
+        laserPreview.gun = refit::previewLaserColor(gunState.gunId, "");
+        for (size_t slot = 0; slot < gunState.attachments.size(); ++slot) {
+            if (!gunState.attachments[slot].empty()) {
+                laserPreview.attachments[slot] = refit::previewLaserColor(gunState.gunId, gun::AttachmentTypes[slot].constant);
+            }
+        }
+    }
+
     auto& screen = context.mScreenContext;
     auto textures = client.getTextureGroup();
     auto buffers = screen.tessellator.mBufferResourceService.lock();
@@ -2302,7 +2315,7 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
             }
         }
         if (!dropped && (gunDraws || attachmentDraws || adapterDraws)) {
-            drawThirdPersonLaserBeams(renderer, context, entity, *visual, tpFrame, mounted, read, gunId);
+            drawThirdPersonLaserBeams(renderer, context, entity, *visual, tpFrame, mounted, read, gunId, laserPreview);
         }
     } catch (...) { pop(worldMatrix); throw; }
     pop(worldMatrix);
