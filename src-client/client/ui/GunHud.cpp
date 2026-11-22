@@ -708,7 +708,7 @@ bool refreshSlotIdentity(InventoryItemRenderer& renderer,IClientInstance& client
         if (!pack::validSlotCollectionIndex(collection,index)) return;
         ItemStackBase const* full=nullptr;
         if (containers) full=&containers->_getVisualItemStack(collection,index);
-        else if (client.getScreenName().starts_with("hud_screen") && collection=="hotbar_items" && index<9) {
+        else if (collection=="hotbar_items" && index<9) {
             if (auto player=client.getLocalPlayer()) full=&player->getInventory().getItem(index);
         }
         if (!full || full->isNull()) return;
