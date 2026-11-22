@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.131] - 2026-11-22
+
+### Changed
+- Upgraded LeviLamina SDK target to **26.60.9** (client & server) and tuned item-frame wall clearance to `1.5/16` blocks (`0.5 - 6.5/16`) to match Java's exact frame offset.
+
+### Added
+- Pure C++ third-person two-handed gun holding and aiming arm poses via `ActorSkeletalAnimationPlayer::$applyToPose` (no `player.entity.json` resource pack overrides), moving the held gun with the raised right arm.
+- Runtime dynamic gunpack Snowstorm `.particle.json` translation, texture upload (`UserPackage`), `ParticleEffectGroup` registration, and third-person muzzle smoke emission without writing to resource packs.
+
 ## [0.4.130] - 2026-11-22
 
 ### Fixed
