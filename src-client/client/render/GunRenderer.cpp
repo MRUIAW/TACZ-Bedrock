@@ -2175,7 +2175,7 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
 
     model::setupHeldLighting(renderer, screen, context, entity);
     auto rawTop = screen.camera.worldMatrixStack->top()._m.get();
-    auto hand = model::normalizeMatrixBasisScale(rawTop);
+    auto hand = model::thirdPersonJavaHandMatrix(rawTop);
     auto worldMatrix = screen.camera.worldMatrixStack->push(false);
     worldMatrix.stack->_isDirty = true;
     size_t gunDraws = 0, attachmentDraws = 0, adapterDraws = 0;
@@ -2223,7 +2223,8 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
         thirdPersonDrawSerial = resourceSerial;
         logger().info("[3p-gun] first draw gun={} local={} mainHand={} flags=0x{:x} json={} matrixAsIs={} attachments={} adapters={} {}",
             gunId, &entity == client.getLocalPlayer(), renderingMainHand, static_cast<uint8_t>(itemFlags), posAndRotSetByJSON,
-            useMatrixAsIs, attachmentDraws, adapterDraws, describeThirdPersonHand(rawTop, hand, context, entity));
+            useMatrixAsIs, attachmentDraws, adapterDraws,
+            describeThirdPersonHand(rawTop, model::normalizeMatrixBasisScale(rawTop), context, entity));
     }
     return true;
 }
@@ -2240,7 +2241,7 @@ bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& c
 
     model::setupHeldLighting(renderer, screen, context, entity);
     auto rawTop = screen.camera.worldMatrixStack->top()._m.get();
-    auto hand = model::normalizeMatrixBasisScale(rawTop);
+    auto hand = model::thirdPersonJavaHandMatrix(rawTop);
     auto matrix = screen.camera.worldMatrixStack->push(false);
     matrix.stack->_isDirty = true;
     bool drawn = false;
@@ -2259,7 +2260,7 @@ bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& c
         drawSerial = resourceSerial;
         logger().info("[3p-item] first draw kind={} id={} local={} mainHand={} flags=0x{:x} {}",
             kind, id.toString(), &entity == client.getLocalPlayer(), mainHand, static_cast<uint8_t>(flags),
-            describeThirdPersonHand(rawTop, hand, context, entity));
+            describeThirdPersonHand(rawTop, model::normalizeMatrixBasisScale(rawTop), context, entity));
     }
     return drawn;
 }

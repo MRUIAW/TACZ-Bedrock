@@ -27,8 +27,7 @@ inline glm::mat4 handAlignmentMatrix(HandAlignment const& align) {
 }
 
 inline HandAlignment defaultThirdPersonHandAlignment() {
-    // Rotate 90 degrees clockwise around hand-local +Y.
-    return HandAlignment{{0.f, 0.f, 0.f}, {0.f, -90.f, 0.f}};
+    return {};
 }
 
 inline bool isThirdPersonWorldPass(uint8_t flags) {
@@ -50,6 +49,20 @@ inline glm::mat4 normalizeMatrixBasisScale(glm::mat4 m) {
         }
     }
     return m;
+}
+
+inline glm::mat4 bedrockToJavaThirdPersonHandRotation() {
+    // Undo Bedrock's vanilla 2D held-item rotation Rz(60) * Rx(-90) * Rz(20)
+    // to recover rightItem bone space, then apply Java ItemInHandLayer's Rx(-90) * Ry(180).
+    auto m = glm::rotate(glm::mat4(1.f), glm::radians(-20.f), {0, 0, 1});
+    m = glm::rotate(m, glm::radians(90.f), {1, 0, 0});
+    m = glm::rotate(m, glm::radians(-60.f), {0, 0, 1});
+    m = glm::rotate(m, glm::radians(-90.f), {1, 0, 0});
+    return glm::rotate(m, glm::radians(180.f), {0, 1, 0});
+}
+
+inline glm::mat4 thirdPersonJavaHandMatrix(glm::mat4 const& rawWorldMatrix) {
+    return normalizeMatrixBasisScale(rawWorldMatrix) * bedrockToJavaThirdPersonHandRotation();
 }
 
 inline glm::vec3 sanitizeTransformScale(std::optional<std::array<float, 3>> const& raw) {
