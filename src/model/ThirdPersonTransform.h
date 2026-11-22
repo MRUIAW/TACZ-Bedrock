@@ -128,4 +128,29 @@ inline glm::mat4 thirdPersonPlacement(GeoModel const& model, std::optional<std::
     return glm::translate(matrix, {0, -1.5f, 0});
 }
 
+inline glm::mat4 groundPlacement(GeoModel const& model, std::optional<std::array<float, 3>> const& scale) {
+    auto sanitized = sanitizeTransformScale(scale);
+    auto matrix = thirdPersonHandBasis()
+        * thirdPersonPositioningInverse(model, model.path(model.find("ground")), sanitized);
+    matrix = glm::translate(matrix, {0, 1.5f, 0});
+    matrix = glm::scale(matrix, sanitized);
+    return glm::translate(matrix, {0, -1.5f, 0});
+}
+
+inline glm::mat4 groundAttachmentPlacement() {
+    auto display = glm::translate(glm::mat4(1.f), {0, 2.f / 16.f, 0});
+    return glm::scale(display, glm::vec3(0.5f)) * thirdPersonHandBasis();
+}
+
+struct DroppedItemBobSpin {
+    float y;
+    float yawRad;
+};
+
+inline DroppedItemBobSpin droppedItemBobSpin(float ageTicks, float bobOffset) {
+    if (!std::isfinite(ageTicks)) ageTicks = 0.f;
+    if (!std::isfinite(bobOffset)) bobOffset = 0.f;
+    return {std::sin(ageTicks * 0.1f + bobOffset) * 0.1f + 0.25f, ageTicks * 0.05f + bobOffset};
+}
+
 } // namespace tacz::model

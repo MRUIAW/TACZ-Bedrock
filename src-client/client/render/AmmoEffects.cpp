@@ -32,6 +32,7 @@
 #include "mc/world/ParticleSystemInterface.h"
 #include "mc/client/renderer/ActorShaderManager.h"
 #include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/client/renderer/RenderMaterialGroup.h"
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
 #include "mc/client/renderer/SupplementaryFieldAutoGenerationMode.h"
 #include "mc/client/renderer/Tessellator.h"
@@ -51,12 +52,15 @@
 #include "mc/deps/core/math/Vec4.h"
 #include "mc/deps/core/resource/ResourceFileSystem.h"
 #include "mc/deps/core/resource/ResourceLocation.h"
+#include "mc/deps/core/renderer/RenderMaterialInfo.h"
+#include "mc/deps/core/string/HashedString.h"
 #include "mc/deps/core_graphics/ImageBuffer.h"
 #include "mc/deps/core_graphics/enums/PrimitiveMode.h"
 #include "mc/deps/minecraft_renderer/framebuilder/FrameBuilder.h"
 #include "mc/deps/minecraft_renderer/renderer/Mesh.h"
 #include "mc/deps/minecraft_renderer/renderer/MeshData.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
+#include "mc/deps/minecraft_renderer/renderer/MaterialPtr.h"
 #include "mc/deps/minecraft_renderer/renderer/TexturePtr.h"
 #include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
 #include "mc/deps/minecraft_renderer/resources/ServerTexture.h"
@@ -73,6 +77,7 @@
 #include "model/TracerDiagnostic.h"
 #include "model/FirstSegment.h"
 #include "model/BulletHole.h"
+#include "model/LaserBeam.h"
 #include "model/PackedUV.h"
 #include "model/RenderResourceKey.h"
 #include "net/AmmoVisualPacket.h"
@@ -201,6 +206,7 @@ struct State {
     std::map<std::string,uint64_t> firstDropped;
     int64_t firstLastLogMs=0;
     std::optional<model::RenderResourceKey> resources;
+    std::optional<mce::MaterialPtr> tracerAdditiveMaterial;
     uint64_t world=0,tick=0,pack=0,textureSerial=0;
     int dimension=0;
     a::DiagnosticShots diagnostic;
@@ -235,6 +241,7 @@ f::Identity firstIdentity(Visual const& v) {
     return {state.world,state.pack,v.message.serial,v.message.runtime,state.dimension,v.message.unique};
 }
 void release() {
+    state.tracerAdditiveMaterial.reset();
     for (auto& [key,asset]:state.assets) {
         asset->meshes.clear(); asset->texture.reset();
         if (auto owner=asset->owner.lock();owner && asset->location) owner->unloadTexture(*asset->location,false);
@@ -503,24 +510,29 @@ void step(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age
 Asset* assetFor(Visual const& v,IClientInstance& client,bool tracer=false) {
     if (!tracer && (!v.assets.model || !v.assets.texture)) return nullptr;
     auto colourKey=std::to_string(int(std::lround(v.tracerColour.r*255)))+"_"+std::to_string(int(std::lround(v.tracerColour.g*255)))+"_"+std::to_string(int(std::lround(v.tracerColour.b*255)));
-    auto key=tracer ? std::make_pair(pack::ResourceId{"tacz_internal","tracer_box"},pack::ResourceId{"tacz_internal","tracer_white/"+colourKey})
+    auto key=tracer ? std::make_pair(pack::ResourceId{"tacz_internal","tracer_model"},pack::ResourceId{"tacz_internal","tracer_colour/"+colourKey})
         : std::make_pair(*v.assets.model,*v.assets.texture);
     auto [it,inserted]=state.assets.try_emplace(key);
     if (!inserted) return it->second->failed ? nullptr : it->second.get();
     it->second=std::make_unique<Asset>(); auto& asset=*it->second;
     try {
         asset.tracer=tracer;
-        if (tracer) asset.colour=v.tracerColour;
+        auto const& packs = TaczMod::getInstance().gunPacks();
         if (tracer) {
-            // Six quads, centred on Z, unit length. Pure white texture preserves tint.
-            asset.cpu.vertices=pack::tracerVertices();
-        } else asset.cpu=pack::loadAmmoModel(TaczMod::getInstance().gunPacks(),v.assets);
+            asset.colour=v.tracerColour;
+            asset.cpu.vertices=a::buildJavaTracerVertices();
+            asset.cpu.png=packs.readFile("assets/tacz/textures/entity/basic_bullet.png", pack::ResourceLookup::Direct).value_or("");
+        } else asset.cpu=pack::loadAmmoModel(packs,v.assets);
         int width=0,height=0,channels=0;
         if (asset.cpu.png.size()>INT_MAX) throw std::runtime_error("PNG too large");
-        auto* pixels=tracer ? nullptr : stbi_load_from_memory(reinterpret_cast<stbi_uc const*>(asset.cpu.png.data()),int(asset.cpu.png.size()),&width,&height,&channels,4);
+        auto* pixels=asset.cpu.png.empty() ? nullptr : stbi_load_from_memory(
+            reinterpret_cast<stbi_uc const*>(asset.cpu.png.data()),int(asset.cpu.png.size()),&width,&height,&channels,4);
         std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> decoded(pixels,stbi_image_free);
         stbi_uc white[4]={255,255,255,255};
-        if (tracer) { pixels=white; width=height=1; }
+        if (!pixels && tracer) {
+            diagnosticOnce("tracer-texture", "basic_bullet.png unavailable, using a white pixel");
+            pixels=white; width=height=1;
+        }
         if (!pixels) throw std::runtime_error("unsupported ammo PNG");
         mce::Image image(uint32_t(width),uint32_t(height),mce::ImageFormat::RGBA8Unorm,mce::ImageUsage::SRGB);
         image.mAlphaUsage=mce::AlphaUsage::Transparent;
@@ -537,6 +549,14 @@ Asset* assetFor(Visual const& v,IClientInstance& client,bool tracer=false) {
     }
     return &asset;
 }
+mce::MaterialPtr const* tracerAdditiveMaterial(int lighting) {
+    if (!model::laser::usesAdditiveMaterial(lighting)) return nullptr;
+    auto& material = state.tracerAdditiveMaterial;
+    if (!material) material.emplace(mce::RenderMaterialGroup::switchable(), HashedString{model::laser::AdditiveMaterial});
+    auto* info = material->mRenderMaterialInfoPtr.get();
+    return info && info->mPtr.get() ? &*material : nullptr;
+}
+
 mce::Mesh& meshFor(Asset& asset,ScreenContext& screen,int sky) {
     auto [it,inserted]=asset.meshes.try_emplace(sky);
     if (!inserted) return *it->second;
@@ -699,8 +719,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
     if (!light || stack.stack->empty()) return;
     auto& renderers=client.getBlockEntityRenderDispatcher().mRenderers.get();
     auto* moving=static_cast<MovingBlockActorRenderer*>(renderers[BlockActorRendererId::MovingBlock].get());
-    if (!moving) return;
-    auto const& material=lighting ? moving->mBlockMaterials[int(BlockRenderLayer::RenderlayerBlend)].get() : context.mItemInHandRenderer.mMatBlendBlock.get();
+    auto const& material=lighting && moving ? moving->mBlockMaterials[int(BlockRenderLayer::RenderlayerBlend)].get() : context.mItemInHandRenderer.mMatBlendBlock.get();
     auto camera=context.mImpl->mCameraPosition.get(); auto base=stack.top()._m.get();
     for (auto& [serial,v]:state.visuals) {
         auto* actor=level->getRuntimeEntity(ActorRuntimeID{v.message.runtime},false);
@@ -731,8 +750,9 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                 bool submitted=false;
                 if (beam.visible && (!first || v.firstTracer.locked)) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
                     auto& mesh=meshFor(*tracer,screen,15);
+                    auto const* additive=tracerAdditiveMaterial(lighting);
                     BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
-                    ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,false,*light,Vec2{1,1},Vec4{0,0,0,0});
+                    ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,additive!=nullptr,*light,Vec2{1,1},Vec4{0,0,0,0});
                     auto yaw=float(v.rotation.previousYaw+(v.rotation.yaw-v.rotation.previousYaw)*context.mFrameAlpha);
                     auto pitch=float(v.rotation.previousPitch+(v.rotation.pitch-v.rotation.previousPitch)*context.mFrameAlpha);
                     auto pose=first ? v.firstTracer.transform(glm::length(vector(position)-eye)) : glm::mat4(1);
@@ -742,11 +762,19 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                     pose=glm::scale(pose,glm::vec3(float(beam.width),float(beam.width),float(beam.length)));
                     MatrixScope matrix(stack);
                     matrix.ref.mat->_m=glm::translate(base,glm::vec3(position.x-camera.x,position.y-camera.y,position.z-camera.z))*pose;
-                    model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
                     Texture texture=*tracer->texture;
-                    mesh.renderMesh(screen,material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
+                    auto vertices=uint(mesh.mMeshData->mPositions->size());
+                    if (additive) {
+                        mesh.renderMesh(screen,*additive,texture,0,vertices,OffscreenCaptureDescription{},nullptr);
+                    } else {
+                        model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
+                        mesh.renderMesh(screen,material,texture,0,vertices,OffscreenCaptureDescription{},nullptr);
+                    }
                     submitted=true;
-                    diagnosticOnce("tracer-backend:"+std::to_string(lighting),"tracer submitted backend="+std::to_string(lighting)+" full-light=15; glow/transparency require live verification");
+                    if (state.diagnostics.insert("tracer-backend:"+std::to_string(lighting)).second) {
+                        log().info("[tracer-model] backend={} path={} vertices={} texture=basic_bullet.png",
+                            lighting,additive ? "additive" : "blend-fallback",vertices);
+                    }
                 }
                 if (v.tracerDiagnostic.active && std::chrono::steady_clock::now()<state.tracerDeadline && firstActorValid(v,actor,client)) {
                     // Interpolated position spans previous/current simulation ticks.
@@ -762,6 +790,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
         } catch (std::exception const& e) {
             state.tracerFailed=true; diagnosticOnce("tracer-failed",std::string("tracer disabled until resource/lifecycle reset: ")+e.what());
         }
+        if (!moving) continue;
         auto* asset=assetFor(v,client); if (!asset) continue;
         auto brightness=region.getBrightnessPair(BlockPos{native(a::lightProbe(vector(position)))});
         brightness.block->mValue=15;

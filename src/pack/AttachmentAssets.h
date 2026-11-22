@@ -24,6 +24,7 @@ struct AmmoModelAssets {
     model::GeoModel model;
     std::string png;
     std::optional<std::array<float, 3>> thirdPersonScale;
+    std::optional<std::array<float, 3>> groundScale;
 };
 // Missing fields/files and invalid geometry throw to the resource-scoped negative cache.
 AttachmentAssets loadAttachmentAssets(GunPackRegistry const&,ResourceId const&);

@@ -10,8 +10,26 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <nlohmann/json.hpp>
 
+#include "model/GeoModel.h"
+
 namespace tacz::model::ammo {
 inline constexpr uint64_t GlobalMaximum=10000;
+inline std::vector<Vertex> buildJavaTracerVertices() {
+    // basic_bullet.json, with the common 8-pixel Y center removed for the tracer pose.
+    // Preserve the negative outer dimensions so its winding faces inward.
+    auto halo = boxVertices({8, 8, 8}, {-16, -16, -16}, {0, 0}, {16, 16});
+    auto core = boxVertices({-7, -7, -7}, {14, 14, 14}, {0, 0}, {16, 16});
+    constexpr std::array<glm::vec2, 4> quadUV{{{0.5f, 0}, {0, 0}, {0, 0.5f}, {0.5f, 0.5f}}};
+    for (size_t i = 0; i < halo.size(); ++i) {
+        auto uv = quadUV[i % quadUV.size()];
+        if (halo[i].normal.y != 0.f) uv = glm::vec2(0.5f) - uv;
+        halo[i].uv = uv;
+        core[i].uv = uv + glm::vec2(0.5f, 0);
+    }
+    halo.insert(halo.end(), core.begin(), core.end());
+    return halo;
+}
+
 inline glm::vec2 lightUV(int sky) {
     // SingleBlock UV1 is a packed word, not ordinary light-texture coordinates.
     return {0.f,float((15<<4)|std::clamp(sky,0,15))/65535.f};

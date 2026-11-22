@@ -24,22 +24,22 @@ ResourceId ammoResourceId(nlohmann::json const& value, char const* field) {
     throw ParseError(std::string("invalid ammo display ") + field + " resource id");
 }
 
-std::optional<std::array<float, 3>> ammoThirdPersonScale(nlohmann::json const& display) {
+std::optional<std::array<float, 3>> ammoTransformScale(nlohmann::json const& display, char const* context) {
     auto transform = display.find("transform");
     if (transform == display.end() || transform->is_null()) return std::nullopt;
     if (!transform->is_object()) throw ParseError("ammo display transform must be an object");
     auto scale = transform->find("scale");
     if (scale == transform->end() || scale->is_null()) return std::nullopt;
     if (!scale->is_object()) throw ParseError("ammo display transform.scale must be an object");
-    auto thirdPerson = scale->find("thirdperson");
-    if (thirdPerson == scale->end() || thirdPerson->is_null()) return std::nullopt;
-    if (!thirdPerson->is_array() || thirdPerson->size() < 3) {
-        throw ParseError("ammo display transform.scale.thirdperson requires three numeric components");
+    auto values = scale->find(context);
+    if (values == scale->end() || values->is_null()) return std::nullopt;
+    if (!values->is_array() || values->size() < 3) {
+        throw ParseError(std::string("ammo display transform.scale.") + context + " requires three numeric components");
     }
     std::array<float, 3> result;
     for (size_t i = 0; i < result.size(); ++i) {
-        if (!(*thirdPerson)[i].is_number()) throw ParseError("ammo display transform.scale.thirdperson must be numeric");
-        result[i] = (*thirdPerson)[i].get<float>();
+        if (!(*values)[i].is_number()) throw ParseError(std::string("ammo display transform.scale.") + context + " must be numeric");
+        result[i] = (*values)[i].get<float>();
     }
     return result;
 }
@@ -81,10 +81,11 @@ std::optional<AmmoModelAssets> loadAmmoModelAssets(GunPackRegistry const& packs,
         if (modelId == display.end() || modelId->is_null() || textureId == display.end() || textureId->is_null()) {
             return std::nullopt;
         }
-        auto scale = ammoThirdPersonScale(display);
+        auto thirdPersonScale = ammoTransformScale(display, "thirdperson");
+        auto groundScale = ammoTransformScale(display, "ground");
         auto assets = loadAssets(packs, ammoResourceId(*modelId, "model"), ammoResourceId(*textureId, "texture"), "ammo");
         return AmmoModelAssets{std::move(assets.modelId), std::move(assets.textureId), std::move(assets.model),
-            std::move(assets.png), scale};
+            std::move(assets.png), thirdPersonScale, groundScale};
     } catch (model::ModelError const& e) {
         throw ParseError(e.what());
     } catch (nlohmann::json::exception const& e) {

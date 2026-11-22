@@ -55,6 +55,14 @@ inline std::optional<BeamDimensions> firstPersonDimensions(std::optional<gun::la
     return BeamDimensions{static_cast<float>(settings.length), settings.width};
 }
 
+inline std::optional<BeamDimensions> thirdPersonDimensions(std::optional<gun::laser::Config> const& config = std::nullopt) {
+    auto settings = config.value_or(gun::laser::Config{});
+    float length = settings.thirdPersonLength;
+    float width = settings.thirdPersonWidth;
+    if (!std::isfinite(length) || length <= 0.f || !std::isfinite(width) || width <= 0.f) return std::nullopt;
+    return BeamDimensions{length, width};
+}
+
 struct BeamVertex {
     glm::vec3 pos;
     glm::vec2 uv;

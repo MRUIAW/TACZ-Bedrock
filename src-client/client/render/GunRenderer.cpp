@@ -35,6 +35,8 @@
 #include "mc/client/renderer/SupplementaryFieldAutoGenerationMode.h"
 #include "mc/client/renderer/Tessellator.h"
 #include "mc/client/renderer/TextureGroup.h"
+#include "mc/client/renderer/actor/ActorRenderData.h"
+#include "mc/client/renderer/actor/ItemRenderer.h"
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
 #include "mc/deps/core/container/Blob.h"
@@ -66,6 +68,7 @@
 #include "mc/deps/nbt/CompoundTagVariant.h"
 #include "mc/deps/renderer/Camera.h"
 #include "mc/deps/renderer/MatrixStack.h"
+#include "mc/world/actor/item/ItemActor.h"
 #include "mc/world/item/ItemStack.h"
 
 #include "mc/client/renderer/ActorShaderManager.h"
@@ -144,9 +147,12 @@ static_assert(std::is_same_v<decltype(&ItemInHandRenderer::renderFirstPerson), F
 using RenderItemSignature = void (ItemInHandRenderer::*)(
     BaseActorRenderContext&, Actor&, ItemStack const&, bool, ItemContextFlags, bool, bool);
 static_assert(std::is_same_v<decltype(&ItemInHandRenderer::renderItem), RenderItemSignature>);
+using ItemRendererRenderSignature = void (ItemRenderer::*)(BaseActorRenderContext&, ActorRenderData&);
+static_assert(std::is_same_v<decltype(&ItemRenderer::$render), ItemRendererRenderSignature>);
 static_assert(static_cast<uint8_t>(ItemContextFlags::FirstPersonPass) == (1 << 0));
 static_assert(static_cast<uint8_t>(ItemContextFlags::WorldPass) == (1 << 1));
 static_assert(static_cast<uint8_t>(ItemContextFlags::UIPass) == (1 << 2));
+static_assert(static_cast<uint8_t>(ItemContextFlags::InHand) == (1 << 5));
 using HeldLightSetup=void (ActorShaderManager::*)(ScreenContext&,BaseActorRenderContext&,Actor&,float) const;
 static_assert(std::is_same_v<decltype(static_cast<HeldLightSetup>(&ActorShaderManager::setupShaderParameters)),HeldLightSetup>);
 static_assert(std::is_same_v<decltype(&LevelRendererPlayer::bobView), void (LevelRendererPlayer::*)(Matrix&, float)>);
@@ -203,6 +209,7 @@ struct GunVisual {
     std::vector<model::Vertex>        vertices; // baked rest pose, kept to rebuild the mesh
     model::GeoModel                   model;
     std::optional<std::array<float, 3>> thirdPersonScale;
+    std::optional<std::array<float, 3>> groundScale;
     std::optional<std::array<float, 3>> mountOffset;
     model::RigidGunModel              rigid;
     model::BoneFrame                  frame;
@@ -365,6 +372,8 @@ uint64_t resourceSerial = 0;
 uint64_t firstPersonResourceSerial = 0;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonFallbackSerial;
 std::optional<uint64_t> thirdPersonAttachmentDrawSerial, thirdPersonAmmoDrawSerial;
+std::optional<uint64_t> thirdPersonLaserSerial, thirdPersonLaserFailureSerial, thirdPersonNonHandSerial;
+std::optional<uint64_t> droppedItemDrawSerial, droppedItemFailureSerial;
 std::optional<pack::ResourceId> lastFovGun;
 pack::RenderAttachments lastWindowAttachments{};
 pack::RenderAttachments lastWindowSlotAdapters{};
@@ -426,13 +435,6 @@ void releaseVisual(GunVisual& visual) {
 void releaseFirstPersonResources(char const* reason) {
     muzzleOffsetCache.clear();
     for (auto& material:muzzleMaterials) material.reset();
-    laserResources.additiveMaterial.reset();
-    laserResources.meshes.clear();
-    laserResources.texture = {};
-    if (auto owner = laserResources.owner.lock(); owner && laserResources.location) {
-        owner->unloadTexture(*laserResources.location, false);
-    }
-    laserResources = {};
     releasePlayerArms(reason);
     lastWindowAttachments={};
     lastWindowSlotAdapters={};
@@ -444,6 +446,13 @@ void releaseFirstPersonResources(char const* reason) {
 // Caller holds cacheMutex. TexturePtr is released before asking its original group to
 // unload the Raw resource.
 void releaseGunVisuals(char const* reason) {
+    laserResources.additiveMaterial.reset();
+    laserResources.meshes.clear();
+    laserResources.texture = {};
+    if (auto owner = laserResources.owner.lock(); owner && laserResources.location) {
+        owner->unloadTexture(*laserResources.location, false);
+    }
+    laserResources = {};
     for (auto& [id, visual] : cache) {
         releaseVisual(visual);
         logger().info("[gun-gpu] release {} world={} serial={} reason={}",id.display.toString(),
@@ -686,6 +695,7 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId, boo
 
         visual.model     = model::parseGeoModel(pack::parseJsonText(*modelText));
         visual.thirdPersonScale=display->transformScale.thirdperson;
+        visual.groundScale=display->transformScale.ground;
         visual.shellWindows=model::shell::windows(visual.model);
         visual.shellSettings=display->shell;
         visual.muzzleSettings=display->muzzleFlash;
@@ -1094,6 +1104,7 @@ GunVisual* ammoVisualFor(IClientInstance& client, pack::GunPackRegistry const& p
         }
         asset.model = std::move(loaded->model);
         asset.thirdPersonScale = loaded->thirdPersonScale;
+        asset.groundScale = loaded->groundScale;
         asset.rigid = model::compileRigidGunModel(asset.model);
         if (asset.rigid.groups.empty()) throw std::runtime_error("empty ammo mesh");
         model::evaluateBoneFrame(asset.model, asset.rigid, {},
@@ -1480,9 +1491,10 @@ void uploadLaserTexture(IClientInstance& client) {
     auto group = client.getTextureGroup();
     if (!group) throw std::runtime_error("beam texture group unavailable");
     auto name = fmt::format("tacz/runtime/{}/{}/laser-beam", resourceKey->world, resourceSerial);
-    laserResources.location = std::make_unique<ResourceLocation>(Core::PathView(name), ResourceFileSystem::Raw);
+    auto location = std::make_unique<ResourceLocation>(Core::PathView(name), ResourceFileSystem::Raw);
+    auto& texture = uploadGunImage(*group, *location, std::move(image));
     laserResources.owner = group;
-    auto& texture = uploadGunImage(*group, *laserResources.location, std::move(image));
+    laserResources.location = std::move(location);
     laserResources.texture = mce::TexturePtr(texture, *laserResources.location, cg::TextureSetLayerType::Color);
 }
 
@@ -1523,19 +1535,21 @@ struct LaserPreview {
     std::array<std::optional<int>, gun::RenderAttachmentSlots> attachments{};
 };
 
-void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& context, LocalPlayer& player,
-    GunVisual const& visual, anim::Snapshot const& pose, LaserPreview const& preview) {
-    if (laserResources.failed) return;
-    auto& client = context.mClientInstance;
-    auto& screen = context.mScreenContext;
-    int lighting = resourceKey->lighting;
+struct LaserDraw {
+    ItemInHandRenderer& renderer;
+    BaseActorRenderContext& context;
+    Actor& actor;
     mce::MaterialPtr const* material = nullptr;
     bool additive = false;
     size_t submitted = 0;
-    auto emit = [&](glm::mat4 const& anchor, model::laser::BeamDimensions dimensions, int color) {
+
+    void emit(glm::mat4 const& anchor, model::laser::BeamDimensions dimensions, int color) {
+        auto& client = context.mClientInstance;
+        auto& screen = context.mScreenContext;
         if (!material) {
             auto* light = client.getLightTexture();
             if (!light) return;
+            int lighting = resourceKey->lighting;
             if (model::laser::usesAdditiveMaterial(lighting)) material = laserAdditiveMaterial(lighting);
             additive = material != nullptr;
             if (!additive) {
@@ -1546,7 +1560,7 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
             BrightnessPair full;
             full.sky->mValue = 15;
             full.block->mValue = 15;
-            ActorShaderManager::setupShaderParameters(screen, player.getDimensionBlockSource(), full, glm::vec4(1),
+            ActorShaderManager::setupShaderParameters(screen, actor.getDimensionBlockSource(), full, glm::vec4(1),
                 1.f, additive, *light, Vec2{1, 1}, Vec4{0, 0, 0, 0});
         }
         auto const& mesh = laserMesh(screen, color, true);
@@ -1564,14 +1578,20 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
         } catch (...) { pop(matrix); throw; }
         pop(matrix);
         ++submitted;
-    };
+    }
+};
 
+void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& context, LocalPlayer& player,
+    GunVisual const& visual, anim::Snapshot const& pose, LaserPreview const& preview) {
+    if (laserResources.failed) return;
+    auto& client = context.mClientInstance;
+    LaserDraw draw{renderer, context, player};
     try {
         int bone = visual.laserBone;
         if (bone >= 0 && visual.frame.parentVisible[bone]) {
             if (auto dimensions = model::laser::firstPersonDimensions(visual.laserConfig)) {
                 int color = model::laser::resolveColor(preview.gun, gun::laser::resolve(pose.gunLaserColor, visual.laserConfig));
-                emit(visual.frame.world[bone], *dimensions, color);
+                draw.emit(visual.frame.world[bone], *dimensions, color);
             }
         }
         for (size_t slot = 0; slot < pose.attachments.size(); ++slot) {
@@ -1587,17 +1607,17 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
             auto* adapter = pose.slotAdapters[slot] ? slotAdapterVisualFor(client, *pose.slotAdapters[slot]) : nullptr;
             auto placement = model::attachmentPlacement(visual.frame.world[locator], adapter ? adapter->mountOffset : std::nullopt);
             for (int beamBone : asset->laserBones) {
-                if (asset->frame.parentVisible[beamBone]) emit(placement * asset->frame.world[beamBone], *dimensions, color);
+                if (asset->frame.parentVisible[beamBone]) draw.emit(placement * asset->frame.world[beamBone], *dimensions, color);
             }
         }
     } catch (std::exception const& e) {
         laserResources.failed = true;
         logger().warn("[laser-beam] world={} resource={} render failed: {}", pose.world, resourceSerial, e.what());
     }
-    if (submitted && !laserResources.loggedSubmission) {
+    if (draw.submitted && !laserResources.loggedSubmission) {
         laserResources.loggedSubmission = true;
         logger().info("[laser-beam] submitted {} beam(s) gun={} world={} backend={} path={}",
-            submitted, pose.gun->toString(), pose.world, lighting, additive ? "additive" : "blend-fallback");
+            draw.submitted, pose.gun->toString(), pose.world, resourceKey->lighting, draw.additive ? "additive" : "blend-fallback");
     }
 }
 
@@ -2079,6 +2099,14 @@ bool thirdPersonFallback(std::string_view reason) {
     return false;
 }
 
+bool droppedItemFallback(std::string_view reason) {
+    if (droppedItemFailureSerial != resourceSerial) {
+        droppedItemFailureSerial = resourceSerial;
+        logger().warn("[drop-render] vanilla fallback: {}", reason);
+    }
+    return false;
+}
+
 // Caller holds cacheMutex and retains the texture and buffer services during the draw.
 bool ensureRenderResourceScope(model::RenderResourceKey const& key, pack::GunPackRegistry const& packs) {
     if (key.world != shooter::worldToken() || !key.ready()) return false;
@@ -2106,9 +2134,70 @@ std::string describeThirdPersonHand(glm::mat4 const& raw, glm::mat4 const& norma
         pos.x, pos.y, pos.z);
 }
 
+struct MountedAssets {
+    int bone = -1;
+    GunVisual* attachment = nullptr;
+    GunVisual* adapter = nullptr;
+};
+using MountedAttachments = std::array<MountedAssets, gun::RenderAttachmentSlots>;
+
+void drawThirdPersonLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
+    GunVisual const& visual, model::BoneFrame const& tpFrame, MountedAttachments const& mounted,
+    gun::NbtReader const& read, std::string const& gunId) {
+    if (thirdPersonLaserFailureSerial == resourceSerial) return;
+    LaserDraw draw{renderer, context, entity};
+    try {
+        int bone = visual.laserBone;
+        // Functional bones hide their own cubes. Their parents control whether the effect is visible.
+        if (bone >= 0 && tpFrame.parentVisible[bone]) {
+            if (auto dimensions = model::laser::thirdPersonDimensions(visual.laserConfig)) {
+                int color = gun::laser::resolve(gun::laser::readGunColor(read), visual.laserConfig);
+                draw.emit(tpFrame.world[bone], *dimensions, color);
+            }
+        }
+        for (size_t slot = 0; slot < mounted.size(); ++slot) {
+            auto const& assets = mounted[slot];
+            if (!assets.attachment || assets.attachment->laserBones.empty()) continue;
+            auto const& attachment = *assets.attachment;
+            auto dimensions = model::laser::thirdPersonDimensions(attachment.laserConfig);
+            if (!dimensions) continue;
+            int color = gun::laser::resolve(gun::laser::readAttachmentColor(read, gun::AttachmentTypes[slot].constant),
+                attachment.laserConfig);
+            auto placement = model::attachmentPlacement(tpFrame.world[assets.bone],
+                assets.adapter ? assets.adapter->mountOffset : std::nullopt);
+            for (int beamBone : attachment.laserBones) {
+                if (attachment.frame.parentVisible[beamBone]) {
+                    draw.emit(placement * attachment.frame.world[beamBone], *dimensions, color);
+                }
+            }
+        }
+    } catch (std::exception const& e) {
+        thirdPersonLaserFailureSerial = resourceSerial;
+        logger().warn("[3p-laser] resource={} render failed: {}", resourceSerial, e.what());
+    }
+    if (draw.submitted && thirdPersonLaserSerial != resourceSerial) {
+        thirdPersonLaserSerial = resourceSerial;
+        logger().info("[3p-laser] submitted {} beam(s) gun={} local={} path={}",
+            draw.submitted, gunId, &entity == context.mClientInstance.getLocalPlayer(),
+            draw.additive ? "additive" : "blend-fallback");
+    }
+}
+
+struct DroppedPlacement {
+    glm::mat4 worldMatrix;
+    float bob;
+};
+
+void logDroppedDraw(char const* kind, std::string const& id, float bob) {
+    if (droppedItemDrawSerial != resourceSerial) {
+        droppedItemDrawSerial = resourceSerial;
+        logger().info("[drop-render] first draw kind={} id={} bob={:.2f}", kind, id, bob);
+    }
+}
+
 bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
     ItemStack const& item, bool posAndRotSetByJSON, ItemContextFlags itemFlags, bool useMatrixAsIs,
-    bool renderingMainHand, nbt::GunItemState const& gunState, uint64_t world) {
+    bool renderingMainHand, nbt::GunItemState const& gunState, uint64_t world, DroppedPlacement const* dropped = nullptr) {
     auto& client = context.mClientInstance;
     if (!shooter::ownsClient(&client)) return false;
     auto& screen = context.mScreenContext;
@@ -2118,10 +2207,11 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
 
     std::lock_guard lock(cacheMutex);
     auto const& packs = TaczMod::getInstance().gunPacks();
-    if (!ensureRenderResourceScope(key, packs)) return thirdPersonFallback("world render resources unavailable");
+    auto fallback = dropped ? droppedItemFallback : thirdPersonFallback;
+    if (!ensureRenderResourceScope(key, packs)) return fallback("world render resources unavailable");
     auto* visual = visualFor(client, gunState.gunId, false);
     auto const* gunEntry = packs.gun(gunState.gunId);
-    if (!visual || !gunEntry) return thirdPersonFallback("gun visual unavailable");
+    if (!visual || !gunEntry) return fallback("gun visual unavailable");
 
     // readGun resolves the raw installed slots from this stack's mUserData.
     auto attachments = pack::resolveRenderAttachments(packs, gunState.attachments);
@@ -2136,18 +2226,13 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
     bool twoSided = debug::gunTwoSided;
     size_t variant = twoSided ? 1 : 0;
     if (visual->rigid.groups.empty() || !prepareThirdPersonMeshes(screen, *visual, twoSided)) {
-        return thirdPersonFallback("gun rigid meshes unavailable");
+        return fallback("gun rigid meshes unavailable");
     }
     auto const* cutout = gunMaterial(6, renderer, client);
-    if (!cutout) return thirdPersonFallback("held cutout material unavailable");
+    if (!cutout) return fallback("held cutout material unavailable");
     auto const* blend = debug::gunBlend && visual->enableTransparency ? gunMaterial(7, renderer, client) : nullptr;
 
-    struct MountedAssets {
-        int bone = -1;
-        GunVisual* attachment = nullptr;
-        GunVisual* adapter = nullptr;
-    };
-    std::array<MountedAssets, gun::RenderAttachmentSlots> mounted{};
+    MountedAttachments mounted{};
     auto const& tag = item.mUserData;
     gun::NbtReader read = [&](auto const& path, auto const& name, int mode) { return nbt::readNbt(tag.get(), path, name, mode); };
     auto gunId = gunState.gunId.toString();
@@ -2160,7 +2245,7 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
         assets.bone = bone;
         assets.attachment = attachmentVisualFor(client, *attachments[slot], false);
         if (!assets.attachment || !prepareThirdPersonMeshes(screen, *assets.attachment, twoSided)) {
-            return thirdPersonFallback("attachment rigid meshes unavailable");
+            return fallback("attachment rigid meshes unavailable");
         }
         auto effective = gun::adapter::effective(gunId, type.constant, attachments[slot]->toString(), read,
             packs.ruleTags(), packs.adapterRules());
@@ -2168,20 +2253,20 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
         if (adapterId && packs.slotAdapter(*adapterId)) {
             assets.adapter = slotAdapterVisualFor(client, *adapterId, false);
             if (!assets.adapter || !prepareThirdPersonMeshes(screen, *assets.adapter, twoSided)) {
-                return thirdPersonFallback("slot adapter rigid meshes unavailable");
+                return fallback("slot adapter rigid meshes unavailable");
             }
         }
     }
 
     model::setupHeldLighting(renderer, screen, context, entity);
     auto rawTop = screen.camera.worldMatrixStack->top()._m.get();
-    auto hand = model::thirdPersonJavaHandMatrix(rawTop);
+    auto placement = dropped ? dropped->worldMatrix * model::groundPlacement(visual->model, visual->groundScale)
+        : model::thirdPersonJavaHandMatrix(rawTop) * model::thirdPersonPlacement(visual->model, visual->thirdPersonScale);
     auto worldMatrix = screen.camera.worldMatrixStack->push(false);
     worldMatrix.stack->_isDirty = true;
     size_t gunDraws = 0, attachmentDraws = 0, adapterDraws = 0;
     try {
-        worldMatrix.mat->_m = hand * model::thirdPersonPlacement(visual->model, visual->thirdPersonScale,
-            model::defaultThirdPersonHandAlignment());
+        worldMatrix.mat->_m = placement;
         auto const& meshes = visual->rigidMeshes[variant];
         auto drawGroup = [&](size_t i) {
             gunDraws += drawRigidGroup(screen, tpFrame, visual->rigid.groups[i].bone, *meshes[i],
@@ -2216,10 +2301,15 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
                     model::attachmentPlacement(locator, assets.adapter ? assets.adapter->mountOffset : std::nullopt));
             }
         }
+        if (!dropped && (gunDraws || attachmentDraws || adapterDraws)) {
+            drawThirdPersonLaserBeams(renderer, context, entity, *visual, tpFrame, mounted, read, gunId);
+        }
     } catch (...) { pop(worldMatrix); throw; }
     pop(worldMatrix);
-    if (!gunDraws && !attachmentDraws && !adapterDraws) return thirdPersonFallback("no visible rigid groups");
-    if (thirdPersonDrawSerial != resourceSerial) {
+    if (!gunDraws && !attachmentDraws && !adapterDraws) return fallback("no visible rigid groups");
+    if (dropped) {
+        logDroppedDraw("gun", gunId, dropped->bob);
+    } else if (thirdPersonDrawSerial != resourceSerial) {
         thirdPersonDrawSerial = resourceSerial;
         logger().info("[3p-gun] first draw gun={} local={} mainHand={} flags=0x{:x} json={} matrixAsIs={} attachments={} adapters={} {}",
             gunId, &entity == client.getLocalPlayer(), renderingMainHand, static_cast<uint8_t>(itemFlags), posAndRotSetByJSON,
@@ -2230,9 +2320,8 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
 }
 
 // Caller holds cacheMutex. The rest frame is shared with mounted attachments or owned by the ammo cache.
-bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
-    ItemContextFlags flags, bool mainHand, pack::ResourceId const& id, GunVisual& visual, glm::mat4 const& placement,
-    char const* kind, std::optional<uint64_t>& drawSerial) {
+bool drawWorldItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
+    GunVisual& visual, glm::mat4 const& worldMatrix) {
     auto& client = context.mClientInstance;
     auto& screen = context.mScreenContext;
     auto const* cutout = gunMaterial(6, renderer, client);
@@ -2240,13 +2329,11 @@ bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& c
     if (!cutout || !prepareThirdPersonMeshes(screen, visual, twoSided)) return false;
 
     model::setupHeldLighting(renderer, screen, context, entity);
-    auto rawTop = screen.camera.worldMatrixStack->top()._m.get();
-    auto hand = model::thirdPersonJavaHandMatrix(rawTop);
     auto matrix = screen.camera.worldMatrixStack->push(false);
     matrix.stack->_isDirty = true;
     bool drawn = false;
     try {
-        matrix.mat->_m = hand * placement;
+        matrix.mat->_m = worldMatrix;
         auto const& meshes = visual.rigidMeshes[twoSided ? 1 : 0];
         for (size_t i = 0; i < meshes.size(); ++i) {
             if (drawRigidGroup(screen, visual.frame, visual.rigid.groups[i].bone, *meshes[i], *cutout, visual.cutoutTexture)) {
@@ -2255,14 +2342,22 @@ bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& c
         }
     } catch (...) { pop(matrix); throw; }
     pop(matrix);
+    return drawn;
+}
 
-    if (drawn && drawSerial != resourceSerial) {
+bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
+    ItemContextFlags flags, bool mainHand, pack::ResourceId const& id, GunVisual& visual, glm::mat4 const& placement,
+    char const* kind, std::optional<uint64_t>& drawSerial) {
+    auto rawTop = context.mScreenContext.camera.worldMatrixStack->top()._m.get();
+    auto hand = model::thirdPersonJavaHandMatrix(rawTop);
+    if (!drawWorldItem(renderer, context, entity, visual, hand * placement)) return false;
+    if (drawSerial != resourceSerial) {
         drawSerial = resourceSerial;
         logger().info("[3p-item] first draw kind={} id={} local={} mainHand={} flags=0x{:x} {}",
-            kind, id.toString(), &entity == client.getLocalPlayer(), mainHand, static_cast<uint8_t>(flags),
+            kind, id.toString(), &entity == context.mClientInstance.getLocalPlayer(), mainHand, static_cast<uint8_t>(flags),
             describeThirdPersonHand(rawTop, model::normalizeMatrixBasisScale(rawTop), context, entity));
     }
-    return drawn;
+    return true;
 }
 
 bool drawThirdPersonAttachment(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
@@ -2298,6 +2393,91 @@ bool drawThirdPersonStandaloneItem(ItemInHandRenderer& renderer, BaseActorRender
     return drawThirdPersonAmmo(renderer, context, entity, flags, mainHand, identity.id, packs);
 }
 
+bool drawDroppedStandaloneItem(BaseActorRenderContext& context, ItemActor& actor, pack::ItemIdentity const& identity,
+    uint64_t world, DroppedPlacement const& dropped) {
+    if (identity.kind == pack::ItemKind::Gun) return false;
+    auto& client = context.mClientInstance;
+    auto textures = client.getTextureGroup();
+    auto buffers = context.mScreenContext.tessellator.mBufferResourceService.lock();
+    auto key = gunResourceKey(client, world, textures.get(), buffers.get());
+    std::lock_guard lock(cacheMutex);
+    auto const& packs = TaczMod::getInstance().gunPacks();
+    if (!ensureRenderResourceScope(key, packs)) return droppedItemFallback("world render resources unavailable");
+
+    bool attachment = identity.kind == pack::ItemKind::Attachment;
+    auto* visual = attachment ? attachmentVisualFor(client, identity.id, false) : ammoVisualFor(client, packs, identity.id);
+    if (!visual || visual->rigid.groups.empty()) return false;
+    auto placement = attachment ? model::groundAttachmentPlacement() : model::groundPlacement(visual->model, visual->groundScale);
+    if (!drawWorldItem(context.mItemInHandRenderer, context, actor, *visual, dropped.worldMatrix * placement)) return false;
+    logDroppedDraw(attachment ? "attachment" : "ammo", identity.id.toString(), dropped.bob);
+    return true;
+}
+
+void probeThirdPersonNonHand(BaseActorRenderContext& context, ItemStack const& item, uint8_t flags,
+    bool posAndRotSetByJSON, bool useMatrixAsIs, uint64_t world) {
+    auto identity = nbt::readItemIdentity(item);
+    auto& client = context.mClientInstance;
+    if (!identity || !shooter::ownsClient(&client)) return;
+    auto textures = client.getTextureGroup();
+    auto buffers = context.mScreenContext.tessellator.mBufferResourceService.lock();
+    auto key = gunResourceKey(client, world, textures.get(), buffers.get());
+    std::lock_guard lock(cacheMutex);
+    if (!ensureRenderResourceScope(key, TaczMod::getInstance().gunPacks()) || thirdPersonNonHandSerial == resourceSerial) return;
+    thirdPersonNonHandSerial = resourceSerial;
+    auto kind = identity->kind == pack::ItemKind::Gun ? "gun" : identity->kind == pack::ItemKind::Ammo ? "ammo" : "attachment";
+    logger().info("[3p-nonhand] flags=0x{:x} kind={} id={} json={} matrixAsIs={}",
+        flags, kind, identity->id.toString(), posAndRotSetByJSON, useMatrixAsIs);
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    DroppedItemHook,
+    ll::memory::HookPriority::Normal,
+    ItemRenderer,
+    &ItemRenderer::$render,
+    void,
+    BaseActorRenderContext& renderContext,
+    ActorRenderData&        entityRenderData
+) {
+    Actor* actor = entityRenderData.mActor;
+    if (entityRenderData.mIsInUI || !actor) return origin(renderContext, entityRenderData);
+    auto world = shooter::worldToken();
+    auto& context = renderContext;
+    if (!world || !context.mImpl || !shooter::ownsClient(&context.mClientInstance)) return origin(renderContext, entityRenderData);
+
+    ItemStack const* item = entityRenderData.mItemStack;
+    if (actor->getEntityTypeId() != ActorType::ItemEntity) return origin(renderContext, entityRenderData);
+    auto& itemActor = static_cast<ItemActor&>(*actor);
+    if (itemActor.mIsInItemFrame) return origin(renderContext, entityRenderData);
+    if (!item) item = &static_cast<ItemActor const&>(itemActor).mItem.get();
+
+    try {
+        auto gunState = nbt::readGun(*item);
+        auto identity = gunState ? std::nullopt : nbt::readItemIdentity(*item);
+        auto& stack = context.mScreenContext.camera.worldMatrixStack.get();
+        if ((gunState || identity) && !stack.stack->empty()) {
+            auto position = actor->getInterpolatedPosition(context.mFrameAlpha);
+            auto camera = context.mImpl->mCameraPosition.get();
+            auto bobSpin = model::droppedItemBobSpin(static_cast<float>(itemActor.mAge) + context.mFrameAlpha,
+                itemActor.mBobOffs);
+            auto base = glm::translate(stack.top()._m.get(),
+                {position.x - camera.x, position.y - camera.y, position.z - camera.z});
+            base = glm::translate(base, {0, bobSpin.y, 0});
+            DroppedPlacement dropped{glm::rotate(base, bobSpin.yawRad, {0, 1, 0}), bobSpin.y};
+            if (gunState) {
+                if (drawThirdPersonGun(context.mItemInHandRenderer, context, *actor, *item, false, ItemContextFlags::None,
+                    false, false, *gunState, world, &dropped)) return;
+            } else if (drawDroppedStandaloneItem(context, itemActor, *identity, world, dropped)) return;
+        }
+    } catch (std::exception const& e) {
+        std::lock_guard lock(cacheMutex);
+        droppedItemFallback(e.what());
+    } catch (...) {
+        std::lock_guard lock(cacheMutex);
+        droppedItemFallback("unknown render exception");
+    }
+    origin(renderContext, entityRenderData);
+}
+
 LL_TYPE_INSTANCE_HOOK(
     ThirdPersonGunHook,
     ll::memory::HookPriority::Normal,
@@ -2315,11 +2495,14 @@ LL_TYPE_INSTANCE_HOOK(
     auto nativeDraw = [&] {
         origin(renderContext, entity, item, posAndRotSetByJSON, itemFlags, useMatrixAsIs, renderingMainHand);
     };
-    if (!model::isThirdPersonWorldPass(static_cast<uint8_t>(itemFlags))) return nativeDraw();
+    auto flags = static_cast<uint8_t>(itemFlags);
+    if (!model::isThirdPersonWorldPass(flags)) return nativeDraw();
     auto world = shooter::worldToken();
     if (!world) return nativeDraw();
     try {
-        if (auto gunState = nbt::readGun(item)) {
+        if (!(flags & static_cast<uint8_t>(ItemContextFlags::InHand))) {
+            probeThirdPersonNonHand(renderContext, item, flags, posAndRotSetByJSON, useMatrixAsIs, world);
+        } else if (auto gunState = nbt::readGun(item)) {
             if (!renderingMainHand) return;
             if (drawThirdPersonGun(*this, renderContext, entity, item, posAndRotSetByJSON, itemFlags, useMatrixAsIs,
                 renderingMainHand, *gunState, world)) return;
@@ -2396,6 +2579,7 @@ LL_TYPE_INSTANCE_HOOK(
 bool hooked = false;
 bool bobHooked = false;
 bool thirdPersonHooked = false;
+bool droppedItemHooked = false;
 
 } // namespace
 
@@ -2497,6 +2681,8 @@ void enable() {
     enableSkinTextureSource(); // idempotent, including mod re-enable
     if (!thirdPersonHooked) thirdPersonHooked = ThirdPersonGunHook::hook() == 0;
     logger().info("[3p-gun] ItemInHandRenderer::renderItem hook={}", thirdPersonHooked);
+    if (!droppedItemHooked) droppedItemHooked = DroppedItemHook::hook() == 0;
+    logger().info("[drop-render] ItemRenderer::$render hook={}", droppedItemHooked);
     hooked = FirstPersonGunHook::hook() == 0;
     if (!hooked) logger().warn("Cannot hook first-person rendering; guns will look like their vanilla item");
     bobHooked = HandViewBobHook::hook() == 0;
@@ -2509,6 +2695,8 @@ void disable() {
     disableCameraBones();
     if (thirdPersonHooked) ThirdPersonGunHook::unhook();
     thirdPersonHooked = false;
+    if (droppedItemHooked) DroppedItemHook::unhook();
+    droppedItemHooked = false;
     disableSkinTextureSource();
     if (hooked) FirstPersonGunHook::unhook();
     hooked = false;

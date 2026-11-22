@@ -171,6 +171,14 @@ inline std::optional<int> stored(NbtReader const& read, std::string_view type) {
     return static_cast<int>(value.get<int64_t>());
 }
 
+inline std::optional<int> readGunColor(NbtReader const& read) {
+    return stored(read, {});
+}
+
+inline std::optional<int> readAttachmentColor(NbtReader const& read, std::string_view type) {
+    return stored(read, type);
+}
+
 // LaserColorUtil.getLaserColor(stack): the stored colour, else the display default, else red.
 inline int resolve(std::optional<int> stored, std::optional<Config> const& config) {
     if (stored) return *stored;
