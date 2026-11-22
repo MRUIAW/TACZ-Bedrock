@@ -1668,6 +1668,7 @@ struct LaserDraw {
     ItemInHandRenderer& renderer;
     BaseActorRenderContext& context;
     Actor& actor;
+    bool firstPerson = false;
     mce::MaterialPtr const* material = nullptr;
     bool additive = false;
     size_t submitted = 0;
@@ -1679,7 +1680,9 @@ struct LaserDraw {
             auto* light = client.getLightTexture();
             if (!light) return;
             int lighting = resourceKey->lighting;
-            if (model::laser::usesAdditiveMaterial(lighting)) material = laserAdditiveMaterial(lighting);
+            if (!firstPerson && model::laser::usesAdditiveMaterial(lighting)) {
+                material = laserAdditiveMaterial(lighting);
+            }
             additive = material != nullptr;
             if (!additive) {
                 material = gunMaterial(7, renderer, client);
@@ -1698,10 +1701,10 @@ struct LaserDraw {
         matrix.stack->_isDirty = true;
         matrix.mat->_m = matrix.mat->_m.get() * glm::scale(anchor, glm::vec3(dimensions.width, dimensions.width, dimensions.length));
         try {
-            if (additive) {
+            if (!additive && resourceKey->lighting != 0) {
+                model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
                 mesh.renderMesh(screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
             } else {
-                model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
                 mesh.renderMesh(screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
             }
         } catch (...) { pop(matrix); throw; }
@@ -1715,6 +1718,7 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
     if (laserResources.failed) return;
     auto& client = context.mClientInstance;
     LaserDraw draw{renderer, context, player};
+    draw.firstPerson = true;
     try {
         int bone = visual.laserBone;
         if (bone >= 0 && visual.frame.parentVisible[bone]) {
@@ -1745,8 +1749,8 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
     }
     if (draw.submitted && !laserResources.loggedSubmission) {
         laserResources.loggedSubmission = true;
-        logger().info("[laser-beam] submitted {} beam(s) gun={} world={} backend={} path={}",
-            draw.submitted, pose.gun->toString(), pose.world, resourceKey->lighting, draw.additive ? "additive" : "blend-fallback");
+        logger().info("[laser-beam] submitted {} beam(s) gun={} world={} backend={} path=held-blend",
+            draw.submitted, pose.gun->toString(), pose.world, resourceKey->lighting);
     }
 }
 
