@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -20,16 +21,23 @@ namespace {
 
 constexpr std::string_view runtimePrefix = "test_pack";
 
+pack::GunPackRegistry const& defaultGunPack() {
+    static auto const registry = [] {
+        auto const packPath = std::filesystem::path(TACZ_PROJECT_DIR)
+            / "_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
+        std::vector<std::unique_ptr<pack::PackSource>> packs;
+        packs.push_back(pack::openFolderPack(packPath));
+        pack::GunPackRegistry loaded;
+        loaded.load(std::move(packs), [](auto const&) {}, [](auto const&) {});
+        return loaded;
+    }();
+    return registry;
+}
+
 } // namespace
 
 TEST_CASE("TACZ 1.2.0 muzzle flash and smoke translate from the default gun pack") {
-    auto const packPath = std::filesystem::path(TACZ_PROJECT_DIR)
-        / "_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
-    std::vector<std::unique_ptr<pack::PackSource>> packs;
-    packs.push_back(pack::openFolderPack(packPath));
-    pack::GunPackRegistry registry;
-    registry.load(std::move(packs), [](auto const&) {}, [](auto const&) {});
-
+    auto const& registry = defaultGunPack();
     struct Particle {
         char const* name;
         char const* texturePath;
@@ -115,6 +123,106 @@ TEST_CASE("Gun pack particle translation rejects missing and invalid particle ef
     }
 }
 
+TEST_CASE("Smoke direction parser accepts a single angle object") {
+    auto const raw = pack::parseJsonText(R"({
+        "smoke_directions": {"plane_angle": 0, "out_angle": 90},
+        "smoke_spread_angle": 90
+    })");
+    auto const config = pack::parseSmokeDirectionConfig(raw);
+    REQUIRE(config);
+    REQUIRE(config->count == 1);
+    CHECK(config->angleMode);
+    CHECK(config->spread == 90.f);
+    CHECK(glm::length(config->directions[0] - glm::vec3(0.f, 0.f, -1.f)) == doctest::Approx(0.f).epsilon(1e-6));
+}
+
+TEST_CASE("Smoke direction parser keeps the first four lateral angles") {
+    auto raw = pack::parseJsonText(R"({
+        "smoke_directions": [
+            {"plane_angle": 40, "out_angle": 0},
+            {"plane_angle": -40, "out_angle": 0},
+            {"plane_angle": 140, "out_angle": 0},
+            {"plane_angle": -140, "out_angle": 0}
+        ],
+        "smoke_spread_angle": 12
+    })");
+    auto const config = pack::parseSmokeDirectionConfig(raw);
+    REQUIRE(config);
+    REQUIRE(config->count == 4);
+    CHECK(config->angleMode);
+    CHECK(config->spread == 12.f);
+
+    raw["smoke_directions"].push_back({{"plane_angle", 0}, {"out_angle", 90}});
+    auto const clamped = pack::parseSmokeDirectionConfig(raw);
+    REQUIRE(clamped);
+    REQUIRE(clamped->count == 4);
+    for (std::size_t i = 0; i < config->count; ++i) {
+        CAPTURE(i);
+        auto const& direction = config->directions[i];
+        CHECK(direction.z == doctest::Approx(0.f).epsilon(1e-6));
+        CHECK(glm::length(direction) == doctest::Approx(1.f).epsilon(1e-6));
+        CHECK(clamped->directions[i] == direction);
+    }
+}
+
+TEST_CASE("Smoke direction parser normalizes legacy vectors and defaults their spread") {
+    auto const single = pack::parseSmokeDirectionConfig(pack::parseJsonText(R"({
+        "smoke_direction": [0, 2, 0],
+        "smoke_spread": 0.6
+    })"));
+    REQUIRE(single);
+    REQUIRE(single->count == 1);
+    CHECK_FALSE(single->angleMode);
+    CHECK(single->spread == 0.6f);
+    CHECK(single->directions[0] == glm::vec3(0.f, 1.f, 0.f));
+
+    auto const multiple = pack::parseSmokeDirectionConfig(pack::parseJsonText(R"({
+        "smoke_direction": [[2, 0, 0], [-3, 0, 0]]
+    })"));
+    REQUIRE(multiple);
+    REQUIRE(multiple->count == 2);
+    CHECK_FALSE(multiple->angleMode);
+    CHECK(multiple->spread == 0.35f);
+    CHECK(multiple->directions[0] == glm::vec3(1.f, 0.f, 0.f));
+    CHECK(multiple->directions[1] == glm::vec3(-1.f, 0.f, 0.f));
+}
+
+TEST_CASE("Smoke direction parser rejects out-of-range angles and invalid vectors") {
+    for (auto json : {
+        R"({"smoke_directions": {"plane_angle": 181, "out_angle": 0}})",
+        R"({"smoke_directions": {"plane_angle": 0, "out_angle": 91}})",
+        R"({"smoke_direction": [0, 0, 0]})",
+        R"({"smoke_directions": []})",
+        R"({"smoke_direction": []})"
+    }) {
+        CAPTURE(json);
+        CHECK(pack::parseSmokeDirectionConfig(pack::parseJsonText(json)) == std::nullopt);
+    }
+}
+
+TEST_CASE("TACZ 1.2.0 default gun displays preserve optional smoke directions") {
+    auto const& registry = defaultGunPack();
+    auto const* m4a1 = registry.gun({"tacz", "m4a1"});
+    REQUIRE(m4a1);
+    REQUIRE(m4a1->index.display);
+    auto const* m4a1Display = registry.gunDisplay(*m4a1->index.display);
+    REQUIRE(m4a1Display);
+    REQUIRE(m4a1Display->muzzleFlash);
+    auto const& config = m4a1Display->muzzleFlash->smokeDirection;
+    REQUIRE(config);
+    CHECK(config->count == 4);
+    CHECK(config->angleMode);
+    CHECK(config->spread == 12.f);
+
+    auto const* hk416d = registry.gun({"tacz", "hk416d"});
+    REQUIRE(hk416d);
+    REQUIRE(hk416d->index.display);
+    auto const* hk416dDisplay = registry.gunDisplay(*hk416d->index.display);
+    REQUIRE(hk416dDisplay);
+    REQUIRE(hk416dDisplay->muzzleFlash);
+    CHECK(hk416dDisplay->muzzleFlash->smokeDirection == std::nullopt);
+}
+
 TEST_CASE("Smoke direction basis is orthonormal for a non-unit forward direction") {
     glm::vec3 const forward{3.f, 4.f, 12.f};
     auto const basis = pack::computeSmokeDirectionBasis(forward);
@@ -156,5 +264,47 @@ TEST_CASE("Smoke direction basis rejects zero, tiny, and non-finite directions")
         CAPTURE(forward.y);
         CAPTURE(forward.z);
         CHECK_FALSE(pack::computeSmokeDirectionBasis(forward).valid);
+    }
+}
+
+TEST_CASE("Unconfigured world smoke directions use a 180-degree cone around forward") {
+    glm::vec3 const right{0.f, 0.f, 1.f};
+    glm::vec3 const up{0.8f, -0.6f, 0.f};
+    glm::vec3 const back{3.f, 4.f, 0.f};
+    auto const resolved = pack::resolveWorldSmokeDirections(std::nullopt, right, up, back);
+
+    REQUIRE(resolved.count == 1);
+    CHECK(resolved.angleMode);
+    CHECK(resolved.spread == 180.f);
+    CHECK(resolved.bases[0].valid);
+    CHECK(glm::length(resolved.bases[0].dir - glm::normalize(-back)) == doctest::Approx(0.f).epsilon(1e-6));
+}
+
+TEST_CASE("World smoke directions rotate all four lateral directions into the world basis") {
+    pack::SmokeDirectionConfig const config{
+        .count = 4,
+        .directions = {{
+            {0.6f, 0.8f, 0.f},
+            {0.6f, -0.8f, 0.f},
+            {-0.6f, 0.8f, 0.f},
+            {-0.6f, -0.8f, 0.f},
+        }},
+        .spread = 12.f,
+        .angleMode = true,
+    };
+    auto const right = glm::normalize(glm::vec3(1.f, 1.f, 0.f));
+    auto const up = glm::normalize(glm::vec3(-1.f, 1.f, 2.f));
+    auto const back = glm::cross(right, up);
+    auto const resolved = pack::resolveWorldSmokeDirections(config, right, up, back);
+
+    REQUIRE(resolved.count == 4);
+    CHECK(resolved.angleMode);
+    CHECK(resolved.spread == 12.f);
+    for (std::size_t i = 0; i < resolved.count; ++i) {
+        CAPTURE(i);
+        auto const& local = config.directions[i];
+        auto const expected = glm::normalize(local.x * right + local.y * up + local.z * back);
+        CHECK(resolved.bases[i].valid);
+        CHECK(glm::length(resolved.bases[i].dir - expected) == doctest::Approx(0.f).epsilon(1e-6));
     }
 }
