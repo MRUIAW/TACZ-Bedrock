@@ -142,11 +142,10 @@ std::optional<TranslatedParticle> translateGunPackParticle(Json const& raw, std:
     if (!ResourceId::parse(identifier) || !components.is_object()) return std::nullopt;
 
     auto const& render = field(description, "basic_render_parameters");
-    auto material = text(field(render, "material"));
-    bool lit = components.contains("minecraft:particle_appearance_lighting");
     TranslatedParticle out;
     out.identifier = identifier;
-    out.bedrockMaterial = lit && material == "particles_add" ? "particles_blend" : bedrockMaterial(material);
+    out.bedrockMaterial = bedrockMaterial(text(field(render, "material")));
+    bool litAdd = out.bedrockMaterial == "particles_add" && components.contains("minecraft:particle_appearance_lighting");
     auto const& texture = field(render, "texture");
     if (!texture.is_null()) {
         out.textureId = ResourceId::parse(text(texture));
@@ -156,7 +155,7 @@ std::optional<TranslatedParticle> translateGunPackParticle(Json const& raw, std:
         if (runtimeId.path.ends_with(".png")) runtimeId.path.resize(runtimeId.path.size() - 4);
         if (!isParticleAssetId(runtimeId)) return std::nullopt;
         // An effect sharing this source PNG may still need its original alpha.
-        auto textureVariant = lit && out.bedrockMaterial == "particles_blend" ? "-lit-blend/" : "/";
+        auto textureVariant = litAdd ? "-lit-add/" : "/";
         out.runtimeTexturePath = "textures/particle/tacz_runtime/" + std::string(runtimePrefix) + textureVariant
             + runtimeId.ns + "/" + runtimeId.path;
     }

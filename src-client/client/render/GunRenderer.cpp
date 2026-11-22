@@ -1746,7 +1746,7 @@ void emitFirstPersonSmoke(BaseActorRenderContext& context, LocalPlayer& player, 
 
     auto id = settings->firstPersonSmoke->toString();
     auto worldFov = aim::worldRenderFov().value_or(fov);
-    auto smokeSize = (smoke->size > 0.f ? smoke->size : 1.f) * pack::firstPersonWorldParticleScale(fov, worldFov) * 1.45f;
+    auto smokeSize = (smoke->size > 0.f ? smoke->size : 1.f) * pack::firstPersonWorldParticleScale(fov, worldFov);
     auto now = shellWallMillis();
     for (auto at : shots) {
         if (now - at > model::muzzle::DurationMs) continue;
@@ -2531,9 +2531,8 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             for (auto at : shots) {
                 if (now - at > model::muzzle::DurationMs) continue;
                 if (directions) {
-                    auto smokeSize = (smoke->size > 0.f ? smoke->size : 1.f) * 1.6f;
                     emitRuntimeParticle(client, settings->thirdPersonSmoke->toString(), pos, settings->scale,
-                        smokeSize, smoke->speed * speedScale, smoke->count, directions);
+                        smoke->size, smoke->speed * speedScale, smoke->count, directions);
                 }
                 if (settings->thirdPersonFlash && flashScale > 0.f)
                     emitRuntimeParticle(client, settings->thirdPersonFlash->toString(), pos, flashScale,

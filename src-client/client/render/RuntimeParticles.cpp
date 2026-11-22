@@ -136,9 +136,9 @@ void uploadParticleTexture(pack::GunPackRegistry const& packs, pack::TranslatedP
     if (!pixels) throw std::runtime_error("invalid particle PNG");
 
     auto byteCount = size_t(width) * size_t(height) * 4;
-    if (particle.bedrockMaterial == "particles_blend"
+    if (particle.bedrockMaterial == "particles_add"
         && particle.componentsJson.contains("minecraft:particle_appearance_lighting")) {
-        constexpr int targetAlpha = 210;
+        constexpr int targetAlpha = 220;
         int maxAlpha = 0;
         for (size_t i = 3; i < byteCount; i += 4) maxAlpha = std::max(maxAlpha, int(pixels.get()[i]));
         if (maxAlpha > 0 && maxAlpha <= 96) {
