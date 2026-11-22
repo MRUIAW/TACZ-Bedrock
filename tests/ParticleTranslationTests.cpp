@@ -41,13 +41,15 @@ TEST_CASE("TACZ 1.2.0 muzzle flash and smoke translate from the default gun pack
     struct Particle {
         char const* name;
         char const* texturePath;
+        char const* bedrockMaterial;
+        char const* runtimeDirectory;
     };
     constexpr std::array particles{
-        Particle{"muzzle_flash", "particle/flash_strip"},
-        Particle{"muzzle_flash_smoke", "particle/smoke_strip"},
+        Particle{"muzzle_flash", "particle/flash_strip", "particles_add", "test_pack"},
+        Particle{"muzzle_flash_smoke", "particle/smoke_strip", "particles_blend", "test_pack-lit-blend"},
     };
     for (auto const& particle : particles) {
-        CAPTURE(particle.name);
+        CAPTURE(std::string_view(particle.name));
         pack::ResourceId const id{"tacz", particle.name};
         REQUIRE(registry.particleDefinitions().contains(id));
         auto const text = registry.readParticleDefinition(id);
@@ -57,10 +59,11 @@ TEST_CASE("TACZ 1.2.0 muzzle flash and smoke translate from the default gun pack
         auto const translated = pack::translateGunPackParticle(raw, runtimePrefix);
         REQUIRE(translated);
         CHECK(translated->identifier == id.toString());
-        CHECK(translated->bedrockMaterial == "particles_add");
+        CHECK(translated->bedrockMaterial == particle.bedrockMaterial);
         pack::ResourceId const textureId{"tacz", particle.texturePath};
         CHECK(translated->textureId == textureId);
-        auto const runtimeTexturePath = "textures/particle/tacz_runtime/test_pack/tacz/" + textureId.path;
+        auto const runtimeTexturePath = std::string("textures/particle/tacz_runtime/")
+            + particle.runtimeDirectory + "/tacz/" + textureId.path;
         CHECK(translated->runtimeTexturePath == runtimeTexturePath);
 
         auto const& components = translated->componentsJson;
@@ -120,6 +123,22 @@ TEST_CASE("Gun pack particle translation rejects missing and invalid particle ef
     }) {
         CAPTURE(json);
         CHECK(pack::translateGunPackParticle(pack::parseJsonText(json), runtimePrefix) == std::nullopt);
+    }
+}
+
+TEST_CASE("First-person world particle scale uses the FOV ratio within its limits") {
+    CHECK(pack::firstPersonWorldParticleScale(60.f, 60.f) == 1.f);
+    CHECK(pack::firstPersonWorldParticleScale(60.f, 90.f) == doctest::Approx(1.7320508f).epsilon(1e-6));
+    CHECK(pack::firstPersonWorldParticleScale(70.f, 50.f) == 1.f);
+    CHECK(pack::firstPersonWorldParticleScale(30.f, 140.f) == 2.5f);
+}
+
+TEST_CASE("First-person world particle scale defaults to one for invalid FOVs") {
+    constexpr auto infinity = std::numeric_limits<float>::infinity();
+    for (float invalid : {0.f, -10.f, 180.f, std::numeric_limits<float>::quiet_NaN(), infinity, -infinity}) {
+        CAPTURE(invalid);
+        CHECK(pack::firstPersonWorldParticleScale(invalid, 90.f) == 1.f);
+        CHECK(pack::firstPersonWorldParticleScale(30.f, invalid) == 1.f);
     }
 }
 

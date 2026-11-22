@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -16,8 +17,10 @@
 
 #include "gun/ItemFrameRules.h"
 #include "model/AmmoVisual.h"
+#include "model/ItemCardMesh.h"
 #include "model/ItemFrameTransform.h"
 #include "model/PackItemTransforms.h"
+#include "model/RigidGunModel.h"
 #include "model/ThirdPersonPose.h"
 #include "model/ThirdPersonTransform.h"
 #include "pack/AttachmentAssets.h"
@@ -136,6 +139,27 @@ void checkLocatorOrigin(model::GeoModel const& geo, glm::mat4 const& placement, 
     CHECK(placedOrigin.y == doctest::Approx(0.f).epsilon(1e-5));
     CHECK(placedOrigin.z == doctest::Approx(0.f).epsilon(1e-5));
     CHECK(placedOrigin.w == doctest::Approx(1.f).epsilon(1e-5));
+}
+
+void checkCompiledItemIcon(model::GeoModel const& geo, std::size_t expectedQuads) {
+    auto const rigid = model::compileRigidGunModel(geo);
+    REQUIRE_FALSE(rigid.groups.empty());
+
+    std::size_t quadCount = 0;
+    for (auto const& group : rigid.groups) {
+        auto const& vertices = group.vertices;
+        REQUIRE(vertices.size() % 4 == 0);
+        quadCount += vertices.size() / 4;
+        for (std::size_t i = 0; i < vertices.size(); i += 4) {
+            CAPTURE(i);
+            auto const edge1 = vertices[i + 1].pos - vertices[i].pos;
+            auto const diagonal = vertices[i + 2].pos - vertices[i].pos;
+            auto const edge2 = vertices[i + 3].pos - vertices[i].pos;
+            CHECK(glm::length(glm::cross(edge1, diagonal)) > 0.f);
+            CHECK(glm::length(glm::cross(diagonal, edge2)) > 0.f);
+        }
+    }
+    CHECK(quadCount == expectedQuads);
 }
 
 } // namespace
@@ -580,6 +604,49 @@ TEST_CASE("TACZ 1.2.0 556x45 ammo model assets load and align in hand, ground, a
     checkLocatorOrigin(assets->model, fixed, "fixed");
     checkVector(model::matrixBasisScale(fixed), glm::vec3(0.75f));
     CHECK(pack::loadAmmoModelAssets(registry, {"tacz", "unknown_ammo"}) == std::nullopt);
+}
+
+TEST_CASE("Item icon geometry rejects invalid dimensions and short RGBA buffers") {
+    constexpr std::array<std::uint8_t, 4> pixel{255, 255, 255, 255};
+    for (int invalid : {0, -1}) {
+        CAPTURE(invalid);
+        CHECK(model::buildItemIconGeoModel(pixel, invalid, 1).bones.empty());
+        CHECK(model::buildItemIconGeoModel(pixel, 1, invalid).bones.empty());
+    }
+    CHECK(model::buildItemIconGeoModel(std::span{pixel}.first<3>(), 1, 1).bones.empty());
+}
+
+TEST_CASE("Small item icons compile the opaque pixels into rigid geometry") {
+    constexpr int size = 4;
+    std::array<std::uint8_t, size * size * 4> rgba{};
+    for (int y = 1; y < 3; ++y) {
+        for (int x = 1; x < 3; ++x) {
+            rgba[(y * size + x) * 4 + 3] = 255;
+        }
+    }
+
+    auto const geo = model::buildItemIconGeoModel(rgba, size, size);
+    REQUIRE(geo.bones.size() == 1);
+    auto const& root = geo.bones.front();
+    CHECK(root.name == "root");
+    REQUIRE_FALSE(root.quads.empty());
+    CHECK(std::ranges::all_of(root.quads, [](auto const& quad) {
+        return std::ranges::all_of(quad.pos, [](auto const& pos) {
+            return pos.x >= -4.f && pos.x <= 4.f && pos.y >= 12.f && pos.y <= 20.f;
+        });
+    }));
+    checkCompiledItemIcon(geo, root.quads.size());
+}
+
+TEST_CASE("Large item icons compile as a single six-quad card") {
+    constexpr int size = 80;
+    std::vector<std::uint8_t> const rgba(size * size * 4, 255);
+
+    auto const geo = model::buildItemIconGeoModel(rgba, size, size);
+    REQUIRE(geo.bones.size() == 1);
+    CHECK(geo.bones.front().name == "root");
+    REQUIRE(geo.bones.front().quads.size() == 6);
+    checkCompiledItemIcon(geo, 6);
 }
 
 TEST_CASE("Dropped item bob and spin follow the age and phase offset") {
