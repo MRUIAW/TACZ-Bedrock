@@ -18,6 +18,7 @@
 #include "model/AmmoVisual.h"
 #include "model/ItemFrameTransform.h"
 #include "model/PackItemTransforms.h"
+#include "model/ThirdPersonPose.h"
 #include "model/ThirdPersonTransform.h"
 #include "pack/AttachmentAssets.h"
 #include "pack/GunPackLoader.h"
@@ -175,7 +176,7 @@ TEST_CASE("Item frame surfaces offset the item from the wall and point local neg
     for (int facing = 0; facing < static_cast<int>(faces.size()); ++facing) {
         CAPTURE(facing);
         auto const& face = faces[facing];
-        auto const origin = glm::vec3(0.5f) - (5.5f / 16.f) * face.normal;
+        auto const origin = glm::vec3(0.5f) - (6.5f / 16.f) * face.normal;
         auto const facingAxis = facing < 2 ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f);
         auto const facingRotation = glm::rotate(identity, glm::radians(face.rotationDeg), facingAxis);
         auto const surface = model::itemFrameSurfaceTransform(facing, itemRotationDeg);
@@ -214,6 +215,85 @@ TEST_CASE("Third-person gun rendering requires a world pass without first-person
     CHECK_FALSE(model::isThirdPersonWorldPass(uiPass));
     CHECK_FALSE(model::isThirdPersonWorldPass(uiPass | worldPass));
     CHECK_FALSE(model::isThirdPersonWorldPass(0));
+}
+
+TEST_CASE("Third-person arm pose is invalid for empty animations") {
+    CHECK_FALSE(model::computeThirdPersonArmPose("empty", 15.f, -20.f, 1.f).valid);
+    CHECK_FALSE(model::computeThirdPersonArmPose("", 15.f, -20.f, 1.f).valid);
+}
+
+TEST_CASE("Default third-person arm pose interpolates with aim and follows the head angles") {
+    struct AimSample {
+        float progress;
+        float pitchOffsetRad;
+        float rightYawOffsetRad;
+    };
+    constexpr std::array samples{
+        AimSample{0.f, 1.4f, 0.3f},
+        AimSample{0.5f, 1.5f, 0.325f},
+        AimSample{1.f, 1.6f, 0.35f},
+    };
+    constexpr float headPitchDeg = 15.f;
+    constexpr float headYawDeg = -20.f;
+    for (auto const& sample : samples) {
+        CAPTURE(sample.progress);
+        auto const pose = model::computeThirdPersonArmPose("default", headPitchDeg, headYawDeg, sample.progress);
+        REQUIRE(pose.valid);
+        auto const armPitch = headPitchDeg - glm::degrees(sample.pitchOffsetRad);
+        checkVector(pose.rightArm, {armPitch, headYawDeg - glm::degrees(sample.rightYawOffsetRad), 0.f});
+        checkVector(pose.leftArm, {armPitch, headYawDeg + glm::degrees(0.8f), 0.f});
+    }
+}
+
+TEST_CASE("Third-person hold animation uses the unaimed pose at full aim") {
+    auto const unaimed = model::computeThirdPersonArmPose("default", 15.f, -20.f, 0.f);
+    auto const hold = model::computeThirdPersonArmPose("hold", 15.f, -20.f, 1.f);
+    REQUIRE(hold.valid);
+    checkVector(hold.rightArm, unaimed.rightArm);
+    checkVector(hold.leftArm, unaimed.leftArm);
+}
+
+TEST_CASE("Unknown third-person animations use the default aim pose") {
+    auto const aimed = model::computeThirdPersonArmPose("default", 15.f, -20.f, 1.f);
+    auto const unknown = model::computeThirdPersonArmPose("unknown", 15.f, -20.f, 1.f);
+    REQUIRE(unknown.valid);
+    checkVector(unknown.rightArm, aimed.rightArm);
+    checkVector(unknown.leftArm, aimed.leftArm);
+}
+
+TEST_CASE("Third-person arm pose replaces each non-finite input with zero") {
+    constexpr float headPitchDeg = 15.f;
+    constexpr float headYawDeg = -20.f;
+    constexpr float aimProgress = 1.f;
+    constexpr float infinity = std::numeric_limits<float>::infinity();
+    for (float invalid : {std::numeric_limits<float>::quiet_NaN(), infinity, -infinity}) {
+        CAPTURE(invalid);
+        auto const pitch = model::computeThirdPersonArmPose("default", invalid, headYawDeg, aimProgress);
+        auto const zeroPitch = model::computeThirdPersonArmPose("default", 0.f, headYawDeg, aimProgress);
+        REQUIRE(pitch.valid);
+        CHECK(pitch.rightArm == zeroPitch.rightArm);
+        CHECK(pitch.leftArm == zeroPitch.leftArm);
+
+        auto const yaw = model::computeThirdPersonArmPose("default", headPitchDeg, invalid, aimProgress);
+        auto const zeroYaw = model::computeThirdPersonArmPose("default", headPitchDeg, 0.f, aimProgress);
+        REQUIRE(yaw.valid);
+        CHECK(yaw.rightArm == zeroYaw.rightArm);
+        CHECK(yaw.leftArm == zeroYaw.leftArm);
+
+        auto const aim = model::computeThirdPersonArmPose("default", headPitchDeg, headYawDeg, invalid);
+        auto const zeroAim = model::computeThirdPersonArmPose("default", headPitchDeg, headYawDeg, 0.f);
+        REQUIRE(aim.valid);
+        CHECK(aim.rightArm == zeroAim.rightArm);
+        CHECK(aim.leftArm == zeroAim.leftArm);
+
+        for (auto const& pose : {pitch, yaw, aim}) {
+            for (int axis = 0; axis < pose.rightArm.length(); ++axis) {
+                CAPTURE(axis);
+                CHECK(std::isfinite(pose.rightArm[axis]));
+                CHECK(std::isfinite(pose.leftArm[axis]));
+            }
+        }
+    }
 }
 
 TEST_CASE("Third-person gun scale requires positive finite values on all axes") {
@@ -443,6 +523,7 @@ TEST_CASE("TACZ 1.2.0 HK416D display scales and hand, ground, and fixed placemen
     REQUIRE(gun->index.display);
     auto const* display = registry.gunDisplay(*gun->index.display);
     REQUIRE(display);
+    CHECK(display->thirdPersonAnimation == "default");
     constexpr std::array expectedThirdPersonAndGround{0.6f, 0.6f, 0.6f};
     constexpr std::array expectedFixed{1.2f, 1.2f, 1.2f};
     CHECK(display->transformScale.thirdperson == expectedThirdPersonAndGround);

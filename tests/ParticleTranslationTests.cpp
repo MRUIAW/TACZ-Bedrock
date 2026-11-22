@@ -1,0 +1,115 @@
+#include <doctest/doctest.h>
+
+#include <array>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "pack/GunPackLoader.h"
+#include "pack/GunPackParser.h"
+#include "pack/ParticleTranslation.h"
+
+using namespace tacz;
+
+namespace {
+
+constexpr std::string_view runtimePrefix = "test_pack";
+
+} // namespace
+
+TEST_CASE("TACZ 1.2.0 muzzle flash and smoke translate from the default gun pack") {
+    auto const packPath = std::filesystem::path(TACZ_PROJECT_DIR)
+        / "_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
+    std::vector<std::unique_ptr<pack::PackSource>> packs;
+    packs.push_back(pack::openFolderPack(packPath));
+    pack::GunPackRegistry registry;
+    registry.load(std::move(packs), [](auto const&) {}, [](auto const&) {});
+
+    struct Particle {
+        char const* name;
+        char const* texturePath;
+    };
+    constexpr std::array particles{
+        Particle{"muzzle_flash", "particle/flash_strip"},
+        Particle{"muzzle_flash_smoke", "particle/smoke_strip"},
+    };
+    for (auto const& particle : particles) {
+        CAPTURE(particle.name);
+        pack::ResourceId const id{"tacz", particle.name};
+        REQUIRE(registry.particleDefinitions().contains(id));
+        auto const text = registry.readParticleDefinition(id);
+        REQUIRE(text);
+        auto const raw = pack::parseJsonText(*text);
+
+        auto const translated = pack::translateGunPackParticle(raw, runtimePrefix);
+        REQUIRE(translated);
+        CHECK(translated->identifier == id.toString());
+        CHECK(translated->bedrockMaterial == "particles_add");
+        pack::ResourceId const textureId{"tacz", particle.texturePath};
+        CHECK(translated->textureId == textureId);
+        auto const runtimeTexturePath = "textures/particle/tacz_runtime/test_pack/tacz/" + textureId.path;
+        CHECK(translated->runtimeTexturePath == runtimeTexturePath);
+
+        auto const& components = translated->componentsJson;
+        CHECK_FALSE(components.contains("sbm:fp_emitter_local_space"));
+        CHECK(components.contains("minecraft:emitter_rate_instant"));
+        CHECK(components.contains("minecraft:particle_appearance_billboard"));
+        for (auto const& [name, component] : raw.at("particle_effect").at("components").items()) {
+            CAPTURE(name);
+            if (name.starts_with("sbm:")) {
+                CHECK_FALSE(components.contains(name));
+            } else if (name.starts_with("minecraft:")) {
+                auto const translatedComponent = components.find(name);
+                REQUIRE(translatedComponent != components.end());
+                CHECK(*translatedComponent == component);
+            }
+        }
+    }
+}
+
+TEST_CASE("Gun pack particle materials map to Bedrock materials") {
+    struct MaterialMapping {
+        char const* source;
+        char const* bedrock;
+    };
+    constexpr std::array materials{
+        MaterialMapping{"energy_swirl", "particles_add"},
+        MaterialMapping{"add", "particles_add"},
+        MaterialMapping{"alpha", "particles_alpha"},
+        MaterialMapping{"blend", "particles_blend"},
+        MaterialMapping{"opaque", "particles_opaque"},
+        MaterialMapping{"unknown", "particles_alpha"},
+    };
+    auto raw = pack::parseJsonText(R"({
+        "particle_effect": {
+            "description": {"identifier": "fixture:test", "basic_render_parameters": {}},
+            "components": {}
+        }
+    })");
+    auto& render = raw["particle_effect"]["description"]["basic_render_parameters"];
+    for (auto const& material : materials) {
+        CAPTURE(material.source);
+        render["material"] = material.source;
+        auto const translated = pack::translateGunPackParticle(raw, runtimePrefix);
+        REQUIRE(translated);
+        CHECK(translated->bedrockMaterial == material.bedrock);
+    }
+}
+
+TEST_CASE("Gun pack particle translation rejects missing and invalid particle effects") {
+    for (auto json : {
+        R"({})",
+        R"({"particle_effect": null})",
+        R"({"particle_effect": []})",
+        R"({"particle_effect": {"components": {}}})",
+        R"({"particle_effect": {"description": {"identifier": "fixture:test"}}})",
+        R"({"particle_effect": {"description": {"identifier": "fixture:test"}, "components": []}})"
+    }) {
+        CAPTURE(json);
+        CHECK(pack::translateGunPackParticle(pack::parseJsonText(json), runtimePrefix) == std::nullopt);
+    }
+}
