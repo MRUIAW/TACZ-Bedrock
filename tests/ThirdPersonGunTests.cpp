@@ -199,12 +199,18 @@ TEST_CASE("Third-person attachment placement applies the Java item display trans
     CHECK(model::thirdPersonAttachmentPlacement() == translation * scale * model::thirdPersonHandBasis());
 }
 
-TEST_CASE("Default third-person hand alignment is identity") {
+TEST_CASE("Default third-person hand alignment rotates negative Z to positive X") {
     CHECK(model::handAlignmentMatrix({}) == glm::mat4(1.f));
 
     auto const alignment = model::defaultThirdPersonHandAlignment();
     CHECK(alignment.translation == glm::vec3(0.f));
-    CHECK(alignment.rotationDeg == glm::vec3(0.f));
+    CHECK(alignment.rotationDeg == glm::vec3(0.f, -90.f, 0.f));
+
+    auto const forward = model::handAlignmentMatrix(alignment) * glm::vec4(0.f, 0.f, -1.f, 0.f);
+    CHECK(forward.x == doctest::Approx(1.f).epsilon(1e-6));
+    CHECK(forward.y == doctest::Approx(0.f).epsilon(1e-6));
+    CHECK(forward.z == doctest::Approx(0.f).epsilon(1e-6));
+    CHECK(forward.w == doctest::Approx(0.f).epsilon(1e-6));
 }
 
 TEST_CASE("Third-person hand alignment prepends translation and XYZ rotation to gun and attachment placement") {
