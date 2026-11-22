@@ -83,9 +83,10 @@ std::optional<AmmoModelAssets> loadAmmoModelAssets(GunPackRegistry const& packs,
         }
         auto thirdPersonScale = ammoTransformScale(display, "thirdperson");
         auto groundScale = ammoTransformScale(display, "ground");
+        auto fixedScale = ammoTransformScale(display, "fixed");
         auto assets = loadAssets(packs, ammoResourceId(*modelId, "model"), ammoResourceId(*textureId, "texture"), "ammo");
         return AmmoModelAssets{std::move(assets.modelId), std::move(assets.textureId), std::move(assets.model),
-            std::move(assets.png), thirdPersonScale, groundScale};
+            std::move(assets.png), thirdPersonScale, groundScale, fixedScale};
     } catch (model::ModelError const& e) {
         throw ParseError(e.what());
     } catch (nlohmann::json::exception const& e) {

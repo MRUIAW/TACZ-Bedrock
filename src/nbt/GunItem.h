@@ -11,6 +11,7 @@
 #include "nbt/AdminGunEdit.h"
 
 class ItemStack;
+class ItemStackBase;
 class Player;
 class CompoundTag;
 class Actor;
@@ -37,7 +38,7 @@ std::string                   fireModeName(std::optional<pack::FireMode> mode);
 std::optional<pack::FireMode> parseFireModeName(std::string const& name);
 
 // The gun state of an item, or nullopt if it has no valid GunId.
-std::optional<GunItemState> readGun(ItemStack const& item);
+std::optional<GunItemState> readGun(ItemStackBase const& item);
 int magazineLevel(GunItemState const& state,pack::GunData const& data);
 int maxAmmoCount(GunItemState const& state,pack::GunData const& data);
 float adsTime(GunItemState const& state,pack::GunData const& data);

@@ -82,7 +82,7 @@ std::optional<pack::FireMode> parseFireModeName(std::string const& name) {
     return std::nullopt;
 }
 
-std::optional<GunItemState> readGun(ItemStack const& item) {
+std::optional<GunItemState> readGun(ItemStackBase const& item) {
     auto const& tag = item.mUserData;
     if (!tag || !tag->contains(GunId, Tag::String)) return std::nullopt;
     auto id = pack::ResourceId::parse(static_cast<std::string const&>((*tag)[GunId]));
