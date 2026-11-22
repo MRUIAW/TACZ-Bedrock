@@ -27,8 +27,8 @@ inline glm::mat4 handAlignmentMatrix(HandAlignment const& align) {
 }
 
 inline HandAlignment defaultThirdPersonHandAlignment() {
-    // Bedrock rightItem compensation starts at identity pending live matrix measurements.
-    return {};
+    // Rotate 90 degrees clockwise around hand-local +Y.
+    return HandAlignment{{0.f, 0.f, 0.f}, {0.f, -90.f, 0.f}};
 }
 
 inline bool isThirdPersonWorldPass(uint8_t flags) {

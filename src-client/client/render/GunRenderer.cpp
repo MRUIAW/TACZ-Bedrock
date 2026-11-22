@@ -135,7 +135,6 @@ struct SkinStrictParams { int value; };
 struct SkinThreadParams {};
 struct ScopePerfParams { int mode; };
 struct RefitViewParams { std::string view; };
-struct ThirdPersonAlignParams { float dx, dy, dz, rx, ry, rz; };
 namespace {
 
 using TextureVariant = std::variant<std::monostate, mce::TexturePtr, mce::ClientTexture, mce::ServerTexture>;
@@ -281,21 +280,6 @@ char const* materialName(int index) {
 
 std::mutex cacheMutex;
 model::scope::PerformanceMode scopePerformance; // experimental merged ranges OFF by default
-model::HandAlignment thirdPersonAlignmentOverride; // guarded by cacheMutex
-
-model::HandAlignment effectiveThirdPersonAlignment() {
-    auto align = model::defaultThirdPersonHandAlignment();
-    align.translation += thirdPersonAlignmentOverride.translation;
-    align.rotationDeg += thirdPersonAlignmentOverride.rotationDeg;
-    return align;
-}
-
-// Caller holds cacheMutex.
-void reportThirdPersonAlignment(CommandOutput& output) {
-    auto const [translation, rotation] = effectiveThirdPersonAlignment();
-    output.success(fmt::format("Third-person alignment dx={} dy={} dz={} blocks, rx={} ry={} rz={} degrees",
-        translation.x, translation.y, translation.z, rotation.x, rotation.y, rotation.z));
-}
 
 // Meshes, textures and materials are GPU resources. They are intentionally leaked at process
 // exit: a static destructor could run after the renderer is gone. disable() empties them.
@@ -2196,7 +2180,8 @@ bool drawThirdPersonGun(ItemInHandRenderer& renderer, BaseActorRenderContext& co
     worldMatrix.stack->_isDirty = true;
     size_t gunDraws = 0, attachmentDraws = 0, adapterDraws = 0;
     try {
-        worldMatrix.mat->_m = hand * model::thirdPersonPlacement(visual->model, visual->thirdPersonScale, effectiveThirdPersonAlignment());
+        worldMatrix.mat->_m = hand * model::thirdPersonPlacement(visual->model, visual->thirdPersonScale,
+            model::defaultThirdPersonHandAlignment());
         auto const& meshes = visual->rigidMeshes[variant];
         auto drawGroup = [&](size_t i) {
             gunDraws += drawRigidGroup(screen, tpFrame, visual->rigid.groups[i].bone, *meshes[i],
@@ -2283,14 +2268,15 @@ bool drawThirdPersonAttachment(ItemInHandRenderer& renderer, BaseActorRenderCont
     ItemContextFlags flags, bool mainHand, pack::ResourceId const& id) {
     auto* visual = attachmentVisualFor(context.mClientInstance, id, false);
     return visual && !visual->vertices.empty() && drawThirdPersonItem(renderer, context, entity, flags, mainHand, id,
-        *visual, model::thirdPersonAttachmentPlacement(effectiveThirdPersonAlignment()), "attachment", thirdPersonAttachmentDrawSerial);
+        *visual, model::thirdPersonAttachmentPlacement(model::defaultThirdPersonHandAlignment()),
+        "attachment", thirdPersonAttachmentDrawSerial);
 }
 
 bool drawThirdPersonAmmo(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
     ItemContextFlags flags, bool mainHand, pack::ResourceId const& id, pack::GunPackRegistry const& packs) {
     auto* visual = ammoVisualFor(context.mClientInstance, packs, id);
     return visual && drawThirdPersonItem(renderer, context, entity, flags, mainHand, id,
-        *visual, model::thirdPersonPlacement(visual->model, visual->thirdPersonScale, effectiveThirdPersonAlignment()),
+        *visual, model::thirdPersonPlacement(visual->model, visual->thirdPersonScale, model::defaultThirdPersonHandAlignment()),
         "ammo", thirdPersonAmmoDrawSerial);
 }
 
@@ -2414,26 +2400,6 @@ bool thirdPersonHooked = false;
 
 void enable() {
     shellCommandListener=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
-        auto& thirdPerson = ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("tacz3p", "TACZ third-person alignment (client)");
-        thirdPerson.overload<ThirdPersonAlignParams>().text("align")
-            .required("dx").required("dy").required("dz").required("rx").required("ry").required("rz")
-            .execute([](CommandOrigin const&, CommandOutput& output, ThirdPersonAlignParams const& params) {
-                for (float component : {params.dx, params.dy, params.dz, params.rx, params.ry, params.rz}) {
-                    if (!std::isfinite(component)) return output.error("Alignment requires finite values");
-                }
-                std::lock_guard lock(cacheMutex);
-                thirdPersonAlignmentOverride = {{params.dx, params.dy, params.dz}, {params.rx, params.ry, params.rz}};
-                reportThirdPersonAlignment(output);
-            });
-        thirdPerson.overload().text("align").text("reset").execute([](CommandOrigin const&, CommandOutput& output) {
-            std::lock_guard lock(cacheMutex);
-            thirdPersonAlignmentOverride = {};
-            reportThirdPersonAlignment(output);
-        });
-        thirdPerson.overload().text("align").text("status").execute([](CommandOrigin const&, CommandOutput& output) {
-            std::lock_guard lock(cacheMutex);
-            reportThirdPersonAlignment(output);
-        });
         auto& scope=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczscope","TACZ scope performance diagnostics");
         scope.overload<ScopePerfParams>().text("perf").required("mode")
             .execute([](CommandOrigin const&,CommandOutput& output,ScopePerfParams const& params) {
@@ -2548,7 +2514,6 @@ void disable() {
     if (bobHooked) HandViewBobHook::unhook();
     bobHooked = false;
     std::lock_guard lock(cacheMutex);
-    thirdPersonAlignmentOverride = {};
     if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (mod disable)");
     scopePerformance.set(0);
     releaseResources("mod disable");
