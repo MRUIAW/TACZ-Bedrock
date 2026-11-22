@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.140] - 2026-11-23
+
+### Fixed
+- Switched first-person laser beams in `GunRenderer.cpp` to the native depth-writing held blended material (`gunMaterial(7)`, matching Java `BeamRenderer`'s `COLOR_DEPTH_WRITE`) so first-person lasers render in front of volumetric clouds under Arke shader packs while keeping third-person beams additive.
+
 ## [0.4.139] - 2026-11-23
 
 ### Fixed
