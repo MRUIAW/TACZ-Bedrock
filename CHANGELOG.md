@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.132] - 2026-11-22
+
+### Fixed
+- Set item-frame 3D wall clearance to Java's exact `1/16` block (`7/16` from block center) now that the 180° Y-axis facing flip is in place.
+- Stopped double-rotating `rightSleeve` / `leftSleeve` in third-person gun poses so player sleeves follow their parent arm bones with the exact 1x rotation.
+- Supplied muzzle world forward cone variables (`smoke_dir_n`, `smoke_angle_mode`, `smoke_spread`, `smoke_dir0/u0/v0`) to runtime Snowstorm muzzle smoke particles so smoke projects forward along the barrel instead of diffusing randomly.
+
+### Added
+- First-person firing muzzle smoke emission via the runtime Snowstorm particle system.
+
 ## [0.4.131] - 2026-11-22
 
 ### Changed

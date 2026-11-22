@@ -18,7 +18,7 @@ For detailed instructions, see the [LeviLamina Documentation](https://docs.levim
 
 After a successful build, you will find mod in `bin/`
 
-The current 0.4.131 compatibility branch targets LeviLamina **26.60.9** /
+The current 0.4.132 compatibility branch targets LeviLamina **26.60.9** /
 Minecraft **1.26.60**. Melee M1 data/rules and M2 per-pellet `calcSpread` are implemented;
 V-key stock bash now uses authoritative server preparation, damage and cooldown;
 in-game acceptance is pending. Configure `meleeKey` (default `V`, or `Disabled`) in
