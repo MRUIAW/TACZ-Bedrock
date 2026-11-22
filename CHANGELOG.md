@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.135] - 2026-11-23
+
+### Fixed
+- Restored additive (`particles_add`) blending for lit muzzle smoke particles with lifted alpha density (`64 -> 220`) and removed the extra `1.45x` / `1.6x` size bloat (keeping only Java's `firstPersonWorldParticleScale`), matching Java's crisp white additive smoke color and density.
+
+### Added
+- Lower-layer GUI item icon hooks (`ItemRenderer::renderGuiItemNew`, `ItemRenderer::renderGuiItemInChunk`, `MinecraftUIRenderContext::$beginSharedMeshBatch` / `$endSharedMeshBatch`, all `MCAPI`, documented in `docs/GUI-ICON-HOOKS-0.4.135.md`) so third-party client mods such as Lamium (Offhand slot, Shulker/Bundle previews, HeldItem overlay) render TaCZ gun/ammo/attachment pack icons automatically whenever a real NBT `ItemStack` is passed.
+
 ## [0.4.134] - 2026-11-23
 
 ### Fixed
