@@ -2447,7 +2447,8 @@ bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContex
     if (!visual || (attachment && visual->vertices.empty())) return false;
     auto placement = attachment ? model::firstPersonAttachmentPlacement() : model::firstPersonAmmoPlacement();
     auto base = screen.camera.worldMatrixStack->top()._m.get();
-    if (!drawWorldItem(renderer, context, *player, *visual, base * placement)) return false;
+    if (!drawWorldItem(renderer, context, *visual, base * placement,
+        [&](ScreenContext& s) { model::setupHeldLighting(renderer, s, context, *player); })) return false;
 
     auto& drawSerial = attachment ? firstPersonAttachmentDrawSerial : firstPersonAmmoDrawSerial;
     if (drawSerial != resourceSerial) {
