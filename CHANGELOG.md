@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.134] - 2026-11-23
+
+### Fixed
+- Matched Java TaCZ 1.2.0 muzzle smoke visual thickness and size by mapping lit smoke particles (`minecraft:particle_appearance_lighting`) to `particles_blend`, lifting low-alpha smoke strip textures (`maxA <= 96`) to full visible density, and applying Java's first-person FOV world-particle scale (`tan(worldFov/2) / tan(modelFov/2)`) plus size parity.
+- Added a 2D extruded item mesh fallback (`src/model/ItemCardMesh.h`) for ammo without 3D models so first-person, third-person, dropped, and item-frame views render the ammo's actual pack icon instead of the vanilla placeholder texture.
+
 ## [0.4.133] - 2026-11-22
 
 ### Fixed
