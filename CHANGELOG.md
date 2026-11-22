@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.138] - 2026-11-23
+
+### Fixed
+- Set `MinEngineVersion` to `1.21.0` when deserializing runtime gunpack Snowstorm particle effects in `RuntimeParticles.cpp` (keeping particle `format_version` at `1.10.0`) and clamped cone `smoke_spread` to `179.9°` so Bedrock Molang evaluates `math.acos(...)` cleanly without producing `NaN` particle velocities.
+
 ## [0.4.137] - 2026-11-23
 
 ### Fixed
