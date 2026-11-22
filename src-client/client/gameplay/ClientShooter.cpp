@@ -1094,7 +1094,7 @@ void enable() {
             bool gameplay = inGameplay();
             bool gunHeld = down && gameplay && heldGun().has_value();
             bool itemFrameInteraction = down && gameplay && (gunHeld || hasMainHandGun()) && targetsItemFrame();
-            if (aim::mouse(down, gameplay, gunHeld, itemFrameInteraction)) event.cancel();
+            if (aim::mouse(down && !itemFrameInteraction, gameplay, gunHeld && !itemFrameInteraction)) event.cancel();
             return;
         }
         if (event.actionButtonId() != MouseAction::ActionLeft) return;
