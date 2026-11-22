@@ -102,6 +102,7 @@
 #include "model/GeoModel.h"
 #include "model/GunModelRules.h"
 #include "model/LaserBeam.h"
+#include "model/PackItemTransforms.h"
 #include "model/AttachmentPlacement.h"
 #include "model/ScopeWindow.h"
 #include "model/ScopePerformance.h"
@@ -370,6 +371,7 @@ int   loggedRevision = -1;
 std::optional<model::RenderResourceKey> resourceKey;
 uint64_t resourceSerial = 0;
 uint64_t firstPersonResourceSerial = 0;
+std::optional<uint64_t> firstPersonAttachmentDrawSerial, firstPersonAmmoDrawSerial;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonFallbackSerial;
 std::optional<uint64_t> thirdPersonAttachmentDrawSerial, thirdPersonAmmoDrawSerial;
 std::optional<uint64_t> thirdPersonLaserSerial, thirdPersonLaserFailureSerial, thirdPersonNonHandSerial;
@@ -2358,6 +2360,38 @@ bool drawWorldItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context
     return drawn;
 }
 
+bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context) {
+    auto world = shooter::worldToken();
+    auto& client = context.mClientInstance;
+    if (!world || !shooter::ownsClient(&client)) return false;
+    auto* player = client.getLocalPlayer();
+    if (!player) return false;
+    auto identity = nbt::readItemIdentity(player->getSelectedItem());
+    if (!identity || identity->kind == pack::ItemKind::Gun) return false;
+
+    auto& screen = context.mScreenContext;
+    auto textures = client.getTextureGroup();
+    auto buffers = screen.tessellator.mBufferResourceService.lock();
+    auto key = gunResourceKey(client, world, textures.get(), buffers.get());
+    std::lock_guard lock(cacheMutex);
+    auto const& packs = TaczMod::getInstance().gunPacks();
+    if (!ensureRenderResourceScope(key, packs)) return false;
+
+    bool attachment = identity->kind == pack::ItemKind::Attachment;
+    auto* visual = attachment ? attachmentVisualFor(client, identity->id, false) : ammoVisualFor(client, packs, identity->id);
+    if (!visual || (attachment && visual->vertices.empty())) return false;
+    auto placement = attachment ? model::firstPersonAttachmentPlacement() : model::firstPersonAmmoPlacement();
+    auto base = screen.camera.worldMatrixStack->top()._m.get();
+    if (!drawWorldItem(renderer, context, *player, *visual, base * placement)) return false;
+
+    auto& drawSerial = attachment ? firstPersonAttachmentDrawSerial : firstPersonAmmoDrawSerial;
+    if (drawSerial != resourceSerial) {
+        drawSerial = resourceSerial;
+        logger().info("[fp-item] first draw kind={} id={}", attachment ? "attachment" : "ammo", identity->id.toString());
+    }
+    return true;
+}
+
 bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
     ItemContextFlags flags, bool mainHand, pack::ResourceId const& id, GunVisual& visual, glm::mat4 const& placement,
     char const* kind, std::optional<uint64_t>& drawSerial) {
@@ -2550,6 +2584,7 @@ LL_TYPE_INSTANCE_HOOK(
     try {
         auto handBase=consumeHandTurn(context.mClientInstance,context.mScreenContext); // validate PRE-push, once
         if (drawGun(*this, context, handBase)) return; // replaces the vanilla hand and held item, as TACZ does
+        if (drawFirstPersonPackItem(*this, context)) return;
     } catch (std::exception const& e) {
         logger().error("First-person gun render failed: {}", e.what());
     } catch (...) {
