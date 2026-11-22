@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.125] - 2026-11-22
+
+### Fixed
+- Replaced the empirical `-90°` third-person yaw with the exact Bedrock-to-Java hand basis conversion (`Rz(-20°) * Rx(90°) * Rz(-60°) * Rx(-90°) * Ry(180°)`), undoing Bedrock's hardcoded 2D held-item rotation (`Rz(60°) * Rx(-90°) * Rz(20°)`) before applying Java `ItemInHandLayer`'s `Rx(-90°) * Ry(180°)` transform.
+
 ## [0.4.124] - 2026-11-22
 
 ### Fixed
