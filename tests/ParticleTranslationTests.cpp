@@ -46,7 +46,7 @@ TEST_CASE("TACZ 1.2.0 muzzle flash and smoke translate from the default gun pack
     };
     constexpr std::array particles{
         Particle{"muzzle_flash", "particle/flash_strip", "particles_add", "test_pack"},
-        Particle{"muzzle_flash_smoke", "particle/smoke_strip", "particles_blend", "test_pack-lit-blend"},
+        Particle{"muzzle_flash_smoke", "particle/smoke_strip", "particles_add", "test_pack-lit-add"},
     };
     for (auto const& particle : particles) {
         CAPTURE(std::string_view(particle.name));
