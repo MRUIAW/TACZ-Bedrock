@@ -2468,12 +2468,14 @@ LL_TYPE_INSTANCE_HOOK(
         auto identity = gunState ? std::nullopt : nbt::readItemIdentity(*item);
         auto& stack = context.mScreenContext.camera.worldMatrixStack.get();
         if ((gunState || identity) && !stack.stack->empty()) {
-            auto position = actor->getInterpolatedPosition(context.mFrameAlpha);
-            auto camera = context.mImpl->mCameraPosition.get();
+            // Bedrock supplies the camera-relative render position, including pickup motion.
+            auto const& position = entityRenderData.position.get();
             auto bobSpin = model::droppedItemBobSpin(static_cast<float>(itemActor.mAge) + context.mFrameAlpha,
                 itemActor.mBobOffs);
-            auto base = glm::translate(stack.top()._m.get(),
-                {position.x - camera.x, position.y - camera.y, position.z - camera.z});
+            auto base = glm::translate(stack.top()._m.get(), {position.x, position.y, position.z});
+            // The pickup animation also shrinks the item actor as it approaches the collector.
+            auto scale = std::lerp(itemActor.mScalePrev, itemActor.mScale, context.mFrameAlpha);
+            base = glm::scale(base, glm::vec3(scale));
             base = glm::translate(base, {0, bobSpin.y, 0});
             DroppedPlacement dropped{glm::rotate(base, bobSpin.yawRad, {0, 1, 0}), bobSpin.y};
             if (gunState) {
