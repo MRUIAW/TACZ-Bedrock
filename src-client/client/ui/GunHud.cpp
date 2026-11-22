@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -822,6 +823,22 @@ LL_TYPE_INSTANCE_HOOK(PackSlotBatch,ll::memory::HookPriority::Normal,InventoryIt
         logger().info("[item-icons] batch id={} native={} selected=Default world={}",identity->id.toString(),static_cast<int>(native),shooter::worldToken());
     return UIBatchType::Default;
 }
+float effectiveControlAlpha(UIControl const& owner) {
+    float alpha=1.f;
+    std::array<UIControl const*,32> seen{};
+    std::shared_ptr<UIControl> ancestor;
+    auto current=&owner;
+    for (size_t depth=0;current && depth<seen.size();++depth) {
+        auto end=seen.begin()+depth;
+        if (std::find(seen.begin(),end,current)!=end) break;
+        seen[depth]=current;
+        float controlAlpha=current->mAlpha;
+        if (std::isfinite(controlAlpha)) alpha*=std::clamp(controlAlpha,0.f,1.f);
+        ancestor=current->mParent.lock();
+        current=ancestor.get();
+    }
+    return alpha;
+}
 LL_TYPE_INSTANCE_HOOK(PackSlotIcon,ll::memory::HookPriority::Normal,InventoryItemRenderer,&InventoryItemRenderer::$render,void,
     MinecraftUIRenderContext& context,IClientInstance& client,UIControl& owner,int pass) {
     // This common slot renderer serves hotbar/inventory/container slots. No
@@ -851,11 +868,13 @@ LL_TYPE_INSTANCE_HOOK(PackSlotIcon,ll::memory::HookPriority::Normal,InventoryIte
                     logger().info("[item-icons] entry screen={} id={} slot={}",client.getScreenName(),identity ? identity->id.toString() : "none",path.value_or("missing"));
             }
             if (path) {
+                float alpha=effectiveControlAlpha(owner);
+                if (alpha<=0.f) return;
                 std::lock_guard lock(cacheMutex);
                 if (bindImages(context)) {
                     owner._setCachedPosition();
                     auto pos=owner.mCachedPosition.get(),size=owner.mSize.get();
-                    if (size.x>0 && size.y>0 && image(context,*path,pos,size,White,owner.mAlpha)) {
+                    if (size.x>0 && size.y>0 && image(context,*path,pos,size,White,alpha)) {
                         if (iconScreens.insert(client.getScreenName()+":"+*path).second) logger().info("[item-icons] rendered screen={} path={} pos=({}, {}) size=({}, {})",
                             client.getScreenName(),*path,pos.x,pos.y,size.x,size.y);
                         auto count=++iconDrawCounts[client.getScreenName()+":"+*path];
