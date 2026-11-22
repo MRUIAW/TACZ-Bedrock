@@ -82,6 +82,17 @@ void checkMatrix(glm::mat4 const& actual, glm::mat4 const& expected) {
     }
 }
 
+glm::mat4 bedrockItemRotation() {
+    auto rotation = glm::rotate(glm::mat4(1.f), glm::radians(60.f), {0.f, 0.f, 1.f});
+    rotation = glm::rotate(rotation, glm::radians(-90.f), {1.f, 0.f, 0.f});
+    return glm::rotate(rotation, glm::radians(20.f), {0.f, 0.f, 1.f});
+}
+
+glm::mat4 javaItemInHandLayerRotation() {
+    auto const rotation = glm::rotate(glm::mat4(1.f), glm::radians(-90.f), {1.f, 0.f, 0.f});
+    return glm::rotate(rotation, glm::radians(180.f), {0.f, 1.f, 0.f});
+}
+
 model::GeoModel rotatedHandModel() {
     return model::parseGeoModel(pack::parseJsonText(R"({
         "format_version": "1.12.0",
@@ -199,18 +210,28 @@ TEST_CASE("Third-person attachment placement applies the Java item display trans
     CHECK(model::thirdPersonAttachmentPlacement() == translation * scale * model::thirdPersonHandBasis());
 }
 
-TEST_CASE("Default third-person hand alignment rotates negative Z to positive X") {
+TEST_CASE("Default third-person hand alignment has zero translation and rotation") {
     CHECK(model::handAlignmentMatrix({}) == glm::mat4(1.f));
 
     auto const alignment = model::defaultThirdPersonHandAlignment();
     CHECK(alignment.translation == glm::vec3(0.f));
-    CHECK(alignment.rotationDeg == glm::vec3(0.f, -90.f, 0.f));
+    CHECK(alignment.rotationDeg == glm::vec3(0.f));
+    CHECK(model::handAlignmentMatrix(alignment) == glm::mat4(1.f));
+}
 
-    auto const forward = model::handAlignmentMatrix(alignment) * glm::vec4(0.f, 0.f, -1.f, 0.f);
-    CHECK(forward.x == doctest::Approx(1.f).epsilon(1e-6));
-    CHECK(forward.y == doctest::Approx(0.f).epsilon(1e-6));
-    CHECK(forward.z == doctest::Approx(0.f).epsilon(1e-6));
-    CHECK(forward.w == doctest::Approx(0.f).epsilon(1e-6));
+TEST_CASE("Third-person hand basis conversion is a proper rotation from Bedrock to Java") {
+    auto const rotation = model::bedrockToJavaThirdPersonHandRotation();
+    checkMatrix(glm::transpose(rotation) * rotation, glm::mat4(1.f));
+    CHECK(glm::determinant(glm::mat3(rotation)) == doctest::Approx(1.f).epsilon(1e-6));
+    checkMatrix(bedrockItemRotation() * rotation, javaItemInHandLayerRotation());
+}
+
+TEST_CASE("Third-person Java hand matrix preserves world translation and replaces the Bedrock item transform") {
+    auto const translation = glm::translate(glm::mat4(1.f), {1.5f, -2.f, 0.75f});
+    auto const scale = glm::scale(glm::mat4(1.f), glm::vec3(0.3515625f));
+    auto const rawWorldMatrix = translation * scale * bedrockItemRotation();
+
+    checkMatrix(model::thirdPersonJavaHandMatrix(rawWorldMatrix), translation * javaItemInHandLayerRotation());
 }
 
 TEST_CASE("Third-person hand alignment prepends translation and XYZ rotation to gun and attachment placement") {
