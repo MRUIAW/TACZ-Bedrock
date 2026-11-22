@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.128] - 2026-11-22
+
+### Fixed
+- Third-person laser beams now reflect live refit HSV slider color previews in real time before closing the refit screen.
+- Dropped 3D TaCZ items now use Bedrock's animated `ActorRenderData::position` and shrinking scale, restoring the pickup fly-to-player animation.
+- Right-clicking an item frame (`minecraft:frame` / `minecraft:glow_frame`) while holding a gun now passes through to Bedrock's native interaction instead of triggering ADS, matching Java `ClientPreventGunClick`.
+- Near-muzzle bullet tracers now render immediately from client-simulated positions before the native bullet actor enters the render queue, and upload both windings of the double-layered `basic_bullet` geometry for full `NO_CULL` additive glow.
+
 ## [0.4.127] - 2026-11-22
 
 ### Added
