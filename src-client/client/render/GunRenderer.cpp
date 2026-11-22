@@ -111,6 +111,7 @@
 #include "model/BulletHole.h"
 #include "model/GeoModel.h"
 #include "model/GunModelRules.h"
+#include "model/ItemCardMesh.h"
 #include "model/ItemFrameTransform.h"
 #include "model/LaserBeam.h"
 #include "model/PackItemTransforms.h"
@@ -1122,19 +1123,42 @@ GunVisual* ammoVisualFor(IClientInstance& client, pack::GunPackRegistry const& p
     if (!inserted) return asset.failed || asset.noModel ? nullptr : &asset;
     try {
         auto loaded = pack::loadAmmoModelAssets(packs, id);
-        if (!loaded) {
-            asset.noModel = true;
-            return nullptr;
+        std::string png;
+        std::string textureName;
+        if (loaded) {
+            asset.model = std::move(loaded->model);
+            asset.thirdPersonScale = loaded->thirdPersonScale;
+            asset.groundScale = loaded->groundScale;
+            asset.fixedScale = loaded->fixedScale;
+            png = std::move(loaded->png);
+            textureName = "ammo/" + loaded->textureId.ns + "/" + loaded->textureId.path;
+        } else {
+            auto icon = pack::itemIcon(packs, {pack::ItemKind::Ammo, id});
+            if (!icon) {
+                asset.noModel = true;
+                return nullptr;
+            }
+            auto bytes = packs.readFile(*icon, pack::ResourceLookup::Direct);
+            if (!bytes || bytes->empty() || bytes->size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+                throw std::runtime_error("ammo icon PNG missing or invalid");
+            }
+            int w = 0, h = 0;
+            std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+                stbi_load_from_memory(reinterpret_cast<stbi_uc const*>(bytes->data()), static_cast<int>(bytes->size()),
+                    &w, &h, nullptr, 4), stbi_image_free);
+            if (!pixels) throw std::runtime_error("ammo icon PNG decode failed");
+            asset.model = model::buildItemIconGeoModel({pixels.get(), static_cast<size_t>(w) * h * 4}, w, h);
+            asset.thirdPersonScale = {0.55f, 0.55f, 0.55f};
+            asset.groundScale = {0.5f, 0.5f, 0.5f};
+            asset.fixedScale = {1.0f, 1.0f, 1.0f};
+            png = std::move(*bytes);
+            textureName = "ammo_2d/" + id.ns + "/" + id.path;
         }
-        asset.model = std::move(loaded->model);
-        asset.thirdPersonScale = loaded->thirdPersonScale;
-        asset.groundScale = loaded->groundScale;
-        asset.fixedScale = loaded->fixedScale;
         asset.rigid = model::compileRigidGunModel(asset.model);
         if (asset.rigid.groups.empty()) throw std::runtime_error("empty ammo mesh");
         model::evaluateBoneFrame(asset.model, asset.rigid, {},
             [](model::Bone const&, model::Bone const*) { return model::Visit::Draw; }, asset.frame);
-        if (!uploadTexture(client, loaded->png, "ammo/" + loaded->textureId.ns + "/" + loaded->textureId.path, asset)) {
+        if (!uploadTexture(client, png, textureName, asset)) {
             throw std::runtime_error("ammo texture upload failed");
         }
         return &asset;
