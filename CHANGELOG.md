@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.139] - 2026-11-23
+
+### Fixed
+- Applied two-handed third-person gun arm poses to the local player even in first-person perspective so first-person real-time player shadows (e.g. under Arke shaders) and reflections show the proper two-handed holding and ADS stance.
+
+### Added
+- Runtime LabPBR (`*_n.png` / `*_s.png`) loading and Bedrock PBR conversion (`src/model/LabPbrConverter.h`) for gun, attachment, slot-adapter, and ammo textures: converts LabPBR 1.3 normal and specular maps in memory to Bedrock tangent-space Normal and MERS textures, attaches them to `BedrockTexture::mBedrockNormalTextureData` / `mBedrockMERSTextureData`, and uploads companion `_n`/`_s` textures with full lifecycle cleanup.
+
 ## [0.4.138] - 2026-11-23
 
 ### Fixed
