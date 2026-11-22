@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.130] - 2026-11-22
+
+### Fixed
+- Flipped item-frame 3D models by 180° around Y to match Java `ItemFrameRenderer`'s outward facing direction and increased wall clearance from `1/16` to `2.5/16` blocks so framed guns, attachments, and ammo sit cleanly in front of the frame backplate.
+
 ## [0.4.129] - 2026-11-22
 
 ### Added
