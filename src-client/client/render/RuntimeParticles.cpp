@@ -174,9 +174,17 @@ std::shared_ptr<ParticleEffectInfo> makeEffect(pack::TranslatedParticle const& p
     SemVersionConstant snowstormVersion;
     snowstormVersion.mMajor = 1;
     snowstormVersion.mMinor = 10;
+    snowstormVersion.mPatch = 0;
     snowstormVersion.mValidVersion = true;
     SemVersion format(snowstormVersion);
-    MinEngineVersion minEngine(format);
+
+    // The smoke direction expression needs a Molang engine version that supports math.acos.
+    SemVersionConstant engineVersion;
+    engineVersion.mMajor = 1;
+    engineVersion.mMinor = 21;
+    engineVersion.mPatch = 0;
+    engineVersion.mValidVersion = true;
+    MinEngineVersion minEngine{SemVersion(engineVersion)};
     ConstDeserializeDataParams params(json, format, minEngine);
     ParticleSystem::ParticleEffectData_Legacy legacy;
     legacy.mName = particle.identifier;
@@ -264,14 +272,17 @@ bool syncLocked(IClientInstance& client, uint64_t worldToken) {
 
 void setVariable(MolangVariableMap& variables, char const* name, float value) {
     HashedString key(name);
-    variables.setMolangVariable(key.getHash(), key.c_str(), MolangScriptArg(value), false);
+    variables.setMolangVariable(key.getHash(), key.c_str(), MolangScriptArg(value));
 }
 
 void setSmokeDirections(MolangVariableMap& variables, std::optional<pack::WorldSmokeDirections> const& directions) {
     auto count = directions ? std::min(directions->count, directions->bases.size()) : 0;
+    auto angleMode = count && directions->angleMode;
+    auto spread = count ? directions->spread : 0.f;
+    if (angleMode) spread = std::clamp(directions->spread, 0.f, 179.9f);
     setVariable(variables, "smoke_dir_n", static_cast<float>(count));
-    setVariable(variables, "smoke_angle_mode", count && directions->angleMode ? 1.f : 0.f);
-    setVariable(variables, "smoke_spread", count ? directions->spread : 0.f);
+    setVariable(variables, "smoke_angle_mode", angleMode ? 1.f : 0.f);
+    setVariable(variables, "smoke_spread", spread);
     auto setVector = [&](char const* prefix, std::size_t index, glm::vec3 value) {
         auto name = std::string(prefix) + char('0' + index) + "_x";
         setVariable(variables, name.c_str(), value.x);
