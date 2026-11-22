@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.133] - 2026-11-22
+
+### Fixed
+- Parsed Java TaCZ 1.2.0 `smoke_directions`, `smoke_spread_angle`, `smoke_direction`, and `smoke_spread` from both gun display `muzzle_flash` and muzzle attachment data (with attachment priority and `smoke_hider` / `smoke_speed_scale` / `smoke_count_scale` multipliers), transforming up to 4 configured local directions into world space and falling back to uniform 360° spherical diffusion (`smoke_spread=180`) when unconfigured.
+- Fixed first-person muzzle smoke spawning at world origin `(0, 0, 0)` because `ScreenContext::camera.mPosition` is zeroed in the first-person hand pass; now anchors to the real world camera/eye position plus camera-to-world rotated `muzzleOffsetCache` (`tracerView`) and emits for silenced muzzles unless `smoke_hider <= 0`.
+
 ## [0.4.132] - 2026-11-22
 
 ### Fixed
