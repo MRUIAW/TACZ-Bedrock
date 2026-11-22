@@ -734,6 +734,12 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
     read(j, "state_machine", display.stateMachine);
     if (auto* params = object(j, "state_machine_param")) display.stateMachineParam = *params;
     read(j, "use_default_animation", display.useDefaultAnimation);
+    read(j, "third_person_animation", display.thirdPersonAnimation);
+    // Match Java Character.isWhitespace (used by StringUtils.defaultIfBlank) over UTF-8.
+    static std::regex const javaWhitespace(R"((?:[\x09-\x0d\x1c-\x20]|\xe1\x9a\x80|\xe2\x80[\x80-\x86\x88-\x8a\xa8\xa9]|\xe2\x81\x9f|\xe3\x80\x80)*)");
+    if (std::regex_match(display.thirdPersonAnimation, javaWhitespace)) {
+        display.thirdPersonAnimation = "empty";
+    }
     read(j, "iron_zoom", display.ironZoom);
     read(j, "zoom_model_fov", display.zoomModelFov);
     read(j, "model_fov", display.modelFov);

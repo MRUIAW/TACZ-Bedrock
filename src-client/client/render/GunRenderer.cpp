@@ -99,6 +99,7 @@
 #include "client/gameplay/ClientAim.h"
 #include "client/render/PlayerArms.h"
 #include "client/render/SkinTextureSource.h"
+#include "client/render/ThirdPersonPose.h"
 #include "client/ui/RefitScreen.h"
 #include "gun/ItemFrameRules.h"
 #include "gun/SlotAdapters.h"
@@ -2888,6 +2889,7 @@ void enable() {
     enableSkinTextureSource(); // idempotent, including mod re-enable
     if (!thirdPersonHooked) thirdPersonHooked = ThirdPersonGunHook::hook() == 0;
     logger().info("[3p-gun] ItemInHandRenderer::renderItem hook={}", thirdPersonHooked);
+    enableThirdPersonPose();
     if (!droppedItemHooked) droppedItemHooked = DroppedItemHook::hook() == 0;
     logger().info("[drop-render] ItemRenderer::$render hook={}", droppedItemHooked);
     if (!itemFrameHooked) itemFrameHooked = ItemFrameGunHook::hook() == 0;
@@ -2902,6 +2904,7 @@ void disable() {
     if (shellCommandListener) ll::event::EventBus::getInstance().removeListener(shellCommandListener);
     shellCommandListener=nullptr;
     disableCameraBones();
+    disableThirdPersonPose();
     if (thirdPersonHooked) ThirdPersonGunHook::unhook();
     thirdPersonHooked = false;
     if (droppedItemHooked) DroppedItemHook::unhook();
