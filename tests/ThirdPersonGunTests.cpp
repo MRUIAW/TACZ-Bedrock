@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "gun/ItemFrameRules.h"
 #include "model/AmmoVisual.h"
 #include "model/ThirdPersonTransform.h"
 #include "pack/AttachmentAssets.h"
@@ -127,6 +128,20 @@ void checkLocatorOrigin(model::GeoModel const& geo, glm::mat4 const& placement, 
 }
 
 } // namespace
+
+TEST_CASE("Item frame block names match exact Bedrock frame names") {
+    CHECK(gun::isItemFrameBlockName("minecraft:frame"));
+    CHECK(gun::isItemFrameBlockName("frame"));
+    CHECK(gun::isItemFrameBlockName("minecraft:glow_frame"));
+    CHECK(gun::isItemFrameBlockName("glow_frame"));
+
+    CHECK_FALSE(gun::isItemFrameBlockName(""));
+    CHECK_FALSE(gun::isItemFrameBlockName("minecraft:item_frame"));
+    CHECK_FALSE(gun::isItemFrameBlockName("minecraft:stone"));
+    CHECK_FALSE(gun::isItemFrameBlockName("minecraft:frame_extra"));
+    CHECK_FALSE(gun::isItemFrameBlockName("FRAME"));
+    CHECK_FALSE(gun::isItemFrameBlockName("other:frame"));
+}
 
 TEST_CASE("Third-person gun rendering requires a world pass without first-person or UI flags") {
     constexpr std::uint8_t firstPersonPass = 1 << 0;
