@@ -85,7 +85,6 @@ LL_TYPE_INSTANCE_HOOK(
     auto client = ll::service::getClientInstance();
     if (!client || !shooter::ownsClient(&*client)) return;
     bool local = client->getLocalPlayer() == &player;
-    if (local && client->getOptions().getPlayerViewPerspective() == 0) return;
 
     auto const& packs = TaczMod::getInstance().gunPacks();
     auto const* entry = packs.gun(gun->gunId);
