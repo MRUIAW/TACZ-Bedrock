@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.145] - 2026-11-23
+
+### Fixed
+- Fixed runtime muzzle smoke invisibility by emitting `tacz:muzzle_flash_smoke` (`direction: "outwards"`) with an empty native `MolangVariableMap`, avoiding C++ `MolangScriptArg` ABI mismatch when Bedrock evaluates `v.smoke_*` variables.
+- Fixed first-person offhand TaCZ item interception when holding a non-TaCZ item or empty main hand: Bedrock calls `ItemInHandRenderer::renderItem` with `renderingMainHand = true` and `flags = 0x21` inside native `renderFirstPerson`, so offhand interception now matches any TaCZ item during `inNativeFirstPersonRender`.
+- Restored `LaserDraw` to its original `0.4.139` state and removed redundant `_n`/`_s` Raw PBR uploads per Arke developer guidance (aligning MERS subsurface mapping to `(B - 65) * 255 / 190`).
+
 ## [0.4.144] - 2026-11-23
 
 ### Fixed
