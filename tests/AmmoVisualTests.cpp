@@ -55,6 +55,32 @@ TEST_CASE("ammo companion is versioned independently of bullet drive") {
     CHECK_FALSE(a::decode("")); CHECK_FALSE(a::decode(std::string(16385,'x')));
     CHECK_FALSE(a::decode("{\"v\":1}"));
 }
+TEST_CASE("ammo tracer size defaults to one and is read from messages and gun data") {
+    auto message = visualIdentity();
+    CHECK(message.tracerSize == 1.f);
+    message.serial = 7;
+    message.runtime = 9;
+    message.life = 80;
+    message.tracerSize = 2.5f;
+
+    auto const encoded = a::encode(message);
+    auto json = nlohmann::json::parse(encoded);
+    REQUIRE(json.contains("tracer_size"));
+    CHECK(json["tracer_size"] == 2.5f);
+    auto const decoded = a::decode(encoded);
+    REQUIRE(decoded);
+    CHECK(decoded->tracerSize == 2.5f);
+
+    json.erase("tracer_size");
+    auto const legacy = a::decode(json.dump());
+    REQUIRE(legacy);
+    CHECK(legacy->tracerSize == 1.f);
+
+    auto const bullet = pack::parseGunData(pack::parseJsonText(R"({"bullet": {"tracer_size": 2.5}})"));
+    CHECK(bullet.bullet.tracerSize == 2.5f);
+    auto const extraDamage = pack::parseGunData(pack::parseJsonText(R"({"bullet": {"extra_damage": {"tracer_size": 1.5}}})"));
+    CHECK(extraDamage.bullet.tracerSize == 1.5f);
+}
 TEST_CASE("ammo Java rotation and pose") {
     CHECK(a::lightProbe({1,2,3}).y==doctest::Approx(2.+double(.0625f*.85f)));
     a::Rotation r; r.launch({1,0,0}); CHECK(r.yaw==doctest::Approx(90)); CHECK(r.pitch==0);

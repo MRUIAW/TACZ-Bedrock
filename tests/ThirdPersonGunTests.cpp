@@ -278,6 +278,20 @@ TEST_CASE("Third-person hold animation uses the unaimed pose at full aim") {
     checkVector(hold.leftArm, unaimed.leftArm);
 }
 
+TEST_CASE("Third-person minigun holds at hip level through full aim") {
+    constexpr float headPitchDeg = 15.f;
+    constexpr float headYawDeg = -20.f;
+    auto const unaimed = model::computeThirdPersonArmPose("minigun", headPitchDeg, headYawDeg, 0.f);
+    auto const aimed = model::computeThirdPersonArmPose("minigun", headPitchDeg, headYawDeg, 1.f);
+
+    REQUIRE(unaimed.valid);
+    REQUIRE(aimed.valid);
+    CHECK(unaimed.rightArm.x == doctest::Approx(-glm::degrees(0.1f)).epsilon(1e-6));
+    CHECK(unaimed.leftArm.x == doctest::Approx(-glm::degrees(1.f)).epsilon(1e-6));
+    CHECK(aimed.rightArm == unaimed.rightArm);
+    CHECK(aimed.leftArm == unaimed.leftArm);
+}
+
 TEST_CASE("Unknown third-person animations use the default aim pose") {
     auto const aimed = model::computeThirdPersonArmPose("default", 15.f, -20.f, 1.f);
     auto const unknown = model::computeThirdPersonArmPose("unknown", 15.f, -20.f, 1.f);
@@ -577,7 +591,7 @@ TEST_CASE("Fixed placement maps a rotated fixed locator to the origin with non-u
     checkVector(model::matrixBasisScale(placement), {scale[0], scale[1], scale[2]});
 }
 
-TEST_CASE("TACZ 1.2.0 HK416D display loads hand, ground, fixed, and offhand settings from the gun pack") {
+TEST_CASE("TACZ 1.2.0 HK416D display loads hand, ground, fixed, offhand, and hotbar settings") {
     std::vector<std::unique_ptr<pack::PackSource>> packs;
     packs.push_back(pack::openFolderPack(defaultPackPath()));
     pack::GunPackRegistry registry;
@@ -597,6 +611,11 @@ TEST_CASE("TACZ 1.2.0 HK416D display loads hand, ground, fixed, and offhand sett
     CHECK(display->offhandShow.pos == std::array{3.f, 20.f, 3.5f});
     CHECK(display->offhandShow.rotate == std::array{0.f, 0.f, 60.f});
     CHECK(display->offhandShow.scale == std::array{0.5f, 0.5f, 0.5f});
+    REQUIRE(display->hotbarShow.contains(0));
+    auto const& hotbar = display->hotbarShow.at(0);
+    CHECK(hotbar.pos == std::array{-3.f, 20.f, 3.f});
+    CHECK(hotbar.rotate == std::array{-180.f, 0.f, 120.f});
+    CHECK(hotbar.scale == std::array{0.5f, 0.5f, 0.5f});
 
     REQUIRE(display->model);
     auto const geometry = registry.readFile(pack::assetPath(*display->model, "geo_models", ".json"));
@@ -613,6 +632,25 @@ TEST_CASE("TACZ 1.2.0 HK416D display loads hand, ground, fixed, and offhand sett
     auto const fixed = model::fixedPlacement(geo, display->transformScale.fixed);
     checkLocatorOrigin(geo, fixed, "fixed");
     checkVector(model::matrixBasisScale(fixed), glm::vec3(1.2f));
+}
+
+TEST_CASE("TACZ 1.2.0 Deagle display defaults its third-person animation and loads hotbar settings") {
+    std::vector<std::unique_ptr<pack::PackSource>> packs;
+    packs.push_back(pack::openFolderPack(defaultPackPath()));
+    pack::GunPackRegistry registry;
+    registry.load(std::move(packs), [](auto const&) {}, [](auto const&) {});
+
+    auto const* gun = registry.gun({"tacz", "deagle"});
+    REQUIRE(gun);
+    REQUIRE(gun->index.display);
+    auto const* display = registry.gunDisplay(*gun->index.display);
+    REQUIRE(display);
+    CHECK(display->thirdPersonAnimation == "default");
+    REQUIRE(display->hotbarShow.contains(0));
+    auto const& hotbar = display->hotbarShow.at(0);
+    CHECK(hotbar.pos == std::array{-5.f, 13.f, -2.f});
+    CHECK(hotbar.rotate == std::array{-90.f, -35.f, 90.f});
+    CHECK(hotbar.scale == std::array{0.5f, 0.5f, 0.5f});
 }
 
 TEST_CASE("TACZ 1.2.0 556x45 ammo model assets load and align in hand, ground, and fixed placements") {

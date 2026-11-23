@@ -43,10 +43,11 @@ TEST_CASE("TACZ 1.2.0 muzzle flash and smoke translate from the default gun pack
         char const* texturePath;
         char const* bedrockMaterial;
         char const* runtimeDirectory;
+        bool hasSbmSmokeDirection;
     };
     constexpr std::array particles{
-        Particle{"muzzle_flash", "particle/flash_strip", "particles_add", "test_pack"},
-        Particle{"muzzle_flash_smoke", "particle/smoke_strip", "particles_add", "test_pack-lit-add"},
+        Particle{"muzzle_flash", "particle/flash_strip", "particles_add", "test_pack", false},
+        Particle{"muzzle_flash_smoke", "particle/smoke_strip", "particles_add", "test_pack-lit-add", true},
     };
     for (auto const& particle : particles) {
         CAPTURE(std::string_view(particle.name));
@@ -60,6 +61,7 @@ TEST_CASE("TACZ 1.2.0 muzzle flash and smoke translate from the default gun pack
         REQUIRE(translated);
         CHECK(translated->identifier == id.toString());
         CHECK(translated->bedrockMaterial == particle.bedrockMaterial);
+        CHECK(translated->hasSbmSmokeDirection == particle.hasSbmSmokeDirection);
         pack::ResourceId const textureId{"tacz", particle.texturePath};
         CHECK(translated->textureId == textureId);
         auto const runtimeTexturePath = std::string("textures/particle/tacz_runtime/")
@@ -77,10 +79,38 @@ TEST_CASE("TACZ 1.2.0 muzzle flash and smoke translate from the default gun pack
             } else if (name.starts_with("minecraft:")) {
                 auto const translatedComponent = components.find(name);
                 REQUIRE(translatedComponent != components.end());
-                CHECK(*translatedComponent == component);
+                if (particle.hasSbmSmokeDirection && name == "minecraft:emitter_shape_sphere") {
+                    auto expected = component;
+                    expected["direction"] = "outwards";
+                    CHECK(*translatedComponent == expected);
+                } else {
+                    CHECK(*translatedComponent == component);
+                }
             }
         }
     }
+}
+
+TEST_CASE("Directed smoke components use emitter direction and spread variables") {
+    auto const baseComponents = pack::parseJsonText(R"({
+        "minecraft:emitter_shape_sphere": {"radius": 0.1, "direction": "outwards"}
+    })");
+    auto const components = pack::makeDirectedSmokeComponents(baseComponents);
+    auto const& sphere = components.at("minecraft:emitter_shape_sphere");
+    auto const& direction = sphere.at("direction");
+    REQUIRE(direction.is_array());
+    constexpr std::array axes{"v.sdx", "v.sdy", "v.sdz"};
+    REQUIRE(direction.size() == axes.size());
+    for (std::size_t i = 0; i < axes.size(); ++i) {
+        CAPTURE(axes[i]);
+        REQUIRE(direction[i].is_string());
+        auto const& expression = direction[i].get_ref<std::string const&>();
+        CHECK(expression.find(axes[i]) != std::string::npos);
+        CHECK(expression.find("v.ssp") != std::string::npos);
+    }
+    auto const json = components.dump();
+    CHECK(json.find("math.acos") == std::string::npos);
+    CHECK(json.find("smoke_dir_n") == std::string::npos);
 }
 
 TEST_CASE("Gun pack particle materials map to Bedrock materials") {
