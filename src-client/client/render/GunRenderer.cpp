@@ -445,6 +445,7 @@ struct LaserResources {
     std::weak_ptr<mce::TextureGroup> owner;
     TextureVariant texture;
     std::optional<mce::MaterialPtr> additiveMaterial;
+    std::optional<mce::MaterialPtr> firstPersonMaterial;
     bool failed = false;
     bool loggedSubmission = false;
 };
@@ -485,6 +486,7 @@ void releaseFirstPersonResources(char const* reason) {
 // unload the Raw resource.
 void releaseGunVisuals(char const* reason) {
     laserResources.additiveMaterial.reset();
+    laserResources.firstPersonMaterial.reset();
     laserResources.meshes.clear();
     laserResources.texture = {};
     if (auto owner = laserResources.owner.lock(); owner && laserResources.location) {
@@ -1620,6 +1622,27 @@ mce::MaterialPtr const* laserAdditiveMaterial(int lighting) {
     return native ? &*material : nullptr;
 }
 
+mce::MaterialPtr const* laserFirstPersonMaterial(int lighting) {
+    auto& material = laserResources.firstPersonMaterial;
+    bool firstLookup = !material;
+    if (firstLookup) {
+        material.emplace(mce::RenderMaterialGroup::common(), HashedString{"lightning"});
+    }
+    auto* info = material->mRenderMaterialInfoPtr.get();
+    auto* native = info ? info->mPtr.get() : nullptr;
+    if (firstLookup) {
+        if (native) {
+            logger().info("[laser-material] 1p material={} src={} dst={} blend={} depthWrite={} backend={}",
+                native->mFullMaterialName.get(), static_cast<int>(native->blendStateDescription->blendSource),
+                static_cast<int>(native->blendStateDescription->blendDestination), native->blendStateDescription->enableBlend,
+                static_cast<int>(native->depthStencilStateDescription->depthWriteMask), lighting);
+        } else {
+            logger().warn("[laser-material] 1p material=lightning group=common backend={} unresolved", lighting);
+        }
+    }
+    return native ? &*material : nullptr;
+}
+
 void uploadLaserTexture(IClientInstance& client) {
     auto png = TaczMod::getInstance().gunPacks().readFile(
         "assets/tacz/textures/entity/beam.png", pack::ResourceLookup::Direct);
@@ -1696,8 +1719,8 @@ struct LaserDraw {
             auto* light = client.getLightTexture();
             if (!light) return;
             int lighting = resourceKey->lighting;
-            if (!firstPerson && model::laser::usesAdditiveMaterial(lighting)) {
-                material = laserAdditiveMaterial(lighting);
+            if (model::laser::usesAdditiveMaterial(lighting)) {
+                material = firstPerson ? laserFirstPersonMaterial(lighting) : laserAdditiveMaterial(lighting);
             }
             additive = material != nullptr;
             if (!additive) {
@@ -1765,8 +1788,9 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
     }
     if (draw.submitted && !laserResources.loggedSubmission) {
         laserResources.loggedSubmission = true;
-        logger().info("[laser-beam] submitted {} beam(s) gun={} world={} backend={} path=held-blend",
-            draw.submitted, pose.gun->toString(), pose.world, resourceKey->lighting);
+        logger().info("[laser-beam] submitted {} beam(s) gun={} world={} backend={} path={}",
+            draw.submitted, pose.gun->toString(), pose.world, resourceKey->lighting,
+            draw.additive ? "lightning" : "held-blend");
     }
 }
 
