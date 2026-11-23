@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.150] - 2026-11-24
+
+### Fixed
+- Aligned first-person muzzle smoke spread and spawn position with Java TaCZ 1.2.0: switched unconfigured 360-degree smoke back to native Bedrock `"direction": "outwards"` (unit-length radial velocity instead of unnormalized random vectors), zeroed world-space sphere `offset` while advancing the first-person spawn origin along the barrel (`muzzle_flash_offset / 16 + 0.12`), and scaled first-person smoke initial speed by `firstPersonWorldParticleScale` alongside smoke size so puffs no longer clump at the muzzle.
+
 ## [0.4.149] - 2026-11-23
 
 ### Fixed
