@@ -148,7 +148,7 @@ void uploadParticleTexture(pack::GunPackRegistry const& packs, pack::TranslatedP
     auto byteCount = size_t(width) * size_t(height) * 4;
     if (particle.bedrockMaterial == "particles_add"
         && particle.componentsJson.contains("minecraft:particle_appearance_lighting")) {
-        constexpr int targetAlpha = 135;
+        constexpr int targetAlpha = 180;
         int maxAlpha = 0;
         for (size_t i = 3; i < byteCount; i += 4) maxAlpha = std::max(maxAlpha, int(pixels.get()[i]));
         if (maxAlpha > 0 && maxAlpha <= 96) {
@@ -188,12 +188,7 @@ std::shared_ptr<ParticleEffectInfo> makeEffect(pack::TranslatedParticle const& p
     snowstormVersion.mValidVersion = true;
     SemVersion format(snowstormVersion);
 
-    SemVersionConstant engineVersion;
-    engineVersion.mMajor = 1;
-    engineVersion.mMinor = 21;
-    engineVersion.mPatch = 0;
-    engineVersion.mValidVersion = true;
-    MinEngineVersion minEngine{SemVersion(engineVersion)};
+    MinEngineVersion minEngine(format);
     ConstDeserializeDataParams params(json, format, minEngine);
     ParticleSystem::ParticleEffectData_Legacy legacy;
     legacy.mName = particle.identifier;
@@ -349,10 +344,11 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
         if (!system) return false;
 
         auto speed = std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f;
+        auto smokeSize = std::isfinite(smokeScale) && smokeScale > 0.f ? smokeScale : 0.f;
         auto makeVariables = [&](float count) {
             auto variables = MolangSerializer::deserializeVariableMap(Json::Value(Json::ValueType::ArrayValue));
             if (!variables) throw std::runtime_error("native empty Molang map creation failed");
-            setVariable(*variables, "smoke_size", std::isfinite(smokeScale) && smokeScale > 0.f ? smokeScale : 0.f);
+            setVariable(*variables, "smoke_size", smokeSize);
             setVariable(*variables, "smoke_vel", speed);
             setVariable(*variables, "smoke_count", count);
             return variables;
@@ -384,21 +380,25 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
             }
             if (!directedEffect->emitted) {
                 directedEffect->emitted = true;
-                logger().info("[runtime-particle] emitted directed id={} dirs={} perDirCount={:.1f} spread={:.2f} pos=({:.2f},{:.2f},{:.2f})",
-                    directedEffect->name.getString(), count, perDirCount, linearSpread, pos.x, pos.y, pos.z);
+                logger().info("[runtime-particle] emitted directed id={} dirs={} perDirCount={:.1f} spread={:.2f} "
+                    "size={:.2f} vel={:.2f} count={:.1f} pos=({:.2f},{:.2f},{:.2f})",
+                    directedEffect->name.getString(), count, perDirCount, linearSpread, smokeSize, speed,
+                    perDirCount * static_cast<float>(count), pos.x, pos.y, pos.z);
             }
             return true;
         }
 
-        auto variables = makeVariables(std::isfinite(smokeParticleCount) ? smokeParticleCount : 0.f);
+        auto particleCount = std::isfinite(smokeParticleCount) ? smokeParticleCount : 0.f;
+        auto variables = makeVariables(particleCount);
         setVariable(*variables, "muzzle_scale", std::isfinite(muzzleScale) ? muzzleScale : 1.f);
         setVariable(*variables, "muzzle_speed", speed);
         auto& base = particle->base;
         system->addParticleEffect(base.name, pos, *variables);
         if (!base.emitted) {
             base.emitted = true;
-            logger().info("[runtime-particle] emitted id={} mode=outwards pos=({:.2f},{:.2f},{:.2f})",
-                base.name.getString(), pos.x, pos.y, pos.z);
+            logger().info("[runtime-particle] emitted id={} mode=outwards "
+                "size={:.2f} vel={:.2f} count={:.1f} pos=({:.2f},{:.2f},{:.2f})",
+                base.name.getString(), smokeSize, speed, particleCount, pos.x, pos.y, pos.z);
         }
         return true;
     } catch (std::exception const& e) {
