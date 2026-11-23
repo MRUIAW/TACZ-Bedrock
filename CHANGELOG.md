@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.143] - 2026-11-23
+
+### Fixed
+- Rewrote the Java SBM `v.smoke_dir_n` direction template in `ParticleTranslation.cpp` into native Bedrock `"outwards"` (for unconfigured 360° smoke) plus a `_directed` companion using a minimal 3-variable expression (`sdx`/`sdy`/`sdz`/`ssp`), emitting one split emitter per configured muzzle smoke direction.
+- Changed `GunDisplay::thirdPersonAnimation` default from `"empty"` to `"default"` (fixing `tacz:deagle` and other guns omitting the field) and implemented Java's `"minigun"` hip-level third-person pose.
+- Switched first-person laser beams to Bedrock's built-in `common()/lightning` material (`SourceAlpha / One` additive, `depthWrite = 1`, unlit fullbright) so lasers stay bright in unlit rooms at night while rendering in front of clouds under Arke shader packs.
+- Improved tracer visibility and length in both vanilla and Arke by parsing `bullet.tracer_size`, using simulated interpolated positions/post-step velocities with a 1-tick server endpoint hold, and drawing a full-bright core + additive halo with a 2.5px minimum projected midpoint width.
+
+### Added
+- First-person offhand handling (hides offhand TaCZ guns like Java; renders offhand attachments and ammo with their 3D or 2D-extruded pack models) and third-person `hotbar_show` rendering for unselected hotbar guns slung on the player's body.
+
 ## [0.4.142] - 2026-11-23
 
 ### Added
