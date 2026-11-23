@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.149] - 2026-11-23
+
+### Fixed
+- Removed the `targetAlpha = 180` alpha boost on runtime lit-additive muzzle smoke textures so `smoke_strip.png` keeps its exact Java `64/255` opacity and no longer stacks into an opaque white cloud during sustained fire.
+- Hidden offhand attachments and ammo in both first-person and third-person views when the player's main hand holds a TaCZ gun (matching Java while preserving `offhand_show` slung offhand guns).
+- Mapped invalid `(0, 0)` XY pixels in LabPBR `*_n.png` normal maps to flat tangent-space normals `(128, 128, 255)` instead of extreme sideways normals.
+
 ## [0.4.148] - 2026-11-23
 
 ### Fixed
