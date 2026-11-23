@@ -399,7 +399,8 @@ std::optional<model::RenderResourceKey> resourceKey;
 uint64_t resourceSerial = 0;
 uint64_t firstPersonResourceSerial = 0;
 std::optional<uint64_t> firstPersonAttachmentDrawSerial, firstPersonAmmoDrawSerial;
-std::optional<uint64_t> firstPersonOffhandSerial;
+std::optional<uint64_t> firstPersonOffhandSerial, firstPersonOffhandProbeSerial;
+thread_local bool inNativeFirstPersonRender = false;
 std::optional<uint64_t> firstPersonSmokeSerial;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonFallbackSerial;
 std::optional<uint64_t> thirdPersonOffhandDrawSerial;
@@ -445,7 +446,6 @@ struct LaserResources {
     std::weak_ptr<mce::TextureGroup> owner;
     TextureVariant texture;
     std::optional<mce::MaterialPtr> additiveMaterial;
-    std::optional<mce::MaterialPtr> firstPersonMaterial;
     bool failed = false;
     bool loggedSubmission = false;
 };
@@ -486,7 +486,6 @@ void releaseFirstPersonResources(char const* reason) {
 // unload the Raw resource.
 void releaseGunVisuals(char const* reason) {
     laserResources.additiveMaterial.reset();
-    laserResources.firstPersonMaterial.reset();
     laserResources.meshes.clear();
     laserResources.texture = {};
     if (auto owner = laserResources.owner.lock(); owner && laserResources.location) {
@@ -1622,27 +1621,6 @@ mce::MaterialPtr const* laserAdditiveMaterial(int lighting) {
     return native ? &*material : nullptr;
 }
 
-mce::MaterialPtr const* laserFirstPersonMaterial(int lighting) {
-    auto& material = laserResources.firstPersonMaterial;
-    bool firstLookup = !material;
-    if (firstLookup) {
-        material.emplace(mce::RenderMaterialGroup::common(), HashedString{"lightning"});
-    }
-    auto* info = material->mRenderMaterialInfoPtr.get();
-    auto* native = info ? info->mPtr.get() : nullptr;
-    if (firstLookup) {
-        if (native) {
-            logger().info("[laser-material] 1p material={} src={} dst={} blend={} depthWrite={} backend={}",
-                native->mFullMaterialName.get(), static_cast<int>(native->blendStateDescription->blendSource),
-                static_cast<int>(native->blendStateDescription->blendDestination), native->blendStateDescription->enableBlend,
-                static_cast<int>(native->depthStencilStateDescription->depthWriteMask), lighting);
-        } else {
-            logger().warn("[laser-material] 1p material=lightning group=common backend={} unresolved", lighting);
-        }
-    }
-    return native ? &*material : nullptr;
-}
-
 void uploadLaserTexture(IClientInstance& client) {
     auto png = TaczMod::getInstance().gunPacks().readFile(
         "assets/tacz/textures/entity/beam.png", pack::ResourceLookup::Direct);
@@ -1707,7 +1685,6 @@ struct LaserDraw {
     ItemInHandRenderer& renderer;
     BaseActorRenderContext& context;
     Actor& actor;
-    bool firstPerson = false;
     mce::MaterialPtr const* material = nullptr;
     bool additive = false;
     size_t submitted = 0;
@@ -1720,7 +1697,7 @@ struct LaserDraw {
             if (!light) return;
             int lighting = resourceKey->lighting;
             if (model::laser::usesAdditiveMaterial(lighting)) {
-                material = firstPerson ? laserFirstPersonMaterial(lighting) : laserAdditiveMaterial(lighting);
+                material = laserAdditiveMaterial(lighting);
             }
             additive = material != nullptr;
             if (!additive) {
@@ -1757,7 +1734,6 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
     if (laserResources.failed) return;
     auto& client = context.mClientInstance;
     LaserDraw draw{renderer, context, player};
-    draw.firstPerson = true;
     try {
         int bone = visual.laserBone;
         if (bone >= 0 && visual.frame.parentVisible[bone]) {
@@ -1790,7 +1766,7 @@ void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& contex
         laserResources.loggedSubmission = true;
         logger().info("[laser-beam] submitted {} beam(s) gun={} world={} backend={} path={}",
             draw.submitted, pose.gun->toString(), pose.world, resourceKey->lighting,
-            draw.additive ? "lightning" : "held-blend");
+            draw.additive ? model::laser::AdditiveMaterial : "held-blend");
     }
 }
 
@@ -2772,7 +2748,8 @@ bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContex
     if (offhand && firstPersonOffhandSerial != resourceSerial) {
         firstPersonOffhandSerial = resourceSerial;
         auto kind = identity.kind == pack::ItemKind::Gun ? "gun" : attachment ? "attachment" : "ammo";
-        logger().info("[fp-offhand] handled kind={} id={}", kind, identity.id.toString());
+        logger().info("[fp-offhand] handled kind={} id={} native={}",
+            kind, identity.id.toString(), hand == FirstPersonHand::NativeOffhand);
     }
     if (identity.kind == pack::ItemKind::Gun) return false;
 
@@ -2906,6 +2883,20 @@ bool drawItemFrameStandaloneItem(BaseActorRenderContext& context, pack::ItemIden
         [&](ScreenContext& screen) { frame.setupLighting(screen); })) return false;
     logItemFrameDraw(attachment ? "attachment" : "ammo", identity.id.toString(), frame);
     return true;
+}
+
+void probeNativeFirstPersonItem(BaseActorRenderContext& context, ItemStack const& item, uint8_t flags,
+    bool renderingMainHand, uint64_t world) {
+    auto& client = context.mClientInstance;
+    if (!world || !shooter::ownsClient(&client)) return;
+    auto textures = client.getTextureGroup();
+    auto buffers = context.mScreenContext.tessellator.mBufferResourceService.lock();
+    auto key = gunResourceKey(client, world, textures.get(), buffers.get());
+    std::lock_guard lock(cacheMutex);
+    if (!ensureRenderResourceScope(key, TaczMod::getInstance().gunPacks()) || firstPersonOffhandProbeSerial == resourceSerial) return;
+    firstPersonOffhandProbeSerial = resourceSerial;
+    logger().info("[fp-offhand-probe] renderItem mainHand={} flags=0x{:x} item={}",
+        renderingMainHand, flags, item.isNull() ? "minecraft:air" : item.getTypeName());
 }
 
 void probeThirdPersonNonHand(BaseActorRenderContext& context, ItemStack const& item, uint8_t flags,
@@ -3058,10 +3049,12 @@ LL_TYPE_INSTANCE_HOOK(
     };
     auto flags = static_cast<uint8_t>(itemFlags);
     auto world = shooter::worldToken();
-    if ((flags & static_cast<uint8_t>(ItemContextFlags::FirstPersonPass)) && !renderingMainHand) {
+    if (inNativeFirstPersonRender) probeNativeFirstPersonItem(renderContext, item, flags, renderingMainHand, world);
+    if ((inNativeFirstPersonRender || (flags & static_cast<uint8_t>(ItemContextFlags::FirstPersonPass)))
+        && !renderingMainHand) {
         if (handleFirstPersonOffhand(*this, renderContext, entity, item, FirstPersonHand::NativeOffhand, world)) return;
     }
-    if (!model::isThirdPersonWorldPass(flags)) return nativeDraw();
+    if (inNativeFirstPersonRender || !model::isThirdPersonWorldPass(flags)) return nativeDraw();
     if (!world) return nativeDraw();
     bool inHand = flags & static_cast<uint8_t>(ItemContextFlags::InHand);
     if (inHand && renderContext.mImpl && shooter::ownsClient(&renderContext.mClientInstance) && entity.isPlayer()) {
@@ -3131,6 +3124,10 @@ LL_TYPE_INSTANCE_HOOK(
         auto pose = anim::snapshot();
         // A gun draw may already have succeeded before a skin draw fails.
         if (!model::canUseGunRenderResources(world, pose.world, pose.gun.has_value())) {
+            struct NativeFirstPersonScope {
+                bool previous = std::exchange(inNativeFirstPersonRender, true);
+                ~NativeFirstPersonScope() { inNativeFirstPersonRender = previous; }
+            } nativeFirstPersonScope;
             return origin(context, previousProjection, flags);
         }
     }
