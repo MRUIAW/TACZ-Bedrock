@@ -240,7 +240,10 @@ BulletData parseBullet(json const& j) {
     read(j, "life", bullet.life);
     read(j, "bullet_amount", bullet.bulletAmount);
     read(j, "damage", bullet.damage);
-    if (auto* extra = object(j, "extra_damage")) bullet.extraDamage = parseExtraDamage(*extra);
+    if (auto* extra = object(j, "extra_damage")) {
+        bullet.extraDamage = parseExtraDamage(*extra);
+        read(*extra, "tracer_size", bullet.tracerSize);
+    }
     read(j, "speed", bullet.speed);
     read(j, "gravity", bullet.gravity);
     read(j, "knockback", bullet.knockback);
@@ -249,6 +252,8 @@ BulletData parseBullet(json const& j) {
     if (auto it = j.find("ignite"); it != j.end() && !it->is_null()) bullet.ignite = parseIgnite(*it);
     read(j, "ignite_entity_time", bullet.igniteEntityTime);
     read(j, "tracer_count_interval", bullet.tracerCountInterval);
+    read(j, "tracer_size", bullet.tracerSize);
+    if (!std::isfinite(bullet.tracerSize)) bullet.tracerSize = 1;
     if (auto* explosion = object(j, "explosion")) bullet.explosion = parseExplosion(*explosion);
     return bullet;
 }

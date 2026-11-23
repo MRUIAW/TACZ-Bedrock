@@ -138,12 +138,16 @@ struct Message {
     bool removed=false,tracer=false;
     std::string ammo,gun,display;
     glm::dvec3 velocity{};
+    float tracerSize=1;
+    std::optional<glm::dvec3> tracerEnd;
 };
 inline std::string encode(Message const& m) {
     nlohmann::json j={{"v",1},{"serial",m.serial},{"runtime",m.runtime},{"unique",m.unique},
         {"owner",m.owner},{"dimension",m.dimension},{"age",m.age},{"life",m.life},
         {"removed",m.removed},{"tracer",m.tracer},{"ammo",m.ammo},{"gun",m.gun},{"display",m.display},
         {"velocity",{m.velocity.x,m.velocity.y,m.velocity.z}}};
+    if (m.tracerSize!=1) j["tracer_size"]=m.tracerSize;
+    if (m.tracerEnd) j["tracer_end"]={m.tracerEnd->x,m.tracerEnd->y,m.tracerEnd->z};
     return j.dump();
 }
 inline std::optional<Message> decode(std::string_view bytes) {
@@ -157,8 +161,22 @@ inline std::optional<Message> decode(std::string_view bytes) {
         m.owner=j.at("owner"); m.dimension=j.at("dimension"); m.age=j.at("age"); m.life=j.at("life");
         m.removed=j.at("removed"); m.ammo=j.at("ammo"); m.gun=j.at("gun"); m.display=j.at("display");
         m.tracer=j.value("tracer",false);
+        if (auto size=j.find("tracer_size");size!=j.end()) {
+            if (!size->is_number()) return {};
+            m.tracerSize=size->get<float>();
+            if (!std::isfinite(m.tracerSize)) return {};
+        }
         auto const& v=j.at("velocity"); if (!v.is_array() || v.size()!=3) return {};
         for (int i=0;i<3;++i) { m.velocity[i]=v[i].get<double>(); if (!std::isfinite(m.velocity[i])) return {}; }
+        if (auto end=j.find("tracer_end");end!=j.end()) {
+            if (!m.removed || !end->is_array() || end->size()!=3) return {};
+            glm::dvec3 position;
+            for (int i=0;i<3;++i) {
+                position[i]=(*end)[i].get<double>();
+                if (!std::isfinite(position[i])) return {};
+            }
+            m.tracerEnd=position;
+        }
         if (!m.serial || !m.runtime || m.age<0 || m.life<1) return {};
         return m;
     } catch (...) { return {}; }

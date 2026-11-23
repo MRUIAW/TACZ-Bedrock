@@ -60,6 +60,7 @@ struct BulletData {
     Ignite                       ignite;
     int                          igniteEntityTime    = 2;    // seconds
     int                          tracerCountInterval = -1;   // -1: no tracers
+    float                        tracerSize          = 1;    // width multiplier
     std::optional<ExplosionData> explosion;
 };
 

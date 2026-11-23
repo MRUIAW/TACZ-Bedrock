@@ -246,7 +246,7 @@ void tick(ClientLevel& level) {
                 b.spawn.motion.age==0 && b.motion.age<b.motion.life-1);
             water = actor && native::bulletInWater(actor->getDimensionBlockSource(),position); return water;
         });
-        if (alive) ammo::afterDrive(b.spawn.serial,b.spawn.runtime,b.spawn.unique,b.previous,b.motion.pos);
+        if (alive) ammo::afterDrive(b.spawn.serial,b.spawn.runtime,b.spawn.unique,b.previous,b.motion.pos,b.motion.vel,b.motion.age);
         bool canDrive = driver.available && static_cast<bool>(interpolator);
         glm::dvec3 half{};
         if (actor) {

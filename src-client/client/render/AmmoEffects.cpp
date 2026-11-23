@@ -23,6 +23,7 @@
 #include "ll/api/memory/Hook.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
+#include "mc/client/gui/GuiData.h"
 #include "mc/client/multiplayer/ClientLevel.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/gui/screens/ScreenContext.h"
@@ -179,28 +180,28 @@ struct Visual {
     glm::vec3 tracerColour{1};
     glm::dvec3 velocity{};
     glm::dvec3 simPrevPos{},simPos{};
-    int rotationAge=-1,particleAge=-1;
+    int rotationAge=-1,particleAge=-1,simAge=-1;
     uint64_t seen=0;
     bool driven=false,diagnostic=false,drawLogged=false;
-    bool hasSimPos=false,actorRemoved=false;
+    bool actorRemoved=false;
     f::CaptureGate firstGate;
     gun::tracer::FirstPersonLock firstTracer;
     model::tracerdiag::Shot tracerDiagnostic;
     bool velocityFallback=true;
 
     void markRemoved() {
-        hasSimPos=false;
         actorRemoved=true;
     }
 };
 struct Asset {
-    bool failed=false,tracer=false;
+    bool failed=false;
     glm::vec3 colour{1};
     pack::LoadedAmmoModel cpu;
     std::optional<mce::TexturePtr> texture;
     std::unique_ptr<ResourceLocation> location;
     std::weak_ptr<mce::TextureGroup> owner;
     std::map<int,std::unique_ptr<mce::Mesh>> meshes; // sampled sky0..15
+    std::unique_ptr<mce::Mesh> tracerHalo,tracerCore;
 };
 struct State {
     std::map<uint64_t,Visual> visuals;
@@ -250,7 +251,7 @@ f::Identity firstIdentity(Visual const& v) {
 void release() {
     state.tracerAdditiveMaterial.reset();
     for (auto& [key,asset]:state.assets) {
-        asset->meshes.clear(); asset->texture.reset();
+        asset->meshes.clear(); asset->tracerHalo.reset(); asset->tracerCore.reset(); asset->texture.reset();
         if (auto owner=asset->owner.lock();owner && asset->location) owner->unloadTexture(*asset->location,false);
     }
     state.assets.clear(); state.resources.reset(); state.tracerFailed=false;
@@ -524,7 +525,6 @@ Asset* assetFor(Visual const& v,IClientInstance& client,bool tracer=false) {
     if (!inserted) return it->second->failed ? nullptr : it->second.get();
     it->second=std::make_unique<Asset>(); auto& asset=*it->second;
     try {
-        asset.tracer=tracer;
         auto const& packs = TaczMod::getInstance().gunPacks();
         if (tracer) {
             asset.colour=v.tracerColour;
@@ -565,27 +565,36 @@ mce::MaterialPtr const* tracerAdditiveMaterial(int lighting) {
     return info && info->mPtr.get() ? &*material : nullptr;
 }
 
-mce::Mesh& meshFor(Asset& asset,ScreenContext& screen,int sky) {
-    auto [it,inserted]=asset.meshes.try_emplace(sky);
-    if (!inserted) return *it->second;
-    auto vertices=model::packedRepeatUVQuads(asset.cpu.vertices);
-    // Match energySwirl's double-sided halo and core with reversed copies of each quad.
-    size_t vertexCount=vertices.size()*(asset.tracer ? 2 : 1);
+std::unique_ptr<mce::Mesh> uploadMesh(ScreenContext& screen,std::span<model::Vertex const> vertices,
+    int sky,glm::vec3 colour,float alpha,bool twoSided,float widthScale=1.f) {
+    size_t vertexCount=vertices.size()*(twoSided ? 2 : 1);
     Tessellator batch(screen.tessellator.mBufferResourceService);
-    batch.begin({},mce::PrimitiveMode::QuadList,int(vertexCount),false); batch.color(asset.colour.r,asset.colour.g,asset.colour.b,1);
+    batch.begin({},mce::PrimitiveMode::QuadList,int(vertexCount),false); batch.color(colour.r,colour.g,colour.b,alpha);
     auto emit=[&](model::Vertex const& v,float normalSign) {
-        batch.mNextUV[0]=v.uv; batch.mNextUV[1]=a::lightUV(asset.tracer ? 15 : sky);
+        batch.mNextUV[0]=v.uv; batch.mNextUV[1]=a::lightUV(sky);
         batch.mNextNormal=glm::vec4(v.normal*normalSign,0); batch.mNextPBRTextureIdx=65535;
-        batch.vertex(v.pos.x,v.pos.y,v.pos.z);
+        batch.vertex(v.pos.x*widthScale,v.pos.y*widthScale,v.pos.z);
     };
     for (size_t q=0;q<vertices.size();q+=4) {
         for (size_t k=0;k<4;++k) emit(vertices[q+k],1.f);
-        if (asset.tracer) for (size_t k=4;k-- > 0;) emit(vertices[q+k],-1.f);
+        if (twoSided) for (size_t k=4;k-- > 0;) emit(vertices[q+k],-1.f);
     }
     constexpr auto fields=static_cast<SupplementaryFieldAutoGenerationMode>(3);
-    it->second=std::make_unique<mce::Mesh>(batch.end(Tessellator::UploadMode::Buffered,"tacz ammo",fields));
-    if (!it->second->isValid() || it->second->mMeshData->mTangents->size()!=vertexCount) throw std::runtime_error("ammo mesh/tangents invalid");
-    return *it->second;
+    auto mesh=std::make_unique<mce::Mesh>(batch.end(Tessellator::UploadMode::Buffered,"tacz ammo",fields));
+    if (!mesh->isValid() || mesh->mMeshData->mTangents->size()!=vertexCount) throw std::runtime_error("ammo mesh/tangents invalid");
+    return mesh;
+}
+mce::Mesh& meshFor(Asset& asset,ScreenContext& screen,int sky) {
+    auto& mesh=asset.meshes[sky];
+    if (!mesh) mesh=uploadMesh(screen,model::packedRepeatUVQuads(asset.cpu.vertices),sky,asset.colour,1.f,false);
+    return *mesh;
+}
+void prepareTracerMeshes(Asset& asset,ScreenContext& screen) {
+    // These UVs are already in the packed range. Use the original atlas faces.
+    auto vertices=std::span<model::Vertex const>(asset.cpu.vertices);
+    // Soften the wider halo and keep the white core texels at full opacity.
+    if (!asset.tracerHalo) asset.tracerHalo=uploadMesh(screen,vertices.first<24>(),15,asset.colour,.40f,true,1.5f);
+    if (!asset.tracerCore) asset.tracerCore=uploadMesh(screen,vertices.last<24>(),15,asset.colour,1.f,true);
 }
 struct MatrixScope {
     MatrixStack::MatrixStackRef ref;
@@ -612,10 +621,27 @@ void beginTick(ClientLevel& level) {
         if (world!=state.world || m.dimension!=state.dimension) continue;
         if (m.removed) {
             cancelFirstLocked(m.serial,f::DropReason::Removed); state.firstSegments.forget(m.serial);
-            finishDiagnostic(m.serial,"server-remove"); state.visuals.erase(m.serial); continue;
+            finishDiagnostic(m.serial,"server-remove");
+            auto it=state.visuals.find(m.serial);
+            if (it==state.visuals.end() || it->second.message.removed ||
+                it->second.message.runtime!=m.runtime || it->second.message.unique!=m.unique) continue;
+            if (m.tracerEnd && (m.tracer || state.tracerForce)) {
+                // A hit and its spawn can arrive in one tick. Draw the confirmed
+                // endpoint for this tick even after the native actor is gone.
+                auto& v=it->second;
+                v.markRemoved();
+                v.message=m;
+                v.seen=state.tick;
+                v.velocity=m.velocity;
+                v.velocityFallback=false;
+                v.rotation.launch(m.velocity);
+            } else {
+                state.visuals.erase(it);
+            }
+            continue;
         }
         auto [it,created]=state.visuals.try_emplace(m.serial); auto& v=it->second;
-        if (!created && (v.message.runtime!=m.runtime || v.message.unique!=m.unique || m.age<v.message.age)) continue;
+        if (!created && (v.message.removed || v.message.runtime!=m.runtime || v.message.unique!=m.unique || m.age<v.message.age)) continue;
         v.message=m; v.seen=state.tick;
         if (auto* d=state.diagnostic.find(m.serial,m.runtime,m.unique);d && !d->metadataApplied) {
             d->metadataApplied=true;
@@ -652,6 +678,11 @@ void endTick(ClientLevel& level) {
     sync(player->getDimensionId());
     for (auto it=state.visuals.begin();it!=state.visuals.end();) {
         auto& v=it->second;
+        if (v.message.removed) {
+            if (v.seen!=state.tick) it=state.visuals.erase(it);
+            else ++it;
+            continue;
+        }
         if (state.tick-v.seen>uint64_t(std::max(1,v.message.life-v.message.age))+2) {
             cancelFirstLocked(it->first,f::DropReason::Expired); state.firstSegments.forget(it->first);
             finishDiagnostic(it->first,"visual-expire"); it=state.visuals.erase(it); continue;
@@ -723,7 +754,7 @@ void beforeDrive(uint64_t serial,uint64_t runtime,int64_t unique,Actor* actor,gl
         }
     }
 }
-void afterDrive(uint64_t serial,uint64_t runtime,int64_t unique,glm::dvec3 previous,glm::dvec3 position) {
+void afterDrive(uint64_t serial,uint64_t runtime,int64_t unique,glm::dvec3 previous,glm::dvec3 position,glm::dvec3 velocity,int age) {
     std::lock_guard lock(mutex);
     auto it=state.visuals.find(serial);
     if (it==state.visuals.end()) return;
@@ -731,7 +762,8 @@ void afterDrive(uint64_t serial,uint64_t runtime,int64_t unique,glm::dvec3 previ
     if (v.actorRemoved || v.message.runtime!=runtime || v.message.unique!=unique) return;
     v.simPrevPos=previous;
     v.simPos=position;
-    v.hasSimPos=true;
+    v.velocity=velocity;
+    v.simAge=age;
 }
 void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
     if (!shooter::worldToken() || !shooter::ownsClient(&context.mClientInstance) || !context.mImpl) return;
@@ -750,15 +782,19 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
     auto* moving=static_cast<MovingBlockActorRenderer*>(renderers[BlockActorRendererId::MovingBlock].get());
     auto const& material=lighting && moving ? moving->mBlockMaterials[int(BlockRenderLayer::RenderlayerBlend)].get() : context.mItemInHandRenderer.mMatBlendBlock.get();
     auto camera=context.mImpl->mCameraPosition.get(); auto base=stack.top()._m.get();
+    auto const& projection=screen.camera.projectionMatrixStack.get();
+    auto const& view=screen.camera.viewMatrixStack.get();
+    auto gui=client.getGuiData();
+    auto screenHeight=gui->mScreenSizeDataValid ? gui->mScreenSizeData->clientScreenSize.get().y : 0.f;
     for (auto& [serial,v]:state.visuals) {
-        if (v.actorRemoved) continue;
-        auto* actor=resolve(*level,v);
+        auto const& tracerEnd=v.message.tracerEnd;
+        if (v.actorRemoved && !tracerEnd) continue;
+        auto* actor=v.actorRemoved ? nullptr : resolve(*level,v);
         if (actor && actor->mRemoved) { v.markRemoved(); continue; }
         bool actorDrawable=actor && renderer.mActorRenderQueue->find(gsl::not_null<Actor*>{actor})!=renderer.mActorRenderQueue->end();
         bool drawTracer=(v.message.tracer || state.tracerForce) && !state.tracerFailed;
-        if (!actorDrawable && !(drawTracer && v.hasSimPos && v.message.dimension==state.dimension)) continue;
-        auto position=actorDrawable ? actor->getInterpolatedPosition(context.mFrameAlpha)
-            : native(glm::mix(v.simPrevPos,v.simPos,double(context.mFrameAlpha)));
+        if (!actorDrawable && !(drawTracer && (tracerEnd || v.simAge>=0))) continue;
+        auto actorPosition=actorDrawable ? actor->getInterpolatedPosition(context.mFrameAlpha) : Vec3{};
         auto& region=actorDrawable ? actor->getDimensionBlockSource() : player->getDimensionBlockSource();
         if (drawTracer) try {
             auto* owner=level->fetchEntity(ActorUniqueID{v.message.owner},false);
@@ -767,6 +803,18 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                 auto head=vector(owner->getHeadPos());
                 auto eye=head+vector(owner->getInterpolatedPosition(context.mFrameAlpha))-vector(owner->getPosition());
                 bool first=owner==player && glm::length(vector(camera)-eye)<.75;
+                // Draw from the same simulation that produced the velocity, even
+                // when the native actor is visible and still interpolating a placement.
+                auto position=vector(actorPosition);
+                auto age=v.message.age;
+                if (tracerEnd) position=*tracerEnd;
+                else if (v.simAge>=0) {
+                    position=glm::mix(v.simPrevPos,v.simPos,double(context.mFrameAlpha));
+                    age=v.simAge;
+                }
+                auto eyeDistance=glm::length(position-eye);
+                auto headDistance=glm::length(position-head);
+                auto speed=glm::length(v.velocity);
                 // No camera-mode accessor is used elsewhere in this client; retain
                 // the existing near-eye fallback. Snapshot at first eligible render,
                 // before the Java age/distance visibility gate, independently per bullet.
@@ -776,48 +824,59 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                         v.firstTracer.capture(muzzle->tracerView,rotation.x,rotation.z);
                     }
                 }
-                auto beam=gun::tracer::beam(std::max(v.rotationAge,v.message.age),glm::length(vector(position)-eye),glm::length(v.velocity),first,1,
-                    glm::length(vector(position)-head),state.tracerFirstPerson);
-                // A missing current muzzle sample is retried on the next draw;
-                // do not permanently lock a fabricated zero offset.
+                auto beam=gun::tracer::beam(age,eyeDistance,speed,first,v.message.tracerSize,headDistance,state.tracerFirstPerson);
                 bool submitted=false;
-                if (beam.visible && (!first || v.firstTracer.locked)) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
-                    auto& mesh=meshFor(*tracer,screen,15);
+                auto renderWidth=beam.width;
+                if (beam.visible) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
+                    prepareTracerMeshes(*tracer,screen);
                     auto const* additive=tracerAdditiveMaterial(lighting);
                     BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
-                    ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,additive!=nullptr,*light,Vec2{1,1},Vec4{0,0,0,0});
+                    ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,true,*light,Vec2{1,1},Vec4{0,0,0,0});
                     auto yaw=float(v.rotation.previousYaw+(v.rotation.yaw-v.rotation.previousYaw)*context.mFrameAlpha);
                     auto pitch=float(v.rotation.previousPitch+(v.rotation.pitch-v.rotation.previousPitch)*context.mFrameAlpha);
-                    auto pose=first ? v.firstTracer.transform(glm::length(vector(position)-eye)) : glm::mat4(1);
+                    auto pose=first && v.firstTracer.locked ? v.firstTracer.transform(eyeDistance) : glm::mat4(1);
                     pose=glm::rotate(pose,glm::radians(yaw-180.f),glm::vec3(0,1,0));
                     pose=glm::rotate(pose,glm::radians(pitch),glm::vec3(1,0,0));
                     pose=glm::translate(pose,gun::tracer::beamTranslation(first,beam.length));
-                    pose=glm::scale(pose,glm::vec3(float(beam.width),float(beam.width),float(beam.length)));
-                    MatrixScope matrix(stack);
-                    matrix.ref.mat->_m=glm::translate(base,glm::vec3(position.x-camera.x,position.y-camera.y,position.z-camera.z))*pose;
-                    Texture texture=*tracer->texture;
-                    auto vertices=uint(mesh.mMeshData->mPositions->size());
-                    if (additive) {
-                        mesh.renderMesh(screen,*additive,texture,0,vertices,OffscreenCaptureDescription{},nullptr);
-                    } else {
-                        model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
-                        mesh.renderMesh(screen,material,texture,0,vertices,OffscreenCaptureDescription{},nullptr);
+                    auto transform=glm::translate(base,glm::vec3(position-vector(camera)))*pose;
+                    if (screenHeight>0 && !projection.stack->empty() && !view.stack->empty()) {
+                        auto const& p=projection.top()._m.get();
+                        auto center=p*view.top()._m.get()*transform*glm::vec4(0,0,0,1);
+                        auto pixelsPerBlock=.5*screenHeight*std::abs(p[1][1]);
+                        // A subpixel core can disappear along most of the streak.
+                        // Apply the coverage floor before the pack's size multiplier.
+                        if (pixelsPerBlock>0 && center.w>0 && std::isfinite(center.w))
+                            renderWidth=std::max(renderWidth,2.5*center.w/pixelsPerBlock*v.message.tracerSize);
                     }
+                    MatrixScope matrix(stack);
+                    matrix.ref.mat->_m=glm::scale(transform,glm::vec3(float(renderWidth),float(renderWidth),float(beam.length)));
+                    Texture texture=*tracer->texture;
+                    auto drawLayer=[&](mce::Mesh const& mesh,mce::MaterialPtr const& layerMaterial) {
+                        mesh.renderMesh(screen,layerMaterial,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
+                    };
+                    {
+                        std::optional<model::hole::SingleBlockScope> flags;
+                        if (lighting && moving) flags.emplace(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
+                        drawLayer(*tracer->tracerCore,material);
+                        if (!additive) drawLayer(*tracer->tracerHalo,material);
+                    }
+                    if (additive) drawLayer(*tracer->tracerHalo,*additive);
                     submitted=true;
                     if (state.diagnostics.insert("tracer-backend:"+std::to_string(lighting)).second) {
-                        log().info("[tracer-model] backend={} path={} vertices={} texture=basic_bullet.png",
-                            lighting,additive ? "additive" : "blend-fallback",vertices);
+                        log().info("[tracer-model] backend={} halo={} core=depth-writing-blend texture=basic_bullet.png",
+                            lighting,additive ? "additive" : "blend-fallback");
                     }
                 }
-                if (actorDrawable && v.tracerDiagnostic.active && std::chrono::steady_clock::now()<state.tracerDeadline && firstActorValid(v,actor,client)) {
+                if (v.tracerDiagnostic.active && std::chrono::steady_clock::now()<state.tracerDeadline &&
+                    (tracerEnd || v.simAge>=0 || (actorDrawable && firstActorValid(v,actor,client)))) {
                     // Interpolated position spans previous/current simulation ticks.
                     // The constant -1 cancels in deltas; never divide by frame count or wall-clock FPS.
-                    auto sample=v.tracerDiagnostic.observe(submitted,double(state.tick)-1+double(context.mFrameAlpha),vector(position));
-                    if (sample.emit) log().info("[tracer-diag] serial={} age={} tick={} alpha={} line={} speedPerTick={} eyeDistance={} headDistance={} length={} width={} visible={} first={} locked={} fallback={} submitted={} deltaValid={} deltaTicks={} delta=({},{},{}) deltaDistance={} displacementPerTick={} backend={}",
-                        serial,std::max(v.rotationAge,v.message.age),state.tick,context.mFrameAlpha,v.tracerDiagnostic.lines,
-                        glm::length(v.velocity),glm::length(vector(position)-eye),glm::length(vector(position)-head),beam.length,beam.width,beam.visible,
+                    auto sample=v.tracerDiagnostic.observe(submitted,double(state.tick)-1+double(context.mFrameAlpha),position);
+                    if (sample.emit) log().info("[tracer-diag] serial={} age={} tick={} alpha={} line={} speedPerTick={} eyeDistance={} headDistance={} length={} width={} visible={} first={} locked={} fallback={} submitted={} deltaValid={} deltaTicks={} delta=({},{},{}) deltaDistance={} displacementPerTick={} backend={} renderWidth={} terminal={}",
+                        serial,age,state.tick,context.mFrameAlpha,v.tracerDiagnostic.lines,
+                        speed,eyeDistance,headDistance,beam.length,beam.width,beam.visible,
                         first,v.firstTracer.locked,v.velocityFallback,submitted,sample.deltaValid,sample.deltaTicks,sample.delta.x,sample.delta.y,sample.delta.z,
-                        sample.deltaDistance,sample.speedPerTick,lighting);
+                        sample.deltaDistance,sample.speedPerTick,lighting,renderWidth,tracerEnd.has_value());
                 }
             }
         } catch (std::exception const& e) {
@@ -825,12 +884,12 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
         }
         if (!actorDrawable || !moving) continue;
         auto* asset=assetFor(v,client); if (!asset) continue;
-        auto brightness=region.getBrightnessPair(BlockPos{native(a::lightProbe(vector(position)))});
+        auto brightness=region.getBrightnessPair(BlockPos{native(a::lightProbe(vector(actorPosition)))});
         brightness.block->mValue=15;
         int sky=std::clamp(int(brightness.sky->mValue),0,15); auto& mesh=meshFor(*asset,screen,sky);
         ActorShaderManager::setupShaderParameters(screen,region,brightness,glm::vec4(1),1.f,false,*light,Vec2{1,1},Vec4{0,0,0,0});
         MatrixScope matrix(stack);
-        matrix.ref.mat->_m=glm::translate(base,glm::vec3(position.x-camera.x,position.y-camera.y,position.z-camera.z))*a::pose(v.rotation,context.mFrameAlpha);
+        matrix.ref.mat->_m=glm::translate(base,glm::vec3(vector(actorPosition)-vector(camera)))*a::pose(v.rotation,context.mFrameAlpha);
         model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
         if (!asset->texture) continue;
         Texture texture=*asset->texture;

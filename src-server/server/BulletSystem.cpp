@@ -99,6 +99,7 @@ struct Bullet {
     pack::ResourceId  gunId;
     std::string ammoId,displayId;
     bool explosive=false,tracer=false;
+    float tracerSize=1;
     pack::ExplosionData explosion;
     int explosionDelay=0;
     debug::hit::Tag diagnostic;
@@ -171,12 +172,14 @@ void removeActor(Actor& actor, Bullet& b) {
     placeBullet(actor, b, true); // final authoritative endpoint, even between scheduled placements
     actor.remove();
 }
-void sendVisual(Level& level,Bullet const& b,bool removed=false) {
+void sendVisual(Level& level,Bullet const& b,bool removed=false,bool moved=false) {
     model::ammo::Message m;
     m.serial=b.serial; m.runtime=b.runtime; m.unique=b.entity.rawID; m.owner=b.shooter.rawID;
     m.dimension=b.dimension; m.age=b.motion.age; m.life=b.motion.life;
     m.velocity=b.motion.vel; m.ammo=b.ammoId; m.gun=b.gunId.toString(); m.display=b.displayId; m.removed=removed;
     m.tracer=b.tracer;
+    m.tracerSize=b.tracerSize;
+    if (removed && moved) m.tracerEnd=b.motion.pos;
     // A superset of native trackers, including clients joining or entering range
     // later. Metadata alone never creates an actor or extends native residency.
     level.forEachPlayer([&](Player& viewer) {
@@ -184,8 +187,8 @@ void sendVisual(Level& level,Bullet const& b,bool removed=false) {
         return true;
     });
 }
-void sendRemoval(Level& level, Bullet const& b) {
-    sendVisual(level,b,true);
+void sendRemoval(Level& level, Bullet const& b,bool moved) {
+    sendVisual(level,b,true,moved);
     gun::bullet::Message m;
     m.kind = gun::bullet::Kind::Remove; m.serial = b.serial; m.runtime = b.runtime;
     m.unique = b.entity.rawID; m.dimension = b.dimension; m.motion = b.motion;
@@ -537,6 +540,7 @@ void tickAll(Level& level) {
     for (auto const& entity : level.getEntities()) if (auto actor = entity.tryUnwrap()) sample(*actor);
     for (auto it = bullets.begin(); it != bullets.end();) {
         sendVisual(level,*it); // pre-movement velocity, as Java's particle/pose tick
+        auto previous=it->motion.pos;
         std::string reason;
         bool alive = tick(level, *it, reason,pending);
         if (it->experimentDiagnostic) experimentLog(*it, level.fetchEntity(it->entity, true), alive);
@@ -551,7 +555,7 @@ void tickAll(Level& level) {
             it->motion.age,
             glm::length(it->motion.pos - it->origin)
         );
-        sendRemoval(level, *it);
+        sendRemoval(level, *it,it->motion.pos!=previous);
         it = bullets.erase(it);
     }
     // Whole-map replacement drops despawned actors at the next checkpoint;
@@ -649,6 +653,7 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         b.entity        = actor->getOrCreateUniqueID();
         b.shooter       = shooter.getOrCreateUniqueID();
         b.tracer        = tracer;
+        b.tracerSize    = gun.bullet.tracerSize;
         // One observation per cycle after its first projectile exists; reuse UID.
         if (i == 0) tacz::server::shooter::diagnosticShot(b.shooter.rawID);
         b.motion        = motion;
