@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <memory>
@@ -64,7 +65,7 @@ struct RegisteredParticle {
     std::string definitionId;
     HashedString name;
     std::weak_ptr<ParticleEffectInfo> info;
-    bool emitted = false;
+    uint8_t emitLogCount = 0;
 };
 
 struct Texture {
@@ -138,9 +139,26 @@ void uploadParticleTexture(pack::GunPackRegistry const& packs, pack::TranslatedP
     auto byteCount = size_t(width) * size_t(height) * 4;
     if (particle.bedrockMaterial == "particles_add"
         && particle.componentsJson.contains("minecraft:particle_appearance_lighting")) {
-        constexpr int targetAlpha = 180;
+        // Compensate for the darker sRGB values after conversion to linear light.
+        constexpr int targetRgb = 230;
+        constexpr int targetAlpha = 220;
+        int maxRgb = 0;
         int maxAlpha = 0;
-        for (size_t i = 3; i < byteCount; i += 4) maxAlpha = std::max(maxAlpha, int(pixels.get()[i]));
+        for (size_t i = 0; i < byteCount; i += 4) {
+            auto const* rgba = pixels.get() + i;
+            if (rgba[3] == 0) continue;
+            maxRgb = std::max({maxRgb, int(rgba[0]), int(rgba[1]), int(rgba[2])});
+            maxAlpha = std::max(maxAlpha, int(rgba[3]));
+        }
+        if (maxRgb > 0 && maxRgb < targetRgb) {
+            for (size_t i = 0; i < byteCount; i += 4) {
+                auto* rgba = pixels.get() + i;
+                if (rgba[3] == 0) continue;
+                for (size_t channel = 0; channel < 3; ++channel) {
+                    rgba[channel] = static_cast<stbi_uc>((rgba[channel] * targetRgb + maxRgb / 2) / maxRgb);
+                }
+            }
+        }
         if (maxAlpha > 0 && maxAlpha <= 96) {
             for (size_t i = 3; i < byteCount; i += 4) {
                 auto& alpha = pixels.get()[i];
@@ -259,11 +277,14 @@ bool syncLocked(IClientInstance& client, uint64_t worldToken) {
             if (!particle) throw std::runtime_error("invalid particle definition");
 
             auto info = makeEffect(*particle, registry);
-            auto shapes = info->mPtr.get()->mEmitterShapeComponents->size();
+            auto const& effect = info->mPtr.get();
             uploadParticleTexture(packs, *particle, *clientTextures, *levelTextures);
             state.particles.push_back(registerEffect(group, definitionId, info));
-            logger().info("[runtime-particle] registered id={} mat={} tex={} shapes={} ok=true", particle->identifier,
-                particle->bedrockMaterial, particle->runtimeTexturePath, shapes);
+            logger().info("[runtime-particle] registered id={} mat={} tex={} rates={} shapes={} init={} motion={} appear={} life={} ok=true",
+                particle->identifier, particle->bedrockMaterial, particle->runtimeTexturePath,
+                effect->mEmitterRateComponents->size(), effect->mEmitterShapeComponents->size(),
+                effect->mParticleInitialComponents->size(), effect->mParticleMotionComponents->size(),
+                effect->mParticleAppearanceComponents->size(), effect->mParticleLifetimeComponents->size());
         } catch (std::exception const& e) { registrationFailed(e.what()); }
         catch (...) { registrationFailed("native exception"); }
     }
@@ -310,10 +331,21 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
         auto variables = MolangSerializer::deserializeVariableMap(Json::Value(Json::ValueType::ArrayValue));
         if (!variables) throw std::runtime_error("native empty Molang map creation failed");
         system->addParticleEffect(particle->name, pos, *variables);
-        if (!particle->emitted) {
-            particle->emitted = true;
-            logger().info("[runtime-particle] emitted id={} mode=billow-empty-molang pos=({:.2f},{:.2f},{:.2f})",
-                particle->name.getString(), pos.x, pos.y, pos.z);
+        if (particle->emitLogCount < 3) {
+            ++particle->emitLogCount;
+            uint64_t emitters = 0;
+            uint64_t particles = 0;
+            uint64_t total = 0;
+            if (auto const* engine = state.engine.get()) {
+                auto const& emitterCounts = engine->mEffectEmitterCounts.get();
+                auto const& particleCounts = engine->mEffectParticleCounts.get();
+                if (auto it = emitterCounts.find(particle->name); it != emitterCounts.end()) emitters = it->second;
+                if (auto it = particleCounts.find(particle->name); it != particleCounts.end()) particles = it->second;
+                total = engine->mTotalParticleCount;
+            }
+            logger().info("[runtime-particle] emitted id={} mode=billow-empty-molang pos=({:.2f},{:.2f},{:.2f})"
+                " emitters={} particles={} total={}", particle->name.getString(), pos.x, pos.y, pos.z,
+                emitters, particles, total);
         }
         return true;
     } catch (std::exception const& e) {

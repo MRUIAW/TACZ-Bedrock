@@ -171,10 +171,10 @@ std::optional<TranslatedParticle> translateGunPackParticle(Json const& raw, std:
         && std::ranges::any_of(direction, [](Json const& axis) { return text(axis).find("smoke_dir_n") != std::string_view::npos; })) {
         out.hasSbmSmokeDirection = true;
         out.componentsJson["minecraft:emitter_shape_sphere"]["direction"] = Json::array({
-            "math.random(-1, 1)", "math.random(-0.35, 1)", "math.random(-1, 1)",
+            "math.random(-1, 1)", "math.random(-0.2, 1)", "math.random(-1, 1)",
         });
-        out.componentsJson["minecraft:particle_initial_speed"] = 1.4;
-        out.componentsJson["minecraft:particle_lifetime_expression"]["max_lifetime"] = "math.random(0.18, 0.32)";
+        out.componentsJson["minecraft:particle_initial_speed"] = "1.2";
+        out.componentsJson["minecraft:particle_lifetime_expression"]["max_lifetime"] = "math.random(0.18, 0.30)";
     }
     return out;
 }

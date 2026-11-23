@@ -83,13 +83,13 @@ TEST_CASE("TACZ 1.2.0 muzzle flash and smoke translate from the default gun pack
                 if (particle.hasSbmSmokeDirection) {
                     if (name == "minecraft:emitter_shape_sphere") {
                         expected["direction"] = nlohmann::json::array({
-                            "math.random(-1, 1)", "math.random(-0.35, 1)", "math.random(-1, 1)",
+                            "math.random(-1, 1)", "math.random(-0.2, 1)", "math.random(-1, 1)",
                         });
                     } else if (name == "minecraft:particle_initial_speed") {
-                        expected = 1.4;
-                        CHECK(translatedComponent->is_number());
+                        expected = "1.2";
+                        CHECK(translatedComponent->is_string());
                     } else if (name == "minecraft:particle_lifetime_expression") {
-                        expected["max_lifetime"] = "math.random(0.18, 0.32)";
+                        expected["max_lifetime"] = "math.random(0.18, 0.30)";
                     }
                 }
                 CHECK(*translatedComponent == expected);
