@@ -164,7 +164,25 @@ std::optional<TranslatedParticle> translateGunPackParticle(Json const& raw, std:
     for (auto const& [name, component] : components.items()) {
         if (!name.starts_with("sbm:")) out.componentsJson[name] = component;
     }
+
+    auto const& direction = field(field(components, "minecraft:emitter_shape_sphere"), "direction");
+    if (direction.is_array() && direction.size() == 3
+        && std::ranges::all_of(direction, [](Json const& axis) { return axis.is_string(); })
+        && std::ranges::any_of(direction, [](Json const& axis) { return text(axis).find("smoke_dir_n") != std::string_view::npos; })) {
+        out.hasSbmSmokeDirection = true;
+        out.componentsJson["minecraft:emitter_shape_sphere"]["direction"] = "outwards";
+    }
     return out;
+}
+
+Json makeDirectedSmokeComponents(Json const& baseComponents) {
+    auto components = baseComponents;
+    components["minecraft:emitter_shape_sphere"]["direction"] = Json::array({
+        "v.sdx + math.random(-1, 1) * v.ssp",
+        "v.sdy + math.random(-1, 1) * v.ssp",
+        "v.sdz + math.random(-1, 1) * v.ssp",
+    });
+    return components;
 }
 
 } // namespace tacz::pack

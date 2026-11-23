@@ -52,9 +52,11 @@ struct TranslatedParticle {
     std::optional<ResourceId> textureId;
     std::string runtimeTexturePath;
     nlohmann::json componentsJson;
+    bool hasSbmSmokeDirection = false;
 };
 
 std::optional<TranslatedParticle> translateGunPackParticle(nlohmann::json const& raw, std::string_view runtimePrefix);
+nlohmann::json makeDirectedSmokeComponents(nlohmann::json const& baseComponents);
 
 // ResourceId accepts dots and slashes. Pack files need nonempty relative path segments.
 bool isParticleAssetId(ResourceId const& id);
