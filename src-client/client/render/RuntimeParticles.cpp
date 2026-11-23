@@ -48,7 +48,6 @@
 #include "mc/deps/minecraft_renderer/renderer/BedrockTexture.h"
 #include "mc/deps/shared_types/v1_20_80/particle/ParticleEffectData.h"
 #include "mc/util/ConstDeserializeDataParams.h"
-#include "mc/util/MolangScriptArg.h"
 #include "mc/util/MolangSerializer.h"
 #include "mc/util/MolangVariableMap.h"
 #include "mc/world/ParticleProvider.h"
@@ -296,16 +295,6 @@ bool syncLocked(IClientInstance& client, uint64_t worldToken) {
     return true;
 }
 
-void setVariable(MolangVariableMap& variables, char const* name, float value) {
-    if (!std::isfinite(value)) throw std::runtime_error(fmt::format("non-finite Molang variable {}", name));
-    HashedString key(name);
-    // The LLAPI hashed overload calls the four-argument setter with allowSpecialCharacters=false.
-    variables.setMolangVariable(key, MolangScriptArg(value));
-    auto const& stored = variables.getMolangVariable(key.getHash(), key.c_str());
-    if (stored.mType != MolangScriptArgType::Float || stored.mPOD.mFloat != value)
-        throw std::runtime_error(fmt::format("Molang variable {} failed readback", name));
-}
-
 bool isRegistered(RegisteredEffect const& effect) {
     auto info = effect.info.lock();
     return info && state.group->getParticleEffectInfo(effect.name) == info;
@@ -325,8 +314,7 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
 }
 
 bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 const& pos,
-    float muzzleScale, float smokeScale, float initialSpeedScale, float smokeParticleCount,
-    std::optional<pack::WorldSmokeDirections> const& smokeDirections) {
+    float, float, float, float, std::optional<pack::WorldSmokeDirections> const&) {
     auto world = shooter::worldToken();
     if (!world || !shooter::ownsClient(&client) || !std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z))
         return false;
@@ -343,62 +331,15 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
         auto* system = level ? level->mParticleProvider.get()->mParticleSystemInterface.get() : nullptr;
         if (!system) return false;
 
-        auto speed = std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f;
-        auto smokeSize = std::isfinite(smokeScale) && smokeScale > 0.f ? smokeScale : 0.f;
-        auto makeVariables = [&](float count) {
-            auto variables = MolangSerializer::deserializeVariableMap(Json::Value(Json::ValueType::ArrayValue));
-            if (!variables) throw std::runtime_error("native empty Molang map creation failed");
-            setVariable(*variables, "smoke_size", smokeSize);
-            setVariable(*variables, "smoke_vel", speed);
-            setVariable(*variables, "smoke_count", count);
-            return variables;
-        };
-
-        auto count = smokeDirections ? std::min(smokeDirections->count, smokeDirections->bases.size()) : 0;
-        auto& directedEffect = particle->directed;
-        if (count && std::isfinite(smokeDirections->spread)
-            && !(smokeDirections->angleMode && smokeDirections->spread >= 170.f)
-            && directedEffect && isRegistered(*directedEffect)
-            && std::ranges::all_of(smokeDirections->bases.begin(), smokeDirections->bases.begin() + count,
-                [](pack::SmokeDirectionBasis const& basis) {
-                    auto const& dir = basis.dir;
-                    return std::isfinite(dir.x) && std::isfinite(dir.y) && std::isfinite(dir.z);
-                })) {
-            float linearSpread = smokeDirections->angleMode
-                ? std::clamp(std::tan(glm::radians(std::clamp(smokeDirections->spread, 0.f, 75.f))), 0.f, 1.5f)
-                : std::clamp(smokeDirections->spread, 0.f, 2.f);
-            float totalCount = std::isfinite(smokeParticleCount) && smokeParticleCount > 0.f ? smokeParticleCount : 15.f;
-            float perDirCount = std::max(1.f, totalCount / static_cast<float>(count));
-            for (std::size_t index = 0; index < count; ++index) {
-                auto const& dir = smokeDirections->bases[index].dir;
-                auto variables = makeVariables(perDirCount);
-                setVariable(*variables, "sdx", dir.x);
-                setVariable(*variables, "sdy", dir.y);
-                setVariable(*variables, "sdz", dir.z);
-                setVariable(*variables, "ssp", linearSpread);
-                system->addParticleEffect(directedEffect->name, pos, *variables);
-            }
-            if (!directedEffect->emitted) {
-                directedEffect->emitted = true;
-                logger().info("[runtime-particle] emitted directed id={} dirs={} perDirCount={:.1f} spread={:.2f} "
-                    "size={:.2f} vel={:.2f} count={:.1f} pos=({:.2f},{:.2f},{:.2f})",
-                    directedEffect->name.getString(), count, perDirCount, linearSpread, smokeSize, speed,
-                    perDirCount * static_cast<float>(count), pos.x, pos.y, pos.z);
-            }
-            return true;
-        }
-
-        auto particleCount = std::isfinite(smokeParticleCount) ? smokeParticleCount : 0.f;
-        auto variables = makeVariables(particleCount);
-        setVariable(*variables, "muzzle_scale", std::isfinite(muzzleScale) ? muzzleScale : 1.f);
-        setVariable(*variables, "muzzle_speed", speed);
+        // Use the effect's defaults to avoid passing C++ Molang values across the Bedrock ABI.
+        auto variables = MolangSerializer::deserializeVariableMap(Json::Value(Json::ValueType::ArrayValue));
+        if (!variables) throw std::runtime_error("native empty Molang map creation failed");
         auto& base = particle->base;
         system->addParticleEffect(base.name, pos, *variables);
         if (!base.emitted) {
             base.emitted = true;
-            logger().info("[runtime-particle] emitted id={} mode=outwards "
-                "size={:.2f} vel={:.2f} count={:.1f} pos=({:.2f},{:.2f},{:.2f})",
-                base.name.getString(), smokeSize, speed, particleCount, pos.x, pos.y, pos.z);
+            logger().info("[runtime-particle] emitted id={} mode=outwards-empty-molang pos=({:.2f},{:.2f},{:.2f})",
+                base.name.getString(), pos.x, pos.y, pos.z);
         }
         return true;
     } catch (std::exception const& e) {
