@@ -46,6 +46,12 @@ struct TransformScale {
     std::optional<std::array<float, 3>> thirdperson, ground, fixed;
 };
 
+struct LayerGunShow {
+    std::array<float, 3> pos{-2.f, 20.f, 4.f};
+    std::array<float, 3> rotate{0.f, 0.f, -30.f};
+    std::array<float, 3> scale{0.6f, 0.6f, 0.6f};
+};
+
 struct GunDisplay {
     std::optional<ResourceId> model;      // geo_models/<path>.json
     std::optional<ResourceId> texture;    // textures/<path>.png
@@ -73,6 +79,7 @@ struct GunDisplay {
     std::optional<MuzzleFlash>        muzzleFlash;
     nlohmann::json                    raw;
     TransformScale                    transformScale;
+    LayerGunShow                      offhandShow;
 };
 
 // "assets/<ns>/<dir>/<path><ext>", the file a resource id points at.

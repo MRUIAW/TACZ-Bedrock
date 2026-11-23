@@ -110,12 +110,13 @@ json const* array(json const& obj, std::string_view key) {
     return &*it;
 }
 
-std::optional<std::array<float, 3>> readVector3(json const& obj, std::string_view key) {
+std::optional<std::array<float, 3>> readVector3(json const& obj, std::string_view key,
+    std::optional<std::array<float, 3>> const& defaults = std::nullopt) {
     auto* values = array(obj, key);
     if (!values) return std::nullopt;
-    if (values->size() < 3) fail(key, "an array with three numeric components");
-    std::array<float, 3> out;
-    for (size_t i = 0; i < out.size(); ++i) {
+    if (values->size() < 3 && !defaults) fail(key, "an array with three numeric components");
+    auto out = defaults.value_or(std::array<float, 3>{});
+    for (size_t i = 0; i < std::min(out.size(), values->size()); ++i) {
         // Vector3fSerializer uses GsonHelper, which requires NUMBER primitives.
         if (!(*values)[i].is_number()) fail(key, "a numeric vector");
         out[i] = (*values)[i].get<float>();
@@ -744,6 +745,12 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
                 readVector3(*scale, "thirdperson"), readVector3(*scale, "ground"), readVector3(*scale, "fixed")
             };
         }
+    }
+    if (auto* show = object(j, "offhand_show")) {
+        auto& [pos, rotate, scale] = display.offhandShow;
+        pos = readVector3(*show, "pos", pos).value_or(pos);
+        rotate = readVector3(*show, "rotate", rotate).value_or(rotate);
+        scale = readVector3(*show, "scale", scale).value_or(scale);
     }
     read(j, "model", display.model);
     read(j, "texture", display.texture);
