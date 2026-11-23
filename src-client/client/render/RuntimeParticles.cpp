@@ -277,12 +277,17 @@ void setVariable(MolangVariableMap& variables, char const* name, float value) {
 
 void setSmokeDirections(MolangVariableMap& variables, std::optional<pack::WorldSmokeDirections> const& directions) {
     auto count = directions ? std::min(directions->count, directions->bases.size()) : 0;
-    auto angleMode = count && directions->angleMode;
-    auto spread = count ? directions->spread : 0.f;
-    if (angleMode) spread = std::clamp(directions->spread, 0.f, 179.9f);
+    float linearSpread = 0.f;
+    if (count && directions->angleMode && directions->spread >= 170.f) count = 0;
+    if (count) {
+        linearSpread = directions->angleMode
+            ? std::clamp(std::tan(glm::radians(std::clamp(directions->spread, 0.f, 75.f))), 0.f, 1.5f)
+            : std::clamp(directions->spread, 0.f, 2.f);
+    }
     setVariable(variables, "smoke_dir_n", static_cast<float>(count));
-    setVariable(variables, "smoke_angle_mode", angleMode ? 1.f : 0.f);
-    setVariable(variables, "smoke_spread", spread);
+    setVariable(variables, "smoke_angle_mode", 0.f);
+    setVariable(variables, "smoke_spread", linearSpread);
+
     auto setVector = [&](char const* prefix, std::size_t index, glm::vec3 value) {
         auto name = std::string(prefix) + char('0' + index) + "_x";
         setVariable(variables, name.c_str(), value.x);
@@ -291,12 +296,11 @@ void setSmokeDirections(MolangVariableMap& variables, std::optional<pack::WorldS
         name.back() = 'z';
         setVariable(variables, name.c_str(), value.z);
     };
-    // Initialize all slots so Molang always has finite inputs for its direction expressions.
+
     for (std::size_t index = 0; index < pack::MaxSmokeDirections; ++index) {
-        auto const* basis = index < count ? &directions->bases[index] : nullptr;
-        setVector("smoke_dir", index, basis ? basis->dir : glm::vec3(0.f));
-        setVector("smoke_u", index, basis ? basis->u : glm::vec3(0.f));
-        setVector("smoke_v", index, basis ? basis->v : glm::vec3(0.f));
+        setVector("smoke_dir", index, index < count ? directions->bases[index].dir : glm::vec3(0.f));
+        setVector("smoke_u", index, glm::vec3(0.f));
+        setVector("smoke_v", index, glm::vec3(0.f));
     }
 }
 
