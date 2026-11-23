@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.146] - 2026-11-23
+
+### Fixed
+- Replaced the translated gunpack muzzle smoke `"outwards"` string direction with an explicit 3-element Molang direction vector array and tuned expansion speed/lifetime (`1.4` blocks/s, `0.18–0.32s`) so muzzle smoke reliably spawns and visibly expands around the barrel in Bedrock 1.10.0 legacy Snowstorm.
+- Added an approved `MCAPI` hook on `ItemInHandRenderer::renderObject` (with `getRenderCallAtFrame` pointer matching, runtime self-check, and safe fallback; documented in `docs/FP-OFFHAND-HOOK-0.4.146.md`) to intercept first-person offhand TaCZ guns, attachments, and ammo when holding an empty or vanilla main hand.
+
 ## [0.4.145] - 2026-11-23
 
 ### Fixed
