@@ -3089,6 +3089,8 @@ LL_TYPE_INSTANCE_HOOK(
             if (drawWorldGun(*this, renderContext, &entity, item, posAndRotSetByJSON, itemFlags, useMatrixAsIs,
                 renderingMainHand, *gunState, world)) return;
         } else if (auto identity = nbt::readItemIdentity(item)) {
+            if (!renderingMainHand && entity.isPlayer()
+                && nbt::readGun(static_cast<Player const&>(entity).getSelectedItem()).has_value()) return;
             if (drawThirdPersonStandaloneItem(*this, renderContext, entity, itemFlags, renderingMainHand, *identity, world)) return;
         }
     } catch (std::exception const& e) {
@@ -3165,10 +3167,12 @@ LL_TYPE_INSTANCE_HOOK(
     ItemContextFlags        flags
 ) {
     auto world = shooter::worldToken();
+    bool mainHandGun = false;
     bool replacesMainHand = false;
     try {
         auto handBase=consumeHandTurn(context.mClientInstance,context.mScreenContext); // validate PRE-push, once
-        replacesMainHand = drawGun(*this, context, handBase);
+        mainHandGun = drawGun(*this, context, handBase);
+        replacesMainHand = mainHandGun;
         if (!replacesMainHand && world && shooter::ownsClient(&context.mClientInstance)) {
             if (auto* player = context.mClientInstance.getLocalPlayer()) {
                 auto identity = nbt::readItemIdentity(player->getSelectedItem());
@@ -3203,9 +3207,10 @@ LL_TYPE_INSTANCE_HOOK(
             }
             return origin(context, previousProjection, flags);
         }
+        return;
     }
     // Replacing the native first-person pass also bypasses its offhand draw.
-    if (world && shooter::ownsClient(&context.mClientInstance)) {
+    if (!mainHandGun && world && shooter::ownsClient(&context.mClientInstance)) {
         if (auto* player = context.mClientInstance.getLocalPlayer()) {
             handleFirstPersonOffhand(*this, context, *player, player->getOffhandSlot(), FirstPersonHand::Offhand, world);
         }
