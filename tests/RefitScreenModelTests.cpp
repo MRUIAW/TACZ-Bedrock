@@ -376,3 +376,23 @@ TEST_CASE("refit auto close decision") {
     CHECK(closeReason(empty) == CloseReason::GunChanged);
     CHECK(std::string(closeReasonName(CloseReason::Dead)) == "dead");
 }
+
+TEST_CASE("Refit slot selection defaults to none, toggles off on re-click, and resets on disallowed slot") {
+    CHECK(nextSlotSelection(-1, 0, true) == 0);
+    CHECK(nextSlotSelection(0, 0, true) == -1);
+    CHECK(nextSlotSelection(0, 2, true) == 2);
+    CHECK(nextSlotSelection(0, 1, false) == -1);
+    CHECK(nextSlotSelection(0, -1, true) == -1);
+    CHECK(nextSlotSelection(0, SlotCount, true) == -1);
+
+    auto l = layout(1280, 720);
+    HitState s;
+    s.allowed = {true, false, true, false, false, false};
+    s.selected = -1;
+    auto [s0x, s0y] = center(l.slots[0]);
+    auto [s1x, s1y] = center(l.slots[1]);
+    CHECK(hit(l, s, s0x, s0y).kind == HitKind::Slot);
+    CHECK(hit(l, s, s0x, s0y).index == 0);
+    CHECK(hit(l, s, s1x, s1y).kind == HitKind::None);
+    CHECK(slotAt(l, s1x, s1y) == 1);
+}

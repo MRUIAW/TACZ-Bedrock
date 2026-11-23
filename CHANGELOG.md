@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.152] - 2026-11-24
+
+### Fixed
+- Parsed `adapter` in `AttachmentDisplay` (`parseAttachmentDisplay`) and stored installed attachment adapter bone names in `GunRenderState::adapterNodes`, rendering matching direct children under `attachment_adapter` (such as `ar_stock_adapter` when installing `tacz:stock_tactical_ar` on `tacz:ak47`) instead of hiding all `attachment_adapter` children.
+- Aligned refit screen slot selection with Java `GunRefitScreen`: opening the refit screen leaves no slot selected (`selected = -1`, overview `refit_view`), clicking the active slot toggles selection off back to `-1`, and clicking a disallowed slot resets active selection to `-1` and uploads edited colors.
+
 ## [0.4.151] - 2026-11-24
 
 ### Added

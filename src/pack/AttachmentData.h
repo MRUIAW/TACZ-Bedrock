@@ -36,9 +36,10 @@ struct AttachmentDisplay {
     std::optional<std::vector<int>> views;
     bool scope = false, sight = false, showMuzzle = false, showMount = true;
     float fov = 70, idleScopeHeightAdjust = 0, muzzleFlashOffset = 0;
-    // Shared Java AttachmentDisplay: variant "mode" (replace/overlay) and the slot adapter "mount_offset".
+    // Shared Java AttachmentDisplay: variant "mode" (replace/overlay), slot adapter "mount_offset" and gun "adapter" node name.
     std::string variantMode = "replace";
     std::optional<std::array<float, 3>> mountOffset;
+    std::optional<std::string> adapter;
     // "install", "uninstall" -> sound id; the file is tacz_sounds/<path>.ogg. soundData only holds object entries.
     std::map<std::string, ResourceId> sounds;
     std::map<std::string, SoundData> soundData;

@@ -427,6 +427,9 @@ AttachmentDisplay parseAttachmentDisplay(nlohmann::json const& j) {
     floats("zoom",out.zoom); floats("views_fov",out.viewsFov);
     if (auto a=array(j,"views")) { out.views.emplace(); for (auto const& v:*a) out.views->push_back(numeric<int>(v,"views")); }
     read(j,"mode",out.variantMode);
+    std::string adapterNode;
+    read(j, "adapter", adapterNode);
+    if (!adapterNode.empty()) out.adapter = std::move(adapterNode);
     parseSoundMap(j,out.sounds,out.soundData);
     // Vector3fSerializer: a JSON array whose first three entries are numbers.
     if (auto a=array(j,"mount_offset")) {

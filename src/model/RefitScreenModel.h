@@ -98,6 +98,12 @@ inline int slotAt(Layout const& l, float x, float y) {
     return -1;
 }
 
+// Java GunRefitScreen opens at AttachmentType.NONE (-1) and resets to -1 when clicking the active slot or a disallowed slot.
+inline int nextSlotSelection(int current, int clicked, bool clickedAllowed) {
+    if (clicked < 0 || clicked >= SlotCount || !clickedAllowed) return -1;
+    return current == clicked ? -1 : clicked;
+}
+
 inline Hit hit(Layout const& l, HitState const& s, float x, float y) {
     int sel = s.selected;
     if (sel >= 0 && sel < SlotCount && s.allowed[sel] && s.installed[sel] && l.unloadButtons[sel].contains(x, y)) return {HitKind::Unload, sel};

@@ -22,6 +22,7 @@ struct GunRenderState {
     bool additionalMagazine = false;
     // SCOPE, MUZZLE, STOCK, GRIP, LASER, EXTENDED_MAG (AttachmentTypes order).
     std::array<bool,6> attachments{};
+    std::array<std::string,6> adapterNodes{};
     bool showMuzzle=false,showMount=true;
 
     auto operator<=>(GunRenderState const&) const = default;
@@ -46,7 +47,14 @@ inline bool isShellNode(std::string_view name) {
 // Bones that are hidden, or that a functional renderer replaces (its own cubes are then
 // never drawn), with no attachment installed.
 inline Visit gunVisibility(Bone const& bone, Bone const* parent, GunRenderState const& state) {
-    if (parent && parent->name == "attachment_adapter") return Visit::Hide;
+    if (parent && parent->name == "attachment_adapter") {
+        if (!bone.name.empty()) {
+            for (auto const& adapter : state.adapterNodes) {
+                if (adapter == bone.name) return Visit::Draw;
+            }
+        }
+        return Visit::Hide;
+    }
     std::string_view n = bone.name;
     if (n.empty()) return Visit::Draw;
     if (std::any_of(state.attachments.begin(),state.attachments.end(),[](bool v) { return v; })) {

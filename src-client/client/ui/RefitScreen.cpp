@@ -238,7 +238,6 @@ struct View {
     std::array<std::string, mdl::SlotCount> installedName, installedIcon, installedId;
     std::string gunName;
     std::vector<mdl::InventoryEntry> list;
-    int firstAllowed = -1;
 };
 
 bool emptyAttachment(std::string const& id) { return id.empty() || id == gun::EmptyAttachment; }
@@ -303,7 +302,6 @@ std::optional<View> readView(Player& player, std::string const& locale) {
         auto const& id = view.state.attachments[static_cast<size_t>(i)];
         view.allowed[i] = gun::allowAttachmentType(&entry->data.allowAttachmentTypes, gun::AttachmentTypes[static_cast<size_t>(i)].constant);
         view.installed[i] = view.allowed[i] && !emptyAttachment(id);
-        if (view.allowed[i] && view.firstAllowed < 0) view.firstAllowed = i;
         if (!view.installed[i]) continue;
         view.installedId[static_cast<size_t>(i)] = id;
         auto parsed = pack::ResourceId::parse(id);
@@ -432,7 +430,11 @@ void render(ll::event::UIRenderEvent& event) {
     consumeResults(*player, locale);
     auto data = readView(*player, locale);
     if (!data) return;
-    if (selected < 0 || selected >= mdl::SlotCount || !data->allowed[static_cast<size_t>(selected)]) { selected = data->firstAllowed; page = 0; }
+    if (selected >= mdl::SlotCount || (selected >= 0 && !data->allowed[static_cast<size_t>(selected)])) {
+        selected = -1; page = 0; viewWanted = model::refitview::None;
+    } else if (selected < 0) {
+        selected = -1;
+    }
     if (selected >= 0)
         data->list = mdl::installableList(cache.all, gun::AttachmentTypes[static_cast<size_t>(selected)].constant, player->getSelectedItemSlot());
     int total = static_cast<int>(data->list.size());
@@ -468,10 +470,13 @@ void render(ll::event::UIRenderEvent& event) {
             dispatch(*player, [&](uint64_t next) { return proto::adapterRequest(next, player->getSelectedItemSlot(), data->state.gunId.toString(), control.type, control.id); }, locale);
         }
         switch (target.kind) {
-        case mdl::HitKind::Slot:
-            selected = target.index; page = 0;
-            viewWanted = data->allowed[static_cast<size_t>(target.index)] ? target.index : model::refitview::None;
+        case mdl::HitKind::Slot: {
+            bool slotAllowed = target.index >= 0 && target.index < mdl::SlotCount && data->allowed[static_cast<size_t>(target.index)];
+            selected = mdl::nextSlotSelection(selected, target.index, slotAllowed);
+            page = 0;
+            viewWanted = selected >= 0 ? selected : model::refitview::None;
             break;
+        }
         case mdl::HitKind::Unload:
             if (enabled && send(*player, *data, proto::Kind::Unload, target.index, locale)
                 && model::refitsounds::uninstallPlays(data->installed[static_cast<size_t>(target.index)], hasFreeSlot(*player), false))
@@ -485,10 +490,18 @@ void render(ll::event::UIRenderEvent& event) {
         }
         case mdl::HitKind::PageUp: --page; break;
         case mdl::HitKind::PageDown: ++page; break;
-        case mdl::HitKind::None: break;
+        case mdl::HitKind::None:
+            if (!control.consumed && !onDiagram && mdl::slotAt(layout, click->x, click->y) >= 0) {
+                if (selected >= 0) uploadColors(player, true);
+                selected = -1; page = 0;
+                viewWanted = model::refitview::None;
+            }
+            break;
         }
         if (selected >= 0)
             data->list = mdl::installableList(cache.all, gun::AttachmentTypes[static_cast<size_t>(selected)].constant, player->getSelectedItemSlot());
+        else
+            data->list.clear();
         total = static_cast<int>(data->list.size());
         page = mdl::clampPage(page, total);
         enabled = canSend && !pending.busy() && !closing;

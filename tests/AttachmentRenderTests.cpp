@@ -235,3 +235,38 @@ TEST_CASE("Reference 1.2.0 ACOG muzzle and grip resolve real model texture asset
             CHECK(baked[i].pos[axis]==doctest::Approx(flattened[i].pos[axis]).epsilon(1e-5));
     }
 }
+TEST_CASE("attachment_adapter children render when matching any installed attachment display adapter") {
+    pack::GunPackRegistry packs;
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(pack::openFolderPack(std::filesystem::path(TACZ_DEFAULT_PACK_DIR)));
+    packs.load(std::move(sources),[](auto const&){},[](auto const&){});
+
+    auto stock=packs.attachment({"tacz","stock_tactical_ar"});
+    REQUIRE(stock!=nullptr);
+    REQUIRE(stock->index.display.has_value());
+    auto display=packs.attachmentDisplay(*stock->index.display);
+    REQUIRE(display!=nullptr);
+    REQUIRE(display->adapter.has_value());
+    CHECK(*display->adapter=="ar_stock_adapter");
+
+    pack::RenderAttachments installed{};
+    installed[2]=pack::ResourceId{"tacz","stock_tactical_ar"};
+    model::GunRenderState state;
+    model::applyAttachmentRenderState(state,packs,installed);
+    CHECK(state.attachments[2]);
+    CHECK(state.adapterNodes[2]=="ar_stock_adapter");
+
+    model::Bone adapterGroup;
+    adapterGroup.name="attachment_adapter";
+    model::Bone arAdapter;
+    arAdapter.name="ar_stock_adapter";
+    model::Bone otherAdapter;
+    otherAdapter.name="ak_stock_adapter";
+
+    CHECK(model::gunVisibility(arAdapter,&adapterGroup,state)==model::Visit::Draw);
+    CHECK(model::gunVisibility(otherAdapter,&adapterGroup,state)==model::Visit::Hide);
+
+    model::GunRenderState emptyState;
+    model::applyAttachmentRenderState(emptyState,packs,{});
+    CHECK(model::gunVisibility(arAdapter,&adapterGroup,emptyState)==model::Visit::Hide);
+}
