@@ -69,7 +69,8 @@ TEST_CASE("Registered categories have no vanilla use, durability or weapon behav
         auto const& item=definition.at("minecraft:item");
         CHECK(item.at("description").at("identifier")==std::string("tacz:")+name);
         auto const& components=item.at("components");
-        CHECK(components.size()==3);
+        CHECK(components.size()==4);
+        CHECK(components.at("minecraft:allow_off_hand")==true);
         CHECK(components.at("minecraft:max_stack_size")== (std::string_view(name)=="ammo" ? 64 : 1));
     }
 }
