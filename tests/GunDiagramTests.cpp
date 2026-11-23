@@ -398,3 +398,13 @@ TEST_CASE("diagram inputs: burst shows the burst rate, unknown mode shows UNKNOW
     data.reload.type = tacz::pack::FeedType::Inventory;
     CHECK(panel(tacz::pack::gunDiagramInputs(packs, data, none, std::nullopt, false)).rows[0].value == "INV");
 }
+
+TEST_CASE("diagram defaults to collapsed like Java HIDE_GUN_PROPERTY_DIAGRAMS") {
+    CHECK(DefaultHidden == true);
+    auto initial = layout(1000, 600, 1000, DefaultHidden);
+    CHECK(initial.visible == true);
+    CHECK(initial.hidden == true);
+    CHECK(initial.panel.w == 0);
+    CHECK(initial.fireButton.w == 0);
+    CHECK(initial.toggleButton == Rect{11, 11, 288, 16});
+}

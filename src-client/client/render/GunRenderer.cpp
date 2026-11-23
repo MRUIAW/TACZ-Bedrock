@@ -1125,104 +1125,6 @@ mce::MaterialPtr const* muzzleMaterial(bool glow) {
     return info && info->mPtr ? &*material : nullptr;
 }
 
-void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot const& pose,
-    glm::mat4 const& base,glm::mat4 const& correction) {
-    auto& state=gun.muzzle;
-    state.begin({pose.world,pose.shellEpoch,resourceSerial,pose.dimension});
-    if (!anim::effectScopeCurrent(pose.world,pose.shellEpoch) || pose.puttingAway) { state.clear(); return; }
-    auto request=anim::takeMuzzleRequest(pose.world,pose.shellEpoch);
-    bool available=model::muzzle::available(gun.muzzleSettings,gun.muzzleBone);
-    if (request) {
-        state.trigger(*request,available && !model::muzzle::suppressedByAttachment(pose.muzzleFlashScale));
-        if (!available && !gun.muzzleMissingLogged) {
-            logger().info("[muzzle-unavailable] gun={} missing texture/locator or invalid scale; no substitute flash",pose.gun->toString());
-            gun.muzzleMissingLogged=true;
-        }
-    }
-    if (!state.expire(shellWallMillis()) || !available || model::muzzle::suppressedByAttachment(pose.muzzleFlashScale)) return;
-    int bone=gun.muzzleBone;
-    // Functional locator cubes are hidden by gunVisibility; only ancestors gate it.
-    if (!gun.frame.parentVisible[bone]) return;
-    auto& screen=context.mScreenContext;
-    auto* asset=muzzleAssetFor(screen,context.mClientInstance,gun,*pose.gun);
-    int lighting=resourceKey ? resourceKey->lighting : -1;
-    bool rtxCutout=model::muzzle::usesRtxCutout(lighting);
-    auto* background=rtxCutout ? gunMaterial(model::muzzle::RtxCutoutMaterialIndex,renderer,context.mClientInstance) : muzzleMaterial(false);
-    auto* energy=rtxCutout ? background : muzzleMaterial(true);
-    auto native=[](mce::MaterialPtr const* material) {
-        auto* info=material ? material->mRenderMaterialInfoPtr.get() : nullptr;
-        return info ? info->mPtr.get() : nullptr;
-    };
-    auto group=rtxCutout ? "MovingBlockActorRenderer::mBlockMaterials" : model::muzzle::MaterialGroupName;
-    auto* light=context.mClientInstance.getLightTexture();
-    if (muzzleResolutionDiagnostic.take(pose.world)) {
-        for (int layer=0;layer<2;++layer) {
-            auto* material=layer ? energy : background;
-            auto* info=rtxCutout ? (material ? material->mRenderMaterialInfoPtr.get() : nullptr)
-                : muzzleMaterials[layer]->mRenderMaterialInfoPtr.get();
-            auto resolution=model::muzzle::materialResolution(info!=nullptr,info && info->mPtr);
-            logger().info("[muzzle-resolution] world={} serial={} backend={} component={} group={} name={} status={}",
-                pose.world,resourceSerial,lighting,
-                layer ? "energy" : "background",group,rtxCutout ? "RenderlayerAlphatest" : model::muzzle::materialName(layer==1),
-                model::muzzle::resolutionName(resolution));
-        }
-        logger().info("[muzzle-resolution] world={} serial={} backend={} component=light source=IClientInstance::getLightTexture status={}",
-            pose.world,resourceSerial,resourceKey ? resourceKey->lighting : -1,light ? "resolved" : "missing");
-    }
-    if (!asset || !native(background) || !native(energy) || !light) {
-        if (rtxCutout) {
-            if (!gun.muzzleBackendWarning)
-                logger().error("[muzzle-rtx-open] world={} materialIndex={} group={} name=RenderlayerAlphatest asset={} backgroundNative={} energyNative={} light={}; no RTX flash drawn, no fallback",
-                    pose.world,model::muzzle::RtxCutoutMaterialIndex,group,
-                    asset!=nullptr,native(background)!=nullptr,native(energy)!=nullptr,light!=nullptr);
-        } else if (asset && !gun.muzzleBackendWarning) logger().error("[muzzle-backend-open] gun={} backend={} background={} energy={} light={} group={} names={}/{}; no cutout/opaque fallback",
-            pose.gun->toString(),lighting,background!=nullptr,energy!=nullptr,light!=nullptr,
-            model::muzzle::MaterialGroupName,model::muzzle::BackgroundMaterial,model::muzzle::EnergyMaterial);
-        gun.muzzleBackendWarning=true; return;
-    }
-    auto now=shellWallMillis();
-    if (!state.expire(now)) return; // first asset upload does not extend/restart 50 ms
-    bool captured=state.capture(gun.modelView*gun.frame.world[bone]);
-    auto const& shot=*state.shot;
-    auto const& settings=*gun.muzzleSettings;
-    if (captured && shot.diagnostic) {
-        auto origin=glm::vec3((*state.captured)[3]);
-        logger().info("[muzzle-capture] gun={} serial={} triggerMs={} captureMs={} locator=muzzle_flash viewOrigin=({:.6f},{:.6f},{:.6f}) configuredScale={} renderScale={} texture={}",
-            pose.gun->toString(),shot.serial,shot.at,now,origin.x,origin.y,origin.z,settings.scale,
-            model::muzzle::scale(settings.scale,now-shot.at),settings.texture->toString());
-    }
-    // SlotModel(true) supplies maximum sky AND block light in both Java layers.
-    // These are draw constants, not a light actor or an environmental light source.
-    BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
-    auto* player=context.mClientInstance.getLocalPlayer();
-    if (!player) return;
-    for (int layer=0;layer<2;++layer) {
-        // Normal/deferred retain energySwirl's fixed whole-tile offset. RTX uses
-        // the same unshifted block-cutout constants as the live-tested cutout route.
-        auto uv=model::muzzle::drawUvAnimation(lighting,layer==1);
-        ActorShaderManager::setupShaderParameters(screen,player->getDimensionBlockSource(),full,
-            glm::vec4{1,1,1,1},1.f,true,*light,Vec2{1,1},Vec4{uv[0],uv[1],uv[2],uv[3]});
-        auto matrix=screen.camera.worldMatrixStack->push(false);
-        matrix.stack->_isDirty=true;
-        matrix.mat->_m=base*correction*(*state.captured)
-            *model::muzzle::layerTransform(settings.scale*pose.muzzleFlashScale,now-shot.at,shot.rotation,layer==1);
-        try {
-            if (muzzleLayerDiagnostic.draws(layer==1)) {
-                auto* material=layer==1 ? energy : background;
-                auto const& texture=rtxCutout ? asset->cutoutTexture : asset->texture;
-                asset->mesh->renderMesh(screen,*material,texture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr);
-                if (rtxCutout && muzzleRtxDrawDiagnostic.take(pose.world))
-                    logger().info("[muzzle-rtx-draw] world={} serial={} firstLayer={} materialIndex={} material={} texture=java-cutout-.1 uvAnim=({},{},{},{}) (shared by both layers; hard edges, no additive glow)",
-                        pose.world,resourceSerial,layer ? "energy" : "background",
-                        model::muzzle::RtxCutoutMaterialIndex,native(material)->mFullMaterialName.get(),
-                        uv[0],uv[1],uv[2],uv[3]);
-            }
-        }
-        catch (...) { pop(matrix); throw; }
-        pop(matrix);
-    }
-}
-
 GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& id,bool trackFirstPerson=true) {
     auto [it,inserted]=attachmentCache.try_emplace(id);
     auto& asset=it->second;
@@ -1354,6 +1256,132 @@ bool sameVertices(std::vector<model::Vertex> const& a,std::vector<model::Vertex>
     if (a.size()!=b.size()) return false;
     for (size_t i=0;i<a.size();++i) if (a[i].pos!=b[i].pos || a[i].uv!=b[i].uv || a[i].normal!=b[i].normal) return false;
     return true;
+}
+
+void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot const& pose,
+    glm::mat4 const& base,glm::mat4 const& correction,ScopeFrame const* scope=nullptr) {
+    auto& state=gun.muzzle;
+    state.begin({pose.world,pose.shellEpoch,resourceSerial,pose.dimension});
+    if (!anim::effectScopeCurrent(pose.world,pose.shellEpoch) || pose.puttingAway) { state.clear(); return; }
+    auto request=anim::takeMuzzleRequest(pose.world,pose.shellEpoch);
+    bool available=model::muzzle::available(gun.muzzleSettings,gun.muzzleBone);
+    if (request) {
+        state.trigger(*request,available && !model::muzzle::suppressedByAttachment(pose.muzzleFlashScale));
+        if (!available && !gun.muzzleMissingLogged) {
+            logger().info("[muzzle-unavailable] gun={} missing texture/locator or invalid scale; no substitute flash",pose.gun->toString());
+            gun.muzzleMissingLogged=true;
+        }
+    }
+    if (!state.expire(shellWallMillis()) || !available || model::muzzle::suppressedByAttachment(pose.muzzleFlashScale)) return;
+    int bone=gun.muzzleBone;
+    // Functional locator cubes are hidden by gunVisibility; only ancestors gate it.
+    if (!gun.frame.parentVisible[bone]) return;
+    auto& screen=context.mScreenContext;
+    auto* asset=muzzleAssetFor(screen,context.mClientInstance,gun,*pose.gun);
+    int lighting=resourceKey ? resourceKey->lighting : -1;
+    bool rtxCutout=model::muzzle::usesRtxCutout(lighting);
+    auto* background=rtxCutout ? gunMaterial(model::muzzle::RtxCutoutMaterialIndex,renderer,context.mClientInstance) : muzzleMaterial(false);
+    auto* energy=rtxCutout ? background : muzzleMaterial(true);
+    auto native=[](mce::MaterialPtr const* material) {
+        auto* info=material ? material->mRenderMaterialInfoPtr.get() : nullptr;
+        return info ? info->mPtr.get() : nullptr;
+    };
+    auto group=rtxCutout ? "MovingBlockActorRenderer::mBlockMaterials" : model::muzzle::MaterialGroupName;
+    auto* light=context.mClientInstance.getLightTexture();
+    if (muzzleResolutionDiagnostic.take(pose.world)) {
+        for (int layer=0;layer<2;++layer) {
+            auto* material=layer ? energy : background;
+            auto* info=rtxCutout ? (material ? material->mRenderMaterialInfoPtr.get() : nullptr)
+                : muzzleMaterials[layer]->mRenderMaterialInfoPtr.get();
+            auto resolution=model::muzzle::materialResolution(info!=nullptr,info && info->mPtr);
+            logger().info("[muzzle-resolution] world={} serial={} backend={} component={} group={} name={} status={}",
+                pose.world,resourceSerial,lighting,
+                layer ? "energy" : "background",group,rtxCutout ? "RenderlayerAlphatest" : model::muzzle::materialName(layer==1),
+                model::muzzle::resolutionName(resolution));
+        }
+        logger().info("[muzzle-resolution] world={} serial={} backend={} component=light source=IClientInstance::getLightTexture status={}",
+            pose.world,resourceSerial,resourceKey ? resourceKey->lighting : -1,light ? "resolved" : "missing");
+    }
+    if (!asset || !native(background) || !native(energy) || !light) {
+        if (rtxCutout) {
+            if (!gun.muzzleBackendWarning)
+                logger().error("[muzzle-rtx-open] world={} materialIndex={} group={} name=RenderlayerAlphatest asset={} backgroundNative={} energyNative={} light={}; no RTX flash drawn, no fallback",
+                    pose.world,model::muzzle::RtxCutoutMaterialIndex,group,
+                    asset!=nullptr,native(background)!=nullptr,native(energy)!=nullptr,light!=nullptr);
+        } else if (asset && !gun.muzzleBackendWarning) logger().error("[muzzle-backend-open] gun={} backend={} background={} energy={} light={} group={} names={}/{}; no cutout/opaque fallback",
+            pose.gun->toString(),lighting,background!=nullptr,energy!=nullptr,light!=nullptr,
+            model::muzzle::MaterialGroupName,model::muzzle::BackgroundMaterial,model::muzzle::EnergyMaterial);
+        gun.muzzleBackendWarning=true; return;
+    }
+    auto now=shellWallMillis();
+    if (!state.expire(now)) return; // first asset upload does not extend/restart 50 ms
+    bool captured=state.capture(gun.modelView*gun.frame.world[bone]);
+    auto const& shot=*state.shot;
+    auto const& settings=*gun.muzzleSettings;
+    if (captured && shot.diagnostic) {
+        auto origin=glm::vec3((*state.captured)[3]);
+        logger().info("[muzzle-capture] gun={} serial={} triggerMs={} captureMs={} locator=muzzle_flash viewOrigin=({:.6f},{:.6f},{:.6f}) configuredScale={} renderScale={} texture={}",
+            pose.gun->toString(),shot.serial,shot.at,now,origin.x,origin.y,origin.z,settings.scale,
+            model::muzzle::scale(settings.scale,now-shot.at),settings.texture->toString());
+    }
+    // SlotModel(true) supplies maximum sky AND block light in both Java layers.
+    // These are draw constants, not a light actor or an environmental light source.
+    BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
+    auto* player=context.mClientInstance.getLocalPlayer();
+    if (!player) return;
+    auto const view=screen.camera.viewMatrixStack->top()._m.get();
+    auto const projection=screen.camera.projectionMatrixStack->top()._m.get();
+    for (int layer=0;layer<2;++layer) {
+        glm::mat4 const worldM=base*correction*(*state.captured)
+            *model::muzzle::layerTransform(settings.scale*pose.muzzleFlashScale,now-shot.at,shot.rotation,layer==1);
+        mce::Mesh const* drawMesh=&*asset->mesh;
+        uint drawCount=asset->vertexCount;
+        if (scope && !scope->window.empty()) {
+            glm::mat4 const clipFromLocal=projection*view*worldM;
+            if (!model::scope::disjoint(asset->vertices,clipFromLocal,scope->window)) {
+                auto cut=model::scope::subtract(asset->vertices,clipFromLocal,scope->window);
+                std::vector<model::Vertex> clipped;
+                clipped.reserve(cut.untouched.size()+cut.clipped.size());
+                clipped.insert(clipped.end(),cut.untouched.begin(),cut.untouched.end());
+                clipped.insert(clipped.end(),cut.clipped.begin(),cut.clipped.end());
+                if (clipped.empty()) continue;
+                if (asset->windowMeshes.size()<2) asset->windowMeshes.resize(2);
+                if (!asset->windowMeshes[layer]) asset->windowMeshes[layer]=std::make_unique<GunVisual::WindowMesh>();
+                auto& entry=*asset->windowMeshes[layer];
+                if (!sameVertices(entry.changingVertices,clipped) || !entry.changing.mesh) {
+                    entry.changingVertices=std::move(clipped);
+                    entry.changing.mesh.reset();
+                    entry.changing.count=0;
+                    entry.changing.mesh.emplace(uploadMesh(screen,entry.changingVertices,false,entry.changing.count,nullptr,nullptr,false));
+                }
+                if (!entry.changing.mesh || !entry.changing.mesh->isValid() || !entry.changing.count) continue;
+                drawMesh=&*entry.changing.mesh;
+                drawCount=entry.changing.count;
+            }
+        }
+        // Normal/deferred retain energySwirl's fixed whole-tile offset. RTX uses
+        // the same unshifted block-cutout constants as the live-tested cutout route.
+        auto uv=model::muzzle::drawUvAnimation(lighting,layer==1);
+        ActorShaderManager::setupShaderParameters(screen,player->getDimensionBlockSource(),full,
+            glm::vec4{1,1,1,1},1.f,true,*light,Vec2{1,1},Vec4{uv[0],uv[1],uv[2],uv[3]});
+        auto matrix=screen.camera.worldMatrixStack->push(false);
+        matrix.stack->_isDirty=true;
+        matrix.mat->_m=worldM;
+        try {
+            if (muzzleLayerDiagnostic.draws(layer==1)) {
+                auto* material=layer==1 ? energy : background;
+                auto const& texture=rtxCutout ? asset->cutoutTexture : asset->texture;
+                drawMesh->renderMesh(screen,*material,texture,0,drawCount,OffscreenCaptureDescription{},nullptr);
+                if (rtxCutout && muzzleRtxDrawDiagnostic.take(pose.world))
+                    logger().info("[muzzle-rtx-draw] world={} serial={} firstLayer={} materialIndex={} material={} texture=java-cutout-.1 uvAnim=({},{},{},{}) (shared by both layers; hard edges, no additive glow)",
+                        pose.world,resourceSerial,layer ? "energy" : "background",
+                        model::muzzle::RtxCutoutMaterialIndex,native(material)->mFullMaterialName.get(),
+                        uv[0],uv[1],uv[2],uv[3]);
+            }
+        }
+        catch (...) { pop(matrix); throw; }
+        pop(matrix);
+    }
 }
 size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::mat4 const& clip,
     model::scope::Window const& window,bool twoSided,mce::MaterialPtr const& material,TextureVariant const& texture,ScopeFrame& frame) {
@@ -1978,7 +2006,10 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     if (lastFovGun!=gunId) visual->modelFovAt.reset();
     if (lastFovGun!=gunId || lastWindowAttachments!=pose.attachments || lastWindowSlotAdapters!=pose.slotAdapters) {
-        for (auto& [id,v]:cache) { v.windowMeshes.clear(); v.windowBatch.reset(); }
+        for (auto& [id,v]:cache) {
+            v.windowMeshes.clear(); v.windowBatch.reset();
+            if (v.muzzleAsset) v.muzzleAsset->windowMeshes.clear();
+        }
         for (auto& [id,v]:attachmentCache) { v.windowMeshes.clear(); v.windowBatch.reset(); }
     }
     lastWindowAttachments=pose.attachments;
@@ -2303,7 +2334,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         // stack. Arms keep their own texture/material and append only their bone matrices.
         if (pose.dimension==static_cast<int>(player->getDimensionId())) {
             drawShells(renderer,context,*visual,pose,selectedBase,projectionCorrection,materialIndex);
-            drawMuzzle(renderer,context,*visual,pose,selectedBase,projectionCorrection);
+            drawMuzzle(renderer,context,*visual,pose,selectedBase,projectionCorrection,scope ? &*scope : nullptr);
         }
         auto skinBefore = skinEvaluationMetrics();
         // Java GunItemRendererWrapper: setRenderHand(false) while the raw opening progress is not 0.

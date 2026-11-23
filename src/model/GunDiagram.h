@@ -29,6 +29,7 @@ inline constexpr int ModifierLines = 16; // sum of getDiagramsDataSize() over At
 inline constexpr int Lines = FixedLines + ModifierLines;
 inline constexpr int HideY = 49 + 10 * ModifierLines; // getHidePropertyButtonYOffset()
 inline constexpr float MinScale = .5f;                // below this the panel would be unreadable: nothing is drawn
+inline constexpr bool DefaultHidden = true;           // Java GunRefitScreen.HIDE_GUN_PROPERTY_DIAGRAMS
 
 struct Layout {
     bool visible = false, hidden = true;

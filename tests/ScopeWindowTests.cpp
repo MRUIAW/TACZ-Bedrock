@@ -4,6 +4,7 @@
 #include <iostream>
 #include <chrono>
 #include "model/ScopeWindow.h"
+#include "model/MuzzleFlash.h"
 #include "model/ScopePerformance.h"
 #include "model/RigidGunModel.h"
 #include "model/AttachmentPlacement.h"
@@ -369,4 +370,41 @@ TEST_CASE("Scope real AK47 ACOG projection opens world and preserves external bo
             << " pairedFrameMax=" << maxMs << " ms checksum=" << checksum << " referenceChecksum=" << referenceChecksum
             << " GPU-unavailable (paired frame includes old and new clipping)\n";
     }
+}
+
+TEST_CASE("Scope lens window excludes overlapping first-person muzzle flash quads") {
+    auto verts=model::muzzle::slotVertices();
+    auto layer=model::muzzle::layerTransform(1.f,25.0,35.f,false);
+    auto clip=glm::translate(glm::mat4(1),{0.f,0.f,0.5f})*layer;
+    auto fullPolys=projectQuads(verts,clip);
+    REQUIRE(fullPolys.size()==1);
+    double fullArea=area(fullPolys);
+    REQUIRE(fullArea>0.01);
+
+    Window covering{square(-0.8,0.8)};
+    CHECK_FALSE(disjoint(verts,clip,covering));
+    auto hidden=subtract(verts,clip,covering);
+    CHECK(hidden.untouched.empty());
+    CHECK(hidden.clipped.empty());
+
+    Window partial{square(0.0,0.8)};
+    CHECK_FALSE(disjoint(verts,clip,partial));
+    auto cut=subtract(verts,clip,partial);
+    double remainingArea=area(projectQuads(cut.untouched,clip))+area(projectQuads(cut.clipped,clip));
+    double expectedArea=fullArea-area(intersect(fullPolys,partial[0]));
+    CHECK(remainingArea==doctest::Approx(expectedArea));
+    for (auto const* list:{&cut.untouched,&cut.clipped}) {
+        for (auto const& v:*list) {
+            CHECK(v.uv.x>=-1e-5f);
+            CHECK(v.uv.x<=1.f+1e-5f);
+            CHECK(v.uv.y>=-1e-5f);
+            CHECK(v.uv.y<=1.f+1e-5f);
+        }
+    }
+
+    Window outside{square(1.5,2.0)};
+    CHECK(disjoint(verts,clip,outside));
+    auto untouched=subtract(verts,clip,outside);
+    CHECK(untouched.clipped.empty());
+    CHECK(area(projectQuads(untouched.untouched,clip))==doctest::Approx(fullArea));
 }

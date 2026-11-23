@@ -21,7 +21,7 @@ namespace {
 namespace gd = tacz::model::gundiagram;
 using gd::Rect;
 
-bool panelHidden = false; // Java HIDE_GUN_PROPERTY_DIAGRAMS: a static flag, kept for the whole session
+bool panelHidden = gd::DefaultHidden; // Java HIDE_GUN_PROPERTY_DIAGRAMS: a static flag, kept for the whole session
 
 struct Cached {
     std::string signature;

@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.153] - 2026-11-24
+
+### Fixed
+- Defaulted the refit screen gun property diagram panel to collapsed (`DefaultHidden = true`), matching Java `GunRefitScreen.HIDE_GUN_PROPERTY_DIAGRAMS = true` on game startup.
+- Clipped first-person muzzle flash quads against the active optical scope lens `ScopeFrame::window` in `drawMuzzle` using `model::scope::disjoint` / `subtract`, excluding first-person muzzle flash inside the scope lens while keeping world particles visible through the lens.
+
 ## [0.4.152] - 2026-11-24
 
 ### Fixed
