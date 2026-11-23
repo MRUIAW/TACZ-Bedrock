@@ -553,9 +553,8 @@ using PbrConverter = std::vector<uint8_t> (*)(std::span<uint8_t const>, int, int
 
 std::shared_ptr<BedrockTextureData> uploadPbrCompanion(
     mce::TextureGroup& group, GunVisual& visual, pack::ResourceId const& sourceId, std::string const& runtimeName,
-    std::string const& cutoutName, std::string_view labSuffix, std::string_view bedrockSuffix, PbrConverter convert
+    std::string_view labSuffix, std::string_view bedrockSuffix, PbrConverter convert
 ) {
-    std::shared_ptr<BedrockTextureData> convertedData;
     try {
         auto const& packs = TaczMod::getInstance().gunPacks();
         auto png = packs.readFile(model::pbrCompanionAssetPath(sourceId, labSuffix), pack::ResourceLookup::Direct);
@@ -574,24 +573,19 @@ std::shared_ptr<BedrockTextureData> uploadPbrCompanion(
         auto converted = convert(rgba, width, height);
         if (converted.empty()) return {};
 
-        auto upload = [&](std::span<uint8_t const> pixels, std::string locationName, std::string_view suffix) -> BedrockTexture& {
-            mce::Image image(static_cast<uint32>(width), static_cast<uint32>(height),
-                mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::Data);
-            image.mAlphaUsage = mce::AlphaUsage::Data;
-            image.setRawImage(mce::Blob(pixels.data(), pixels.size()));
-            locationName.append(suffix);
-            visual.pbrLocations.push_back(
-                std::make_unique<ResourceLocation>(Core::PathView(locationName), ResourceFileSystem::Raw));
-            return uploadGunImage(group, *visual.pbrLocations.back(), std::move(image));
-        };
-
-        convertedData = upload(converted, runtimeName, bedrockSuffix).mBedrockTextureData;
-        upload(rgba, runtimeName, labSuffix);
-        if (!cutoutName.empty()) upload(rgba, cutoutName, labSuffix);
+        mce::Image image(static_cast<uint32>(width), static_cast<uint32>(height),
+            mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::Data);
+        image.mAlphaUsage = mce::AlphaUsage::Data;
+        image.setRawImage(mce::Blob(converted.data(), converted.size()));
+        auto locationName = runtimeName;
+        locationName.append(bedrockSuffix);
+        visual.pbrLocations.push_back(
+            std::make_unique<ResourceLocation>(Core::PathView(locationName), ResourceFileSystem::Raw));
+        return uploadGunImage(group, *visual.pbrLocations.back(), std::move(image)).mBedrockTextureData;
     } catch (std::exception const& e) {
         logger().warn("[gun-pbr] id={} suffix={} {}", sourceId.toString(), labSuffix, e.what());
     }
-    return convertedData;
+    return {};
 }
 
 // Decodes a pack PNG and uploads it under a Raw (in-memory) resource location.
@@ -631,7 +625,6 @@ bool uploadTexture(
     auto& texture          = uploadGunImage(*group,*visual.textureLocation,std::move(image));
     visual.textureOwner = group;
     bool fractional=std::find(visual.alphaClasses.begin(),visual.alphaClasses.end(),model::AlphaClass::Fractional)!=visual.alphaClasses.end();
-    std::string cutoutName;
     BedrockTexture* masked = nullptr;
     if (fractional) {
         std::vector<uint8_t> mask(rgba.begin(),rgba.end());
@@ -639,14 +632,14 @@ bool uploadTexture(
         mce::Image cutout(static_cast<uint32>(w),static_cast<uint32>(h),mce::ImageFormat::RGBA8Unorm,mce::ImageUsage::SRGB);
         cutout.mAlphaUsage=mce::AlphaUsage::Transparent;
         cutout.setRawImage(mce::Blob(mask.data(),mask.size()));
-        cutoutName=runtimeName+"/java-cutout";
+        auto cutoutName=runtimeName+"/java-cutout";
         visual.cutoutLocation=std::make_unique<ResourceLocation>(Core::PathView(cutoutName),ResourceFileSystem::Raw);
         masked=&uploadGunImage(*group,*visual.cutoutLocation,std::move(cutout));
     }
     if (pbrSourceId) {
-        auto normal = uploadPbrCompanion(*group, visual, *pbrSourceId, runtimeName, cutoutName,
+        auto normal = uploadPbrCompanion(*group, visual, *pbrSourceId, runtimeName,
             "_n", "_normal", model::convertLabPbrNormalToBedrock);
-        auto mers = uploadPbrCompanion(*group, visual, *pbrSourceId, runtimeName, cutoutName,
+        auto mers = uploadPbrCompanion(*group, visual, *pbrSourceId, runtimeName,
             "_s", "_mer", model::convertLabPbrSpecularToMers);
         if (normal) {
             texture.mBedrockNormalTextureData = normal;
@@ -1696,9 +1689,7 @@ struct LaserDraw {
             auto* light = client.getLightTexture();
             if (!light) return;
             int lighting = resourceKey->lighting;
-            if (model::laser::usesAdditiveMaterial(lighting)) {
-                material = laserAdditiveMaterial(lighting);
-            }
+            if (model::laser::usesAdditiveMaterial(lighting)) material = laserAdditiveMaterial(lighting);
             additive = material != nullptr;
             if (!additive) {
                 material = gunMaterial(7, renderer, client);
@@ -1709,7 +1700,7 @@ struct LaserDraw {
             full.sky->mValue = 15;
             full.block->mValue = 15;
             ActorShaderManager::setupShaderParameters(screen, actor.getDimensionBlockSource(), full, glm::vec4(1),
-                1.f, true, *light, Vec2{1, 1}, Vec4{0, 0, 0, 0});
+                1.f, additive, *light, Vec2{1, 1}, Vec4{0, 0, 0, 0});
         }
         auto const& mesh = laserMesh(screen, color, true);
         auto vertexCount = static_cast<uint>(mesh.mMeshData->mPositions->size());
@@ -1717,10 +1708,10 @@ struct LaserDraw {
         matrix.stack->_isDirty = true;
         matrix.mat->_m = matrix.mat->_m.get() * glm::scale(anchor, glm::vec3(dimensions.width, dimensions.width, dimensions.length));
         try {
-            if (!additive && resourceKey->lighting != 0) {
-                model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
+            if (additive) {
                 mesh.renderMesh(screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
             } else {
+                model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
                 mesh.renderMesh(screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
             }
         } catch (...) { pop(matrix); throw; }
@@ -2781,6 +2772,7 @@ bool handleFirstPersonOffhand(ItemInHandRenderer& renderer, BaseActorRenderConte
     try {
         auto identity = nbt::readItemIdentity(item);
         if (!identity) return false;
+        if (hand == FirstPersonHand::NativeOffhand && identity->kind == pack::ItemKind::Gun) return true;
         handled = true;
         drawFirstPersonPackItem(renderer, context, entity, *identity, hand, world);
     } catch (std::exception const& e) {
@@ -3050,8 +3042,9 @@ LL_TYPE_INSTANCE_HOOK(
     auto flags = static_cast<uint8_t>(itemFlags);
     auto world = shooter::worldToken();
     if (inNativeFirstPersonRender) probeNativeFirstPersonItem(renderContext, item, flags, renderingMainHand, world);
-    if ((inNativeFirstPersonRender || (flags & static_cast<uint8_t>(ItemContextFlags::FirstPersonPass)))
-        && !renderingMainHand) {
+    // The native first-person pass can report the offhand item as main hand.
+    if (inNativeFirstPersonRender
+        || ((flags & static_cast<uint8_t>(ItemContextFlags::FirstPersonPass)) && !renderingMainHand)) {
         if (handleFirstPersonOffhand(*this, renderContext, entity, item, FirstPersonHand::NativeOffhand, world)) return;
     }
     if (inNativeFirstPersonRender || !model::isThirdPersonWorldPass(flags)) return nativeDraw();

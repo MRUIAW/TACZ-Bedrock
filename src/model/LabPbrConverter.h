@@ -31,8 +31,8 @@ inline std::vector<uint8_t> convertLabPbrSpecularToMers(std::span<uint8_t const>
         mers[i] = labS[i + 1] >= 230 ? 255 : 0;
         mers[i + 1] = labS[i + 3] < 255 ? labS[i + 3] : 0;
         mers[i + 2] = 255 - labS[i];
-        mers[i + 3] = porosityOrSubsurface > 64
-            ? static_cast<uint8_t>(((porosityOrSubsurface - 64) * 255 + 95) / 191) : 0;
+        mers[i + 3] = porosityOrSubsurface >= 65
+            ? static_cast<uint8_t>(((porosityOrSubsurface - 65) * 255 + 95) / 190) : 0;
     }
     return mers;
 }
