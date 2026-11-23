@@ -746,11 +746,21 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
             };
         }
     }
-    if (auto* show = object(j, "offhand_show")) {
-        auto& [pos, rotate, scale] = display.offhandShow;
-        pos = readVector3(*show, "pos", pos).value_or(pos);
-        rotate = readVector3(*show, "rotate", rotate).value_or(rotate);
-        scale = readVector3(*show, "scale", scale).value_or(scale);
+    auto readGunShow = [](json const& show) {
+        LayerGunShow result;
+        auto& [pos, rotate, scale] = result;
+        pos = readVector3(show, "pos", pos).value_or(pos);
+        rotate = readVector3(show, "rotate", rotate).value_or(rotate);
+        scale = readVector3(show, "scale", scale).value_or(scale);
+        return result;
+    };
+    if (auto* show = object(j, "offhand_show")) display.offhandShow = readGunShow(*show);
+    if (auto* hotbar = object(j, "hotbar_show")) {
+        for (auto const& [key, show] : hotbar->items()) {
+            if (key.size() != 1 || key.front() < '0' || key.front() > '8' || show.is_null()) continue;
+            requireObject(show, "hotbar_show entry");
+            display.hotbarShow.emplace(key.front() - '0', readGunShow(show));
+        }
     }
     read(j, "model", display.model);
     read(j, "texture", display.texture);

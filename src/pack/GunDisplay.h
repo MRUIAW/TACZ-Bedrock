@@ -80,6 +80,7 @@ struct GunDisplay {
     nlohmann::json                    raw;
     TransformScale                    transformScale;
     LayerGunShow                      offhandShow;
+    std::map<int, LayerGunShow>       hotbarShow;
 };
 
 // "assets/<ns>/<dir>/<path><ext>", the file a resource id points at.

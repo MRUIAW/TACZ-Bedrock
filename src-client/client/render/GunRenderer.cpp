@@ -73,6 +73,7 @@
 #include "mc/deps/renderer/Camera.h"
 #include "mc/deps/renderer/MatrixStack.h"
 #include "mc/world/actor/item/ItemActor.h"
+#include "mc/world/actor/player/Inventory.h"
 #include "mc/world/item/ItemStack.h"
 
 #include "mc/client/renderer/ActorShaderManager.h"
@@ -234,6 +235,7 @@ struct GunVisual {
     std::optional<std::array<float, 3>> groundScale;
     std::optional<std::array<float, 3>> fixedScale;
     pack::LayerGunShow                offhandShow;
+    std::map<int, pack::LayerGunShow> hotbarShow;
     std::optional<std::array<float, 3>> mountOffset;
     model::RigidGunModel              rigid;
     model::BoneFrame                  frame;
@@ -397,9 +399,11 @@ std::optional<model::RenderResourceKey> resourceKey;
 uint64_t resourceSerial = 0;
 uint64_t firstPersonResourceSerial = 0;
 std::optional<uint64_t> firstPersonAttachmentDrawSerial, firstPersonAmmoDrawSerial;
+std::optional<uint64_t> firstPersonOffhandSerial;
 std::optional<uint64_t> firstPersonSmokeSerial;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonFallbackSerial;
 std::optional<uint64_t> thirdPersonOffhandDrawSerial;
+std::optional<uint64_t> thirdPersonHotbarDrawSerial;
 std::optional<uint64_t> thirdPersonAttachmentDrawSerial, thirdPersonAmmoDrawSerial;
 std::optional<uint64_t> thirdPersonLaserSerial, thirdPersonLaserFailureSerial, thirdPersonNonHandSerial;
 std::optional<uint64_t> droppedItemDrawSerial, droppedItemFailureSerial;
@@ -779,7 +783,7 @@ void ensureRigidMeshes(ScreenContext& screen,GunVisual& visual,bool twoSided,boo
 }
 
 GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId, bool trackFirstPerson = true,
-    std::optional<pack::ResourceId> const& displayOverride = std::nullopt) {
+    std::optional<pack::ResourceId> const& displayOverride = std::nullopt, std::optional<int> hotbarSlot = std::nullopt) {
     auto const& packs = TaczMod::getInstance().gunPacks();
     auto const* gun   = packs.gun(gunId);
     if (!gun) return nullptr;
@@ -791,6 +795,7 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId, boo
         display = packs.gunDisplay(*selected);
     }
     if (!display || !display->model || !display->texture) return nullptr;
+    if (hotbarSlot && !display->hotbarShow.contains(*hotbarSlot)) return nullptr;
     auto const& displayId = *selected;
 
     auto [it, inserted] = cache.try_emplace(VisualKey{gunId,displayId,*display->model,*display->texture});
@@ -809,6 +814,7 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId, boo
         visual.groundScale=display->transformScale.ground;
         visual.fixedScale=display->transformScale.fixed;
         visual.offhandShow = display->offhandShow;
+        visual.hotbarShow = display->hotbarShow;
         visual.shellWindows=model::shell::windows(visual.model);
         visual.shellSettings=display->shell;
         visual.muzzleSettings=display->muzzleFlash;
@@ -2473,7 +2479,8 @@ void logDroppedDraw(char const* kind, std::string const& id, float bob) {
 bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor* entity,
     ItemStackBase const& item, bool posAndRotSetByJSON, ItemContextFlags itemFlags, bool useMatrixAsIs,
     bool renderingMainHand, nbt::GunItemState const& gunState, uint64_t world,
-    DroppedPlacement const* dropped = nullptr, ItemFramePlacement const* frame = nullptr) {
+    DroppedPlacement const* dropped = nullptr, ItemFramePlacement const* frame = nullptr,
+    std::optional<int> hotbarSlot = std::nullopt) {
     auto& client = context.mClientInstance;
     if (!shooter::ownsClient(&client)) return false;
     bool slung = !frame && !dropped && !renderingMainHand;
@@ -2497,7 +2504,8 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     auto const& packs = TaczMod::getInstance().gunPacks();
     auto fallback = frame ? itemFrameFallback : dropped ? droppedItemFallback : thirdPersonFallback;
     if (!ensureRenderResourceScope(key, packs)) return fallback("world render resources unavailable");
-    auto* visual = visualFor(client, gunState.gunId, false, slung ? gunState.displayId : std::nullopt);
+    auto* visual = visualFor(client, gunState.gunId, false, slung ? gunState.displayId : std::nullopt, hotbarSlot);
+    if (hotbarSlot && !visual) return false;
     auto const* gunEntry = packs.gun(gunState.gunId);
     if (!visual || !gunEntry) return fallback("gun visual unavailable");
 
@@ -2562,7 +2570,7 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             // Shift the current feet Y by the same interpolation delta as the actor position.
             float feetY = entity->getAABB().min.y + (position.y - entity->getPosition().y);
             glm::vec3 feet{position.x - camera.x, feetY - camera.y, position.z - camera.z};
-            auto const& show = visual->offhandShow;
+            auto const& show = hotbarSlot ? visual->hotbarShow.at(*hotbarSlot) : visual->offhandShow;
             placement = model::offhandGunShowTransform(feet, entity->getInterpolatedBodyRot(alpha), entity->isSneaking(),
                 show.pos, show.rotate, show.scale) * model::fixedPlacement(visual->model, visual->fixedScale);
         } else {
@@ -2651,6 +2659,12 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
         logItemFrameDraw("gun", gunId, *frame);
     } else if (dropped) {
         logDroppedDraw("gun", gunId, dropped->bob);
+    } else if (hotbarSlot) {
+        if (thirdPersonHotbarDrawSerial != resourceSerial) {
+            thirdPersonHotbarDrawSerial = resourceSerial;
+            logger().info("[3p-hotbar] first draw slot={} gun={} local={}",
+                *hotbarSlot, gunId, entity == client.getLocalPlayer());
+        }
     } else if (slung) {
         if (thirdPersonOffhandDrawSerial != resourceSerial) {
             thirdPersonOffhandDrawSerial = resourceSerial;
@@ -2667,6 +2681,25 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             describeThirdPersonHand(rawTop, model::normalizeMatrixBasisScale(rawTop), context, *entity));
     }
     return true;
+}
+
+void drawThirdPersonHotbar(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Player& player,
+    bool renderingMainHand, uint64_t world) {
+    // The offhand pass supplies the draw when the selected main-hand stack is empty.
+    bool mainHandEmpty = player.getSelectedItem().isNull();
+    if (renderingMainHand == mainHandEmpty) return;
+    auto const& inventory = player.getInventory();
+    int selected = player.getSelectedItemSlot();
+    int slots = std::min(9, inventory.getContainerSize());
+    for (int slot = 0; slot < slots; ++slot) {
+        if (slot == selected) continue;
+        auto const& item = inventory.getItem(slot);
+        if (item.isNull()) continue;
+        if (auto gunState = nbt::readGun(item)) {
+            drawWorldGun(renderer, context, &player, item, false, ItemContextFlags::None, false,
+                false, *gunState, world, nullptr, nullptr, slot);
+        }
+    }
 }
 
 // Caller holds cacheMutex. The rest frame is shared with mounted attachments or owned by the ammo cache.
@@ -2695,14 +2728,12 @@ bool drawWorldItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context
     return drawn;
 }
 
-bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context) {
-    auto world = shooter::worldToken();
+enum class FirstPersonHand { Main, Offhand, NativeOffhand };
+
+bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
+    pack::ItemIdentity const& identity, FirstPersonHand hand, uint64_t world) {
     auto& client = context.mClientInstance;
     if (!world || !shooter::ownsClient(&client)) return false;
-    auto* player = client.getLocalPlayer();
-    if (!player) return false;
-    auto identity = nbt::readItemIdentity(player->getSelectedItem());
-    if (!identity || identity->kind == pack::ItemKind::Gun) return false;
 
     auto& screen = context.mScreenContext;
     auto textures = client.getTextureGroup();
@@ -2712,20 +2743,51 @@ bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContex
     auto const& packs = TaczMod::getInstance().gunPacks();
     if (!ensureRenderResourceScope(key, packs)) return false;
 
-    bool attachment = identity->kind == pack::ItemKind::Attachment;
-    auto* visual = attachment ? attachmentVisualFor(client, identity->id, false) : ammoVisualFor(client, packs, identity->id);
+    bool offhand = hand != FirstPersonHand::Main;
+    bool attachment = identity.kind == pack::ItemKind::Attachment;
+    if (offhand && firstPersonOffhandSerial != resourceSerial) {
+        firstPersonOffhandSerial = resourceSerial;
+        auto kind = identity.kind == pack::ItemKind::Gun ? "gun" : attachment ? "attachment" : "ammo";
+        logger().info("[fp-offhand] handled kind={} id={}", kind, identity.id.toString());
+    }
+    if (identity.kind == pack::ItemKind::Gun) return false;
+
+    auto* visual = attachment ? attachmentVisualFor(client, identity.id, false) : ammoVisualFor(client, packs, identity.id);
     if (!visual || (attachment && visual->vertices.empty())) return false;
     auto placement = attachment ? model::firstPersonAttachmentPlacement() : model::firstPersonAmmoPlacement();
+    if (hand == FirstPersonHand::NativeOffhand) {
+        // renderItem already supplies the first-person left-hand anchor.
+        placement = model::thirdPersonHandBasis();
+    } else if (offhand) {
+        auto mirror = glm::scale(glm::mat4(1.f), {-1.f, 1.f, 1.f});
+        placement = mirror * placement * mirror;
+    }
     auto base = screen.camera.worldMatrixStack->top()._m.get();
     if (!drawWorldItem(renderer, context, *visual, base * placement,
-        [&](ScreenContext& s) { model::setupHeldLighting(renderer, s, context, *player); })) return false;
+        [&](ScreenContext& s) { model::setupHeldLighting(renderer, s, context, entity); })) return false;
 
     auto& drawSerial = attachment ? firstPersonAttachmentDrawSerial : firstPersonAmmoDrawSerial;
-    if (drawSerial != resourceSerial) {
+    if (!offhand && drawSerial != resourceSerial) {
         drawSerial = resourceSerial;
-        logger().info("[fp-item] first draw kind={} id={}", attachment ? "attachment" : "ammo", identity->id.toString());
+        logger().info("[fp-item] first draw kind={} id={}", attachment ? "attachment" : "ammo", identity.id.toString());
     }
     return true;
+}
+
+bool handleFirstPersonOffhand(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
+    ItemStack const& item, FirstPersonHand hand, uint64_t world) {
+    bool handled = false;
+    try {
+        auto identity = nbt::readItemIdentity(item);
+        if (!identity) return false;
+        handled = true;
+        drawFirstPersonPackItem(renderer, context, entity, *identity, hand, world);
+    } catch (std::exception const& e) {
+        logger().error("First-person offhand render failed: {}", e.what());
+    } catch (...) {
+        logger().error("First-person offhand render failed");
+    }
+    return handled;
 }
 
 bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
@@ -2971,12 +3033,27 @@ LL_TYPE_INSTANCE_HOOK(
         origin(renderContext, entity, item, posAndRotSetByJSON, itemFlags, useMatrixAsIs, renderingMainHand);
     };
     auto flags = static_cast<uint8_t>(itemFlags);
-    if (!model::isThirdPersonWorldPass(flags)) return nativeDraw();
     auto world = shooter::worldToken();
+    if ((flags & static_cast<uint8_t>(ItemContextFlags::FirstPersonPass)) && !renderingMainHand) {
+        if (handleFirstPersonOffhand(*this, renderContext, entity, item, FirstPersonHand::NativeOffhand, world)) return;
+    }
+    if (!model::isThirdPersonWorldPass(flags)) return nativeDraw();
     if (!world) return nativeDraw();
+    bool inHand = flags & static_cast<uint8_t>(ItemContextFlags::InHand);
+    if (inHand && renderContext.mImpl && shooter::ownsClient(&renderContext.mClientInstance) && entity.isPlayer()) {
+        try {
+            drawThirdPersonHotbar(*this, renderContext, static_cast<Player&>(entity), renderingMainHand, world);
+        } catch (std::exception const& e) {
+            std::lock_guard lock(cacheMutex);
+            thirdPersonFallback(e.what());
+        } catch (...) {
+            std::lock_guard lock(cacheMutex);
+            thirdPersonFallback("unknown hotbar render exception");
+        }
+    }
     bool slungGun = false;
     try {
-        if (!(flags & static_cast<uint8_t>(ItemContextFlags::InHand))) {
+        if (!inHand) {
             probeThirdPersonNonHand(renderContext, item, flags, posAndRotSetByJSON, useMatrixAsIs, world);
         } else if (auto gunState = nbt::readGun(item)) {
             slungGun = !renderingMainHand;
@@ -3008,20 +3085,37 @@ LL_TYPE_INSTANCE_HOOK(
     Matrix const&           previousProjection,
     ItemContextFlags        flags
 ) {
+    auto world = shooter::worldToken();
+    bool replacesMainHand = false;
     try {
         auto handBase=consumeHandTurn(context.mClientInstance,context.mScreenContext); // validate PRE-push, once
-        if (drawGun(*this, context, handBase)) return; // replaces the vanilla hand and held item, as TACZ does
-        if (drawFirstPersonPackItem(*this, context)) return;
+        replacesMainHand = drawGun(*this, context, handBase);
+        if (!replacesMainHand && world && shooter::ownsClient(&context.mClientInstance)) {
+            if (auto* player = context.mClientInstance.getLocalPlayer()) {
+                auto identity = nbt::readItemIdentity(player->getSelectedItem());
+                if (identity && identity->kind != pack::ItemKind::Gun) {
+                    replacesMainHand = drawFirstPersonPackItem(*this, context, *player, *identity, FirstPersonHand::Main, world);
+                }
+            }
+        }
     } catch (std::exception const& e) {
         logger().error("First-person gun render failed: {}", e.what());
     } catch (...) {
         logger().error("First-person gun render failed");
     }
-    auto pose = anim::snapshot();
-    // A gun draw may already have succeeded before a skin draw fails. Do not draw vanilla
-    // arms/items over it. Menu/stale snapshots still pass through to the native renderer.
-    if (model::canUseGunRenderResources(shooter::worldToken(), pose.world, pose.gun.has_value())) return;
-    origin(context, previousProjection, flags);
+    if (!replacesMainHand) {
+        auto pose = anim::snapshot();
+        // A gun draw may already have succeeded before a skin draw fails.
+        if (!model::canUseGunRenderResources(world, pose.world, pose.gun.has_value())) {
+            return origin(context, previousProjection, flags);
+        }
+    }
+    // Replacing the native first-person pass also bypasses its offhand renderItem call.
+    if (world && shooter::ownsClient(&context.mClientInstance)) {
+        if (auto* player = context.mClientInstance.getLocalPlayer()) {
+            handleFirstPersonOffhand(*this, context, *player, player->getOffhandSlot(), FirstPersonHand::Offhand, world);
+        }
+    }
 }
 
 // Native hand-pass bobView bobs the world matrix our gun draws on; Java TACZ cancels only this hand-pass bob.
