@@ -60,7 +60,7 @@ struct GunDisplay {
     std::optional<ResourceId> stateMachine;
     nlohmann::json            stateMachineParam = nlohmann::json::object();
     std::string               useDefaultAnimation;
-    std::string               thirdPersonAnimation = "empty";
+    std::string               thirdPersonAnimation = "default";
     float                     ironZoom           = 1.2f;
     float                     zoomModelFov       = 70.0f;
     float                     modelFov           = 70.0f;

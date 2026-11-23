@@ -22,8 +22,18 @@ inline ArmPoseDeg computeThirdPersonArmPose(
     auto clampFinite = [](float value, float min, float max) {
         return std::isfinite(value) ? std::clamp(value, min, max) : 0.f;
     };
-    auto headPitch = clampFinite(headPitchDeg, -90.f, 90.f);
     auto headYaw = clampFinite(headYawDeg, -180.f, 180.f);
+    if (animationName == "minigun") {
+        // TaCZ ThirdPersonManager.MINI_GUN uses the same arm rotations for hold and aim.
+        auto bodyYaw = headYaw + glm::degrees(0.8f);
+        return {
+            {-glm::degrees(0.1f), bodyYaw - glm::degrees(1.0f), 0.f},
+            {-glm::degrees(1.0f), bodyYaw - glm::degrees(0.1f), 0.f},
+            true
+        };
+    }
+
+    auto headPitch = clampFinite(headPitchDeg, -90.f, 90.f);
     auto aim = animationName == "hold" ? 0.f : clampFinite(aimProgress, 0.f, 1.f);
 
     // TaCZ ThirdPersonManager.DEFAULT, converted to Bedrock Euler degrees.
