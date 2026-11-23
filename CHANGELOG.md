@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.147] - 2026-11-23
+
+### Fixed
+- Fixed `FirstPersonObjectHook` (`ItemInHandRenderer::renderObject`) offhand identification: replaced the mismatching `getRenderCallAtFrame` pointer comparison with view-space hand-side detection (`selected.isNull()` or left-hand `localPos.x < 0` relative to the pre-hand matrix) so offhand TaCZ guns are hidden and offhand attachments/ammo render their 3D/2D models.
+- Compensated Bedrock's sRGB-to-linear darkening on lit-additive muzzle smoke textures (`RGB -> 230`, `alpha -> 220`), restored string Molang `particle_initial_speed` (`"1.2"`), and added live `ParticleSystemEngine` emitter/particle count telemetry to verify smoke spawning.
+
 ## [0.4.146] - 2026-11-23
 
 ### Fixed
