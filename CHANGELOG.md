@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.148] - 2026-11-23
+
+### Fixed
+- Fixed runtime muzzle smoke and third-person muzzle flash spawning 0 particles (`particles=0`): restored the required `variable.` prefix on `MolangVariableMap` keys (matching `CampfireTrail` / `ParticleProbe`), restored Java-faithful smoke RGB/speed/lifetime with `targetAlpha = 180` and directed `_directed` split emitters (`variable.sdx/sdy/sdz/ssp`), and lifted sub-tick `muzzle_flash` `max_lifetime` (`0.02s -> 0.06s`) so third-person muzzle flashes survive a Bedrock tick.
+- Fixed first-person offhand attachment and ammo placement in `FirstPersonObjectHook` by drawing relative to the saved pre-hand camera matrix with mirrored left-hand placement instead of Bedrock's far-edge 2D icon transform.
+
 ## [0.4.147] - 2026-11-23
 
 ### Fixed
