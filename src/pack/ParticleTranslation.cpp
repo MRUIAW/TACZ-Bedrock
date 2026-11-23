@@ -170,9 +170,9 @@ std::optional<TranslatedParticle> translateGunPackParticle(Json const& raw, std:
         && std::ranges::all_of(direction, [](Json const& axis) { return axis.is_string(); })
         && std::ranges::any_of(direction, [](Json const& axis) { return text(axis).find("smoke_dir_n") != std::string_view::npos; })) {
         out.hasSbmSmokeDirection = true;
-        out.componentsJson["minecraft:emitter_shape_sphere"]["direction"] = Json::array({
-            "math.random(-1, 1)", "math.random(-0.2, 1)", "math.random(-1, 1)",
-        });
+        auto& sphere = out.componentsJson["minecraft:emitter_shape_sphere"];
+        sphere["direction"] = "outwards";
+        sphere["offset"] = Json::array({0, 0, 0});
     }
 
     // Keep short-lived flashes alive across a Bedrock tick.

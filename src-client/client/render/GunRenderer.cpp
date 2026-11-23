@@ -1769,19 +1769,22 @@ struct MuzzleSmoke {
     float size;
     float speed;
     float count;
+    float forwardOffsetBb;
 };
 
 std::optional<MuzzleSmoke> resolveMuzzleSmoke(pack::GunPackRegistry const& packs, pack::GunData const& gunData,
     gun::InstalledAttachments const& installed, pack::MuzzleFlash const& settings) {
     constexpr size_t muzzleSlot = 1;
+    std::string_view muzzleId = installed[muzzleSlot];
     auto const* muzzle = pack::attachmentEffectData(packs, gunData, installed, muzzleSlot);
-    if (installed[muzzleSlot].empty()) {
+    if (muzzleId.empty()) {
         auto const* builtin = gun::effectField(gunData.builtinAttachments, gun::AttachmentTypes[muzzleSlot].serialized);
         // Java uses the display attachment for an empty slot. String shorthand names that same attachment.
         auto const* display = builtin && builtin->is_object() ? gun::effectField(*builtin, "display_attachment") : builtin;
         if (display && display->is_string()) {
             gun::InstalledAttachments builtinMuzzle{};
-            builtinMuzzle[muzzleSlot] = display->get_ref<std::string const&>();
+            muzzleId = display->get_ref<std::string const&>();
+            builtinMuzzle[muzzleSlot] = muzzleId;
             muzzle = pack::attachmentEffectData(packs, gunData, builtinMuzzle, muzzleSlot);
         }
     }
@@ -1795,6 +1798,12 @@ std::optional<MuzzleSmoke> resolveMuzzleSmoke(pack::GunPackRegistry const& packs
     auto direction = muzzle ? pack::parseSmokeDirectionConfig(*muzzle) : std::nullopt;
     auto speedScale = multiplier("smoke_speed_scale");
     auto countScale = multiplier("smoke_count_scale");
+    auto attachmentId = muzzle ? pack::ResourceId::parse(muzzleId) : std::nullopt;
+    auto const* attachment = attachmentId ? packs.attachment(*attachmentId) : nullptr;
+    auto const* display = attachment && attachment->index.display ? packs.attachmentDisplay(*attachment->index.display) : nullptr;
+    auto displayOffset = display && std::isfinite(display->muzzleFlashOffset) ? display->muzzleFlashOffset : 0.f;
+    auto offsetBb = gun::effectNumber(muzzle ? gun::effectField(*muzzle, "muzzle_flash_offset") : nullptr, displayOffset);
+    auto forwardOffsetBb = std::abs(offsetBb) <= std::numeric_limits<float>::max() ? static_cast<float>(offsetBb) : displayOffset;
     auto scaleOrDefault = [](float value, float defaultValue, float multiplier) {
         return multiplier == 1.f ? value : (value > 0.f ? value : defaultValue) * multiplier;
     };
@@ -1803,6 +1812,7 @@ std::optional<MuzzleSmoke> resolveMuzzleSmoke(pack::GunPackRegistry const& packs
         scaleOrDefault(settings.smokeScale, 1.f, hider),
         settings.initialSpeedScale * (speedScale >= 0.f ? speedScale : 1.f),
         scaleOrDefault(settings.smokeParticleCount, 15.f, countScale >= 0.f ? countScale : 1.f),
+        forwardOffsetBb,
     };
 }
 
@@ -1837,15 +1847,18 @@ void emitFirstPersonSmoke(BaseActorRenderContext& context, LocalPlayer& player, 
     if (auto muzzle = muzzleOffsetCache.get({pose.world, pose.shellEpoch, resourceSerial, pose.dimension}, pose.frame, *pose.gun)) {
         position = eye + glm::vec3(camToWorld * glm::vec4(muzzle->tracerView, 0.f));
     }
+    position -= back * (smoke->forwardOffsetBb / 16.f + 0.12f);
 
     auto id = settings->firstPersonSmoke->toString();
     auto worldFov = aim::worldRenderFov().value_or(fov);
-    auto smokeSize = (smoke->size > 0.f ? smoke->size : 1.f) * pack::firstPersonWorldParticleScale(fov, worldFov);
+    auto fovScale = pack::firstPersonWorldParticleScale(fov, worldFov);
+    auto smokeSize = (smoke->size > 0.f ? smoke->size : 1.f) * fovScale;
+    auto smokeSpeed = smoke->speed * fovScale;
     auto now = shellWallMillis();
     for (auto at : shots) {
         if (now - at > model::muzzle::DurationMs) continue;
         if (emitRuntimeParticle(client, id, Vec3{position.x, position.y, position.z},
-            settings->scale, smokeSize, smoke->speed, smoke->count, directions) && firstPersonSmokeSerial != resourceSerial) {
+            settings->scale, smokeSize, smokeSpeed, smoke->count, directions) && firstPersonSmokeSerial != resourceSerial) {
             firstPersonSmokeSerial = resourceSerial;
             logger().info("[runtime-particle] emitted fp id={} pos=({:.3f},{:.3f},{:.3f}) dirs={} spread={}",
                 id, position.x, position.y, position.z, directions.count, directions.spread);
