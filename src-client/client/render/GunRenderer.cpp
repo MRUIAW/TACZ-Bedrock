@@ -400,6 +400,7 @@ uint64_t resourceSerial = 0;
 uint64_t firstPersonResourceSerial = 0;
 std::optional<uint64_t> firstPersonAttachmentDrawSerial, firstPersonAmmoDrawSerial;
 std::optional<uint64_t> firstPersonOffhandSerial, firstPersonOffhandProbeSerial;
+std::optional<uint64_t> firstPersonObjectProbeSerial, firstPersonOffhandFailureSerial;
 thread_local bool inNativeFirstPersonRender = false;
 std::optional<uint64_t> firstPersonSmokeSerial;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonFallbackSerial;
@@ -2748,7 +2749,7 @@ bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContex
     if (!visual || (attachment && visual->vertices.empty())) return false;
     auto placement = attachment ? model::firstPersonAttachmentPlacement() : model::firstPersonAmmoPlacement();
     if (hand == FirstPersonHand::NativeOffhand) {
-        // renderItem already supplies the first-person left-hand anchor.
+        // Bedrock's current stack already supplies the first-person left-hand anchor.
         placement = model::thirdPersonHandBasis();
     } else if (offhand) {
         auto mirror = glm::scale(glm::mat4(1.f), {-1.f, 1.f, 1.f});
@@ -2766,21 +2767,26 @@ bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContex
     return true;
 }
 
+void logFirstPersonOffhandFailure(std::string_view reason) {
+    std::lock_guard lock(cacheMutex);
+    if (firstPersonOffhandFailureSerial == resourceSerial) return;
+    firstPersonOffhandFailureSerial = resourceSerial;
+    logger().error("[fp-offhand] render failed: {}", reason);
+}
+
 bool handleFirstPersonOffhand(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
     ItemStack const& item, FirstPersonHand hand, uint64_t world) {
-    bool handled = false;
     try {
         auto identity = nbt::readItemIdentity(item);
         if (!identity) return false;
         if (hand == FirstPersonHand::NativeOffhand && identity->kind == pack::ItemKind::Gun) return true;
-        handled = true;
-        drawFirstPersonPackItem(renderer, context, entity, *identity, hand, world);
+        return drawFirstPersonPackItem(renderer, context, entity, *identity, hand, world);
     } catch (std::exception const& e) {
-        logger().error("First-person offhand render failed: {}", e.what());
+        logFirstPersonOffhandFailure(e.what());
     } catch (...) {
-        logger().error("First-person offhand render failed");
+        logFirstPersonOffhandFailure("unknown render exception");
     }
-    return handled;
+    return false;
 }
 
 bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
@@ -2889,6 +2895,20 @@ void probeNativeFirstPersonItem(BaseActorRenderContext& context, ItemStack const
     firstPersonOffhandProbeSerial = resourceSerial;
     logger().info("[fp-offhand-probe] renderItem mainHand={} flags=0x{:x} item={}",
         renderingMainHand, flags, item.isNull() ? "minecraft:air" : item.getTypeName());
+}
+
+void probeNativeFirstPersonObject(BaseActorRenderContext& context, pack::ItemIdentity const& identity,
+    bool match, ItemContextFlags flags, uint64_t world) {
+    auto& client = context.mClientInstance;
+    auto textures = client.getTextureGroup();
+    auto buffers = context.mScreenContext.tessellator.mBufferResourceService.lock();
+    auto key = gunResourceKey(client, world, textures.get(), buffers.get());
+    std::lock_guard lock(cacheMutex);
+    if (!ensureRenderResourceScope(key, TaczMod::getInstance().gunPacks()) || firstPersonObjectProbeSerial == resourceSerial) return;
+    firstPersonObjectProbeSerial = resourceSerial;
+    auto kind = identity.kind == pack::ItemKind::Gun ? "gun" : identity.kind == pack::ItemKind::Attachment ? "attachment" : "ammo";
+    logger().info("[fp-offhand-obj] match={} flags=0x{:x} kind={} id={}",
+        match, static_cast<uint8_t>(flags), kind, identity.id.toString());
 }
 
 void probeThirdPersonNonHand(BaseActorRenderContext& context, ItemStack const& item, uint8_t flags,
@@ -3042,9 +3062,7 @@ LL_TYPE_INSTANCE_HOOK(
     auto flags = static_cast<uint8_t>(itemFlags);
     auto world = shooter::worldToken();
     if (inNativeFirstPersonRender) probeNativeFirstPersonItem(renderContext, item, flags, renderingMainHand, world);
-    // The native first-person pass can report the offhand item as main hand.
-    if (inNativeFirstPersonRender
-        || ((flags & static_cast<uint8_t>(ItemContextFlags::FirstPersonPass)) && !renderingMainHand)) {
+    if ((flags & static_cast<uint8_t>(ItemContextFlags::FirstPersonPass)) && !renderingMainHand) {
         if (handleFirstPersonOffhand(*this, renderContext, entity, item, FirstPersonHand::NativeOffhand, world)) return;
     }
     if (inNativeFirstPersonRender || !model::isThirdPersonWorldPass(flags)) return nativeDraw();
@@ -3080,6 +3098,55 @@ LL_TYPE_INSTANCE_HOOK(
         thirdPersonFallback("unknown render exception");
     }
     if (!slungGun) nativeDraw();
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    FirstPersonObjectHook,
+    ll::memory::HookPriority::Normal,
+    ItemInHandRenderer,
+    &ItemInHandRenderer::renderObject,
+    void,
+    BaseActorRenderContext&       renderContext,
+    ItemRenderCall const&         renderObject,
+    dragon::RenderMetadata const& renderMetadata,
+    ItemContextFlags              itemFlags
+) {
+    auto interceptOffhand = [&] {
+        auto world = shooter::worldToken();
+        if (!world || !renderContext.mImpl || !shooter::ownsClient(&renderContext.mClientInstance)) return false;
+        auto* player = renderContext.mClientInstance.getLocalPlayer();
+        if (!player) return false;
+
+        auto const& offhand = player->getOffhandSlot();
+        auto identity = nbt::readItemIdentity(offhand);
+        if (!identity) return false;
+
+        auto const& expectedCall = this->getRenderCallAtFrame(renderContext, offhand, 0);
+        auto const& selected = player->getSelectedItem();
+        auto const* mainHandCall = selected.isNull() ? nullptr : &this->getRenderCallAtFrame(renderContext, selected, 0);
+        bool matchesOffhand = &renderObject == &expectedCall;
+        bool match = matchesOffhand && &expectedCall != mainHandCall;
+        // The selected-item call can arrive before the offhand call in the same pass.
+        if (matchesOffhand || &renderObject != mainHandCall) {
+            probeNativeFirstPersonObject(renderContext, *identity, match, itemFlags, world);
+        }
+        if (!match) return false;
+        if (identity->kind == pack::ItemKind::Gun) return true;
+        if (identity->kind == pack::ItemKind::Attachment || identity->kind == pack::ItemKind::Ammo) {
+            return handleFirstPersonOffhand(*this, renderContext, *player, offhand, FirstPersonHand::NativeOffhand, world);
+        }
+        return false;
+    };
+    if (inNativeFirstPersonRender) {
+        try {
+            if (interceptOffhand()) return;
+        } catch (std::exception const& e) {
+            logFirstPersonOffhandFailure(e.what());
+        } catch (...) {
+            logFirstPersonOffhandFailure("unknown render exception");
+        }
+    }
+    origin(renderContext, renderObject, renderMetadata, itemFlags);
 }
 
 // Deliberately no global Mesh::_renderMesh hook: LL's by-value TextureList is an opaque
@@ -3124,7 +3191,7 @@ LL_TYPE_INSTANCE_HOOK(
             return origin(context, previousProjection, flags);
         }
     }
-    // Replacing the native first-person pass also bypasses its offhand renderItem call.
+    // Replacing the native first-person pass also bypasses its offhand draw.
     if (world && shooter::ownsClient(&context.mClientInstance)) {
         if (auto* player = context.mClientInstance.getLocalPlayer()) {
             handleFirstPersonOffhand(*this, context, *player, player->getOffhandSlot(), FirstPersonHand::Offhand, world);
@@ -3162,6 +3229,7 @@ LL_TYPE_INSTANCE_HOOK(
 }
 
 bool hooked = false;
+bool firstPersonObjectHookOk = false;
 bool bobHooked = false;
 bool thirdPersonHooked = false;
 bool droppedItemHooked = false;
@@ -3272,6 +3340,8 @@ void enable() {
     logger().info("[drop-render] ItemRenderer::$render hook={}", droppedItemHooked);
     if (!itemFrameHooked) itemFrameHooked = ItemFrameGunHook::hook() == 0;
     logger().info("[frame-render] BlockActorRenderDispatcher::render hook={}", itemFrameHooked);
+    if (!firstPersonObjectHookOk) firstPersonObjectHookOk = FirstPersonObjectHook::hook() == 0;
+    logger().info("[fp-offhand] ItemInHandRenderer::renderObject hook={}", firstPersonObjectHookOk);
     hooked = FirstPersonGunHook::hook() == 0;
     if (!hooked) logger().warn("Cannot hook first-person rendering; guns will look like their vanilla item");
     bobHooked = HandViewBobHook::hook() == 0;
@@ -3292,6 +3362,8 @@ void disable() {
     disableSkinTextureSource();
     if (hooked) FirstPersonGunHook::unhook();
     hooked = false;
+    if (firstPersonObjectHookOk) FirstPersonObjectHook::unhook();
+    firstPersonObjectHookOk = false;
     if (bobHooked) HandViewBobHook::unhook();
     bobHooked = false;
     std::lock_guard lock(cacheMutex);
