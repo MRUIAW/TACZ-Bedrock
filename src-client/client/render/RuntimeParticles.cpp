@@ -60,16 +60,11 @@
 namespace tacz::client::render {
 namespace {
 
-struct RegisteredEffect {
+struct RegisteredParticle {
+    std::string definitionId;
     HashedString name;
     std::weak_ptr<ParticleEffectInfo> info;
     bool emitted = false;
-};
-
-struct RegisteredParticle {
-    std::string definitionId;
-    RegisteredEffect base;
-    std::optional<RegisteredEffect> directed;
 };
 
 struct Texture {
@@ -105,13 +100,9 @@ void releaseLocked() {
         || (game && &game->getParticleEffectGroup() == state.group))) {
         std::lock_guard groupLock(state.group->mParticleEffectInfoLock.get());
         auto& infos = state.group->mParticleEffectInfos.get();
-        auto erase = [&](RegisteredEffect const& effect) {
-            auto it = infos.find(effect.name);
-            if (it != infos.end() && it->second == effect.info.lock()) infos.erase(it);
-        };
         for (auto const& particle : state.particles) {
-            erase(particle.base);
-            if (particle.directed) erase(*particle.directed);
+            auto it = infos.find(particle.name);
+            if (it != infos.end() && it->second == particle.info.lock()) infos.erase(it);
         }
     }
 
@@ -199,6 +190,8 @@ std::shared_ptr<ParticleEffectInfo> makeEffect(pack::TranslatedParticle const& p
     auto effect = std::make_shared<ParticleSystem::ParticleEffect>();
     effect->_generateEffectComponents(upgraded.mComponents.get(), &registry);
     if (effect->mEmitterRateComponents->empty()) throw std::runtime_error("particle has no native emitter rate component");
+    if (particle.hasSbmSmokeDirection && effect->mEmitterShapeComponents->empty())
+        throw std::runtime_error("smoke particle has no native emitter shape component");
     effect->mName = particle.identifier;
     effect->mContainerName = particle.identifier;
     effect->mTextureName = particle.runtimeTexturePath;
@@ -210,8 +203,9 @@ std::shared_ptr<ParticleEffectInfo> makeEffect(pack::TranslatedParticle const& p
     return info;
 }
 
-RegisteredEffect registerEffect(ParticleEffectGroup& group, std::shared_ptr<ParticleEffectInfo> const& info) {
-    RegisteredEffect registered{info->mName.get(), info};
+RegisteredParticle registerEffect(ParticleEffectGroup& group, std::string definitionId,
+    std::shared_ptr<ParticleEffectInfo> const& info) {
+    RegisteredParticle registered{std::move(definitionId), info->mName.get(), info};
     std::lock_guard groupLock(group.mParticleEffectInfoLock.get());
     if (!group.mParticleEffectInfos->try_emplace(registered.name, info).second)
         throw std::runtime_error("particle identifier already registered");
@@ -249,7 +243,6 @@ bool syncLocked(IClientInstance& client, uint64_t worldToken) {
     definitions.insert({"tacz", "muzzle_flash_smoke"});
     definitions.insert({"tacz", "muzzle_flash"});
     state.particles.reserve(definitions.size());
-    std::vector<std::pair<std::size_t, pack::TranslatedParticle>> directedParticles;
     auto prefix = fmt::format("{}-{}-{}", worldToken, state.generation, ++textureGeneration);
     for (auto const& definition : definitions) {
         auto definitionId = definition.toString();
@@ -266,38 +259,20 @@ bool syncLocked(IClientInstance& client, uint64_t worldToken) {
             if (!particle) throw std::runtime_error("invalid particle definition");
 
             auto info = makeEffect(*particle, registry);
+            auto shapes = info->mPtr.get()->mEmitterShapeComponents->size();
             uploadParticleTexture(packs, *particle, *clientTextures, *levelTextures);
-            state.particles.push_back({std::move(definitionId), registerEffect(group, info)});
-            logger().info("[runtime-particle] registered id={} mat={} tex={} ok={}", particle->identifier,
-                particle->bedrockMaterial, particle->runtimeTexturePath, true);
-            if (particle->hasSbmSmokeDirection)
-                directedParticles.emplace_back(state.particles.size() - 1, std::move(*particle));
-        } catch (std::exception const& e) { registrationFailed(e.what()); }
-        catch (...) { registrationFailed("native exception"); }
-    }
-
-    // Pack-defined identifiers take precedence over generated companion names.
-    for (auto& [index, particle] : directedParticles) {
-        auto& registered = state.particles[index];
-        auto registrationFailed = [&](char const* reason) {
-            logger().warn("[runtime-particle] registered id={} mat={} tex={} directed=true ok=false error={}",
-                particle.identifier, particle.bedrockMaterial, particle.runtimeTexturePath, reason);
-        };
-        try {
-            particle.identifier += "_directed";
-            particle.componentsJson = pack::makeDirectedSmokeComponents(particle.componentsJson);
-            registered.directed = registerEffect(group, makeEffect(particle, registry));
-            logger().info("[runtime-particle] registered id={} mat={} tex={} directed=true ok=true", particle.identifier,
-                particle.bedrockMaterial, particle.runtimeTexturePath);
+            state.particles.push_back(registerEffect(group, definitionId, info));
+            logger().info("[runtime-particle] registered id={} mat={} tex={} shapes={} ok=true", particle->identifier,
+                particle->bedrockMaterial, particle->runtimeTexturePath, shapes);
         } catch (std::exception const& e) { registrationFailed(e.what()); }
         catch (...) { registrationFailed("native exception"); }
     }
     return true;
 }
 
-bool isRegistered(RegisteredEffect const& effect) {
-    auto info = effect.info.lock();
-    return info && state.group->getParticleEffectInfo(effect.name) == info;
+bool isRegistered(RegisteredParticle const& particle) {
+    auto info = particle.info.lock();
+    return info && state.group->getParticleEffectInfo(particle.name) == info;
 }
 
 } // namespace
@@ -324,9 +299,9 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
         if (!syncLocked(client, world)) return false;
 
         auto particle = std::ranges::find_if(state.particles, [id](auto const& entry) {
-            return entry.base.name.getString() == id || entry.definitionId == id;
+            return entry.name.getString() == id || entry.definitionId == id;
         });
-        if (particle == state.particles.end() || !isRegistered(particle->base)) return false;
+        if (particle == state.particles.end() || !isRegistered(*particle)) return false;
         auto* level = client.getLevel();
         auto* system = level ? level->mParticleProvider.get()->mParticleSystemInterface.get() : nullptr;
         if (!system) return false;
@@ -334,12 +309,11 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
         // Use the effect's defaults to avoid passing C++ Molang values across the Bedrock ABI.
         auto variables = MolangSerializer::deserializeVariableMap(Json::Value(Json::ValueType::ArrayValue));
         if (!variables) throw std::runtime_error("native empty Molang map creation failed");
-        auto& base = particle->base;
-        system->addParticleEffect(base.name, pos, *variables);
-        if (!base.emitted) {
-            base.emitted = true;
-            logger().info("[runtime-particle] emitted id={} mode=outwards-empty-molang pos=({:.2f},{:.2f},{:.2f})",
-                base.name.getString(), pos.x, pos.y, pos.z);
+        system->addParticleEffect(particle->name, pos, *variables);
+        if (!particle->emitted) {
+            particle->emitted = true;
+            logger().info("[runtime-particle] emitted id={} mode=billow-empty-molang pos=({:.2f},{:.2f},{:.2f})",
+                particle->name.getString(), pos.x, pos.y, pos.z);
         }
         return true;
     } catch (std::exception const& e) {
