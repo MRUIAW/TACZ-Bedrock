@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.142] - 2026-11-23
+
+### Added
+- Enabled `minecraft:allow_off_hand: true` on `tacz:modern_kinetic_gun`, `tacz:attachment`, and `tacz:ammo` so guns, attachments, and ammo can be placed in the offhand slot.
+- Parsed Java TaCZ 1.2.0 `offhand_show` (`pos`, `rotate`, `scale`) in `GunDisplay` and rendered offhand guns slung on the player's body/back in third-person, first-person shadow, and remote player views inside the existing `ItemInHandRenderer::renderItem` hook (zero new hooks, Arke-compatible).
+
 ## [0.4.141] - 2026-11-23
 
 ### Fixed
