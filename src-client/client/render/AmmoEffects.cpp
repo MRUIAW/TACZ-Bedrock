@@ -201,7 +201,7 @@ struct Asset {
     std::unique_ptr<ResourceLocation> location;
     std::weak_ptr<mce::TextureGroup> owner;
     std::map<int,std::unique_ptr<mce::Mesh>> meshes; // sampled sky0..15
-    std::unique_ptr<mce::Mesh> tracerHalo,tracerCore;
+    std::unique_ptr<mce::Mesh> tracerMesh;
 };
 struct State {
     std::map<uint64_t,Visual> visuals;
@@ -251,7 +251,7 @@ f::Identity firstIdentity(Visual const& v) {
 void release() {
     state.tracerAdditiveMaterial.reset();
     for (auto& [key,asset]:state.assets) {
-        asset->meshes.clear(); asset->tracerHalo.reset(); asset->tracerCore.reset(); asset->texture.reset();
+        asset->meshes.clear(); asset->tracerMesh.reset(); asset->texture.reset();
         if (auto owner=asset->owner.lock();owner && asset->location) owner->unloadTexture(*asset->location,false);
     }
     state.assets.clear(); state.resources.reset(); state.tracerFailed=false;
@@ -566,14 +566,14 @@ mce::MaterialPtr const* tracerAdditiveMaterial(int lighting) {
 }
 
 std::unique_ptr<mce::Mesh> uploadMesh(ScreenContext& screen,std::span<model::Vertex const> vertices,
-    int sky,glm::vec3 colour,float alpha,bool twoSided,float widthScale=1.f) {
+    int sky,glm::vec3 colour,bool twoSided) {
     size_t vertexCount=vertices.size()*(twoSided ? 2 : 1);
     Tessellator batch(screen.tessellator.mBufferResourceService);
-    batch.begin({},mce::PrimitiveMode::QuadList,int(vertexCount),false); batch.color(colour.r,colour.g,colour.b,alpha);
+    batch.begin({},mce::PrimitiveMode::QuadList,int(vertexCount),false); batch.color(colour.r,colour.g,colour.b,1.f);
     auto emit=[&](model::Vertex const& v,float normalSign) {
         batch.mNextUV[0]=v.uv; batch.mNextUV[1]=a::lightUV(sky);
         batch.mNextNormal=glm::vec4(v.normal*normalSign,0); batch.mNextPBRTextureIdx=65535;
-        batch.vertex(v.pos.x*widthScale,v.pos.y*widthScale,v.pos.z);
+        batch.vertex(v.pos.x,v.pos.y,v.pos.z);
     };
     for (size_t q=0;q<vertices.size();q+=4) {
         for (size_t k=0;k<4;++k) emit(vertices[q+k],1.f);
@@ -586,15 +586,13 @@ std::unique_ptr<mce::Mesh> uploadMesh(ScreenContext& screen,std::span<model::Ver
 }
 mce::Mesh& meshFor(Asset& asset,ScreenContext& screen,int sky) {
     auto& mesh=asset.meshes[sky];
-    if (!mesh) mesh=uploadMesh(screen,model::packedRepeatUVQuads(asset.cpu.vertices),sky,asset.colour,1.f,false);
+    if (!mesh) mesh=uploadMesh(screen,model::packedRepeatUVQuads(asset.cpu.vertices),sky,asset.colour,false);
     return *mesh;
 }
-void prepareTracerMeshes(Asset& asset,ScreenContext& screen) {
-    // These UVs are already in the packed range. Use the original atlas faces.
-    auto vertices=std::span<model::Vertex const>(asset.cpu.vertices);
-    // Soften the wider halo and keep the white core texels at full opacity.
-    if (!asset.tracerHalo) asset.tracerHalo=uploadMesh(screen,vertices.first<24>(),15,asset.colour,.40f,true,1.5f);
-    if (!asset.tracerCore) asset.tracerCore=uploadMesh(screen,vertices.last<24>(),15,asset.colour,1.f,true);
+mce::Mesh& tracerMeshFor(Asset& asset,ScreenContext& screen) {
+    // The original atlas UVs select the luminance for both layers of basic_bullet.png.
+    if (!asset.tracerMesh) asset.tracerMesh=uploadMesh(screen,asset.cpu.vertices,15,asset.colour,true);
+    return *asset.tracerMesh;
 }
 struct MatrixScope {
     MatrixStack::MatrixStackRef ref;
@@ -827,9 +825,9 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                 auto beam=gun::tracer::beam(age,eyeDistance,speed,first,v.message.tracerSize,headDistance,state.tracerFirstPerson);
                 bool submitted=false;
                 auto renderWidth=beam.width;
-                if (beam.visible) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
-                    prepareTracerMeshes(*tracer,screen);
-                    auto const* additive=tracerAdditiveMaterial(lighting);
+                auto const* additive=beam.visible ? tracerAdditiveMaterial(lighting) : nullptr;
+                if (beam.visible && (additive || lighting==1)) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
+                    auto& mesh=tracerMeshFor(*tracer,screen);
                     BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
                     ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,true,*light,Vec2{1,1},Vec4{0,0,0,0});
                     auto yaw=float(v.rotation.previousYaw+(v.rotation.yaw-v.rotation.previousYaw)*context.mFrameAlpha);
@@ -851,19 +849,14 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                     MatrixScope matrix(stack);
                     matrix.ref.mat->_m=glm::scale(transform,glm::vec3(float(renderWidth),float(renderWidth),float(beam.length)));
                     Texture texture=*tracer->texture;
-                    auto drawLayer=[&](mce::Mesh const& mesh,mce::MaterialPtr const& layerMaterial) {
-                        mesh.renderMesh(screen,layerMaterial,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
-                    };
                     {
                         std::optional<model::hole::SingleBlockScope> flags;
-                        if (lighting && moving) flags.emplace(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
-                        drawLayer(*tracer->tracerCore,material);
-                        if (!additive) drawLayer(*tracer->tracerHalo,material);
+                        if (!additive && moving) flags.emplace(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
+                        mesh.renderMesh(screen,additive ? *additive : material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
                     }
-                    if (additive) drawLayer(*tracer->tracerHalo,*additive);
                     submitted=true;
                     if (state.diagnostics.insert("tracer-backend:"+std::to_string(lighting)).second) {
-                        log().info("[tracer-model] backend={} halo={} core=depth-writing-blend texture=basic_bullet.png",
+                        log().info("[tracer-model] backend={} path={} texture=basic_bullet.png",
                             lighting,additive ? "additive" : "blend-fallback");
                     }
                 }
