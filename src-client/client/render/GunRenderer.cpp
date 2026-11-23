@@ -402,6 +402,7 @@ std::optional<uint64_t> firstPersonAttachmentDrawSerial, firstPersonAmmoDrawSeri
 std::optional<uint64_t> firstPersonOffhandSerial, firstPersonOffhandProbeSerial;
 std::optional<uint64_t> firstPersonObjectProbeSerial, firstPersonOffhandFailureSerial;
 thread_local bool inNativeFirstPersonRender = false;
+thread_local std::optional<glm::mat4> nativeFirstPersonBase;
 thread_local std::optional<glm::mat4> nativeFirstPersonBaseInv;
 std::optional<uint64_t> firstPersonSmokeSerial;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonFallbackSerial;
@@ -2749,14 +2750,13 @@ bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContex
     auto* visual = attachment ? attachmentVisualFor(client, identity.id, false) : ammoVisualFor(client, packs, identity.id);
     if (!visual || (attachment && visual->vertices.empty())) return false;
     auto placement = attachment ? model::firstPersonAttachmentPlacement() : model::firstPersonAmmoPlacement();
-    if (hand == FirstPersonHand::NativeOffhand) {
-        // Bedrock's current stack already supplies the first-person left-hand anchor.
-        placement = model::thirdPersonHandBasis();
-    } else if (offhand) {
+    if (offhand) {
         auto mirror = glm::scale(glm::mat4(1.f), {-1.f, 1.f, 1.f});
         placement = mirror * placement * mirror;
     }
-    auto base = screen.camera.worldMatrixStack->top()._m.get();
+    auto base = hand == FirstPersonHand::NativeOffhand
+        ? nativeFirstPersonBase.value_or(screen.camera.worldMatrixStack->top()._m.get())
+        : screen.camera.worldMatrixStack->top()._m.get();
     if (!drawWorldItem(renderer, context, *visual, base * placement,
         [&](ScreenContext& s) { model::setupHeldLighting(renderer, s, context, entity); })) return false;
 
@@ -3188,15 +3188,18 @@ LL_TYPE_INSTANCE_HOOK(
         if (!model::canUseGunRenderResources(world, pose.world, pose.gun.has_value())) {
             struct NativeFirstPersonScope {
                 bool previous = std::exchange(inNativeFirstPersonRender, true);
+                std::optional<glm::mat4> previousBase = std::exchange(nativeFirstPersonBase, std::nullopt);
                 std::optional<glm::mat4> previousBaseInv = std::exchange(nativeFirstPersonBaseInv, std::nullopt);
                 ~NativeFirstPersonScope() {
+                    nativeFirstPersonBase = previousBase;
                     nativeFirstPersonBaseInv = previousBaseInv;
                     inNativeFirstPersonRender = previous;
                 }
             } nativeFirstPersonScope;
             auto& stack = context.mScreenContext.camera.worldMatrixStack.get();
             if (!stack.stack->empty()) {
-                nativeFirstPersonBaseInv = glm::inverse(stack.top()._m.get());
+                nativeFirstPersonBase = stack.top()._m.get();
+                nativeFirstPersonBaseInv = glm::inverse(*nativeFirstPersonBase);
             }
             return origin(context, previousProjection, flags);
         }
