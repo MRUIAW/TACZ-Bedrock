@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -49,6 +50,7 @@
 #include "mc/deps/minecraft_renderer/renderer/BedrockTexture.h"
 #include "mc/deps/shared_types/v1_20_80/particle/ParticleEffectData.h"
 #include "mc/util/ConstDeserializeDataParams.h"
+#include "mc/util/MolangScriptArg.h"
 #include "mc/util/MolangSerializer.h"
 #include "mc/util/MolangVariableMap.h"
 #include "mc/world/ParticleProvider.h"
@@ -61,11 +63,16 @@
 namespace tacz::client::render {
 namespace {
 
-struct RegisteredParticle {
-    std::string definitionId;
+struct RegisteredEffect {
     HashedString name;
     std::weak_ptr<ParticleEffectInfo> info;
     uint8_t emitLogCount = 0;
+};
+
+struct RegisteredParticle {
+    std::string definitionId;
+    RegisteredEffect base;
+    std::optional<RegisteredEffect> directed;
 };
 
 struct Texture {
@@ -101,9 +108,13 @@ void releaseLocked() {
         || (game && &game->getParticleEffectGroup() == state.group))) {
         std::lock_guard groupLock(state.group->mParticleEffectInfoLock.get());
         auto& infos = state.group->mParticleEffectInfos.get();
+        auto erase = [&](RegisteredEffect const& effect) {
+            auto it = infos.find(effect.name);
+            if (it != infos.end() && it->second == effect.info.lock()) infos.erase(it);
+        };
         for (auto const& particle : state.particles) {
-            auto it = infos.find(particle.name);
-            if (it != infos.end() && it->second == particle.info.lock()) infos.erase(it);
+            erase(particle.base);
+            if (particle.directed) erase(*particle.directed);
         }
     }
 
@@ -139,25 +150,10 @@ void uploadParticleTexture(pack::GunPackRegistry const& packs, pack::TranslatedP
     auto byteCount = size_t(width) * size_t(height) * 4;
     if (particle.bedrockMaterial == "particles_add"
         && particle.componentsJson.contains("minecraft:particle_appearance_lighting")) {
-        // Compensate for the darker sRGB values after conversion to linear light.
-        constexpr int targetRgb = 230;
-        constexpr int targetAlpha = 220;
-        int maxRgb = 0;
+        constexpr int targetAlpha = 180;
         int maxAlpha = 0;
-        for (size_t i = 0; i < byteCount; i += 4) {
-            auto const* rgba = pixels.get() + i;
-            if (rgba[3] == 0) continue;
-            maxRgb = std::max({maxRgb, int(rgba[0]), int(rgba[1]), int(rgba[2])});
-            maxAlpha = std::max(maxAlpha, int(rgba[3]));
-        }
-        if (maxRgb > 0 && maxRgb < targetRgb) {
-            for (size_t i = 0; i < byteCount; i += 4) {
-                auto* rgba = pixels.get() + i;
-                if (rgba[3] == 0) continue;
-                for (size_t channel = 0; channel < 3; ++channel) {
-                    rgba[channel] = static_cast<stbi_uc>((rgba[channel] * targetRgb + maxRgb / 2) / maxRgb);
-                }
-            }
+        for (size_t i = 3; i < byteCount; i += 4) {
+            maxAlpha = std::max(maxAlpha, int(pixels.get()[i]));
         }
         if (maxAlpha > 0 && maxAlpha <= 96) {
             for (size_t i = 3; i < byteCount; i += 4) {
@@ -221,9 +217,8 @@ std::shared_ptr<ParticleEffectInfo> makeEffect(pack::TranslatedParticle const& p
     return info;
 }
 
-RegisteredParticle registerEffect(ParticleEffectGroup& group, std::string definitionId,
-    std::shared_ptr<ParticleEffectInfo> const& info) {
-    RegisteredParticle registered{std::move(definitionId), info->mName.get(), info};
+RegisteredEffect registerEffect(ParticleEffectGroup& group, std::shared_ptr<ParticleEffectInfo> const& info) {
+    RegisteredEffect registered{info->mName.get(), info};
     std::lock_guard groupLock(group.mParticleEffectInfoLock.get());
     if (!group.mParticleEffectInfos->try_emplace(registered.name, info).second)
         throw std::runtime_error("particle identifier already registered");
@@ -261,6 +256,7 @@ bool syncLocked(IClientInstance& client, uint64_t worldToken) {
     definitions.insert({"tacz", "muzzle_flash_smoke"});
     definitions.insert({"tacz", "muzzle_flash"});
     state.particles.reserve(definitions.size());
+    std::vector<std::pair<std::size_t, pack::TranslatedParticle>> directedParticles;
     auto prefix = fmt::format("{}-{}-{}", worldToken, state.generation, ++textureGeneration);
     for (auto const& definition : definitions) {
         auto definitionId = definition.toString();
@@ -279,21 +275,47 @@ bool syncLocked(IClientInstance& client, uint64_t worldToken) {
             auto info = makeEffect(*particle, registry);
             auto const& effect = info->mPtr.get();
             uploadParticleTexture(packs, *particle, *clientTextures, *levelTextures);
-            state.particles.push_back(registerEffect(group, definitionId, info));
+            state.particles.push_back({std::move(definitionId), registerEffect(group, info)});
             logger().info("[runtime-particle] registered id={} mat={} tex={} rates={} shapes={} init={} motion={} appear={} life={} ok=true",
                 particle->identifier, particle->bedrockMaterial, particle->runtimeTexturePath,
                 effect->mEmitterRateComponents->size(), effect->mEmitterShapeComponents->size(),
                 effect->mParticleInitialComponents->size(), effect->mParticleMotionComponents->size(),
                 effect->mParticleAppearanceComponents->size(), effect->mParticleLifetimeComponents->size());
+            if (particle->hasSbmSmokeDirection)
+                directedParticles.emplace_back(state.particles.size() - 1, std::move(*particle));
         } catch (std::exception const& e) { registrationFailed(e.what()); }
         catch (...) { registrationFailed("native exception"); }
+    }
+
+    // Pack-defined identifiers take precedence over generated companion names.
+    for (auto& [index, particle] : directedParticles) {
+        try {
+            particle.identifier += "_directed";
+            particle.componentsJson = pack::makeDirectedSmokeComponents(particle.componentsJson);
+            state.particles[index].directed = registerEffect(group, makeEffect(particle, registry));
+            logger().info("[runtime-particle] registered id={} mat={} tex={} directed=true ok=true",
+                particle.identifier, particle.bedrockMaterial, particle.runtimeTexturePath);
+        } catch (std::exception const& e) {
+            logger().warn("[runtime-particle] registered id={} directed=true ok=false error={}", particle.identifier, e.what());
+        } catch (...) {
+            logger().warn("[runtime-particle] registered id={} directed=true ok=false error=native exception", particle.identifier);
+        }
     }
     return true;
 }
 
-bool isRegistered(RegisteredParticle const& particle) {
-    auto info = particle.info.lock();
-    return info && state.group->getParticleEffectInfo(particle.name) == info;
+void setVariable(MolangVariableMap& variables, char const* name, float value) {
+    if (!std::isfinite(value)) throw std::runtime_error(fmt::format("non-finite Molang variable {}", name));
+    HashedString key(name);
+    variables.setMolangVariable(key, MolangScriptArg(value));
+    auto const& stored = variables.getMolangVariable(key.getHash(), key.c_str());
+    if (stored.mType != MolangScriptArgType::Float || stored.mPOD.mFloat != value)
+        throw std::runtime_error(fmt::format("Molang variable {} failed readback", name));
+}
+
+bool isRegistered(RegisteredEffect const& effect) {
+    auto info = effect.info.lock();
+    return info && state.group->getParticleEffectInfo(effect.name) == info;
 }
 
 } // namespace
@@ -310,7 +332,8 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
 }
 
 bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 const& pos,
-    float, float, float, float, std::optional<pack::WorldSmokeDirections> const&) {
+    float muzzleScale, float smokeScale, float initialSpeedScale, float smokeParticleCount,
+    std::optional<pack::WorldSmokeDirections> const& smokeDirections) {
     auto world = shooter::worldToken();
     if (!world || !shooter::ownsClient(&client) || !std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z))
         return false;
@@ -320,31 +343,64 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
         if (!syncLocked(client, world)) return false;
 
         auto particle = std::ranges::find_if(state.particles, [id](auto const& entry) {
-            return entry.name.getString() == id || entry.definitionId == id;
+            return entry.base.name.getString() == id || entry.definitionId == id;
         });
-        if (particle == state.particles.end() || !isRegistered(*particle)) return false;
+        if (particle == state.particles.end() || !isRegistered(particle->base)) return false;
         auto* level = client.getLevel();
         auto* system = level ? level->mParticleProvider.get()->mParticleSystemInterface.get() : nullptr;
         if (!system) return false;
 
-        // Use the effect's defaults to avoid passing C++ Molang values across the Bedrock ABI.
-        auto variables = MolangSerializer::deserializeVariableMap(Json::Value(Json::ValueType::ArrayValue));
-        if (!variables) throw std::runtime_error("native empty Molang map creation failed");
-        system->addParticleEffect(particle->name, pos, *variables);
-        if (particle->emitLogCount < 3) {
-            ++particle->emitLogCount;
+        auto speed = std::isfinite(initialSpeedScale) ? initialSpeedScale : 1.f;
+        auto smokeSize = std::isfinite(smokeScale) && smokeScale > 0.f ? smokeScale : 0.f;
+        auto smokeCount = std::isfinite(smokeParticleCount) && smokeParticleCount > 0.f ? smokeParticleCount : 0.f;
+        auto makeVariables = [&](float count) {
+            auto variables = MolangSerializer::deserializeVariableMap(Json::Value(Json::ValueType::ArrayValue));
+            if (!variables) throw std::runtime_error("native empty Molang map creation failed");
+            setVariable(*variables, "variable.muzzle_scale", std::isfinite(muzzleScale) ? muzzleScale : 1.f);
+            setVariable(*variables, "variable.smoke_size", smokeSize);
+            setVariable(*variables, "variable.smoke_vel", speed);
+            setVariable(*variables, "variable.muzzle_speed", speed);
+            setVariable(*variables, "variable.smoke_count", count);
+            return variables;
+        };
+
+        auto* emittedEffect = &particle->base;
+        if (particle->directed && isRegistered(*particle->directed) && smokeDirections && smokeDirections->count > 0
+            && !(smokeDirections->angleMode && smokeDirections->spread >= 170.f)) {
+            auto count = std::min(smokeDirections->count, smokeDirections->bases.size());
+            float totalCount = smokeCount > 0.f ? smokeCount : 15.f;
+            float perDirCount = std::max(1.f, totalCount / static_cast<float>(count));
+            float spread = smokeDirections->angleMode
+                ? std::tan(glm::radians(std::clamp(smokeDirections->spread, 0.f, 80.f)))
+                : std::clamp(smokeDirections->spread, 0.f, 4.f);
+            emittedEffect = &*particle->directed;
+            for (std::size_t i = 0; i < count; ++i) {
+                auto const& dir = smokeDirections->bases[i].dir;
+                auto variables = makeVariables(perDirCount);
+                setVariable(*variables, "variable.sdx", dir.x);
+                setVariable(*variables, "variable.sdy", dir.y);
+                setVariable(*variables, "variable.sdz", dir.z);
+                setVariable(*variables, "variable.ssp", spread);
+                system->addParticleEffect(emittedEffect->name, pos, *variables);
+            }
+        } else {
+            auto variables = makeVariables(smokeCount);
+            system->addParticleEffect(emittedEffect->name, pos, *variables);
+        }
+        if (emittedEffect->emitLogCount < 3) {
+            ++emittedEffect->emitLogCount;
             uint64_t emitters = 0;
             uint64_t particles = 0;
             uint64_t total = 0;
             if (auto const* engine = state.engine.get()) {
                 auto const& emitterCounts = engine->mEffectEmitterCounts.get();
                 auto const& particleCounts = engine->mEffectParticleCounts.get();
-                if (auto it = emitterCounts.find(particle->name); it != emitterCounts.end()) emitters = it->second;
-                if (auto it = particleCounts.find(particle->name); it != particleCounts.end()) particles = it->second;
+                if (auto it = emitterCounts.find(emittedEffect->name); it != emitterCounts.end()) emitters = it->second;
+                if (auto it = particleCounts.find(emittedEffect->name); it != particleCounts.end()) particles = it->second;
                 total = engine->mTotalParticleCount;
             }
-            logger().info("[runtime-particle] emitted id={} mode=billow-empty-molang pos=({:.2f},{:.2f},{:.2f})"
-                " emitters={} particles={} total={}", particle->name.getString(), pos.x, pos.y, pos.z,
+            logger().info("[runtime-particle] emitted id={} pos=({:.2f},{:.2f},{:.2f})"
+                " emitters={} particles={} total={}", emittedEffect->name.getString(), pos.x, pos.y, pos.z,
                 emitters, particles, total);
         }
         return true;

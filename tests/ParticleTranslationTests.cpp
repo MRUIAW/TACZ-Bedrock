@@ -80,20 +80,21 @@ TEST_CASE("TACZ 1.2.0 muzzle flash and smoke translate from the default gun pack
                 auto const translatedComponent = components.find(name);
                 REQUIRE(translatedComponent != components.end());
                 auto expected = component;
-                if (particle.hasSbmSmokeDirection) {
-                    if (name == "minecraft:emitter_shape_sphere") {
-                        expected["direction"] = nlohmann::json::array({
-                            "math.random(-1, 1)", "math.random(-0.2, 1)", "math.random(-1, 1)",
-                        });
-                    } else if (name == "minecraft:particle_initial_speed") {
-                        expected = "1.2";
-                        CHECK(translatedComponent->is_string());
-                    } else if (name == "minecraft:particle_lifetime_expression") {
-                        expected["max_lifetime"] = "math.random(0.18, 0.30)";
-                    }
+                if (particle.hasSbmSmokeDirection && name == "minecraft:emitter_shape_sphere") {
+                    expected["direction"] = nlohmann::json::array({
+                        "math.random(-1, 1)", "math.random(-0.2, 1)", "math.random(-1, 1)",
+                    });
+                } else if (id.path == "muzzle_flash" && name == "minecraft:particle_lifetime_expression") {
+                    REQUIRE(component.at("max_lifetime").is_number());
+                    CHECK(component.at("max_lifetime") == 0.02);
+                    expected["max_lifetime"] = 0.06;
                 }
                 CHECK(*translatedComponent == expected);
             }
+        }
+        if (particle.hasSbmSmokeDirection) {
+            CHECK(components.at("minecraft:particle_initial_speed") == "v.smoke_vel == 0 ? 6 : v.smoke_vel * 6");
+            CHECK(components.at("minecraft:particle_lifetime_expression").at("max_lifetime") == "math.random(0.12, 0.25)");
         }
     }
 }
@@ -103,21 +104,13 @@ TEST_CASE("Directed smoke components use emitter direction and spread variables"
         "minecraft:emitter_shape_sphere": {"radius": 0.1, "direction": "outwards"}
     })");
     auto const components = pack::makeDirectedSmokeComponents(baseComponents);
-    auto const& sphere = components.at("minecraft:emitter_shape_sphere");
-    auto const& direction = sphere.at("direction");
-    REQUIRE(direction.is_array());
-    constexpr std::array axes{"v.sdx", "v.sdy", "v.sdz"};
-    REQUIRE(direction.size() == axes.size());
-    for (std::size_t i = 0; i < axes.size(); ++i) {
-        CAPTURE(axes[i]);
-        REQUIRE(direction[i].is_string());
-        auto const& expression = direction[i].get_ref<std::string const&>();
-        CHECK(expression.find(axes[i]) != std::string::npos);
-        CHECK(expression.find("v.ssp") != std::string::npos);
-    }
-    auto const json = components.dump();
-    CHECK(json.find("math.acos") == std::string::npos);
-    CHECK(json.find("smoke_dir_n") == std::string::npos);
+    auto expected = baseComponents;
+    expected["minecraft:emitter_shape_sphere"]["direction"] = nlohmann::json::array({
+        "v.sdx + math.random(-1, 1) * v.ssp",
+        "v.sdy + math.random(-1, 1) * v.ssp",
+        "v.sdz + math.random(-1, 1) * v.ssp",
+    });
+    CHECK(components == expected);
 }
 
 TEST_CASE("Gun pack particle materials map to Bedrock materials") {

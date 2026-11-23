@@ -173,8 +173,16 @@ std::optional<TranslatedParticle> translateGunPackParticle(Json const& raw, std:
         out.componentsJson["minecraft:emitter_shape_sphere"]["direction"] = Json::array({
             "math.random(-1, 1)", "math.random(-0.2, 1)", "math.random(-1, 1)",
         });
-        out.componentsJson["minecraft:particle_initial_speed"] = "1.2";
-        out.componentsJson["minecraft:particle_lifetime_expression"]["max_lifetime"] = "math.random(0.18, 0.30)";
+    }
+
+    // Keep short-lived flashes alive across a Bedrock tick.
+    constexpr double minLifetime = 0.06;
+    auto lifetime = out.componentsJson.find("minecraft:particle_lifetime_expression");
+    if (lifetime != out.componentsJson.end()) {
+        auto maxLifetime = lifetime->find("max_lifetime");
+        if (maxLifetime != lifetime->end() && maxLifetime->is_number() && maxLifetime->get<double>() < minLifetime) {
+            *maxLifetime = minLifetime;
+        }
     }
     return out;
 }
