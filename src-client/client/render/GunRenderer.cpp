@@ -402,6 +402,7 @@ std::optional<uint64_t> firstPersonAttachmentDrawSerial, firstPersonAmmoDrawSeri
 std::optional<uint64_t> firstPersonOffhandSerial, firstPersonOffhandProbeSerial;
 std::optional<uint64_t> firstPersonObjectProbeSerial, firstPersonOffhandFailureSerial;
 thread_local bool inNativeFirstPersonRender = false;
+thread_local std::optional<glm::mat4> nativeFirstPersonBaseInv;
 std::optional<uint64_t> firstPersonSmokeSerial;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonFallbackSerial;
 std::optional<uint64_t> thirdPersonOffhandDrawSerial;
@@ -2898,7 +2899,7 @@ void probeNativeFirstPersonItem(BaseActorRenderContext& context, ItemStack const
 }
 
 void probeNativeFirstPersonObject(BaseActorRenderContext& context, pack::ItemIdentity const& identity,
-    bool match, ItemContextFlags flags, uint64_t world) {
+    bool mainNull, float localX, bool isOffhand, ItemContextFlags flags, uint64_t world) {
     auto& client = context.mClientInstance;
     auto textures = client.getTextureGroup();
     auto buffers = context.mScreenContext.tessellator.mBufferResourceService.lock();
@@ -2907,8 +2908,8 @@ void probeNativeFirstPersonObject(BaseActorRenderContext& context, pack::ItemIde
     if (!ensureRenderResourceScope(key, TaczMod::getInstance().gunPacks()) || firstPersonObjectProbeSerial == resourceSerial) return;
     firstPersonObjectProbeSerial = resourceSerial;
     auto kind = identity.kind == pack::ItemKind::Gun ? "gun" : identity.kind == pack::ItemKind::Attachment ? "attachment" : "ammo";
-    logger().info("[fp-offhand-obj] match={} flags=0x{:x} kind={} id={}",
-        match, static_cast<uint8_t>(flags), kind, identity.id.toString());
+    logger().info("[fp-offhand-obj] mainNull={} localX={:.2f} isOffhand={} flags=0x{:x} kind={} id={}",
+        mainNull, localX, isOffhand, static_cast<uint8_t>(flags), kind, identity.id.toString());
 }
 
 void probeThirdPersonNonHand(BaseActorRenderContext& context, ItemStack const& item, uint8_t flags,
@@ -3121,16 +3122,17 @@ LL_TYPE_INSTANCE_HOOK(
         auto identity = nbt::readItemIdentity(offhand);
         if (!identity) return false;
 
-        auto const& expectedCall = this->getRenderCallAtFrame(renderContext, offhand, 0);
-        auto const& selected = player->getSelectedItem();
-        auto const* mainHandCall = selected.isNull() ? nullptr : &this->getRenderCallAtFrame(renderContext, selected, 0);
-        bool matchesOffhand = &renderObject == &expectedCall;
-        bool match = matchesOffhand && &expectedCall != mainHandCall;
-        // The selected-item call can arrive before the offhand call in the same pass.
-        if (matchesOffhand || &renderObject != mainHandCall) {
-            probeNativeFirstPersonObject(renderContext, *identity, match, itemFlags, world);
+        bool mainNull = player->getSelectedItem().isNull();
+        auto& stack = renderContext.mScreenContext.camera.worldMatrixStack.get();
+        bool hasLocal = nativeFirstPersonBaseInv && !stack.stack->empty();
+        float localX = 0.f;
+        if (hasLocal) {
+            glm::mat4 local = *nativeFirstPersonBaseInv * stack.top()._m.get();
+            localX = local[3].x;
         }
-        if (!match) return false;
+        bool isOffhand = mainNull || (hasLocal && localX < 0.f);
+        probeNativeFirstPersonObject(renderContext, *identity, mainNull, localX, isOffhand, itemFlags, world);
+        if (!isOffhand) return false;
         if (identity->kind == pack::ItemKind::Gun) return true;
         if (identity->kind == pack::ItemKind::Attachment || identity->kind == pack::ItemKind::Ammo) {
             return handleFirstPersonOffhand(*this, renderContext, *player, offhand, FirstPersonHand::NativeOffhand, world);
@@ -3186,8 +3188,16 @@ LL_TYPE_INSTANCE_HOOK(
         if (!model::canUseGunRenderResources(world, pose.world, pose.gun.has_value())) {
             struct NativeFirstPersonScope {
                 bool previous = std::exchange(inNativeFirstPersonRender, true);
-                ~NativeFirstPersonScope() { inNativeFirstPersonRender = previous; }
+                std::optional<glm::mat4> previousBaseInv = std::exchange(nativeFirstPersonBaseInv, std::nullopt);
+                ~NativeFirstPersonScope() {
+                    nativeFirstPersonBaseInv = previousBaseInv;
+                    inNativeFirstPersonRender = previous;
+                }
             } nativeFirstPersonScope;
+            auto& stack = context.mScreenContext.camera.worldMatrixStack.get();
+            if (!stack.stack->empty()) {
+                nativeFirstPersonBaseInv = glm::inverse(stack.top()._m.get());
+            }
             return origin(context, previousProjection, flags);
         }
     }
