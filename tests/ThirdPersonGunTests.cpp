@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -468,6 +469,46 @@ TEST_CASE("Third-person Java hand matrix restores player scale and moves the ite
     }
 }
 
+TEST_CASE("Offhand gun placement at zero body yaw matches the Java renderer translation and scale") {
+    constexpr glm::vec3 feetRelCamera(1.5f, -2.f, 0.75f);
+    constexpr std::array pos{3.f, 20.f, 3.5f};
+    constexpr std::array rotate{0.f, 0.f, 60.f};
+    constexpr std::array scale{0.5f, 0.5f, 0.75f};
+    constexpr float playerScale = 0.9375f;
+    auto const placement = model::offhandGunShowTransform(feetRelCamera, 0.f, false, pos, rotate, scale);
+
+    // LivingEntityRenderer raises the origin by 1.501 blocks after flipping X and Y.
+    // HumanoidOffhandRender then supplies the pixel offset and cancels 1.5 blocks of that lift.
+    // At zero body yaw, the renderer's Y half-turn negates the resulting X and Z offsets.
+    auto const expectedOffset = playerScale * glm::vec3(-pos[0] / 16.f, pos[1] / 16.f + 0.001f, -pos[2] / 16.f);
+    checkFinitePlacement(placement);
+    checkVector(glm::vec3(placement[3]), feetRelCamera + expectedOffset);
+    CHECK(placement[3].w == 1.f);
+    checkVector(model::matrixBasisScale(placement), playerScale * glm::vec3(scale[0], scale[1], scale[2]));
+    CHECK(glm::determinant(glm::mat3(placement)) > 0.f);
+}
+
+TEST_CASE("Offhand gun placement follows body yaw around the feet on the world Y axis") {
+    constexpr glm::vec3 feetRelCamera(1.5f, -2.f, 0.75f);
+    constexpr pack::LayerGunShow show{};
+    auto const zeroYaw = model::offhandGunShowTransform(feetRelCamera, 0.f, false, show.pos, show.rotate, show.scale);
+    auto const quarterTurn = model::offhandGunShowTransform(feetRelCamera, 90.f, false, show.pos, show.rotate, show.scale);
+
+    auto const offset = glm::vec3(zeroYaw[3]) - feetRelCamera;
+    checkVector(glm::vec3(quarterTurn[3]) - feetRelCamera, {-offset.z, offset.y, offset.x});
+}
+
+TEST_CASE("Offhand gun placement lowers and tilts with the crouching body") {
+    constexpr glm::vec3 feetRelCamera(1.5f, -2.f, 0.75f);
+    constexpr pack::LayerGunShow show{};
+    auto const standing = model::offhandGunShowTransform(feetRelCamera, 0.f, false, show.pos, show.rotate, show.scale);
+    auto const crouching = model::offhandGunShowTransform(feetRelCamera, 0.f, true, show.pos, show.rotate, show.scale);
+
+    checkFinitePlacement(crouching);
+    CHECK(crouching[3].y < standing[3].y);
+    CHECK(glm::abs(crouching[1].z - standing[1].z) > 0.1f);
+}
+
 TEST_CASE("Third-person hand alignment prepends translation and XYZ rotation to gun and attachment placement") {
     model::HandAlignment const alignment{{0.25f, -0.5f, 0.75f}, {90.f, 30.f, -90.f}};
     auto const cos30 = std::sqrt(3.f) / 2.f;
@@ -536,7 +577,7 @@ TEST_CASE("Fixed placement maps a rotated fixed locator to the origin with non-u
     checkVector(model::matrixBasisScale(placement), {scale[0], scale[1], scale[2]});
 }
 
-TEST_CASE("TACZ 1.2.0 HK416D display scales and hand, ground, and fixed placements load from the gun pack") {
+TEST_CASE("TACZ 1.2.0 HK416D display loads hand, ground, fixed, and offhand settings from the gun pack") {
     std::vector<std::unique_ptr<pack::PackSource>> packs;
     packs.push_back(pack::openFolderPack(defaultPackPath()));
     pack::GunPackRegistry registry;
@@ -553,6 +594,9 @@ TEST_CASE("TACZ 1.2.0 HK416D display scales and hand, ground, and fixed placemen
     CHECK(display->transformScale.thirdperson == expectedThirdPersonAndGround);
     CHECK(display->transformScale.ground == expectedThirdPersonAndGround);
     CHECK(display->transformScale.fixed == expectedFixed);
+    CHECK(display->offhandShow.pos == std::array{3.f, 20.f, 3.5f});
+    CHECK(display->offhandShow.rotate == std::array{0.f, 0.f, 60.f});
+    CHECK(display->offhandShow.scale == std::array{0.5f, 0.5f, 0.5f});
 
     REQUIRE(display->model);
     auto const geometry = registry.readFile(pack::assetPath(*display->model, "geo_models", ".json"));
@@ -750,6 +794,34 @@ TEST_CASE("Gun display leaves placement scales unset when transform or scale is 
         CHECK_FALSE(display.transformScale.thirdperson);
         CHECK_FALSE(display.transformScale.ground);
         CHECK_FALSE(display.transformScale.fixed);
+    }
+}
+
+TEST_CASE("Gun display uses the layer defaults when offhand_show is absent") {
+    constexpr pack::LayerGunShow defaults{};
+    CHECK(defaults.pos == std::array{-2.f, 20.f, 4.f});
+    CHECK(defaults.rotate == std::array{0.f, 0.f, -30.f});
+    CHECK(defaults.scale == std::array{0.6f, 0.6f, 0.6f});
+
+    pack::GunDisplay const defaultDisplay{};
+    auto const parsedDisplay = pack::parseGunDisplay(pack::parseJsonText(R"({})"));
+    for (auto const* show : {&defaultDisplay.offhandShow, &parsedDisplay.offhandShow}) {
+        CHECK(show->pos == defaults.pos);
+        CHECK(show->rotate == defaults.rotate);
+        CHECK(show->scale == defaults.scale);
+    }
+}
+
+TEST_CASE("Behavior pack guns, attachments, and ammo allow offhand use") {
+    auto const itemsPath = std::filesystem::path(TACZ_PROJECT_DIR) / "packs/behavior_packs/tacz_bp/items";
+    for (auto fileName : {"modern_kinetic_gun.json", "attachment.json", "ammo.json"}) {
+        CAPTURE(fileName);
+        std::ifstream input(itemsPath / fileName);
+        REQUIRE(input.is_open());
+        auto const definition = nlohmann::json::parse(input);
+        auto const& components = definition.at("minecraft:item").at("components");
+        REQUIRE(components.contains("minecraft:allow_off_hand"));
+        CHECK(components.at("minecraft:allow_off_hand") == true);
     }
 }
 
