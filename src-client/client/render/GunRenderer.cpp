@@ -1693,7 +1693,7 @@ struct LaserDraw {
             full.sky->mValue = 15;
             full.block->mValue = 15;
             ActorShaderManager::setupShaderParameters(screen, actor.getDimensionBlockSource(), full, glm::vec4(1),
-                1.f, additive, *light, Vec2{1, 1}, Vec4{0, 0, 0, 0});
+                1.f, true, *light, Vec2{1, 1}, Vec4{0, 0, 0, 0});
         }
         auto const& mesh = laserMesh(screen, color, true);
         auto vertexCount = static_cast<uint>(mesh.mMeshData->mPositions->size());
