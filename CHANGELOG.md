@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.151] - 2026-11-24
+
+### Added
+- Wired suppressor fire sound switching (`silence` at `0.6f` base volume vs `shoot` at `0.8f`, including burst follow-ups and `exclusive_attachments` overrides; `shoot_3p`/`silence_3p` registered in `HighFrequency` concurrency category).
+- Wired attachment melee sources (M5): resolved muzzle bayonet and stock attachment `melee` data with Java `Muzzle > Stock > Default` precedence on both client and server, connected `bayonet_muzzle` / `bayonet_stock` / `bayonet_push` animations and `melee_bayonet` / `melee_stock` / `melee_push` sounds with pitch variation, and applied attachment melee status `effects` on server hit via `MCAPI` `MobEffect::getByName` / `MobEffectInstance` / `Actor::addEffect`.
+- Implemented local player third-person shell ejection (`drawThirdPersonShells` inside `ItemInHandRenderer::renderItem`): captures world-space ejection poses in a separate 3P queue anchored against camera movement, clears cross-perspective queues on F5 switch, and renders with Arke-compatible cutout material (zero new hooks).
+
 ## [0.4.150] - 2026-11-24
 
 ### Fixed

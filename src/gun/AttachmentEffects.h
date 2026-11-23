@@ -63,13 +63,24 @@ inline StaticModifier propertyModifier(nlohmann::json const& raw,std::string_vie
     if (modern && !modern->is_null()) return staticModifier(modern);
     return {legacy.empty() ? 0 : effectNumber(effectField(raw,legacy),0),0,1,false};
 }
+inline bool useSilenceSound(nlohmann::json const* raw) {
+    if (!raw) return false;
+    auto silence=effectField(*raw,"silence");
+    auto use=silence ? effectField(*silence,"use_silence_sound") : nullptr;
+    return use && *use==true;
+}
+inline constexpr char const* shootSoundKey(bool silenced,bool thirdPerson=false) {
+    if (thirdPerson) return silenced ? "silence_3p" : "shoot_3p";
+    return silenced ? "silence" : "shoot";
+}
+inline constexpr float shootSoundVolume(bool silenced) {
+    return silenced ? 0.6f : 0.8f;
+}
 inline float muzzleFlashScale(nlohmann::json const* muzzle) {
     if (!muzzle) return 1;
     auto hider=effectField(*muzzle,"flash_hider");
     if (hider && hider->is_number()) return static_cast<float>(std::max(0.,effectNumber(hider,1)));
-    auto silence=effectField(*muzzle,"silence");
-    auto use=silence ? effectField(*silence,"use_silence_sound") : nullptr;
-    return use && *use==true ? 0.f : 1.f;
+    return useSilenceSound(muzzle) ? 0.f : 1.f;
 }
 struct ScopeView { float zoom=1,modelFov=70; };
 inline ScopeView scopeView(pack::AttachmentDisplay const* scope,float ironZoom,float gunFov) {

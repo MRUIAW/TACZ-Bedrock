@@ -555,8 +555,7 @@ void handleMelee(Player& player,gun::melee::Request const& request) {
     if (reason==Reason::None) reason=s.melee.gate(meleeNowMs(),recoilPushTick);
     if (meleeAcceptTick!=recoilPushTick) { meleeAcceptTick=recoilPushTick; meleeAccepts=0; }
     if (reason==Reason::None && meleeAccepts>=16) reason=Reason::Budget;
-    // M5 preserves both attachment resolver inputs, currently no attachment data.
-    auto action=entry ? resolve(entry->data.melee,nullptr,nullptr) : std::nullopt;
+    auto action=entry && item ? pack::resolveGunMelee(TaczMod::getInstance().gunPacks(),entry->data,item->attachments) : std::nullopt;
     if (reason==Reason::None && !action) reason=Reason::NoSource;
     if (reason==Reason::None) {
         // Consume ledger first, release shooter lock across arbitrary listeners.

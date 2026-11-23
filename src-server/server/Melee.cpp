@@ -15,6 +15,9 @@
 #include "mc/world/attribute/AttributeInstance.h"
 #include "mc/world/attribute/AttributeInstanceConstRef.h"
 #include "mc/world/attribute/SharedAttributes.h"
+#include "mc/world/effect/EffectDuration.h"
+#include "mc/world/effect/MobEffect.h"
+#include "mc/world/effect/MobEffectInstance.h"
 #include "mc/world/level/Level.h"
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/ShapeType.h"
@@ -121,6 +124,29 @@ void resolve(Level& level,Strike const& s,std::function<bool()> const& current) 
         // Only IDs/values survive hurt/plugin callbacks.
         attacker=level.fetchEntity(ActorUniqueID{s.attacker},false);
         target=level.fetchEntity(ActorUniqueID{id},false);
+        if (target && target->isAlive() && !target->isDead() && !s.action.effects.empty()) {
+            for (auto const& effect : s.action.effects) {
+                if (!effect.id) continue;
+                MobEffect const* mobEffect = effect.id->ns == "minecraft"
+                    ? MobEffect::getByName(effect.id->path)
+                    : MobEffect::getByName(effect.id->toString());
+                if (!mobEffect) {
+                    mobEffect = effect.id->ns == "minecraft"
+                        ? MobEffect::getByName(effect.id->toString())
+                        : MobEffect::getByName(effect.id->path);
+                }
+                if (!mobEffect) continue;
+                int ticks = static_cast<int>(std::min<int64_t>(
+                    std::max<int64_t>(0, effect.time) * 20, std::numeric_limits<int>::max()));
+                MobEffectInstance instance(mobEffect->mId, EffectDuration{ticks});
+                instance.mAmplifier = std::max(0, effect.amplifier);
+                instance.mAmbient = false;
+                instance.mEffectVisible = !effect.hideParticles;
+                target->addEffect(instance);
+            }
+            target=level.fetchEntity(ActorUniqueID{id},false);
+            attacker=level.fetchEntity(ActorUniqueID{s.attacker},false);
+        }
         bool killed=target && (target->isDead() || !target->isAlive());
         if (current() && attacker && attacker->isPlayer())
             net::HitFeedbackPacket{s.scope.gunId,false,killed}.sendTo(*static_cast<Player*>(attacker));

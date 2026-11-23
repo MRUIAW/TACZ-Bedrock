@@ -72,6 +72,20 @@ inline glm::mat4 viewMatrix(glm::mat4 const& projectionCorrection,glm::mat4 cons
     pack::ShellEjection const& settings,Request const& request,int64_t now) {
     return projectionCorrection*captured*motion(settings,request,now);
 }
+// Third-person world-space capture: cameraRelativeBone is (worldPos - cameraPos)
+// with world orientation/scale; storing absolute world translation keeps ejected
+// casings anchored in world space as the player and camera move.
+inline glm::mat4 captureWorldPose(glm::mat4 const& cameraRelativeBone,glm::vec3 const& cameraPos) {
+    glm::mat4 pose=cameraRelativeBone;
+    pose[3]=glm::vec4(glm::vec3(cameraRelativeBone[3])+cameraPos,1.f);
+    return pose;
+}
+inline glm::mat4 worldMatrix(glm::mat4 const& capturedWorldPose,glm::vec3 const& cameraPos,
+    pack::ShellEjection const& settings,Request const& request,int64_t now) {
+    glm::mat4 framePose=capturedWorldPose;
+    framePose[3]=glm::vec4(glm::vec3(capturedWorldPose[3])-cameraPos,1.f);
+    return framePose*motion(settings,request,now);
+}
 struct Instance { Request request; std::optional<glm::mat4> captured; };
 struct Scope {
     uint64_t world=0,selection=0,resources=0;

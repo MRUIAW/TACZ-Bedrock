@@ -2,6 +2,7 @@
 #include "gun/AttachmentEffects.h"
 #include "gun/GunStats.h"
 #include "gun/InstalledAttachments.h"
+#include "gun/Melee.h"
 #include "gun/ShootRules.h"
 #include "pack/GunPackLoader.h"
 
@@ -114,6 +115,23 @@ inline float attachmentWeight(GunPackRegistry const& packs,GunData const& data,g
 }
 inline float attachmentFlashScale(GunPackRegistry const& packs,GunData const& data,gun::InstalledAttachments const& installed) {
     return gun::muzzleFlashScale(attachmentEffectData(packs,data,installed,1));
+}
+inline bool attachmentUseSilenceSound(GunPackRegistry const& packs,GunData const& data,gun::InstalledAttachments const& installed) {
+    for (size_t i=0;i<installed.size();++i) if (!installed[i].empty())
+        if (gun::useSilenceSound(attachmentEffectData(packs,data,installed,i))) return true;
+    return false;
+}
+inline AttachmentMeleeData const* attachmentMeleeData(GunPackRegistry const& packs,gun::InstalledAttachments const& installed,size_t slot) {
+    if (slot>=installed.size() || installed[slot].empty()) return nullptr;
+    auto id=ResourceId::parse(installed[slot]);
+    auto entry=id ? packs.attachment(*id) : nullptr;
+    if (!entry || (entry->index.type!=gun::AttachmentTypes[slot].serialized
+        && entry->index.type!=gun::AttachmentTypes[slot].constant)) return nullptr;
+    return entry->data.melee ? &*entry->data.melee : nullptr;
+}
+inline std::optional<gun::melee::Action> resolveGunMelee(GunPackRegistry const& packs,GunData const& data,
+    gun::InstalledAttachments const& installed) {
+    return gun::melee::resolve(data.melee,attachmentMeleeData(packs,installed,1),attachmentMeleeData(packs,installed,2));
 }
 inline float attachmentInaccuracy(GunPackRegistry const& packs,GunData const& data,gun::InstalledAttachments const& installed,
     InaccuracyType type,float base) {

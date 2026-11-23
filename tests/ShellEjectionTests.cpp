@@ -223,3 +223,23 @@ TEST_CASE("Shell diagnostics are off by default, request-bounded, session-bound 
     CHECK_FALSE(budget.take(1,100)); budget.arm(1,1,0); CHECK_FALSE(budget.take(1,20000));
     budget.arm(1,0,0); CHECK_FALSE(budget.take(1,0));
 }
+
+TEST_CASE("Third-person shell world capture stays anchored in world space as camera moves") {
+    pack::ShellEjection settings;
+    settings.initialVelocity={4,2,1}; settings.acceleration={0,-10,0}; settings.angularVelocity={0,0,0};
+    glm::vec3 cam0{100.f,64.f,-20.f};
+    glm::mat4 bone=glm::translate(glm::mat4(1),{1.5f,-0.25f,2.f})
+        *glm::rotate(glm::mat4(1),glm::radians(35.f),{0,1,0})
+        *glm::scale(glm::mat4(1),glm::vec3(0.8f));
+    auto captured=model::shell::captureWorldPose(bone,cam0);
+    CHECK(glm::vec3(captured[3])==glm::vec3(101.5f,63.75f,-18.f));
+    model::shell::Request req{0,1000,{}};
+    near(model::shell::worldMatrix(captured,cam0,settings,req,1000),bone*model::shell::motion(settings,req,1000));
+    glm::vec3 delta{3.f,-1.f,5.f};
+    auto moved=model::shell::worldMatrix(captured,cam0+delta,settings,req,1250);
+    auto unmoved=model::shell::worldMatrix(captured,cam0,settings,req,1250);
+    CHECK(glm::vec3(moved[3]-unmoved[3]).x==doctest::Approx(-delta.x).epsilon(1e-5));
+    CHECK(glm::vec3(moved[3]-unmoved[3]).y==doctest::Approx(-delta.y).epsilon(1e-5));
+    CHECK(glm::vec3(moved[3]-unmoved[3]).z==doctest::Approx(-delta.z).epsilon(1e-5));
+    for (int c=0;c<3;++c) for (int r=0;r<4;++r) CHECK(moved[c][r]==doctest::Approx(unmoved[c][r]).epsilon(1e-5));
+}

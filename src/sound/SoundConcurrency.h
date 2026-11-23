@@ -26,7 +26,7 @@ inline constexpr unsigned concurrencyLimit(Category category) {
     }
 }
 inline constexpr Category gunSoundCategory(std::string_view key) {
-    if (key == "shoot" || key == "silence") return Category::HighFrequency;
+    if (key == "shoot" || key == "silence" || key == "shoot_3p" || key == "silence_3p") return Category::HighFrequency;
     if (key == "head_hit" || key == "flesh_hit") return Category::Hit;
     return Category::Default;
 }

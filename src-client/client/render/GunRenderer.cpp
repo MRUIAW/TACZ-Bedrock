@@ -280,6 +280,7 @@ struct GunVisual {
     std::vector<int> shellWindows;
     std::optional<pack::ShellEjection> shellSettings;
     model::shell::Queue shells;
+    model::shell::Queue thirdPersonShells;
     std::optional<pack::MuzzleFlash> muzzleSettings;
     int muzzleBone=-1;
     int laserBone = -1;
@@ -458,7 +459,7 @@ void releaseVisual(GunVisual& visual) {
     if (visual.muzzleAsset) releaseVisual(*visual.muzzleAsset);
     visual.muzzleAsset.reset(); visual.muzzle.clear();
     if (visual.shellAsset) releaseVisual(*visual.shellAsset);
-    visual.shellAsset.reset(); visual.shells.clear();
+    visual.shellAsset.reset(); visual.shells.clear(); visual.thirdPersonShells.clear();
     visual.mesh.reset();
     visual.windowMeshes.clear();
     visual.windowBatch.reset();
@@ -970,6 +971,7 @@ bool drawRigidGroup(ScreenContext& screen, model::BoneFrame const& frame, int bo
 
 void drawShells(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& gun,
     anim::Snapshot const& pose,glm::mat4 const& base,glm::mat4 const& correction,int materialIndex) {
+    gun.thirdPersonShells.clear();
     gun.shells.begin({pose.world,pose.shellEpoch,resourceSerial,pose.dimension});
     auto requests=anim::takeShellRequests(pose.world,pose.shellEpoch);
     if (!requests) { gun.shells.clear(); return; } // old published pose after a selection/session clear
@@ -1021,6 +1023,56 @@ void drawShells(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
         matrix.stack->_isDirty=true;
         matrix.mat->_m=base*model::shell::viewMatrix(correction,*shell.captured,settings,shell.request,shellWallMillis());
         try { asset->mesh->renderMesh(screen,*material,texture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr); }
+        catch (...) { pop(matrix); throw; }
+        pop(matrix);
+    }
+}
+
+void drawThirdPersonShells(BaseActorRenderContext& context,GunVisual& gun,anim::Snapshot const& pose,
+    model::BoneFrame const& tpFrame,glm::mat4 const& placement,mce::MaterialPtr const& cutout) {
+    gun.shells.clear();
+    if (!context.mImpl || !pose.gun) { gun.thirdPersonShells.clear(); return; }
+    gun.thirdPersonShells.begin({pose.world,pose.shellEpoch,resourceSerial,pose.dimension});
+    auto requests=anim::takeShellRequests(pose.world,pose.shellEpoch);
+    if (!requests) { gun.thirdPersonShells.clear(); return; }
+    if (!gun.shellSettings || !model::shell::valid(*gun.shellSettings)) { gun.thirdPersonShells.clear(); return; }
+    auto const& settings=*gun.shellSettings;
+    int64_t now=shellWallMillis();
+    gun.thirdPersonShells.expire(settings,now);
+    if (requests->empty() && gun.thirdPersonShells.entries.empty()) return;
+    auto& screen=context.mScreenContext;
+    auto* asset=shellAssetFor(screen,context.mClientInstance,gun,*pose.gun);
+    now=shellWallMillis();
+    for (auto const& request:*requests) {
+        bool locator=request.window>=0 && static_cast<size_t>(request.window)<gun.shellWindows.size();
+        int bone=locator ? gun.shellWindows[request.window] : -1;
+        if (bone<0) continue;
+        bool spawned=gun.thirdPersonShells.enqueue(request,asset!=nullptr);
+        if (request.diagnostic && !spawned) logger().info("[3p-shell-capture] gun={} locator={} requestMs={} status=no-assets origin=unresolved",
+            pose.gun->toString(),request.window,request.at);
+    }
+    gun.thirdPersonShells.expire(settings,now);
+    if (!asset || !asset->mesh || !asset->mesh->isValid()) return;
+    auto camera=context.mImpl->mCameraPosition.get();
+    glm::vec3 camPos{camera.x,camera.y,camera.z};
+    for (auto const& [window,queue]:gun.thirdPersonShells.entries) {
+        int bone=gun.shellWindows[window];
+        if (!tpFrame.parentVisible[bone]) continue;
+        auto captured=model::shell::captureWorldPose(placement*tpFrame.world[bone],camPos);
+        for (auto const& shell:queue) if (!shell.captured && shell.request.diagnostic) {
+            auto origin=glm::vec3(captured[3]);
+            logger().info("[3p-shell-capture] gun={} locator={} requestMs={} captureMs={} worldOrigin=({:.6f},{:.6f},{:.6f}) lifetimeMs={}",
+                pose.gun->toString(),window ? "shell_"+std::to_string(window) : "shell",shell.request.at,now,
+                origin.x,origin.y,origin.z,model::shell::lifetime(settings));
+        }
+        gun.thirdPersonShells.capture(window,captured);
+    }
+    for (auto const& [window,queue]:gun.thirdPersonShells.entries) for (auto const& shell:queue) {
+        if (!shell.captured || !tpFrame.parentVisible[gun.shellWindows[window]]) continue;
+        auto matrix=screen.camera.worldMatrixStack->push(false);
+        matrix.stack->_isDirty=true;
+        matrix.mat->_m=model::shell::worldMatrix(*shell.captured,camPos,settings,shell.request,shellWallMillis());
+        try { asset->mesh->renderMesh(screen,cutout,asset->cutoutTexture,0,asset->vertexCount,OffscreenCaptureDescription{},nullptr); }
         catch (...) { pop(matrix); throw; }
         pop(matrix);
     }
@@ -2491,6 +2543,10 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     auto& client = context.mClientInstance;
     if (!shooter::ownsClient(&client)) return false;
     bool slung = !frame && !dropped && !renderingMainHand;
+    bool localThirdPersonMainHand = !frame && !dropped && renderingMainHand && entity
+        && entity == client.getLocalPlayer() && client.getOptions().getPlayerViewPerspective() != 0;
+    std::optional<anim::Snapshot> tpAnimPose;
+    if (localThirdPersonMainHand) tpAnimPose = anim::snapshot();
     LaserPreview laserPreview;
     // Read UI state before taking the GPU cache lock so the two locks never nest here.
     if (renderingMainHand && entity && entity == client.getLocalPlayer() && model::refitview::controller().snapshot().open) {
@@ -2630,8 +2686,10 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     } catch (...) { pop(worldMatrix); throw; }
     pop(worldMatrix);
     if (!gunDraws && !attachmentDraws && !adapterDraws) return fallback("no visible rigid groups");
-    if (!frame && !dropped && renderingMainHand && entity == client.getLocalPlayer()
-        && client.getOptions().getPlayerViewPerspective() != 0) {
+    if (localThirdPersonMainHand) {
+        if (tpAnimPose && tpAnimPose->world == world && tpAnimPose->gun == gunState.gunId && !tpAnimPose->puttingAway) {
+            drawThirdPersonShells(context, *visual, *tpAnimPose, tpFrame, placement, *cutout);
+        }
         auto shots = anim::takeWorldMuzzleShots(world, gunState.gunId);
         auto const& settings = visual->muzzleSettings;
         int bone = visual->muzzleBone;

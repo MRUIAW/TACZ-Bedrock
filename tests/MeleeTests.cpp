@@ -2,6 +2,7 @@
 #include <limits>
 #include <random>
 #include "gun/Melee.h"
+#include "pack/AttachmentEffects.h"
 #include "pack/GunPackParser.h"
 
 using namespace tacz;
@@ -108,4 +109,50 @@ TEST_CASE("Melee geometry pointwise scalar Java oracle with full pitch yaw") {
         glm::dvec3 target{pos(rng),pos(rng),pos(rng)}; float pitch=angle(rng),yaw=angle(rng);
         CHECK(m::hit(a,scan,{0,0,0},pitch,yaw,box(target),target,[]{return true;})==javaHit(a,{0,0,0},pitch,yaw,target));
     }
+}
+TEST_CASE("Melee M5 resolves muzzle and stock attachments, effects, and client presentation") {
+    class MeleePack final : public pack::PackSource {
+    public:
+        std::string label="melee-m5";
+        std::map<std::string,std::string> files{
+            {"gunpack.meta.json",R"({"namespace":"m5","name":"M5","version":"1"})"},
+            {"data/m5/index/attachments/bayonet.json",R"({"type":"muzzle","data":"m5:bayonet"})"},
+            {"data/m5/data/attachments/bayonet.json",R"({"melee":{"distance":2.5,"range_angle":45,"cooldown":0.4,"damage":8,"knockback":0.5,"prep":0.15,"effects":[null,{"id":"minecraft:slowness","time":3,"amplifier":1,"hide_particles":true},{"time":2}]}})"},
+            {"data/m5/index/attachments/stock.json",R"({"type":"stock","data":"m5:stock"})"},
+            {"data/m5/data/attachments/stock.json",R"({"melee":{"distance":1.2,"range_angle":60,"cooldown":0.2,"damage":4,"knockback":0.8,"prep":0.2}})"}};
+        std::string const& name() const override { return label; }
+        std::vector<std::string> list(std::string_view prefix) const override {
+            std::vector<std::string> out;
+            for (auto const& [path,text]:files) if (path.starts_with(prefix)) out.push_back(path);
+            return out;
+        }
+        std::optional<std::string> read(std::string_view path) const override {
+            auto it=files.find(std::string(path)); return it==files.end() ? std::nullopt : std::optional(it->second);
+        }
+    };
+    pack::GunPackRegistry packs; std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(std::make_unique<MeleePack>()); packs.load(std::move(sources),[](auto const&){},[](auto const&){});
+    auto gun=parse(R"({"melee":{"distance":1,"cooldown":0.5,"default":{"distance":0.5,"damage":2,"animation_type":"melee_push"}}})");
+    gun::InstalledAttachments installed{};
+    auto def=pack::resolveGunMelee(packs,gun,installed); REQUIRE(def);
+    CHECK(def->source==m::Source::Default); CHECK(def->values.damage==2); CHECK(def->effects.empty());
+    auto defView=m::presentation(def->source,gun.melee->defaultMelee);
+    CHECK(std::string_view(defView.soundKey)=="melee_push"); CHECK_FALSE(defView.stock);
+    installed[2]="m5:stock";
+    auto stk=pack::resolveGunMelee(packs,gun,installed); REQUIRE(stk);
+    CHECK(stk->source==m::Source::Stock); CHECK(stk->distance==doctest::Approx(2.2f)); CHECK(stk->values.damage==4);
+    auto stkView=m::presentation(stk->source,gun.melee->defaultMelee);
+    CHECK(std::string_view(stkView.soundKey)=="melee_stock"); CHECK(stkView.stock);
+    installed[1]="m5:bayonet";
+    auto bay=pack::resolveGunMelee(packs,gun,installed); REQUIRE(bay);
+    CHECK(bay->source==m::Source::Muzzle); CHECK(bay->distance==doctest::Approx(3.5f));
+    CHECK(bay->cooldown==doctest::Approx(0.9f)); CHECK(bay->values.damage==8);
+    REQUIRE(bay->effects.size()==1);
+    CHECK(bay->effects[0].id->toString()=="minecraft:slowness"); CHECK(bay->effects[0].time==3);
+    CHECK(bay->effects[0].amplifier==1); CHECK(bay->effects[0].hideParticles);
+    auto bayView=m::presentation(bay->source,gun.melee->defaultMelee);
+    CHECK(std::string_view(bayView.soundKey)=="melee_bayonet"); CHECK_FALSE(bayView.stock);
+    // Wrong slot never resolves muzzle bayonet as stock.
+    installed={}; installed[2]="m5:bayonet";
+    CHECK(pack::resolveGunMelee(packs,gun,installed)->source==m::Source::Default);
 }

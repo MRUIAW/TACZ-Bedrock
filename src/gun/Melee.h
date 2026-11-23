@@ -6,6 +6,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <vector>
 #include <glm/glm.hpp>
 #include "pack/MeleeData.h"
 
@@ -23,24 +24,41 @@ inline bool validBase(pack::GunMeleeData const& b) {
         && std::isfinite(b.cooldown) && b.cooldown >= 0 && b.cooldown <= 60;
 }
 enum class Source { Muzzle, Stock, Default };
+struct Presentation {
+    char const* soundKey;
+    bool stock;
+};
+inline Presentation presentation(Source source, std::optional<pack::GunDefaultMeleeData> const& defaultMelee) {
+    if (source == Source::Muzzle) return {"melee_bayonet", false};
+    if (source == Source::Stock) return {"melee_stock", true};
+    bool stock = defaultMelee && defaultMelee->animationType && *defaultMelee->animationType == "melee_stock";
+    return {stock ? "melee_stock" : "melee_push", stock};
+}
 struct Action {
     Source source;
     pack::MeleeSourceData values;
     float distance; // Java adds two floats before widening to double
     float cooldown;
+    std::vector<pack::MeleeEffectData> effects;
 };
 inline std::optional<Action> resolve(std::optional<pack::GunMeleeData> const& base,
     pack::AttachmentMeleeData const* muzzle = nullptr, pack::AttachmentMeleeData const* stock = nullptr) {
     if (!base || !validBase(*base)) return {};
     auto source = muzzle ? Source::Muzzle : stock ? Source::Stock : Source::Default;
-    pack::MeleeSourceData const* s = muzzle;
-    if (!s) s = stock;
+    pack::AttachmentMeleeData const* attachment = muzzle ? muzzle : stock;
+    pack::MeleeSourceData const* s = attachment;
     if (!s && base->defaultMelee) s = &*base->defaultMelee;
     if (!s || !validSource(*s)) return {};
     float distance = base->distance + s->distance;
     float cooldown = base->cooldown + s->cooldown;
     if (!std::isfinite(distance) || distance <= 0 || distance > 16 || !std::isfinite(cooldown) || cooldown > 60) return {};
-    return Action{source, *s, distance, cooldown};
+    std::vector<pack::MeleeEffectData> effects;
+    if (attachment && attachment->effects) {
+        for (auto const& effect : *attachment->effects) {
+            if (effect && effect->id) effects.push_back(*effect);
+        }
+    }
+    return Action{source, *s, distance, cooldown, std::move(effects)};
 }
 inline int64_t cooldownRemaining(Action const& action, int64_t acceptedMs, int64_t nowMs) {
     if (!std::isfinite(action.cooldown) || action.cooldown < 0 || action.cooldown > 60) return 0;

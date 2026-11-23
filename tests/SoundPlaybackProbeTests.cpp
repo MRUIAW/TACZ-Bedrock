@@ -179,7 +179,7 @@ TEST_CASE("Java sound category table covers local gun display keys and animation
     using C = sound::Category;
     CHECK(sound::concurrencyLimit(C::HighFrequency) == 4);
     CHECK(sound::concurrencyLimit(C::Default) == 2); CHECK(sound::concurrencyLimit(C::Hit) == 1);
-    for (auto key : {"shoot", "silence"}) CHECK(sound::gunSoundCategory(key) == C::HighFrequency);
+    for (auto key : {"shoot", "silence", "shoot_3p", "silence_3p"}) CHECK(sound::gunSoundCategory(key) == C::HighFrequency);
     for (auto key : {"head_hit", "flesh_hit"}) CHECK(sound::gunSoundCategory(key) == C::Hit);
     for (auto key : {"dry_fire", "reload_empty", "reload_tactical", "inspect", "inspect_empty", "bolt", "draw",
         "put_away", "fire_select", "melee_bayonet", "melee_push", "melee_stock", "kill", "refit"})

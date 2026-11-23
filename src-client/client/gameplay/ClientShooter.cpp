@@ -214,6 +214,7 @@ struct PendingShot {
     float             pitch;
     int64_t triggerTimestamp;
     uint64_t muzzleEpoch=0; // cosmetic scope only; no effect on authoritative rounds
+    bool silenced=false;
 };
 std::vector<PendingShot> pendingShots;
 
@@ -432,12 +433,15 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
 
     // Burst: one packet, `count` authoritative rounds; client follow-ups predict only
     // presentation (animation, sound and camera recoil), not damage/ammo consumption.
-    auto shootSound = displaySound(gun, "shoot");
+    bool silenced = pack::attachmentUseSilenceSound(TaczMod::getInstance().gunPacks(), data, gun.state.attachments);
+    char const* soundKey = gun::shootSoundKey(silenced);
+    float soundVolume = gun::shootSoundVolume(silenced);
+    auto shootSound = displaySound(gun, soundKey);
     if (auto inspect = displaySound(gun, "inspect")) sound::stopTemporary(*inspect); // Java:302 (not inspect_empty)
-    if (shootSound) sound::playGunSound(gun.state.gunId, "shoot", 0.8f, soundPitch());
+    if (shootSound) sound::playGunSound(gun.state.gunId, soundKey, soundVolume, soundPitch());
     int  burst  = mode == pack::FireMode::Burst ? std::min(std::max(data.burst.count, 1), rounds) : 1;
     auto period = std::chrono::milliseconds(gun::burstShootIntervalMs(data));
-    for (int i = 1; i < burst; ++i) pendingShots.push_back({Clock::now() + period * i, shootSound, soundPitch(), shotAt,muzzleEpoch});
+    for (int i = 1; i < burst; ++i) pendingShots.push_back({Clock::now() + period * i, shootSound, soundPitch(), shotAt, muzzleEpoch, silenced});
     return true;
 }
 
@@ -494,27 +498,28 @@ gun::melee::LocalScope meleeLocalScope(LocalPlayer& player) {
         static_cast<int>(player.getDimensionId()),player.getSelectedItemSlot(),item ? item->gunId.toString() : std::string{},gun::melee::packEpoch.load()};
 }
 bool melee(HeldGun const& gun,LocalPlayer& player) {
+    auto const& packs = TaczMod::getInstance().gunPacks();
     auto displayId=gun.state.displayId ? gun.state.displayId : gun.entry->index.display;
-    auto display=displayId ? TaczMod::getInstance().gunPacks().gunDisplay(*displayId) : nullptr;
+    auto display=displayId ? packs.gunDisplay(*displayId) : nullptr;
     auto const& synced=localSyncedState();
     meleeCursor.expire(nowMs());
+    auto action = pack::resolveGunMelee(packs, gun.entry->data, gun.state.attachments);
     if (!inGameplay() || !appFocused.load() || !player.isAlive() || player.isDead() || player.isSpectator()
         || !gun::melee::localGate(stateLocked(),synced.isCharging(),true,display!=nullptr,aim::snapshot().aiming)
         || meleeCursor.pending || !pendingShots.empty() || boltLatch.isBolting
-        || synced.meleeCoolDown()>0 || !gun::melee::resolve(gun.entry->data.melee,nullptr,nullptr)
+        || synced.meleeCoolDown()>0 || !action
         || meleeSequence==uint64_t{INT64_MAX}) return false;
     gun::melee::Request request{++meleeSequence,player.getSelectedItemSlot(),gun.state.gunId.toString()};
     acquireStateLock(gun::LockCondition::Melee); // Java acquires before cancellable event
-    events::GunMeleeEvent event{player.getOrCreateUniqueID().rawID,request.gunId,gun::melee::Source::Default,false};
+    events::GunMeleeEvent event{player.getOrCreateUniqueID().rawID,request.gunId,action->source,false};
     ll::event::EventBus::getInstance().publish(event);
     if (event.isCancelled()) return false;
     meleeCursor.expect(request,meleeLocalScope(player),nowMs());
     // Java LocalPlayerMelee: sound, request, then animation input, all at key accept.
-    auto const& dm=gun.entry->data.melee->defaultMelee;
-    bool stock=dm && dm->animationType && *dm->animationType=="melee_stock";
-    sound::playGunSound(gun.state.gunId,stock ? "melee_stock" : "melee_push",1.f,1.f);
+    auto view = gun::melee::presentation(action->source, gun.entry->data.melee->defaultMelee);
+    sound::playGunSound(gun.state.gunId, view.soundKey, 1.f, soundPitch());
     net::MeleeRequestPacket{request}.sendToServer();
-    anim::meleeStart(gun::melee::Source::Default,stock);
+    anim::meleeStart(action->source, view.stock);
     return true;
 }
 void applyMeleeResults(LocalPlayer& player) {
@@ -789,8 +794,10 @@ void frame() {
         }
         if (gun) if (auto inspect = displaySound(*gun, "inspect")) sound::stopTemporary(*inspect);
         if (pendingShots[i].sound) {
-            if (gun) sound::playGunSound(gun->state.gunId, "shoot", 0.8f, pendingShots[i].pitch);
-            else sound::play(*pendingShots[i].sound, 0.8f, pendingShots[i].pitch, sound::Category::HighFrequency);
+            char const* soundKey = gun::shootSoundKey(pendingShots[i].silenced);
+            float soundVolume = gun::shootSoundVolume(pendingShots[i].silenced);
+            if (gun) sound::playGunSound(gun->state.gunId, soundKey, soundVolume, pendingShots[i].pitch);
+            else sound::play(*pendingShots[i].sound, soundVolume, pendingShots[i].pitch, sound::Category::HighFrequency);
         }
         if (gun) recoil::shot(gun->entry->data.recoil, gun->state.gunId, pendingShots[i].triggerTimestamp, true);
         anim::shoot();

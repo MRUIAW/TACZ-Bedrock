@@ -110,6 +110,33 @@ TEST_CASE("muzzle silence suppresses flash unless explicit flash hider overrides
         {{{"flash_hider",.5},{"silence",{{"use_silence_sound",true}}}},.5},{{{"flash_hider",0}},0}})
         CHECK(gun::muzzleFlashScale(&raw)==expected);
 }
+TEST_CASE("silence sound switches key and volume across attachments and exclusive overrides") {
+    CHECK(std::string_view(gun::shootSoundKey(false))=="shoot");
+    CHECK(std::string_view(gun::shootSoundKey(true))=="silence");
+    CHECK(std::string_view(gun::shootSoundKey(false,true))=="shoot_3p");
+    CHECK(std::string_view(gun::shootSoundKey(true,true))=="silence_3p");
+    CHECK(gun::shootSoundVolume(false)==doctest::Approx(0.8f));
+    CHECK(gun::shootSoundVolume(true)==doctest::Approx(0.6f));
+    CHECK_FALSE(gun::useSilenceSound(nullptr));
+    auto pack=std::make_unique<EffectsPack>();
+    pack->files["data/test/index/attachments/silencer.json"]=R"({"type":"muzzle","data":"test:silencer"})";
+    pack->files["data/test/data/attachments/silencer.json"]=R"({"silence":{"use_silence_sound":true}})";
+    pack->files["data/test/index/attachments/loud.json"]=R"({"type":"muzzle","data":"test:loud"})";
+    pack->files["data/test/data/attachments/loud.json"]=R"({"silence":{"use_silence_sound":false}})";
+    pack::GunPackRegistry packs; std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(std::move(pack)); packs.load(std::move(sources),[](auto const&){},[](auto const&){});
+    pack::GunData data; gun::InstalledAttachments installed{};
+    CHECK_FALSE(pack::attachmentUseSilenceSound(packs,data,installed));
+    installed[1]="test:loud"; CHECK_FALSE(pack::attachmentUseSilenceSound(packs,data,installed));
+    installed[1]="test:silencer"; CHECK(pack::attachmentUseSilenceSound(packs,data,installed));
+    data.exclusiveAttachments={{"test:silencer",{{"silence",{{"use_silence_sound",false}}}}}};
+    CHECK_FALSE(pack::attachmentUseSilenceSound(packs,data,installed));
+    installed[1]="test:loud";
+    data.exclusiveAttachments={{"test:loud",{{"silence",{{"use_silence_sound",true}}}}}};
+    CHECK(pack::attachmentUseSilenceSound(packs,data,installed));
+    installed[0]="test:silencer"; installed[1].clear(); // wrong slot ignored
+    CHECK_FALSE(pack::attachmentUseSilenceSound(packs,data,installed));
+}
 TEST_CASE("attachment property integration preserves no-attachment FOV and recoil pointwise") {
     pack::GunPackRegistry packs; pack::GunData data; gun::InstalledAttachments installed{};
     for (auto key:{"ads","ammo_speed","weight_modifier","inaccuracy"}) for (double base:{0.,.2,10.,-2.})
