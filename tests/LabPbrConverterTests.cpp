@@ -50,7 +50,7 @@ TEST_CASE("LabPBR normal conversion rejects invalid dimensions and short buffers
     CHECK(convertLabPbrNormalToBedrock(pixel, 2, 1).empty());
 }
 
-TEST_CASE("LabPBR normal conversion preserves a flat normal") {
+TEST_CASE("LabPBR normal conversion preserves flat normals and replaces invalid XY") {
     constexpr std::array<uint8_t, 4> pixel{128, 128, 255, 255};
     auto const normal = convertLabPbrNormalToBedrock(pixel, 1, 1);
 
@@ -59,6 +59,9 @@ TEST_CASE("LabPBR normal conversion preserves a flat normal") {
     CHECK(normal[1] == 128);
     CHECK(normal[2] == 255);
     CHECK(normal[3] == 255);
+
+    constexpr std::array<uint8_t, 4> invalidPixel{0, 0, 0, 255};
+    CHECK(convertLabPbrNormalToBedrock(invalidPixel, 1, 1) == normal);
 }
 
 TEST_CASE("LabPBR normal conversion reconstructs Z and sets alpha for a tilted normal") {

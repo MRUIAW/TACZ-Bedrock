@@ -40,13 +40,19 @@ inline std::vector<uint8_t> convertLabPbrSpecularToMers(std::span<uint8_t const>
 inline std::vector<uint8_t> convertLabPbrNormalToBedrock(std::span<uint8_t const> labN, int width, int height) {
     std::vector<uint8_t> normal(detail::labPbrRgbaByteCount(labN.size(), width, height));
     for (std::size_t i = 0; i < normal.size(); i += 4) {
+        normal[i + 3] = 255;
+        if (labN[i] == 0 && labN[i + 1] == 0) {
+            normal[i] = 128;
+            normal[i + 1] = 128;
+            normal[i + 2] = 255;
+            continue;
+        }
         float nx = (labN[i] / 255.f) * 2.f - 1.f;
         float ny = (labN[i + 1] / 255.f) * 2.f - 1.f;
         float nz = std::sqrt(std::max(0.f, 1.f - nx * nx - ny * ny));
         normal[i] = labN[i];
         normal[i + 1] = labN[i + 1];
         normal[i + 2] = static_cast<uint8_t>(std::clamp(std::lround((nz * 0.5f + 0.5f) * 255.f), 0l, 255l));
-        normal[i + 3] = 255;
     }
     return normal;
 }
