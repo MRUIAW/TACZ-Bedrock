@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.144] - 2026-11-23
+
+### Fixed
+- Restored first-person laser dark/night glow by returning first-person lasers to `entity_beam_additive` (same as third-person lasers).
+- Restored Java's unified `basic_bullet` additive tracer appearance (removing the `1.5x` translucent white outer shell and dark lit core split) while retaining `tracer_size`, simulated position/velocity, 1-tick endpoint hold, and minimum midpoint width.
+- Restored `MinEngineVersion 1.10.0` for runtime gunpack Snowstorm smoke effects, kept original RGB and `1.0x` emission speed with Java-matched `targetAlpha = 180`, and logged smoke `size`/`vel`/`count` parameters.
+- Fixed first-person offhand TaCZ item interception inside native `renderFirstPerson` when holding a non-TaCZ item or empty main hand.
+
 ## [0.4.143] - 2026-11-23
 
 ### Fixed
