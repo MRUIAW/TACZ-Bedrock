@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.141] - 2026-11-23
+
+### Fixed
+- Avoided Bedrock Molang's incompatible `math.acos` / `v.particle_random_3..4` angle-mode branch in `muzzle_flash_smoke.particle.json`: unconfigured full-sphere smoke (`spread >= 170°`) now uses `smoke_dir_n = 0` (native sphere outward), while configured multi-direction guns/muzzles convert their cone half-angle to `smoke_angle_mode = 0` (`spread = tan(angle)`), restoring visible multi-directional muzzle smoke.
+- Passed `ignoreLighting = true` to `ActorShaderManager::setupShaderParameters` for first-person depth-writing lasers (`gunMaterial(7)`) so lasers stay bright in the dark while still rendering in front of clouds under Arke shaders.
+
 ## [0.4.140] - 2026-11-23
 
 ### Fixed
