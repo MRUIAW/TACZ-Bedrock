@@ -3,7 +3,7 @@ add_rules("mode.debug", "mode.release")
 
 -- Single source of the mod version. Keep tooth.json "version" in sync.
 -- Patch +1 per small item / test round; minor +1 per finished feature or phase.
-local tacz_version = "0.4.154"
+local tacz_version = "0.4.155"
 set_version(tacz_version)
 
 add_repositories("levimc-repo https://github.com/LiteLDev/xmake-repo.git")
@@ -29,6 +29,7 @@ add_requires("stb 2025.03.14")
 -- Gun pack Lua scripts (TACZ uses LuaJ, Lua 5.2 semantics; the default pack runs on 5.4).
 add_requires("lua v5.4.8", {configs = {shared = false}})
 add_requires("sol2 v3.5.0", {configs = {includes_lua = false}})
+add_requires("zlib v1.3.2", {configs = {shared = false}})
 
 if not has_config("vs_runtime") then
     set_runtimes("MD")
@@ -112,7 +113,7 @@ target("tacz")
         )
         set_toolchains("clang-cl")
     end
-    add_packages("levilamina", "lua", "sol2")
+    add_packages("levilamina", "lua", "sol2", "zlib")
     set_kind("shared")
     set_languages("c++20")
     set_symbols("debug")
@@ -146,7 +147,7 @@ target("tacz-tests")
         add_cxflags("/EHsc", "/utf-8")
         set_toolchains("clang-cl")
     end
-    add_packages("doctest", "nlohmann_json", "glm", "lua", "sol2")
+    add_packages("doctest", "nlohmann_json", "glm", "lua", "sol2", "zlib")
     add_includedirs("src")
     -- OS-only synchronous crash breadcrumbs; no game/LL API dependencies.
     add_includedirs("src-client")
@@ -168,7 +169,7 @@ target("tacz-pack-audit")
         add_cxflags("/EHsc", "/utf-8")
         set_toolchains("clang-cl")
     end
-    add_packages("nlohmann_json", "glm")
+    add_packages("nlohmann_json", "glm", "zlib")
     add_includedirs("src")
     add_files("src/pack/**.cpp", "src/model/**.cpp", "scripts/pack-audit.cpp")
 
@@ -184,6 +185,6 @@ target("tacz-pack-resolve")
         add_cxflags("/EHsc", "/utf-8")
         set_toolchains("clang-cl")
     end
-    add_packages("nlohmann_json", "glm", "lua", "sol2")
+    add_packages("nlohmann_json", "glm", "lua", "sol2", "zlib")
     add_includedirs("src")
     add_files("src/pack/**.cpp", "src/model/**.cpp", "src/lua/**.cpp", "scripts/pack-resolve.cpp")
