@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -71,27 +72,66 @@ inline constexpr float ThirdPersonPlayerScale = 0.9375f; // 15/16 vanilla player
 inline constexpr float BedrockThirdPersonItemScale = 0.375f; // vanilla 2D held-item scale inside rightItem bone
 inline constexpr glm::vec3 BedrockToJavaHandBoneOffset{-5.f / 16.f, 0.f, 0.f}; // undo +5px inward 2D item shift
 
-inline glm::mat4 offhandGunShowTransform(glm::vec3 entityFeetRelCamera, float bodyYawDeg, bool sneaking,
+inline glm::mat4 layerGunShowInModelSpace(bool sneaking,
     std::array<float, 3> const& pos, std::array<float, 3> const& rotate, std::array<float, 3> const& scale) {
-    auto matrix = glm::translate(glm::mat4(1.f), entityFeetRelCamera);
-    matrix = glm::rotate(matrix, glm::radians(180.f - bodyYawDeg), {0, 1, 0});
-    matrix = glm::scale(matrix, glm::vec3(ThirdPersonPlayerScale));
+    glm::mat4 matrix(1.f);
     if (sneaking) {
-        // Bedrock's vanilla player.sneaking root pose and body offset, in feet-local space.
+        // Conjugate Bedrock's vanilla feet-local player.sneaking root pose and body offset
+        // into Y-down player model space: (S(-1,-1,1)*T(0,-1.501,0))^-1 * sneak * (S(-1,-1,1)*T(0,-1.501,0)).
+        matrix = glm::translate(matrix, {0, 1.501f, 0});
+        matrix = glm::scale(matrix, {-1, -1, 1});
         matrix = glm::translate(matrix, {0, 1.25f / 16.f, 9.f / 16.f});
         matrix = glm::rotate(matrix, glm::radians(-28.f), {1, 0, 0});
         matrix = glm::translate(matrix, {0, -2.f / 16.f, 0});
+        matrix = glm::scale(matrix, {-1, -1, 1});
+        matrix = glm::translate(matrix, {0, -1.501f, 0});
     }
-    // Java's two X/Y flips cancel in scale. The first flip also maps the layer
-    // translation to (pos.x/16, pos.y/16 + 0.001, pos.z/16) above the feet.
-    matrix = glm::scale(matrix, {-1, -1, 1});
-    matrix = glm::translate(matrix, {0, -1.501f, 0});
     matrix = glm::translate(matrix, {-pos[0] / 16.f, 1.5f - pos[1] / 16.f, pos[2] / 16.f});
     matrix = glm::scale(matrix, {-scale[0], -scale[1], scale[2]});
     // MathUtil.toQuaternion composes qz * qy * qx for column vectors.
     matrix = glm::rotate(matrix, glm::radians(rotate[2]), {0, 0, 1});
     matrix = glm::rotate(matrix, glm::radians(rotate[1]), {0, 1, 0});
     return glm::rotate(matrix, glm::radians(rotate[0]), {1, 0, 0});
+}
+
+inline glm::mat4 offhandGunShowTransform(glm::vec3 entityFeetRelCamera, float bodyYawDeg, bool sneaking,
+    std::array<float, 3> const& pos, std::array<float, 3> const& rotate, std::array<float, 3> const& scale) {
+    auto matrix = glm::translate(glm::mat4(1.f), entityFeetRelCamera);
+    matrix = glm::rotate(matrix, glm::radians(180.f - bodyYawDeg), {0, 1, 0});
+    matrix = glm::scale(matrix, glm::vec3(ThirdPersonPlayerScale));
+    // Java's two X/Y flips cancel in scale. The first flip also maps the layer
+    // translation to (pos.x/16, pos.y/16 + 0.001, pos.z/16) above the feet.
+    matrix = glm::scale(matrix, {-1, -1, 1});
+    matrix = glm::translate(matrix, {0, -1.501f, 0});
+    return matrix * layerGunShowInModelSpace(sneaking, pos, rotate, scale);
+}
+
+inline glm::mat4 paperDollPlayerModelRoot(glm::mat4 const& entryMatrix, glm::vec3 const& actorRenderPos,
+    float bodyYawDeg, std::optional<std::pair<float, float>> damageOrGlidingXYDeg = std::nullopt) {
+    auto finiteOrZero = [](float value) { return std::isfinite(value) ? value : 0.f; };
+    glm::mat4 safeEntry = entryMatrix;
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            safeEntry[col][row] = finiteOrZero(safeEntry[col][row]);
+        }
+    }
+    auto matrix = glm::translate(safeEntry, {
+        finiteOrZero(actorRenderPos.x), finiteOrZero(actorRenderPos.y), finiteOrZero(actorRenderPos.z)});
+    matrix = glm::rotate(matrix, glm::radians(180.f - finiteOrZero(bodyYawDeg)), {0, 1, 0});
+    if (damageOrGlidingXYDeg) {
+        float rotX = finiteOrZero(damageOrGlidingXYDeg->first);
+        float rotY = finiteOrZero(damageOrGlidingXYDeg->second);
+        if (rotX != 0.f) {
+            matrix = glm::rotate(matrix, glm::radians(rotX), {1, 0, 0});
+        }
+        if (rotY != 0.f) {
+            matrix = glm::rotate(matrix, glm::radians(rotY), {0, 1, 0});
+        }
+    }
+    // DataDrivenRenderer::$render skips T(0, -1.5078125, 0) for UI PaperDoll players and preserves
+    // the caller's UI basis scale (LivePlayerRenderer S(-30,30,1), HudPlayerRenderer S(-15,15,15)).
+    matrix = glm::scale(matrix, {-1, -1, 1});
+    return glm::scale(matrix, glm::vec3(ThirdPersonPlayerScale));
 }
 
 inline glm::mat4 bedrockToJavaThirdPersonHandTransform() {

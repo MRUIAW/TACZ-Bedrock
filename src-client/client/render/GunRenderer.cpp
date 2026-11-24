@@ -36,6 +36,7 @@
 #include "mc/client/renderer/Tessellator.h"
 #include "mc/client/renderer/TextureGroup.h"
 #include "mc/client/renderer/actor/ActorRenderData.h"
+#include "mc/client/renderer/actor/DataDrivenRenderer.h"
 #include "mc/client/renderer/actor/ItemRenderer.h"
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
@@ -153,6 +154,10 @@ using RenderItemSignature = void (ItemInHandRenderer::*)(
 static_assert(std::is_same_v<decltype(&ItemInHandRenderer::renderItem), RenderItemSignature>);
 using ItemRendererRenderSignature = void (ItemRenderer::*)(BaseActorRenderContext&, ActorRenderData&);
 static_assert(std::is_same_v<decltype(&ItemRenderer::$render), ItemRendererRenderSignature>);
+using DataDrivenRenderFn = void (DataDrivenRenderer::*)(BaseActorRenderContext&, ActorRenderData&);
+static_assert(std::is_same_v<decltype(&DataDrivenRenderer::$render), DataDrivenRenderFn>);
+using DamageOrGlidingXYFn = std::optional<std::pair<float, float>> (*)(Mob const&, float, bool);
+static_assert(std::is_same_v<decltype(&ActorRenderData::getDamageOrGlidingXYRotation), DamageOrGlidingXYFn>);
 using BlockActorRenderSignature = void (BlockActorRenderDispatcher::*)(
     BaseActorRenderContext&, BlockSource&, IVanillaRenderBlockActorComponent&, Block const&,
     Vec3 const&, BlockPos const&, bool, mce::MaterialPtr const&, mce::ClientTexture const*,
@@ -398,6 +403,8 @@ std::optional<uint64_t> firstPersonSmokeSerial;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonPaperDollDrawSerial, thirdPersonFallbackSerial;
 std::optional<uint64_t> thirdPersonOffhandDrawSerial;
 std::optional<uint64_t> thirdPersonHotbarDrawSerial;
+std::optional<uint64_t> paperDollSlungDrawSerial, paperDollSlungFailureSerial;
+thread_local int paperDollSlungDepth = 0;
 std::optional<uint64_t> thirdPersonAttachmentDrawSerial, thirdPersonAmmoDrawSerial;
 std::optional<uint64_t> thirdPersonLaserSerial, thirdPersonLaserFailureSerial, thirdPersonNonHandSerial;
 std::optional<uint64_t> droppedItemDrawSerial, droppedItemFailureSerial;
@@ -2454,6 +2461,14 @@ bool itemFrameFallback(std::string_view reason) {
     return false;
 }
 
+bool paperDollSlungFallback(std::string_view reason) {
+    if (paperDollSlungFailureSerial != resourceSerial) {
+        paperDollSlungFailureSerial = resourceSerial;
+        logger().warn("[3p-paperdoll-slung] render skipped: {}", reason);
+    }
+    return false;
+}
+
 // Caller holds cacheMutex and retains the texture and buffer services during the draw.
 bool ensureRenderResourceScope(model::RenderResourceKey const& key, pack::GunPackRegistry const& packs) {
     if (key.world != shooter::worldToken() || !key.ready()) return false;
@@ -2575,15 +2590,20 @@ void logDroppedDraw(char const* kind, std::string const& id, float bob) {
     }
 }
 
+struct PaperDollSlungPlacement {
+    glm::mat4 modelRoot;
+    float     prevDiff = -1.f;
+};
+
 bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor* entity,
     ItemStackBase const& item, bool posAndRotSetByJSON, ItemContextFlags itemFlags, bool useMatrixAsIs,
     bool renderingMainHand, nbt::GunItemState const& gunState, uint64_t world,
     DroppedPlacement const* dropped = nullptr, ItemFramePlacement const* frame = nullptr,
-    std::optional<int> hotbarSlot = std::nullopt) {
+    std::optional<int> hotbarSlot = std::nullopt, PaperDollSlungPlacement const* paperDollSlung = nullptr) {
     auto& client = context.mClientInstance;
     if (!shooter::ownsClient(&client)) return false;
     bool uiPass = !frame && !dropped
-        && (model::isThirdPersonPaperDollPass(static_cast<uint8_t>(itemFlags)) || context.mIsOnScreen);
+        && (model::isThirdPersonPaperDollPass(static_cast<uint8_t>(itemFlags)) || context.mScreenContext.isDrawingUI);
     bool slung = !frame && !dropped && !renderingMainHand;
     bool localThirdPersonMainHand = !uiPass && !frame && !dropped && renderingMainHand && entity
         && entity == client.getLocalPlayer() && client.getOptions().getPlayerViewPerspective() != 0;
@@ -2607,7 +2627,10 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
 
     std::lock_guard lock(cacheMutex);
     auto const& packs = TaczMod::getInstance().gunPacks();
-    auto fallback = frame ? itemFrameFallback : dropped ? droppedItemFallback : thirdPersonFallback;
+    auto fallback = frame ? itemFrameFallback
+        : dropped ? droppedItemFallback
+        : paperDollSlung ? paperDollSlungFallback
+        : thirdPersonFallback;
     if (!ensureRenderResourceScope(key, packs)) return fallback("world render resources unavailable");
     auto* visual = visualFor(client, gunState.gunId, false, slung ? gunState.displayId : std::nullopt, hotbarSlot);
     if (hotbarSlot && !visual) return false;
@@ -2674,6 +2697,12 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
         model::setupHeldLighting(renderer, screen, context, *entity);
         if (dropped) {
             placement = dropped->worldMatrix * model::groundPlacement(visual->model, visual->groundScale);
+        } else if (paperDollSlung) {
+            if (hotbarSlot && !visual->hotbarShow.contains(*hotbarSlot)) return false;
+            auto const& show = hotbarSlot ? visual->hotbarShow.at(*hotbarSlot) : visual->offhandShow;
+            placement = paperDollSlung->modelRoot
+                * model::layerGunShowInModelSpace(entity->isSneaking(), show.pos, show.rotate, show.scale)
+                * model::fixedPlacement(visual->model, visual->fixedScale);
         } else if (slung) {
             float alpha = context.mFrameAlpha;
             auto position = entity->getInterpolatedPosition(alpha);
@@ -2772,6 +2801,14 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
         logItemFrameDraw("gun", gunId, *frame);
     } else if (dropped) {
         logDroppedDraw("gun", gunId, dropped->bob);
+    } else if (paperDollSlung) {
+        if (paperDollSlungDrawSerial != resourceSerial) {
+            paperDollSlungDrawSerial = resourceSerial;
+            auto basisScale = model::matrixBasisScale(paperDollSlung->modelRoot);
+            logger().info("[3p-paperdoll-slung] first draw kind={} slot={} gun={} sneaking={} basisScale=({:.3f},{:.3f},{:.3f}) prevDiff={:.4f}",
+                hotbarSlot ? "hotbar" : "offhand", hotbarSlot.value_or(-1), gunId, entity->isSneaking(),
+                basisScale.x, basisScale.y, basisScale.z, paperDollSlung->prevDiff);
+        }
     } else if (hotbarSlot) {
         if (thirdPersonHotbarDrawSerial != resourceSerial) {
             thirdPersonHotbarDrawSerial = resourceSerial;
@@ -2923,7 +2960,7 @@ bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& c
     char const* kind, std::optional<uint64_t>& drawSerial) {
     auto rawTop = context.mScreenContext.camera.worldMatrixStack->top()._m.get();
     auto hand = model::thirdPersonJavaHandMatrix(rawTop);
-    bool uiPass = model::isThirdPersonPaperDollPass(static_cast<uint8_t>(flags)) || context.mIsOnScreen;
+    bool uiPass = model::isThirdPersonPaperDollPass(static_cast<uint8_t>(flags)) || context.mScreenContext.isDrawingUI;
     if (!drawWorldItem(renderer, context, visual, hand * placement, [&](ScreenContext& screen) {
         model::setupHeldLighting(renderer, screen, context, entity);
     }, uiPass)) return false;
@@ -3235,6 +3272,96 @@ LL_TYPE_INSTANCE_HOOK(
     if (!slungGun) nativeDraw();
 }
 
+float compareWithPreviousRenderTransform(Player const& player, glm::mat4 const& modelRoot) {
+    auto const& previous = player.mPreviousRenderTransform.get();
+    if (!previous.has_value()) return -1.f;
+    glm::mat4 const expected = (*previous) * glm::scale(glm::mat4(1.f), glm::vec3(16.f));
+    float maxDiff = 0.f;
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            float const actual = modelRoot[col][row];
+            float const target = expected[col][row];
+            if (!std::isfinite(actual) || !std::isfinite(target)) return -1.f;
+            maxDiff = std::max(maxDiff, std::abs(actual - target));
+        }
+    }
+    return maxDiff;
+}
+
+void drawPaperDollSlungGuns(BaseActorRenderContext& renderContext, ActorRenderData const& actorRenderData,
+    Player& player, uint64_t world) {
+    auto& screen = renderContext.mScreenContext;
+    auto& stack = screen.camera.worldMatrixStack.get();
+    if (stack.stack->empty()) return;
+
+    auto const entryMatrix = stack.top()._m.get();
+    auto const& pos = actorRenderData.position.get();
+    float const alpha = renderContext.mFrameAlpha;
+    float const bodyYaw = player.getInterpolatedBodyRot(alpha);
+    auto const dmgGlide = ActorRenderData::getDamageOrGlidingXYRotation(player, alpha, false);
+    auto const modelRoot = model::paperDollPlayerModelRoot(entryMatrix, {pos.x, pos.y, pos.z}, bodyYaw, dmgGlide);
+    PaperDollSlungPlacement const slungPlacement{modelRoot, compareWithPreviousRenderTransform(player, modelRoot)};
+
+    auto& renderer = renderContext.mItemInHandRenderer;
+    auto const& offhand = player.getOffhandSlot();
+    if (!offhand.isNull()) {
+        if (auto gunState = nbt::readGun(offhand)) {
+            drawWorldGun(renderer, renderContext, &player, offhand, false, ItemContextFlags::UIPass, false,
+                false, *gunState, world, nullptr, nullptr, std::nullopt, &slungPlacement);
+        }
+    }
+
+    auto const& inventory = player.getInventory();
+    int const selected = player.getSelectedItemSlot();
+    int const slots = std::min(9, inventory.getContainerSize());
+    for (int slot = 0; slot < slots; ++slot) {
+        if (slot == selected) continue;
+        auto const& item = inventory.getItem(slot);
+        if (item.isNull()) continue;
+        if (auto gunState = nbt::readGun(item)) {
+            drawWorldGun(renderer, renderContext, &player, item, false, ItemContextFlags::UIPass, false,
+                false, *gunState, world, nullptr, nullptr, slot, &slungPlacement);
+        }
+    }
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    PaperDollSlungGunHook,
+    ll::memory::HookPriority::Normal,
+    DataDrivenRenderer,
+    &DataDrivenRenderer::$render,
+    void,
+    BaseActorRenderContext& renderContext,
+    ActorRenderData&        actorRenderData
+) {
+    int const depth = paperDollSlungDepth;
+    struct DepthGuard {
+        int& value;
+        explicit DepthGuard(int& v) : value(v) { ++value; }
+        ~DepthGuard() { --value; }
+    } depthGuard{paperDollSlungDepth};
+    origin(renderContext, actorRenderData);
+
+    Actor* actor = actorRenderData.mActor;
+    auto const world = shooter::worldToken();
+    if (this->mIsAttachable || depth != 0 || actorRenderData.mItemStack != nullptr
+        || !actor || !actor->isPlayer() || !renderContext.mScreenContext.isDrawingUI
+        || !actor->mIsRenderingInUI || world == 0
+        || !shooter::ownsClient(&renderContext.mClientInstance)) {
+        return;
+    }
+
+    try {
+        drawPaperDollSlungGuns(renderContext, actorRenderData, static_cast<Player&>(*actor), world);
+    } catch (std::exception const& e) {
+        std::lock_guard lock(cacheMutex);
+        paperDollSlungFallback(e.what());
+    } catch (...) {
+        std::lock_guard lock(cacheMutex);
+        paperDollSlungFallback("unknown render exception");
+    }
+}
+
 LL_TYPE_INSTANCE_HOOK(
     FirstPersonObjectHook,
     ll::memory::HookPriority::Normal,
@@ -3382,6 +3509,7 @@ bool hooked = false;
 bool firstPersonObjectHookOk = false;
 bool bobHooked = false;
 bool thirdPersonHooked = false;
+bool paperDollSlungHooked = false;
 bool droppedItemHooked = false;
 bool itemFrameHooked = false;
 
@@ -3392,6 +3520,8 @@ void enable() {
     enableSkinTextureSource(); // idempotent, including mod re-enable
     if (!thirdPersonHooked) thirdPersonHooked = ThirdPersonGunHook::hook() == 0;
     logger().info("[3p-gun] ItemInHandRenderer::renderItem hook={}", thirdPersonHooked);
+    if (!paperDollSlungHooked) paperDollSlungHooked = PaperDollSlungGunHook::hook() == 0;
+    logger().info("[3p-paperdoll-slung] DataDrivenRenderer::$render hook={}", paperDollSlungHooked);
     enableThirdPersonPose();
     if (!droppedItemHooked) droppedItemHooked = DroppedItemHook::hook() == 0;
     logger().info("[drop-render] ItemRenderer::$render hook={}", droppedItemHooked);
@@ -3408,6 +3538,8 @@ void enable() {
 void disable() {
     disableCameraBones();
     disableThirdPersonPose();
+    if (paperDollSlungHooked) PaperDollSlungGunHook::unhook();
+    paperDollSlungHooked = false;
     if (thirdPersonHooked) ThirdPersonGunHook::unhook();
     thirdPersonHooked = false;
     if (droppedItemHooked) DroppedItemHook::unhook();

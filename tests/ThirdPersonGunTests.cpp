@@ -547,6 +547,222 @@ TEST_CASE("Offhand gun placement lowers and tilts with the crouching body") {
     CHECK(glm::abs(crouching[1].z - standing[1].z) > 0.1f);
 }
 
+TEST_CASE("Offhand layerGunShowInModelSpace is algebraically identical to offhandGunShowTransform for standing and sneaking") {
+    constexpr glm::vec3 feetRelCamera(1.5f, -2.f, 0.75f);
+    constexpr std::array<pack::LayerGunShow, 3> shows{{
+        {{3.f, 20.f, 3.5f}, {0.f, 0.f, 60.f}, {0.5f, 0.5f, 0.5f}},     // HK416D offhand_show
+        {{-5.f, 13.f, -2.f}, {-90.f, -35.f, 90.f}, {0.5f, 0.5f, 0.5f}}, // Deagle hotbar_show[0]
+        {{-2.f, 18.f, 4.f}, {15.f, -25.f, 40.f}, {0.5f, 0.7f, 0.9f}},   // non-uniform scale & 3-axis rotate
+    }};
+    auto directReference = [](glm::vec3 feet, float bodyYawDeg, bool sneaking, pack::LayerGunShow const& show) {
+        auto m = glm::translate(glm::mat4(1.f), feet);
+        m = glm::rotate(m, glm::radians(180.f - bodyYawDeg), {0.f, 1.f, 0.f});
+        m = glm::scale(m, glm::vec3(model::ThirdPersonPlayerScale));
+        if (sneaking) {
+            m = glm::translate(m, {0.f, 1.25f / 16.f, 9.f / 16.f});
+            m = glm::rotate(m, glm::radians(-28.f), {1.f, 0.f, 0.f});
+            m = glm::translate(m, {0.f, -2.f / 16.f, 0.f});
+        }
+        m = glm::scale(m, {-1.f, -1.f, 1.f});
+        m = glm::translate(m, {0.f, -1.501f, 0.f});
+        m = glm::translate(m, {-show.pos[0] / 16.f, 1.5f - show.pos[1] / 16.f, show.pos[2] / 16.f});
+        m = glm::scale(m, {-show.scale[0], -show.scale[1], show.scale[2]});
+        m = glm::rotate(m, glm::radians(show.rotate[2]), {0.f, 0.f, 1.f});
+        m = glm::rotate(m, glm::radians(show.rotate[1]), {0.f, 1.f, 0.f});
+        return glm::rotate(m, glm::radians(show.rotate[0]), {1.f, 0.f, 0.f});
+    };
+
+    for (float bodyYaw : {0.f, 45.f, 90.f, -135.f}) {
+        auto worldModelRoot = glm::translate(glm::mat4(1.f), feetRelCamera);
+        worldModelRoot = glm::rotate(worldModelRoot, glm::radians(180.f - bodyYaw), {0.f, 1.f, 0.f});
+        worldModelRoot = glm::scale(worldModelRoot, glm::vec3(model::ThirdPersonPlayerScale));
+        worldModelRoot = glm::scale(worldModelRoot, {-1.f, -1.f, 1.f});
+        worldModelRoot = glm::translate(worldModelRoot, {0.f, -1.501f, 0.f});
+
+        for (bool sneaking : {false, true}) {
+            for (auto const& show : shows) {
+                CAPTURE(bodyYaw);
+                CAPTURE(sneaking);
+                auto const composed = worldModelRoot
+                    * model::layerGunShowInModelSpace(sneaking, show.pos, show.rotate, show.scale);
+                auto const offhand = model::offhandGunShowTransform(
+                    feetRelCamera, bodyYaw, sneaking, show.pos, show.rotate, show.scale);
+                auto const reference = directReference(feetRelCamera, bodyYaw, sneaking, show);
+                checkMatrix(composed, offhand, 1e-5);
+                checkMatrix(composed, reference, 1e-5);
+            }
+        }
+    }
+}
+
+TEST_CASE("PaperDoll slung gun placement preserves HudPlayerRenderer and LivePlayerRenderer scale, torso height, Z depth, and handedness") {
+    constexpr pack::LayerGunShow hk416dOffhand{{3.f, 20.f, 3.5f}, {0.f, 0.f, 60.f}, {0.5f, 0.5f, 0.5f}};
+    constexpr pack::LayerGunShow deagleHotbar0{{-5.f, 13.f, -2.f}, {-90.f, -35.f, 90.f}, {0.5f, 0.5f, 0.5f}};
+    constexpr float playerScale = model::ThirdPersonPlayerScale;
+    constexpr float feetEntityY = -1.5f * playerScale;
+
+    struct RendererCase {
+        char const* name;
+        glm::vec3   origin;
+        glm::vec3   scale;
+    };
+    constexpr std::array cases{
+        RendererCase{"HudPlayerRenderer", {60.f, 80.f, 10.f}, {-15.f, 15.f, 15.f}},
+        RendererCase{"LivePlayerRenderer", {120.f, 90.f, 0.f}, {-30.f, 30.f, 1.f}},
+    };
+
+    for (auto const& tc : cases) {
+        CAPTURE(tc.name);
+        auto const entry = glm::scale(glm::translate(glm::mat4(1.f), tc.origin), tc.scale);
+        float const entryDetSign = glm::determinant(glm::mat3(entry)) < 0.f ? -1.f : 1.f;
+        CHECK(entryDetSign < 0.f);
+
+        for (float bodyYaw : {180.f, 0.f}) {
+            CAPTURE(bodyYaw);
+            auto const root = model::paperDollPlayerModelRoot(entry, {0.f, 0.f, 0.f}, bodyYaw);
+            checkFinitePlacement(root);
+            // Preserves caller's UI basis scale without normalization.
+            checkVector(model::matrixBasisScale(root), glm::abs(tc.scale) * playerScale);
+            CHECK((glm::determinant(glm::mat3(root)) < 0.f ? -1.f : 1.f) == entryDetSign);
+
+            float const yawSign = bodyYaw == 180.f ? 1.f : -1.f;
+            auto checkGun = [&](char const* gunName, pack::LayerGunShow const& show) {
+                CAPTURE(gunName);
+                auto const placed = root * model::layerGunShowInModelSpace(false, show.pos, show.rotate, show.scale);
+                checkFinitePlacement(placed);
+                // Entity space (neck at 0, feet at -1.5 * 0.9375) without spurious +1.5 block shift.
+                glm::vec3 const entityOffset = playerScale * glm::vec3(
+                    yawSign * (show.pos[0] / 16.f),
+                    show.pos[1] / 16.f - 1.5f,
+                    yawSign * (show.pos[2] / 16.f));
+                CHECK(entityOffset.y < 0.f);
+                CHECK(entityOffset.y > feetEntityY);
+
+                glm::vec3 const expectedScreen = tc.origin + tc.scale * entityOffset;
+                checkVector(glm::vec3(placed[3]), expectedScreen);
+                CHECK((glm::determinant(glm::mat3(placed)) < 0.f ? -1.f : 1.f) == entryDetSign);
+                if (tc.scale.z == 1.f) {
+                    // LivePlayerRenderer non-uniform S(-30, 30, 1) keeps Z in O(1), not scaled by 30.
+                    CHECK(std::abs(placed[3].z - tc.origin.z) < 1.f);
+                }
+                return placed;
+            };
+
+            auto const hkPlaced = checkGun("tacz:hk416d", hk416dOffhand);
+            auto const deaglePlaced = checkGun("tacz:deagle", deagleHotbar0);
+            // Back-slung rifle (pos.y=20) sits higher on torso than hip-holstered pistol (pos.y=13).
+            CHECK(hkPlaced[3].y > deaglePlaced[3].y);
+        }
+    }
+}
+
+TEST_CASE("PaperDoll player model root applies damageOrGlidingXYDeg in Rx then Ry order") {
+    auto const entry = glm::scale(glm::translate(glm::mat4(1.f), {120.f, 90.f, 0.f}), {-30.f, 30.f, 1.f});
+    constexpr glm::vec3 actorPos{0.125f, -0.25f, 0.5f};
+    constexpr float bodyYaw = 37.5f;
+    constexpr float rotX = 35.f;
+    constexpr float rotY = -50.f;
+
+    auto const actual = model::paperDollPlayerModelRoot(entry, actorPos, bodyYaw, std::pair{rotX, rotY});
+    auto expected = glm::translate(entry, actorPos);
+    expected = glm::rotate(expected, glm::radians(180.f - bodyYaw), {0.f, 1.f, 0.f});
+    expected = glm::rotate(expected, glm::radians(rotX), {1.f, 0.f, 0.f});
+    expected = glm::rotate(expected, glm::radians(rotY), {0.f, 1.f, 0.f});
+    expected = glm::scale(expected, {-1.f, -1.f, 1.f});
+    expected = glm::scale(expected, glm::vec3(model::ThirdPersonPlayerScale));
+    checkMatrix(actual, expected, 1e-4);
+
+    // Reversed Ry then Rx order must differ for non-zero angles.
+    auto reversed = glm::translate(entry, actorPos);
+    reversed = glm::rotate(reversed, glm::radians(180.f - bodyYaw), {0.f, 1.f, 0.f});
+    reversed = glm::rotate(reversed, glm::radians(rotY), {0.f, 1.f, 0.f});
+    reversed = glm::rotate(reversed, glm::radians(rotX), {1.f, 0.f, 0.f});
+    reversed = glm::scale(reversed, {-1.f, -1.f, 1.f});
+    reversed = glm::scale(reversed, glm::vec3(model::ThirdPersonPlayerScale));
+    float maxDiff = 0.f;
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 4; ++r) maxDiff = std::max(maxDiff, std::abs(actual[c][r] - reversed[c][r]));
+    }
+    CHECK(maxDiff > 1.f);
+
+    // Zero Ry applies Rx only; zero pair matches nullopt.
+    auto const rxOnly = model::paperDollPlayerModelRoot(entry, actorPos, bodyYaw, std::pair{rotX, 0.f});
+    auto expectedRxOnly = glm::translate(entry, actorPos);
+    expectedRxOnly = glm::rotate(expectedRxOnly, glm::radians(180.f - bodyYaw), {0.f, 1.f, 0.f});
+    expectedRxOnly = glm::rotate(expectedRxOnly, glm::radians(rotX), {1.f, 0.f, 0.f});
+    expectedRxOnly = glm::scale(expectedRxOnly, {-1.f, -1.f, 1.f});
+    expectedRxOnly = glm::scale(expectedRxOnly, glm::vec3(model::ThirdPersonPlayerScale));
+    checkMatrix(rxOnly, expectedRxOnly, 1e-4);
+
+    auto const none = model::paperDollPlayerModelRoot(entry, actorPos, bodyYaw, std::nullopt);
+    auto const zeroPair = model::paperDollPlayerModelRoot(entry, actorPos, bodyYaw, std::pair{0.f, 0.f});
+    checkMatrix(zeroPair, none, 1e-6);
+}
+
+TEST_CASE("PaperDoll slung gun placement lowers and tilts forward when sneaking") {
+    constexpr pack::LayerGunShow hk416dOffhand{{3.f, 20.f, 3.5f}, {0.f, 0.f, 60.f}, {0.5f, 0.5f, 0.5f}};
+    constexpr pack::LayerGunShow deagleHotbar0{{-5.f, 13.f, -2.f}, {-90.f, -35.f, 90.f}, {0.5f, 0.5f, 0.5f}};
+
+    for (auto const& uiScale : {glm::vec3{-15.f, 15.f, 15.f}, glm::vec3{-30.f, 30.f, 1.f}}) {
+        auto const entry = glm::scale(glm::translate(glm::mat4(1.f), {100.f, 80.f, 0.f}), uiScale);
+        auto const root = model::paperDollPlayerModelRoot(entry, {0.f, 0.f, 0.f}, 0.f);
+        for (auto const& show : {hk416dOffhand, deagleHotbar0}) {
+            auto const standing = root * model::layerGunShowInModelSpace(false, show.pos, show.rotate, show.scale);
+            auto const crouching = root * model::layerGunShowInModelSpace(true, show.pos, show.rotate, show.scale);
+            checkFinitePlacement(standing);
+            checkFinitePlacement(crouching);
+            CHECK(crouching[3].y < standing[3].y);
+            // Measure forward tilt in unscaled model space to confirm -28 deg crouch pitch.
+            auto const standModel = model::layerGunShowInModelSpace(false, show.pos, show.rotate, show.scale);
+            auto const crouchModel = model::layerGunShowInModelSpace(true, show.pos, show.rotate, show.scale);
+            float const dot = glm::dot(glm::normalize(glm::vec3(standModel[1])), glm::normalize(glm::vec3(crouchModel[1])));
+            CHECK(dot < 0.99f);
+        }
+    }
+}
+
+TEST_CASE("PaperDoll player model root replaces non-finite inputs with zero") {
+    auto const entry = glm::scale(glm::translate(glm::mat4(1.f), {60.f, 80.f, 10.f}), {-15.f, 15.f, 15.f});
+    constexpr glm::vec3 validPos{0.25f, -0.5f, 0.75f};
+    constexpr float validYaw = 45.f;
+    constexpr std::pair<float, float> validRot{20.f, -30.f};
+    constexpr auto inf = std::numeric_limits<float>::infinity();
+
+    for (float invalid : {std::numeric_limits<float>::quiet_NaN(), inf, -inf}) {
+        CAPTURE(invalid);
+        for (int axis = 0; axis < 3; ++axis) {
+            CAPTURE(axis);
+            auto badPos = validPos;
+            auto zeroPos = validPos;
+            badPos[axis] = invalid;
+            zeroPos[axis] = 0.f;
+            auto const actual = model::paperDollPlayerModelRoot(entry, badPos, validYaw, validRot);
+            checkFinitePlacement(actual);
+            checkMatrix(actual, model::paperDollPlayerModelRoot(entry, zeroPos, validYaw, validRot));
+        }
+
+        auto const badYaw = model::paperDollPlayerModelRoot(entry, validPos, invalid, validRot);
+        checkFinitePlacement(badYaw);
+        checkMatrix(badYaw, model::paperDollPlayerModelRoot(entry, validPos, 0.f, validRot));
+
+        auto const badRotX = model::paperDollPlayerModelRoot(entry, validPos, validYaw, std::pair{invalid, validRot.second});
+        checkFinitePlacement(badRotX);
+        checkMatrix(badRotX, model::paperDollPlayerModelRoot(entry, validPos, validYaw, std::pair{0.f, validRot.second}));
+
+        auto const badRotY = model::paperDollPlayerModelRoot(entry, validPos, validYaw, std::pair{validRot.first, invalid});
+        checkFinitePlacement(badRotY);
+        checkMatrix(badRotY, model::paperDollPlayerModelRoot(entry, validPos, validYaw, std::pair{validRot.first, 0.f}));
+
+        auto badEntry = entry;
+        auto zeroEntry = entry;
+        badEntry[3].x = invalid;
+        zeroEntry[3].x = 0.f;
+        auto const actualEntry = model::paperDollPlayerModelRoot(badEntry, validPos, validYaw, validRot);
+        checkFinitePlacement(actualEntry);
+        checkMatrix(actualEntry, model::paperDollPlayerModelRoot(zeroEntry, validPos, validYaw, validRot));
+    }
+}
+
 TEST_CASE("Third-person hand alignment prepends translation and XYZ rotation to gun and attachment placement") {
     model::HandAlignment const alignment{{0.25f, -0.5f, 0.75f}, {90.f, 30.f, -90.f}};
     auto const cos30 = std::sqrt(3.f) / 2.f;
