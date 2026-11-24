@@ -54,9 +54,11 @@ TEST_CASE("Slot scalar indices reject the callback pointer regression and malfor
     CHECK(pack::validSlotCollectionIndex("hotbar_items",0));
     CHECK(pack::validSlotCollectionIndex("inventory_items",26));
     CHECK(pack::validSlotCollectionIndex("container_items",53));
+    CHECK(pack::validSlotCollectionIndex("creative_items",4096));
+    CHECK(pack::validSlotCollectionIndex("creative_items",16383));
     CHECK_FALSE(pack::validSlotCollectionIndex("hotbar_items",0x46CF9F9C));
     CHECK_FALSE(pack::validSlotCollectionIndex("hotbar_items",-1));
-    CHECK_FALSE(pack::validSlotCollectionIndex("hotbar_items",4096));
+    CHECK_FALSE(pack::validSlotCollectionIndex("hotbar_items",16384));
     CHECK_FALSE(pack::validSlotCollectionIndex("bad name",0));
     CHECK_FALSE(pack::validSlotCollectionIndex("",0));
     CHECK_FALSE(pack::validSlotCollectionIndex(std::string(129,'a'),0));

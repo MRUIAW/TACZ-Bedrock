@@ -7,7 +7,7 @@ namespace tacz::pack {
 bool validSlotCollectionIndex(std::string_view name,int index) {
     // Defensive UI bound, not a guessed inventory offset. Unusual oversized
     // collections fail closed rather than passing pointer-like indices native.
-    if (name.empty() || name.size()>128 || index<0 || index>=4096) return false;
+    if (name.empty() || name.size()>128 || index<0 || index>=16384) return false;
     return std::all_of(name.begin(),name.end(),[](unsigned char c) {
         return (c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='_' || c=='.' || c==':' || c=='-';
     });

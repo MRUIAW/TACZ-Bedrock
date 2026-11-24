@@ -3,6 +3,7 @@
 #include "ll/api/mod/RegisterHelper.h"
 
 #include "server/BulletSystem.h"
+#include "server/CreativeCatalog.h"
 #include "server/ServerProbe.h"
 #include "server/Shooter.h"
 #include "server/Refit.h"
@@ -54,6 +55,7 @@ bool TaczMod::load() {
     getSelf().getLogger().info("Loading TACZ {} (server)...", TACZ_VERSION);
 #endif
     reloadGunPacks();
+    server::creative::load();
     server::probe::load();
     return true;
 }
@@ -119,6 +121,7 @@ bool TaczMod::disable() {
     server::hitinput::disable();
     server::bullet::disable();
     server::probe::disable();
+    server::creative::disable();
     return true;
 }
 

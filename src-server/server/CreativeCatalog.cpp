@@ -1,0 +1,231 @@
+#include "server/CreativeCatalog.h"
+
+#include <exception>
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+#include "ll/api/memory/Hook.h"
+#include "mc/deps/core/string/HashedString.h"
+#include "mc/deps/nbt/ByteTag.h"
+#include "mc/deps/nbt/CompoundTag.h"
+#include "mc/deps/nbt/CompoundTagVariant.h"
+#include "mc/deps/nbt/FloatTag.h"
+#include "mc/deps/nbt/IntTag.h"
+#include "mc/deps/nbt/StringTag.h"
+#include "mc/world/item/CraftingItemCatalogMergeResult.h"
+#include "mc/world/item/CreativeItemInitializer.h"
+#include "mc/world/item/Item.h"
+#include "mc/world/item/ItemInstance.h"
+#include "mc/world/item/ItemStack.h"
+#include "mc/world/item/registry/ItemRegistryRef.h"
+
+#include "mod/TaczMod.h"
+#include "pack/CreativeCatalog.h"
+
+namespace tacz::server::creative {
+
+namespace {
+
+static_assert(std::is_same_v<
+              decltype(&CreativeItemInitializer::initializeFromCraftingItemCatalog),
+              void (CreativeItemInitializer::*)(CraftingItemCatalogMergeResult const&)>);
+
+bool hooked = false;
+
+std::unique_ptr<CompoundTag> buildUserData(nlohmann::json const& values) {
+    auto tag = std::make_unique<CompoundTag>();
+    for (auto it = values.begin(); it != values.end(); ++it) {
+        if (it->is_boolean()) {
+            (*tag)[it.key()] = ByteTag{it->get<bool>() ? 1 : 0};
+        } else if (it->is_number_integer()) {
+            (*tag)[it.key()] = IntTag{it->get<int>()};
+        } else if (it->is_number_float()) {
+            (*tag)[it.key()] = FloatTag{it->get<float>()};
+        } else if (it->is_string()) {
+            (*tag)[it.key()] = StringTag{it->get<std::string>()};
+        }
+    }
+    return tag;
+}
+
+bool fillCreativeStack(ItemStack& out, Item const& baseItem, nlohmann::json const& userData) {
+    out.reinit(baseItem, 1, 0);
+    if (out.isNull()) return false;
+    out.setUserData(buildUserData(userData));
+    return true;
+}
+
+struct PreparedGroup {
+    std::string            name;
+    pack::ItemKind         kind;
+    ItemStack              icon;
+    std::vector<ItemStack> items;
+};
+
+struct GroupsRollbackGuard {
+    std::vector<CraftingItemCatalogMergeResult::Group>& vec;
+    size_t                                              targetSize;
+
+    void rollback() noexcept {
+        while (vec.size() > targetSize) {
+            vec.pop_back();
+        }
+    }
+
+    ~GroupsRollbackGuard() { rollback(); }
+};
+
+LL_TYPE_INSTANCE_HOOK(
+    CreativeCatalogHook,
+    ll::memory::HookPriority::Normal,
+    CreativeItemInitializer,
+    &CreativeItemInitializer::initializeFromCraftingItemCatalog,
+    void,
+    CraftingItemCatalogMergeResult const& craftingItemCatalogMergeResult
+) {
+    auto& logger = TaczMod::getInstance().getSelf().getLogger();
+
+    // Never construct or destroy CraftingItemCatalogMergeResult (~CraftingItemCatalogMergeResult
+    // is MCNAPI). Borrow the mutable view and roll back every appended Group before returning.
+    auto&        catalog         = const_cast<CraftingItemCatalogMergeResult&>(craftingItemCatalogMergeResult);
+    auto&        equipmentGroups = catalog.mEquipmentCategory->mGroups.get();
+    size_t const originalSize    = equipmentGroups.size();
+
+    GroupsRollbackGuard guard{equipmentGroups, originalSize};
+
+    size_t injectedGroups      = 0;
+    size_t injectedGuns        = 0;
+    size_t injectedAttachments = 0;
+    size_t injectedAmmo        = 0;
+
+    try {
+        auto const packs = TaczMod::getInstance().gunPacksSnapshot();
+        auto const plan  = pack::buildCreativeCatalog(*packs);
+
+        auto resolveBase = [&](pack::ItemKind kind) -> WeakPtr<Item> {
+            return this->mItemRegistry->getItem(HashedString{pack::itemType(kind)});
+        };
+        WeakPtr<Item> const gunBase        = resolveBase(pack::ItemKind::Gun);
+        WeakPtr<Item> const attachmentBase = resolveBase(pack::ItemKind::Attachment);
+        WeakPtr<Item> const ammoBase       = resolveBase(pack::ItemKind::Ammo);
+
+        auto baseFor = [&](pack::ItemKind kind) -> Item const* {
+            WeakPtr<Item> const& ref = kind == pack::ItemKind::Gun
+                                         ? gunBase
+                                         : (kind == pack::ItemKind::Attachment ? attachmentBase : ammoBase);
+            return (!ref.expired() && ref.get() != nullptr) ? ref.get() : nullptr;
+        };
+
+        if (plan.gunCount > 0 && !baseFor(pack::ItemKind::Gun)) {
+            logger.warn("[creative] base item missing in ItemRegistry: {}", pack::itemType(pack::ItemKind::Gun));
+        }
+        if (plan.attachmentCount > 0 && !baseFor(pack::ItemKind::Attachment)) {
+            logger.warn(
+                "[creative] base item missing in ItemRegistry: {}",
+                pack::itemType(pack::ItemKind::Attachment)
+            );
+        }
+        if (plan.ammoCount > 0 && !baseFor(pack::ItemKind::Ammo)) {
+            logger.warn("[creative] base item missing in ItemRegistry: {}", pack::itemType(pack::ItemKind::Ammo));
+        }
+
+        std::vector<PreparedGroup> prepared;
+        prepared.reserve(plan.groups.size());
+
+        for (auto const& group : plan.groups) {
+            Item const* base = baseFor(group.kind);
+            if (!base) continue;
+
+            auto& out = prepared.emplace_back();
+            out.name  = group.name;
+            out.kind  = group.kind;
+            out.items.reserve(group.items.size());
+
+            for (auto const& entry : group.items) {
+                auto& stack = out.items.emplace_back();
+                if (!fillCreativeStack(stack, *base, entry.userData)) {
+                    out.items.pop_back();
+                }
+            }
+            if (out.items.empty()) {
+                prepared.pop_back();
+                continue;
+            }
+            if (!fillCreativeStack(out.icon, *base, group.icon.userData)) {
+                out.icon = out.items.front();
+            }
+        }
+
+        if (!prepared.empty()) {
+            equipmentGroups.reserve(originalSize + prepared.size());
+            for (auto const& src : prepared) {
+                auto& dst = equipmentGroups.emplace_back();
+                dst.mIdentifier->emplace(
+                    CraftingItemCatalogMergeResult::Identifier{
+                        src.name,
+                        static_cast<ItemStackBase const&>(src.icon),
+                    }
+                );
+                auto& dstItems = dst.mItems.get();
+                dstItems.reserve(src.items.size());
+                for (auto const& stack : src.items) {
+                    dstItems.emplace_back(static_cast<ItemStackBase const&>(stack));
+                }
+
+                ++injectedGroups;
+                if (src.kind == pack::ItemKind::Gun) injectedGuns += src.items.size();
+                else if (src.kind == pack::ItemKind::Attachment) injectedAttachments += src.items.size();
+                else injectedAmmo += src.items.size();
+            }
+        }
+    } catch (std::exception const& e) {
+        guard.rollback();
+        injectedGroups = injectedGuns = injectedAttachments = injectedAmmo = 0;
+        logger.warn("[creative] injection setup failed, falling back to vanilla: {}", e.what());
+    } catch (...) {
+        guard.rollback();
+        injectedGroups = injectedGuns = injectedAttachments = injectedAmmo = 0;
+        logger.warn("[creative] injection setup failed with unknown exception, falling back to vanilla");
+    }
+
+    try {
+        origin(craftingItemCatalogMergeResult);
+        logger.info(
+            "[creative] injected groups={} guns={} attachments={} ammo={}",
+            injectedGroups,
+            injectedGuns,
+            injectedAttachments,
+            injectedAmmo
+        );
+    } catch (std::exception const& e) {
+        guard.rollback();
+        logger.warn("[creative] initializeFromCraftingItemCatalog threw: {}", e.what());
+        throw;
+    } catch (...) {
+        guard.rollback();
+        logger.warn("[creative] initializeFromCraftingItemCatalog threw unknown exception");
+        throw;
+    }
+}
+
+} // namespace
+
+void load() {
+    if (hooked) return;
+    hooked = CreativeCatalogHook::hook() == 0;
+    TaczMod::getInstance().getSelf().getLogger().info(
+        "[creative] CreativeItemInitializer::initializeFromCraftingItemCatalog hook={}",
+        hooked
+    );
+}
+
+void disable() {
+    if (hooked) {
+        CreativeCatalogHook::unhook();
+        hooked = false;
+    }
+}
+
+} // namespace tacz::server::creative
