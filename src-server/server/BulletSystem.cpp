@@ -64,11 +64,7 @@
 #include "native/BulletHole.h"
 #include "net/BulletHolePacket.h"
 #include "nbt/GunItem.h"
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
-#include "ll/api/event/command/ServerCommandRegisterEvent.h"
-#include "mc/server/commands/CommandOrigin.h"
-#include "mc/server/commands/CommandOutput.h"
+#include "ll/api/event/EventBus.h"
 #include "gun/Explosion.h"
 #include "server/AmmoExplosion.h"
 #include "server/BulletKnockback.h"
@@ -118,7 +114,7 @@ int                 nextSerial = 1;
 gun::DisplacementHistory targetHistory;
 Level const* historyLevel = nullptr;
 
-std::array<ll::event::ListenerPtr, 3> listeners;
+std::array<ll::event::ListenerPtr, 2> listeners;
 unsigned holeDiagnostic=0;
 std::chrono::steady_clock::time_point holeDeadline;
 std::chrono::steady_clock::time_point holeRearmAfter;
@@ -712,15 +708,6 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
 
 void enable() {
     auto& bus    = ll::event::EventBus::getInstance();
-    listeners[2]=bus.emplaceListener<ll::event::ServerCommandRegisterEvent>([](auto&) {
-        auto& cmd=ll::command::CommandRegistrar::getServerInstance().getOrCreateCommand("taczhole","TACZ bullet-hole diagnostics");
-        cmd.overload<HoleDiagnosticParams>().text("diag").required("count").execute([](CommandOrigin const&,CommandOutput& out,HoleDiagnosticParams const& p) {
-            if (p.count<0 || p.count>64) return out.error("diag: 0 stops; 1..64 hits, 20 seconds");
-            std::lock_guard lock(mutex); holeDiagnostic=p.count;
-            holeDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
-            out.success("Server hole diagnostics armed: "+std::to_string(p.count));
-        });
-    });
     listeners[0] = bus.emplaceListener<ll::event::ServerLevelTickEvent>([](ll::event::ServerLevelTickEvent& event) {
         hitdiag::tick(event.level());
         tickAll(event.level());

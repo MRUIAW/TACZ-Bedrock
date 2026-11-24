@@ -1,10 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <glm/gtc/matrix_transform.hpp>
@@ -14,6 +16,8 @@
 
 namespace tacz::model::ammo {
 inline constexpr uint64_t GlobalMaximum=10000;
+inline constexpr char JavaTracerMaterial[]="charged_creeper";
+inline constexpr std::array<float, 4> JavaTracerUvAnim{15.f, 15.f, 1.f, 1.f};
 inline std::vector<Vertex> buildJavaTracerVertices() {
     // basic_bullet.json, with the common 8-pixel Y center removed for the tracer pose.
     // Preserve the negative outer dimensions so its winding faces inward.
@@ -28,6 +32,49 @@ inline std::vector<Vertex> buildJavaTracerVertices() {
     }
     halo.insert(halo.end(), core.begin(), core.end());
     return halo;
+}
+inline uint16_t tracerSortKey(glm::vec3 camLocal) {
+    if (!std::isfinite(camLocal.x) || !std::isfinite(camLocal.y) || !std::isfinite(camLocal.z)) return 0;
+    auto base = buildJavaTracerVertices();
+    uint16_t frontMask = 0;
+    for (size_t q = 0; q < 12; ++q) {
+        size_t i = q * 4;
+        glm::vec3 center = 0.25f * (base[i].pos + base[i + 1].pos + base[i + 2].pos + base[i + 3].pos);
+        // Centered box quad center points along the true outward normal (even when halo has negative size).
+        if (glm::dot(center, camLocal) > glm::dot(center, center)) {
+            frontMask = static_cast<uint16_t>(frontMask | (1u << q));
+        }
+    }
+    return frontMask;
+}
+inline std::vector<Vertex> buildJavaTracerVertices(uint16_t frontMask) {
+    auto base = buildJavaTracerVertices();
+    std::vector<Vertex> sorted;
+    sorted.reserve(base.size());
+    auto append = [&](size_t beginQuad, size_t endQuad, bool wantFront) {
+        for (size_t q = beginQuad; q < endQuad; ++q) {
+            bool isFront = (frontMask & (1u << q)) != 0;
+            if (isFront != wantFront) continue;
+            auto it = base.begin() + static_cast<std::ptrdiff_t>(q * 4);
+            sorted.insert(sorted.end(), it, it + 4);
+        }
+    };
+    // Back-to-front across the two nested convex boxes so additive depth-writing passes all 4 layers.
+    append(0, 6, false);
+    append(6, 12, false);
+    append(6, 12, true);
+    append(0, 6, true);
+    return sorted;
+}
+inline void tintTracerRgba(std::span<uint8_t> rgba, glm::vec3 colour) {
+    float cr = std::clamp(colour.r, 0.f, 1.f);
+    float cg = std::clamp(colour.g, 0.f, 1.f);
+    float cb = std::clamp(colour.b, 0.f, 1.f);
+    for (size_t i = 0; i + 4 <= rgba.size(); i += 4) {
+        rgba[i]     = static_cast<uint8_t>(std::clamp<long>(std::lround(rgba[i]     * cr), 0, 255));
+        rgba[i + 1] = static_cast<uint8_t>(std::clamp<long>(std::lround(rgba[i + 1] * cg), 0, 255));
+        rgba[i + 2] = static_cast<uint8_t>(std::clamp<long>(std::lround(rgba[i + 2] * cb), 0, 255));
+    }
 }
 
 inline glm::vec2 lightUV(int sky) {

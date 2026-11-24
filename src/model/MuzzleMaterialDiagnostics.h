@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace tacz::model::muzzle {
@@ -17,6 +18,19 @@ inline char const* materialName(bool glow) { return glow ? EnergyMaterial : Back
 // energySwirl(texture,1,1), not the vanilla creeper's time-scrolling animation.
 inline std::array<float,4> uvAnimation(bool glow) {
     return {glow ? 1.f : 0.f,glow ? 1.f : 0.f,1.f,1.f};
+}
+inline constexpr uint8_t EnergyAlphaCutoff = 26; // Java rendertype_energy_swirl.fsh (alpha < 0.1) discard cutoff
+inline void premultiplyEnergyRgba(std::span<uint8_t> rgba) {
+    for (size_t i = 0; i + 4 <= rgba.size(); i += 4) {
+        unsigned a = rgba[i + 3];
+        if (a < EnergyAlphaCutoff) {
+            rgba[i] = rgba[i + 1] = rgba[i + 2] = rgba[i + 3] = 0;
+        } else {
+            rgba[i]     = static_cast<uint8_t>((unsigned(rgba[i])     * a + 127u) / 255u);
+            rgba[i + 1] = static_cast<uint8_t>((unsigned(rgba[i + 1]) * a + 127u) / 255u);
+            rgba[i + 2] = static_cast<uint8_t>((unsigned(rgba[i + 2]) * a + 127u) / 255u);
+        }
+    }
 }
 enum class DiagnosticLayer { Both,Background,Energy };
 inline std::optional<DiagnosticLayer> parseDiagnosticLayer(std::string_view value) {

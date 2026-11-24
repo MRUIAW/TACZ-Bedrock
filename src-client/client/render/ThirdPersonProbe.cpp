@@ -5,10 +5,6 @@
 #include <mutex>
 #include <thread>
 #include <type_traits>
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
-#include "ll/api/event/EventBus.h"
-#include "ll/api/event/command/ClientCommandRegisterEvent.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/options/IOptionRegistry.h"
@@ -25,8 +21,6 @@
 #include "nbt/GunItem.h"
 
 namespace tacz::client::render {
-// Command reflection requires external linkage.
-struct ThirdPersonProbeParams { int on; };
 namespace {
 namespace probe = model::actorprobe;
 using Render = void (DataDrivenRenderer::*)(BaseActorRenderContext&, ActorRenderData&);
@@ -42,7 +36,6 @@ probe::Counts counts;
 probe::Throttle throttle;
 std::thread::id firstThread;
 thread_local int depth = 0;
-ll::event::ListenerPtr commandListener;
 auto& log() { return TaczMod::getInstance().getSelf().getLogger(); }
 int64_t nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
 
@@ -114,43 +107,14 @@ LL_TYPE_INSTANCE_HOOK(
         log().warn("[3p-probe] observation failed; probe disarmed");
     }
 }
-
-void arm(bool on, CommandOutput& output) {
-    if (!hooked) return output.error("Third-person probe hook is not installed");
-    if (on) {
-        std::lock_guard lock(mutex);
-        counts = {};
-        throttle = {};
-        firstThread = {};
-    }
-    armed.store(on);
-    if (!on) report(true);
-    log().info("[3p-probe] {} (hook installed, entries so far {})", on ? "armed" : "stopped", entries.load());
-    output.success(on ? "Third-person probe armed; look at yourself in third person and at other players holding a gun"
-                      : "Third-person probe stopped; summary logged");
-}
 } // namespace
 
 void enableThirdPersonProbe() {
     hooked = ThirdPersonActorProbe::hook() == 0;
     log().info("[3p-probe] DataDrivenRenderer::$render hook={}", hooked);
-    commandListener = ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
-        auto& cmd = ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("tacz3p", "TACZ third-person render probe (read only)");
-        cmd.overload<ThirdPersonProbeParams>().text("probe").required("on")
-            .execute([](CommandOrigin const&, CommandOutput& output, ThirdPersonProbeParams const& params) {
-                if (params.on < 0 || params.on > 1) return output.error("probe: 0 stops and logs the summary, 1 starts");
-                arm(params.on != 0, output);
-            });
-        cmd.overload().text("status").execute([](CommandOrigin const&, CommandOutput& output) {
-            report(true);
-            output.success("Third-person probe status logged");
-        });
-    });
 }
 
 void disableThirdPersonProbe() {
-    if (commandListener) ll::event::EventBus::getInstance().removeListener(commandListener);
-    commandListener = nullptr;
     armed.store(false);
     if (hooked) ThirdPersonActorProbe::unhook();
     hooked = false;

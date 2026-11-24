@@ -5,7 +5,6 @@ class Level;
 class Packet;
 class PacketSender;
 namespace tacz::client::crawltrial {
-void registerCommands();
 void clear();
 void disableForIntent();
 void refresh();

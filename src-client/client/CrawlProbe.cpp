@@ -4,10 +4,6 @@
 #include "debug/CrawlProbeRead.h"
 #include "client/gameplay/ClientShooter.h"
 #include "mod/TaczMod.h"
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
-#include "ll/api/event/EventBus.h"
-#include "ll/api/event/command/ClientCommandRegisterEvent.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/player/LocalPlayer.h"
@@ -20,7 +16,6 @@
 #include <cstring>
 
 namespace tacz::client::crawlprobe {
-struct ToggleParams { int value; };
 namespace {
 namespace d=debug::crawlprobe;
 std::mutex mutex;
@@ -42,7 +37,6 @@ std::thread::id tickThread;
 std::array<d::SampleGate,5> inputSamples;
 std::set<uint64_t> admitted;
 bool inputInstalled=false,rawInstalled=false,sendInstalled=false;
-ll::event::ListenerPtr commandListener;
 auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 void summary(char const* reason) {
     if (!window.active) return;
@@ -56,28 +50,6 @@ void clearValues() { completed.reset(); lastInputTick.reset(); signature.clear()
 void set(bool value) {
     enabled.store(false);
     std::lock_guard lock(mutex); summary("toggle"); clearValues(); window={}; admitted.clear(); frames=0; budget.reset(value); enabled.store(value);
-}
-void feedback(CommandOutput& output) {
-    std::string message;
-    { std::lock_guard lock(mutex);
-      message=fmt::format("crawl diag={} revision={} world={} life={} runtime={} dim={} subId={} frames={} remainingMs={} expired={} waitingForPlayer={} identityMatch={} installed={}/{}/{} suppressed={} dropped={} summaryDropped={}",
-        enabled.load(),budget.revision,window.scope.world,window.life,window.scope.runtime,window.scope.dim,window.scope.subId,frames,budget.clock.remaining(d::now()),budget.expired||!budget.clock.remaining(d::now()),!budget.clock.origin,bool(completed),inputInstalled,rawInstalled,sendInstalled,window.counts.suppressed,window.counts.dropped+budget.totals.dropped,budget.summaryDropped);
-      if (budget.rate.take(d::now(),true)) logger().info("[crawl-probe-summary] {} reason=status enabled={} attempted={} emitted={} suppressed={} dropped={} summaryDropped={} {}",
-        d::common("client","status",window,budget,{},{},{},{},{},bool(completed),inputInstalled&&rawInstalled&&sendInstalled),enabled.load(),window.counts.attempted,window.counts.emitted,window.counts.suppressed,window.counts.dropped+budget.totals.dropped,budget.summaryDropped,availability);
-      else ++budget.summaryDropped; }
-    output.success(message);
-    auto client=ll::service::getClientInstance();
-    if (client && shooter::ownsClient(&*client)) if (auto p=client->getLocalPlayer()) p->displayClientMessage("[TACZ] "+message,std::nullopt);
-}
-void registerCommands() {
-    auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczcrawl","TACZ native crawl diagnostics and injection trial");
-    command.overload<ToggleParams>().text("diag").required("value").execute([](CommandOrigin const&,CommandOutput& output,ToggleParams const& p) {
-        if (p.value<0 || p.value>1) return output.error("diag: 0 or 1; /taczcrawl diag status");
-        set(p.value!=0); feedback(output);
-    });
-    command.overload().text("diag").text("status").execute([](CommandOrigin const&,CommandOutput& output) { feedback(output); });
-    crawltrial::registerCommands();
-    crawlintent::registerCommands();
 }
 }
 void installed(bool a,bool b,bool c) { std::lock_guard lock(mutex); inputInstalled=a; rawInstalled=b; sendInstalled=c; }
@@ -170,11 +142,9 @@ std::string windowStatus() {
         enabled.load(),remaining,budget.expired||(enabled.load()&&!remaining),!budget.clock.origin,
         d::InputLines-window.inputs,d::StateLines-window.states);
 }
-void enable() { commandListener=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) { registerCommands(); }); }
+void enable() {}
 void disable() {
     crawltrial::clear();
     set(false);
-    if (commandListener) ll::event::EventBus::getInstance().removeListener(commandListener);
-    commandListener=nullptr;
 }
 }

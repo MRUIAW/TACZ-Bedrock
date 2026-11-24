@@ -8,9 +8,12 @@
 
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/ListenerBase.h"
+#include "ll/api/event/command/ClientCommandRegisterEvent.h"
 #include "ll/api/event/input/KeyInputEvent.h"
 #include "ll/api/event/input/MouseInputEvent.h"
 #include "ll/api/event/render/UIRenderEvent.h"
+#include "mc/server/commands/CommandFlag.h"
+#include "mc/server/commands/CommandRegistry.h"
 #include "ll/api/network/packet/Packet.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "ll/api/thread/ClientThreadExecutor.h"
@@ -98,7 +101,14 @@ void drawLine(MinecraftUIRenderContext& context, Font& font, float x, float y, s
     );
 }
 
-std::array<ll::event::ListenerPtr, 2> listeners;
+std::string signatureSummary(CommandRegistry const& registry, std::string const& name) {
+    auto it = registry.mSignatures.find(name);
+    if (it == registry.mSignatures.end()) return "missing";
+    bool syncLocal = (it->second.flags.value & CommandFlagValue::SyncLocal) != CommandFlagValue::None;
+    return fmt::format("overloads={}:syncLocal={}", it->second.overloads.size(), syncLocal ? 1 : 0);
+}
+
+std::array<ll::event::ListenerPtr, 3> listeners;
 
 } // namespace
 
@@ -147,6 +157,19 @@ void enable() {
         drawLine(context, font, 4, 4, "[TACZ probe] held: " + held);
         drawLine(context, font, 4, 14, "[TACZ probe] server: " + reply);
         context.flushText(0, std::nullopt);
+    });
+
+    listeners[2] = bus.emplaceListener<ll::event::ClientCommandRegisterEvent>([](ll::event::ClientCommandRegisterEvent& event) {
+        auto const& registry = event.commandRegistry();
+        TaczMod::getInstance().getSelf().getLogger().info(
+            "[cmd-audit] sigs={} rules={} tables={} cliversion={} time={} tacz={}",
+            registry.mSignatures.size(),
+            registry.mRules.size(),
+            registry.mParseTables.size(),
+            signatureSummary(registry, "cliversion"),
+            signatureSummary(registry, "time"),
+            signatureSummary(registry, "tacz")
+        );
     });
 }
 

@@ -9,11 +9,8 @@
 #include <optional>
 #include <string_view>
 #include <vector>
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/client/ClientExitLevelEvent.h"
-#include "ll/api/event/command/ClientCommandRegisterEvent.h"
 #include "ll/api/event/input/KeyInputEvent.h"
 #include "ll/api/event/input/MouseInputEvent.h"
 #include "ll/api/event/render/UIRenderEvent.h"
@@ -130,7 +127,7 @@ struct Stats {
 } stats;
 
 std::atomic<bool> hooksReady{false};
-ll::event::ListenerPtr listeners[5];
+ll::event::ListenerPtr listeners[4];
 
 Bedrock::NotNullNonOwnerPtr<ISceneStack> sceneStack(IClientInstance& current) {
     return current.getSceneFactory().mUseClientInstanceStack ? current.getClientSceneStack() : current.getMainSceneStack();
@@ -731,18 +728,6 @@ void removeHooks() {
     stats.hookBehind = stats.hookExit = stats.hookEntrance = false;
 }
 
-void registerCommand() {
-    auto& command = ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("tacz", "TACZ client");
-    command.overload().text("refit").execute([](CommandOrigin const&, CommandOutput& output) {
-        std::lock_guard lock(mutex);
-        if (!hooksReady) return output.error("Refit screen unavailable: required hooks failed (see [refit] in the client log)");
-        auto instance = ll::service::getClientInstance();
-        if (!instance) return output.error("Refit screen: no client instance");
-        open(*instance);
-        output.success("TACZ refit: " + status());
-    });
-}
-
 } // namespace
 
 void open(IClientInstance& current) {
@@ -804,13 +789,11 @@ void enable() {
     hooksReady = installHooks();
     auto& bus = ll::event::EventBus::getInstance();
 
-    listeners[0] = bus.emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) { registerCommand(); });
-
     auto& registry = ll::input::KeyRegistry::getInstance();
     logger().info("[refit] key at enable: registered={} hasKey={} registeredKeys={} hooksReady={}",
         stats.keyRegistered, registry.hasKey("tacz_refit"), registry.getRegisteredKeys().size(), hooksReady.load());
 
-    listeners[1] = bus.emplaceListener<ll::event::BeforeUIRenderEvent>([](ll::event::BeforeUIRenderEvent& event) {
+    listeners[0] = bus.emplaceListener<ll::event::BeforeUIRenderEvent>([](ll::event::BeforeUIRenderEvent& event) {
         std::lock_guard lock(mutex);
         if (!scene || !client || &event.uiRenderContext().mClient != client) return;
         if (!ownsTop()) return;
@@ -835,7 +818,7 @@ void enable() {
         if (draw) render(event);
     });
 
-    listeners[2] = bus.emplaceListener<ll::event::input::MouseInputEvent>([](ll::event::input::MouseInputEvent& event) {
+    listeners[1] = bus.emplaceListener<ll::event::input::MouseInputEvent>([](ll::event::input::MouseInputEvent& event) {
         std::lock_guard lock(mutex);
         if (!ownsTop()) return;
         if (event.actionButtonId() == MouseAction::ActionMove || event.actionButtonId() == MouseAction::ActionMoveRelative) return;
@@ -853,7 +836,7 @@ void enable() {
         if (event.buttonData() != MouseAction::DataUp) event.cancel();
     });
 
-    listeners[3] = bus.emplaceListener<ll::event::input::KeyInputEvent>([](ll::event::input::KeyInputEvent& event) {
+    listeners[2] = bus.emplaceListener<ll::event::input::KeyInputEvent>([](ll::event::input::KeyInputEvent& event) {
         std::lock_guard lock(mutex);
         if (!ownsTop()) return;
         if (event.isDown() && event.keyCode() == 0x1B) {
@@ -866,7 +849,7 @@ void enable() {
         }
     });
 
-    listeners[4] = bus.emplaceListener<ll::event::ClientExitLevelEvent>([](auto&) {
+    listeners[3] = bus.emplaceListener<ll::event::ClientExitLevelEvent>([](auto&) {
         std::lock_guard lock(mutex);
         clearState();
     });

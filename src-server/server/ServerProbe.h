@@ -5,6 +5,7 @@
 // client-hosted server of single-player worlds.
 namespace tacz::server::probe {
 
+void load();
 void enable();
 void disable();
 

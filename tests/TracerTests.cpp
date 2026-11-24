@@ -147,3 +147,62 @@ TEST_CASE("tracer production mesh preserves closed unit box and valid tangent UV
     for (auto const& vertex:vertices) { low=glm::min(low,vertex.pos); high=glm::max(high,vertex.pos); }
     CHECK(low==glm::vec3(-.5)); CHECK(high==glm::vec3(.5));
 }
+
+TEST_CASE("tracer back-to-front quad sorting orders halo back, core back, core front, halo front and tintTracerRgba preserves raw Java color") {
+    auto base=tacz::model::ammo::buildJavaTracerVertices();
+    REQUIRE(base.size()==48);
+
+    std::vector<glm::vec3> cameras{
+        {3, 3, 3}, {3, 3, -3}, {3, -3, 3}, {3, -3, -3},
+        {-3, 3, 3}, {-3, 3, -3}, {-3, -3, 3}, {-3, -3, -3},
+        {3, 0, 0}, {0, 3, 0}, {0, 0, -3}, {0.48f, 0, 0}
+    };
+    for (auto cam : cameras) {
+        INFO("cam=(" << cam.x << ", " << cam.y << ", " << cam.z << ")");
+        uint16_t key=tacz::model::ammo::tracerSortKey(cam);
+        auto sorted=tacz::model::ammo::buildJavaTracerVertices(key);
+        REQUIRE(sorted.size()==48);
+
+        // Identify each quad by its geometric center and verify back-to-front layer bucket order.
+        auto bucketOf=[&](glm::vec3 center) {
+            bool isHalo=glm::dot(center, center) > 0.22f; // halo center^2 = 0.25, core center^2 = 0.1914
+            bool isFront=glm::dot(center, cam) > glm::dot(center, center);
+            if (isHalo && !isFront) return 0; // halo back
+            if (!isHalo && !isFront) return 1; // core back
+            if (!isHalo && isFront) return 2; // core front
+            return 3; // halo front
+        };
+        int maxBucket=0;
+        std::vector<int> centersSeen(12, 0);
+        for (size_t q=0; q<12; ++q) {
+            size_t i=q*4;
+            glm::vec3 center=0.25f*(sorted[i].pos+sorted[i+1].pos+sorted[i+2].pos+sorted[i+3].pos);
+            int bucket=bucketOf(center);
+            CHECK(bucket>=maxBucket);
+            maxBucket=bucket;
+            for (size_t bq=0; bq<12; ++bq) {
+                size_t bi=bq*4;
+                glm::vec3 bcenter=0.25f*(base[bi].pos+base[bi+1].pos+base[bi+2].pos+base[bi+3].pos);
+                if (glm::length(center-bcenter)<1e-5f) centersSeen[bq]++;
+            }
+        }
+        for (int seen : centersSeen) CHECK(seen==1);
+    }
+
+    // Pure Java texture * tracerColor tinting with alpha preserved at 255.
+    std::vector<uint8_t> paleRed{
+        255, 255, 255, 255,  // core pixel
+        179, 179, 179, 255   // halo pixel
+    };
+    tacz::model::ammo::tintTracerRgba(paleRed,{1.f, 136.f/255.f, 136.f/255.f});
+    CHECK(paleRed[0]==255); CHECK(paleRed[1]==136); CHECK(paleRed[2]==136); CHECK(paleRed[3]==255);
+    CHECK(paleRed[4]==179); CHECK(paleRed[5]==95); CHECK(paleRed[6]==95); CHECK(paleRed[7]==255);
+
+    std::vector<uint8_t> tinted{
+        255, 255, 255, 255,
+        179, 179, 179, 255
+    };
+    tacz::model::ammo::tintTracerRgba(tinted,{1.f,.5f,.25f});
+    CHECK(tinted[0]==255); CHECK(tinted[1]==128); CHECK(tinted[2]==64); CHECK(tinted[3]==255);
+    CHECK(tinted[4]==179); CHECK(tinted[5]==90); CHECK(tinted[6]==45); CHECK(tinted[7]==255);
+}

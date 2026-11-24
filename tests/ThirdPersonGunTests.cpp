@@ -82,12 +82,12 @@ void checkFinitePlacement(glm::mat4 const& placement) {
     }
 }
 
-void checkMatrix(glm::mat4 const& actual, glm::mat4 const& expected) {
+void checkMatrix(glm::mat4 const& actual, glm::mat4 const& expected, double tolerance = 1e-6) {
     for (int column = 0; column < actual.length(); ++column) {
         for (int row = 0; row < actual[column].length(); ++row) {
             CAPTURE(column);
             CAPTURE(row);
-            CHECK(actual[column][row] == doctest::Approx(expected[column][row]).epsilon(1e-6));
+            CHECK(actual[column][row] == doctest::Approx(expected[column][row]).epsilon(tolerance));
         }
     }
 }
@@ -240,6 +240,14 @@ TEST_CASE("Third-person gun rendering requires a world pass without first-person
     CHECK_FALSE(model::isThirdPersonWorldPass(uiPass));
     CHECK_FALSE(model::isThirdPersonWorldPass(uiPass | worldPass));
     CHECK_FALSE(model::isThirdPersonWorldPass(0));
+
+    CHECK(model::isThirdPersonPaperDollPass(uiPass));
+    CHECK(model::isThirdPersonPaperDollPass(uiPass | inHand));
+    CHECK(model::isThirdPersonPaperDollPass(uiPass | worldPass | inHand));
+    CHECK_FALSE(model::isThirdPersonPaperDollPass(firstPersonPass));
+    CHECK_FALSE(model::isThirdPersonPaperDollPass(firstPersonPass | uiPass));
+    CHECK_FALSE(model::isThirdPersonPaperDollPass(worldPass));
+    CHECK_FALSE(model::isThirdPersonPaperDollPass(0));
 }
 
 TEST_CASE("Third-person arm pose is invalid for empty animations") {
@@ -480,6 +488,22 @@ TEST_CASE("Third-person Java hand matrix restores player scale and moves the ite
         auto const worldOffset = glm::mat3(rightItemBoneSpace) * (playerScale * handBoneOffset);
         auto const expectedTranslation = glm::translate(glm::mat4(1.f), rawTranslation + worldOffset);
         checkMatrix(actual, expectedTranslation * rightItemBoneSpace * javaItemInHandLayerRotation() * javaScale);
+    }
+}
+
+TEST_CASE("Third-person Java hand matrix preserves arbitrary PaperDoll UI scales while undoing Bedrock item transforms") {
+    constexpr glm::vec3 handBoneOffset(-5.f / 16.f, 0.f, 0.f);
+    for (auto uiScaleVec : {glm::vec3(30.f, 30.f, 30.f), glm::vec3(30.f, -30.f, 30.f)}) {
+        auto const rawUiMatrix = glm::translate(glm::mat4(1.f), {120.f, 80.f, 10.f})
+            * glm::scale(glm::mat4(1.f), uiScaleVec)
+            * glm::scale(glm::mat4(1.f), glm::vec3(model::BedrockThirdPersonItemScale))
+            * bedrockItemRotation();
+        auto const actual = model::thirdPersonJavaHandMatrix(rawUiMatrix);
+        auto const expected = glm::translate(glm::mat4(1.f), {120.f, 80.f, 10.f})
+            * glm::scale(glm::mat4(1.f), uiScaleVec)
+            * glm::translate(glm::mat4(1.f), handBoneOffset)
+            * javaItemInHandLayerRotation();
+        checkMatrix(actual, expected, 1e-4);
     }
 }
 

@@ -4,7 +4,6 @@
 class Level;
 namespace tacz::client::crawlintent {
 bool active();
-void registerCommands();
 void clear();
 void refresh();
 void key(bool down,bool eligible,gun::crawltrial::diagnostics::Gates gates);

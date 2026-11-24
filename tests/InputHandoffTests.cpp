@@ -160,7 +160,6 @@ TEST_CASE("Native release uses existing SDK entry and synthetic guard before eit
     CHECK(native.find("~ReleaseScope() { syntheticRelease = false; }") != std::string::npos);
     CHECK(native.find("LL_TYPE_INSTANCE_HOOK") == std::string::npos);
     CHECK(native.find("handoffEnabled{true}") != std::string::npos);
-    CHECK(native.find(".text(\"handoff\").required(\"value\")") != std::string::npos);
     auto shooter = source("src-client/client/gameplay/ClientShooter.cpp");
     auto listener = shooter.find("listeners[0] =");
     REQUIRE(listener != std::string::npos);

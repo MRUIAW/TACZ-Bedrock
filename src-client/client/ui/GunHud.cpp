@@ -20,9 +20,7 @@
 #include <stb_image.h>
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/ListenerBase.h"
-#include "ll/api/event/command/ClientCommandRegisterEvent.h"
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
+
 #include "ll/api/event/render/UIRenderEvent.h"
 #include "ll/api/input/KeyRegistry.h"
 #include "ll/api/io/Logger.h"
@@ -107,8 +105,6 @@
 #include "net/HitFeedbackPacket.h"
 
 namespace tacz::client::hud {
-struct TooltipDiagParams { int seconds; };
-struct TooltipModeParams { int native; };
 namespace {
 using Clock=std::chrono::steady_clock;
 namespace tip=model::tooltip;
@@ -171,7 +167,6 @@ model::hud::HitMarker marker;
 struct Hit { uint64_t world; int64_t at; pack::ResourceId gun; bool head,kill; };
 std::vector<Hit> pending;
 ll::event::ListenerPtr listener;
-ll::event::ListenerPtr tooltipCommand;
 std::mutex tooltipDiagMutex;
 std::atomic<int64_t> tooltipDiagUntil{0};
 int64_t tooltipDiagStart=0,tooltipDiagLast=0;
@@ -1429,24 +1424,6 @@ bool drawUiImage(MinecraftUIRenderContext& context,std::string const& path,glm::
 void enable() {
     configure();
     enabled=true;
-    tooltipCommand=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
-        auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("tacztooltip","TACZ tooltip diagnostics");
-        command.overload<TooltipDiagParams>().text("diag").required("seconds")
-            .execute([](CommandOrigin const&,CommandOutput& output,TooltipDiagParams const& params) {
-                if (params.seconds<0 || params.seconds>60) return output.error("tooltipdiag: seconds must be 0..60 (0 stops; default off)");
-                armTooltipDiagnostics(params.seconds,"command");
-                output.success("TACZ tooltipdiag seconds="+std::to_string(params.seconds)+". See [tooltip-diag] and [tooltip-style] in client log");
-            });
-        command.overload<TooltipModeParams>().text("mode").required("native")
-            .execute([](CommandOrigin const&,CommandOutput& output,TooltipModeParams const& params) {
-                if (params.native!=0 && params.native!=1) return output.error("mode: 0 = self-drawn box (default), 1 = native box when layout matches");
-                nativeAttachmentTooltip=params.native==1;
-                logger().info("[item-tooltip] attachment tooltip mode native={}",params.native);
-                output.success(params.native ? "Attachment tooltip: native box requested" : "Attachment tooltip: self-drawn box");
-            });
-        logger().info("[tooltip-command] registered name=tacztooltip");
-    });
-    logger().info("[tooltip-command] listener subscribed={}",bool(tooltipCommand));
     slotHook=PackSlotIcon::hook()==0;
     slotUpdateHook=PackSlotUpdate::hook()==0;
     batchHook=PackSlotBatch::hook()==0;
@@ -1557,8 +1534,6 @@ void disable() {
         tooltipStyleRemaining=0;
         tooltipStyleItems.clear();
     }
-    if (tooltipCommand) ll::event::EventBus::getInstance().removeListener(tooltipCommand);
-    tooltipCommand=nullptr;
     if (slotHook) PackSlotIcon::unhook(); slotHook=false;
     if (slotUpdateHook) PackSlotUpdate::unhook(); slotUpdateHook=false;
     if (batchHook) PackSlotBatch::unhook(); batchHook=false;

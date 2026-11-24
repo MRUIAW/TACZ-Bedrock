@@ -44,6 +44,7 @@ bool TaczMod::load() {
     getSelf().getLogger().info("Loading TACZ {} (server)...", TACZ_VERSION);
 #endif
     reloadGunPacks();
+    server::probe::load();
     return true;
 }
 

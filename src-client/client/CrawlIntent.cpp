@@ -6,8 +6,6 @@
 #include "net/CrawlIntentPacket.h"
 #include "nbt/GunItem.h"
 #include "mod/TaczMod.h"
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/player/LocalPlayer.h"
@@ -23,7 +21,6 @@
 #include <mutex>
 
 namespace tacz::client::crawlintent {
-struct ToggleParams { int value; };
 namespace {
 namespace c=gun::crawlintent;
 using Scope=gun::crawltrial::Scope;
@@ -65,30 +62,8 @@ void release(char const* reason) {
     if (sent || input.desired) send(false,reason);
     sent=false; input.clear(); keys.clear();
 }
-void feedback(CommandOutput& output) {
-    std::lock_guard lock(mutex);
-    output.success(fmt::format("crawl intent={} hold={} desired={} sequence={} suppressed={} (C {})",enabled.load(),input.hold,input.desired,sequence,budget.suppressed,input.hold?"hold":"toggle"));
-}
 } // namespace
 bool active() { return enabled.load(std::memory_order_relaxed); }
-void registerCommands() {
-    auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczcrawl","TACZ native crawl diagnostics and injection trial");
-    command.overload<ToggleParams>().text("intent").required("value").execute([](CommandOrigin const&,CommandOutput& output,ToggleParams const& p) {
-        if (p.value<0 || p.value>1) return output.error("intent: 0 or 1");
-        if (p.value) crawltrial::disableForIntent();
-        { std::lock_guard lock(mutex); release("switch");
-          if (enabled.load()) log("summary","reason=switch",true);
-          input={}; bound=current(); budget={};
-          enabled.store(p.value!=0); log("control",fmt::format("enabled={}",p.value!=0)); }
-        feedback(output);
-    });
-    command.overload().text("intent").text("status").execute([](CommandOrigin const&,CommandOutput& output) { feedback(output); });
-    command.overload<ToggleParams>().text("intent").text("hold").required("value").execute([](CommandOrigin const&,CommandOutput& output,ToggleParams const& p) {
-        if (p.value<0 || p.value>1) return output.error("intent hold: 0 or 1");
-        { std::lock_guard lock(mutex); release("hold-change"); input.hold=p.value!=0; log("hold",fmt::format("value={}",p.value)); }
-        feedback(output);
-    });
-}
 void clear() {
     if (!active()) return;
     std::lock_guard lock(mutex); release("lifecycle"); bound={};

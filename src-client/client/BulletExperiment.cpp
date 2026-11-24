@@ -4,10 +4,6 @@
 #include <chrono>
 #include <type_traits>
 #include <vector>
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
-#include "ll/api/event/EventBus.h"
-#include "ll/api/event/command/ClientCommandRegisterEvent.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/network/packet/Packet.h"
 #include "ll/api/service/TargetedBedrock.h"
@@ -30,8 +26,6 @@
 #include "net/BulletPacket.h"
 
 namespace tacz::client::bullet {
-// External linkage for LL command reflection.
-struct CountParams { int count; };
 namespace {
 std::mutex mutex;
 gun::bullet::ClientDriver driver;
@@ -48,7 +42,6 @@ gun::bullet::DiagnosticBudget budget;
 bool unavailableLogged = false;
 uint64_t scopeWorld = 0, ticks = 0;
 std::optional<int> dimension;
-ll::event::ListenerPtr commandListener;
 auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 glm::dvec3 fromNative(Vec3 const& p) { return {p.x,p.y,p.z}; }
 Vec3 toNative(glm::dvec3 p) { return {static_cast<float>(p.x),static_cast<float>(p.y),static_cast<float>(p.z)}; }
@@ -143,45 +136,6 @@ LL_TYPE_INSTANCE_HOOK(BulletDelta,ll::memory::HookPriority::Normal,LegacyClientN
 }
 bool hookAttempted = false;
 std::array<bool,2> installed{};
-bool activeCommand(CommandOutput& output) {
-    if (shooter::worldToken()) return true;
-    output.error("No world session"); return false;
-}
-void feedback(CommandOutput& output, std::string const& message) {
-    output.success(message); logger().info("[bullet-exp-control-client] {}",message);
-    if (!shooter::worldToken()) return;
-    auto client = ll::service::getClientInstance();
-    if (client && shooter::ownsClient(&*client)) if (auto* player = client->getLocalPlayer())
-        player->displayClientMessage("[TACZ] " + message,std::nullopt);
-}
-void registerCommands() {
-    auto& command = ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczbullet","TACZ bullet diagnostics (client)");
-    command.overload<CountParams>().text("marker").required("count")
-        .execute([](CommandOrigin const&,CommandOutput& output,CountParams const& params) {
-            if (!activeCommand(output)) return;
-            if (params.count < 0 || params.count > 1) return output.error("marker: 0 or 1 (default 0)");
-            std::lock_guard lock(mutex);
-            driver.marker = params.count != 0; feedback(output,"Client bullet marker: " + std::to_string(params.count));
-        });
-    command.overload<CountParams>().text("diag").required("count")
-        .execute([](CommandOrigin const&,CommandOutput& output,CountParams const& params) {
-            if (!activeCommand(output)) return;
-            if (params.count < 0 || params.count > 16) return output.error("diag: 0 stops; 1..16 next pellets; 400 ticks/bullet");
-            std::lock_guard lock(mutex);
-            for (auto& [id,b] : states.entries) summary(b,"rearm");
-            budget.arm(params.count,ticks);
-            feedback(output,"Client bullet diagnostic armed: " + std::to_string(params.count));
-        });
-    command.overload().text("status").execute([](CommandOrigin const&,CommandOutput& output) {
-        if (!activeCommand(output)) return;
-        std::lock_guard lock(mutex);
-        feedback(output,std::string("client drive=always-on marker=")
-            + std::to_string(driver.marker) + " active=" + std::to_string(states.entries.size())
-            + " startupReady=" + std::to_string(driver.available) + " unavailableLogged=" + std::to_string(unavailableLogged)
-            + " postTicks=" + std::to_string(ticks)
-            + " scopedWorld=" + std::to_string(scopeWorld));
-    });
-}
 }
 void clear() {
     ammo::clear();
@@ -298,8 +252,6 @@ void tick(ClientLevel& level) {
 }
 void enable() {
     ammo::enable();
-    commandListener = ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>(
-        [](auto&) { registerCommands(); });
     if (!hookAttempted) {
         installed = {BulletAbsolute::hook() == 0,BulletDelta::hook() == 0};
         hookAttempted = true;
@@ -316,7 +268,5 @@ void disable() {
     if (installed[0]) BulletAbsolute::unhook();
     installed = {}; hookAttempted = false;
     { std::lock_guard lock(mutex); driver.available = false; }
-    if (commandListener) ll::event::EventBus::getInstance().removeListener(commandListener);
-    commandListener = nullptr;
 }
 }

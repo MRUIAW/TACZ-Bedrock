@@ -4,8 +4,6 @@
 #include "mod/TaczMod.h"
 #include "client/gameplay/ClientShooter.h"
 #include "gun/CrawlTrial.h"
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/player/LocalPlayer.h"
@@ -18,7 +16,6 @@
 #include <mutex>
 
 namespace tacz::client::crawltrial {
-struct ToggleParams { int value; };
 namespace {
 namespace t=gun::crawltrial;
 namespace d=t::diagnostics;
@@ -70,41 +67,6 @@ t::Scope current(std::string* failure=nullptr) {
         foreground && process==GetCurrentProcessId() && client->getScreenName().starts_with("hud_screen"),
         player->isAlive()&&!player->isDead(),player->isSpectator()};
 }
-void feedback(CommandOutput& output) {
-    auto diag=crawlprobe::windowStatus(); // Never hold the trial mutex while taking the probe mutex.
-    std::string message;
-    { std::lock_guard lock(mutex);
-      message=fmt::format("crawl try={} revision={} hold={} desired={} pending={} identity={} {} lastKeyMs={} injected={} skipped={} (C toggle)",
-          trial.enabled,trial.revision,trial.hold,trial.desired,t::text(trial.pending),trial.scope.valid(),diag,
-          value(observations.keyMs),observations.injected,observations.skipped);
-      if (trial.enabled && !crawlprobe::enabled.load()) message+="; diag 未开启，输入记录将缺失；试验日志不依赖 diag"; }
-    output.success(message);
-    auto client=ll::service::getClientInstance();
-    if (client && shooter::ownsClient(&*client)) if (auto p=client->getLocalPlayer()) p->displayClientMessage("[TACZ] "+message,std::nullopt);
-}
-}
-void registerCommands() {
-    auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczcrawl","TACZ native crawl diagnostics and injection trial");
-    command.overload<ToggleParams>().text("try").required("value").execute([](CommandOrigin const&,CommandOutput& output,ToggleParams const& p) {
-        if (p.value<0 || p.value>1) return output.error("try: 0 or 1; /taczcrawl try status");
-        if (p.value && crawlintent::active()) return output.error("intent is enabled; /taczcrawl intent 0 first");
-        enabled.store(false);
-        { std::lock_guard lock(mutex);
-          if (!p.value) log("try","enabled=false action=off",current());
-          summary(p.value ? "restart" : "try-off");
-          trial.set(p.value!=0); last={};
-          if (p.value) { observations={}; observations.active=true; }
-          if (p.value) log("try",fmt::format("enabled={} hold={} action=on",trial.enabled,trial.hold),current());
-          enabled.store(p.value!=0); }
-        feedback(output);
-    });
-    command.overload().text("try").text("status").execute([](CommandOrigin const&,CommandOutput& output) { feedback(output); });
-    command.overload<ToggleParams>().text("try").text("hold").required("value").execute([](CommandOrigin const&,CommandOutput& output,ToggleParams const& p) {
-        if (p.value<0 || p.value>1) return output.error("try hold: 0 or 1 (sustained packet requests; C still toggles)");
-        { std::lock_guard lock(mutex); trial.setHold(p.value!=0); last={};
-          log("hold",fmt::format("enabled={} hold={} action={}",trial.enabled,trial.hold,p.value ? "on":"off"),current()); }
-        feedback(output);
-    });
 }
 void disableForIntent() {
     enabled.store(false);

@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.154] - 2026-11-24
+
+### Fixed
+- Eliminated the glowing quad artifact on the `charged_creeper` additive muzzle flash layer under Arke shader packs (whose `gbuffers_armor_glint` / `SRC_COLOR, ONE` disables alpha testing) by adding `premultiplyEnergyRgba` (`alpha < 26` cleared to `(0,0,0,0)` matching Java `rendertype_energy_swirl.fsh`, RGB premultiplied by alpha) and binding the resulting `energyTexture` specifically for layer 1.
+- Switched tracer rendering to Java-exact single-pass `entity/basic_bullet.png` + `charged_creeper` (`RenderType.energySwirl` counterpart) with `UV_ANIM = (15, 15, 1, 1)`, pure Java `tintTracerRgba` (alpha preserved at 255), full-emissive `MERS` (`G=254`), and 4-layer back-to-front convex box quad sorting (`halo_back -> core_back -> core_front -> halo_front`) (`src/model/AmmoVisual.h`, `src-client/client/render/AmmoEffects.cpp`, `tests/TracerTests.cpp`).
+- Added PaperDoll 3D held gun/attachment/ammo rendering (`isThirdPersonPaperDollPass`, preserving PaperDoll UI scale by undoing only Bedrock's `0.375` item scale in `thirdPersonJavaHandMatrix`, using forward held materials, and avoiding `context.mImpl` dereference) (`src/model/ThirdPersonTransform.h`, `src-client/client/render/GunRenderer.cpp`, `tests/ThirdPersonGunTests.cpp`).
+- Standardized command registration per LeviLamina conventions: moved `ServerCommandRegisterEvent` subscription to `TaczMod::load()` with idempotent `registeredRegistry` guard, eliminated client/server root command collisions (`/tacz`, `/taczhole`) that corrupted `CommandRegistry::mParseTables` and broke `/time <space>` autocomplete & `/cliversion`, fixed `/tacz guns` player `output.success`, removed all 15 obsolete client debug commands and 33 obsolete server debug overloads, and added read-only `[cmd-audit]` logging (`src/mod/TaczMod.cpp`, `src-server/server/ServerProbe.h/.cpp`, `src-server/server/BulletSystem.cpp`, `src-client/client/ClientProbe.cpp`, and cleaned client modules).
+
 ## [0.4.153] - 2026-11-24
 
 ### Fixed

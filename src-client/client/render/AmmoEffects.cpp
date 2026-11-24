@@ -5,6 +5,7 @@
 #include "client/render/TrailBreadcrumb.h"
 #include "client/render/GunRenderer.h"
 
+#include <array>
 #include <chrono>
 #include <climits>
 #include <limits>
@@ -14,12 +15,9 @@
 #include <random>
 #include <set>
 #include <type_traits>
+#include <unordered_map>
 #include <variant>
 #include <stb_image.h>
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
-#include "ll/api/event/EventBus.h"
-#include "ll/api/event/command/ClientCommandRegisterEvent.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
@@ -60,6 +58,7 @@
 #include "mc/deps/minecraft_renderer/framebuilder/FrameBuilder.h"
 #include "mc/deps/minecraft_renderer/renderer/Mesh.h"
 #include "mc/deps/minecraft_renderer/renderer/MeshData.h"
+#include "mc/deps/minecraft_renderer/renderer/BedrockTexture.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
 #include "mc/deps/minecraft_renderer/renderer/MaterialPtr.h"
 #include "mc/deps/minecraft_renderer/renderer/TexturePtr.h"
@@ -78,7 +77,6 @@
 #include "model/TracerDiagnostic.h"
 #include "model/FirstSegment.h"
 #include "model/BulletHole.h"
-#include "model/LaserBeam.h"
 #include "model/PackedUV.h"
 #include "model/RenderResourceKey.h"
 #include "net/AmmoVisualPacket.h"
@@ -86,8 +84,6 @@
 #include "mod/TaczMod.h"
 
 namespace tacz::client::ammo {
-struct DiagnosticParams { int count; };
-struct TracerParams { int enabled; };
 namespace {
 namespace a=model::ammo;
 namespace f=model::firstsegment;
@@ -199,9 +195,10 @@ struct Asset {
     pack::LoadedAmmoModel cpu;
     std::optional<mce::TexturePtr> texture;
     std::unique_ptr<ResourceLocation> location;
+    std::unique_ptr<ResourceLocation> mersLocation;
     std::weak_ptr<mce::TextureGroup> owner;
     std::map<int,std::unique_ptr<mce::Mesh>> meshes; // sampled sky0..15
-    std::unique_ptr<mce::Mesh> tracerMesh;
+    std::unordered_map<uint16_t,std::unique_ptr<mce::Mesh>> tracerMeshes;
 };
 struct State {
     std::map<uint64_t,Visual> visuals;
@@ -214,7 +211,7 @@ struct State {
     std::map<std::string,uint64_t> firstDropped;
     int64_t firstLastLogMs=0;
     std::optional<model::RenderResourceKey> resources;
-    std::optional<mce::MaterialPtr> tracerAdditiveMaterial;
+    std::optional<mce::MaterialPtr> tracerEnergyMaterial;
     uint64_t world=0,tick=0,pack=0,textureSerial=0;
     int dimension=0;
     a::DiagnosticShots diagnostic;
@@ -226,7 +223,6 @@ struct State {
 };
 auto& state=*new State;
 std::recursive_mutex mutex;
-ll::event::ListenerPtr command;
 bool initializedHook=false;
 std::mt19937_64 random{std::random_device{}()};
 void firstDrop(char const* reason) { ++state.firstDropped[reason]; }
@@ -249,10 +245,13 @@ f::Identity firstIdentity(Visual const& v) {
     return {state.world,state.pack,v.message.serial,v.message.runtime,state.dimension,v.message.unique};
 }
 void release() {
-    state.tracerAdditiveMaterial.reset();
+    state.tracerEnergyMaterial.reset();
     for (auto& [key,asset]:state.assets) {
-        asset->meshes.clear(); asset->tracerMesh.reset(); asset->texture.reset();
-        if (auto owner=asset->owner.lock();owner && asset->location) owner->unloadTexture(*asset->location,false);
+        asset->meshes.clear(); asset->tracerMeshes.clear(); asset->texture.reset();
+        if (auto owner=asset->owner.lock();owner) {
+            if (asset->location) owner->unloadTexture(*asset->location,false);
+            if (asset->mersLocation) owner->unloadTexture(*asset->mersLocation,false);
+        }
     }
     state.assets.clear(); state.resources.reset(); state.tracerFailed=false;
     for (auto& [serial,v]:state.visuals) v.firstTracer={};
@@ -537,19 +536,32 @@ Asset* assetFor(Visual const& v,IClientInstance& client,bool tracer=false) {
             reinterpret_cast<stbi_uc const*>(asset.cpu.png.data()),int(asset.cpu.png.size()),&width,&height,&channels,4);
         std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> decoded(pixels,stbi_image_free);
         stbi_uc white[4]={255,255,255,255};
-        if (!pixels && tracer) {
+        auto const* decodedPixels=pixels;
+        if (!decodedPixels && tracer) {
             diagnosticOnce("tracer-texture", "basic_bullet.png unavailable, using a white pixel");
-            pixels=white; width=height=1;
+            decodedPixels=white; width=height=1;
         }
-        if (!pixels) throw std::runtime_error("unsupported ammo PNG");
+        if (!decodedPixels) throw std::runtime_error("unsupported ammo PNG");
+        std::vector<uint8_t> rgba(decodedPixels, decodedPixels + size_t(width) * size_t(height) * 4);
+        if (tracer) a::tintTracerRgba(rgba, v.tracerColour);
         mce::Image image(uint32_t(width),uint32_t(height),mce::ImageFormat::RGBA8Unorm,mce::ImageUsage::SRGB);
         image.mAlphaUsage=mce::AlphaUsage::Transparent;
-        image.setRawImage(mce::Blob(pixels,size_t(width)*size_t(height)*4));
+        image.setRawImage(mce::Blob(rgba.data(), rgba.size()));
         auto group=client.getTextureGroup(); if (!group) throw std::runtime_error("texture group unavailable");
         auto name="tacz/runtime/ammo/"+std::to_string(state.world)+"/"+std::to_string(++state.textureSerial);
         asset.location=std::make_unique<ResourceLocation>(Core::PathView(name),ResourceFileSystem::Raw);
         cg::ImageBuffer buffer(std::move(image));
         auto& texture=group->uploadTexture(*asset.location,std::move(buffer));
+        if (tracer) {
+            // Arke / Deferred reads PBR emissiveness from mBedrockMERSTextureData (channel G).
+            std::array<uint8_t, 4> mersPx{0, 254, 255, 0};
+            mce::Image mers(1, 1, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::Data);
+            mers.mAlphaUsage=mce::AlphaUsage::Data;
+            mers.setRawImage(mce::Blob(mersPx.data(), mersPx.size()));
+            asset.mersLocation=std::make_unique<ResourceLocation>(Core::PathView(name + "_mer"), ResourceFileSystem::Raw);
+            auto& mersTex=group->uploadTexture(*asset.mersLocation, cg::ImageBuffer(std::move(mers)));
+            texture.mBedrockMERSTextureData=mersTex.mBedrockTextureData;
+        }
         asset.texture.emplace(texture,*asset.location,cg::TextureSetLayerType::Color); asset.owner=group;
         asset.cpu.png.clear();
     } catch (std::exception const& e) {
@@ -557,19 +569,19 @@ Asset* assetFor(Visual const& v,IClientInstance& client,bool tracer=false) {
     }
     return &asset;
 }
-mce::MaterialPtr const* tracerAdditiveMaterial(int lighting) {
-    if (!model::laser::usesAdditiveMaterial(lighting)) return nullptr;
-    auto& material = state.tracerAdditiveMaterial;
-    if (!material) material.emplace(mce::RenderMaterialGroup::switchable(), HashedString{model::laser::AdditiveMaterial});
+mce::MaterialPtr const* tracerEnergyMaterial(int lighting) {
+    if (lighting == 1) return nullptr;
+    auto& material = state.tracerEnergyMaterial;
+    if (!material) material.emplace(mce::RenderMaterialGroup::switchable(), HashedString{a::JavaTracerMaterial});
     auto* info = material->mRenderMaterialInfoPtr.get();
     return info && info->mPtr.get() ? &*material : nullptr;
 }
 
 std::unique_ptr<mce::Mesh> uploadMesh(ScreenContext& screen,std::span<model::Vertex const> vertices,
-    int sky,glm::vec3 colour,bool twoSided) {
+    int sky,glm::vec3 colour,bool twoSided,float alpha=1.f) {
     size_t vertexCount=vertices.size()*(twoSided ? 2 : 1);
     Tessellator batch(screen.tessellator.mBufferResourceService);
-    batch.begin({},mce::PrimitiveMode::QuadList,int(vertexCount),false); batch.color(colour.r,colour.g,colour.b,1.f);
+    batch.begin({},mce::PrimitiveMode::QuadList,int(vertexCount),false); batch.color(colour.r,colour.g,colour.b,alpha);
     auto emit=[&](model::Vertex const& v,float normalSign) {
         batch.mNextUV[0]=v.uv; batch.mNextUV[1]=a::lightUV(sky);
         batch.mNextNormal=glm::vec4(v.normal*normalSign,0); batch.mNextPBRTextureIdx=65535;
@@ -589,10 +601,10 @@ mce::Mesh& meshFor(Asset& asset,ScreenContext& screen,int sky) {
     if (!mesh) mesh=uploadMesh(screen,model::packedRepeatUVQuads(asset.cpu.vertices),sky,asset.colour,false);
     return *mesh;
 }
-mce::Mesh& tracerMeshFor(Asset& asset,ScreenContext& screen) {
-    // The original atlas UVs select the luminance for both layers of basic_bullet.png.
-    if (!asset.tracerMesh) asset.tracerMesh=uploadMesh(screen,asset.cpu.vertices,15,asset.colour,true);
-    return *asset.tracerMesh;
+mce::Mesh& tracerMeshFor(Asset& asset,ScreenContext& screen,uint16_t sortKey) {
+    auto& mesh=asset.tracerMeshes[sortKey];
+    if (!mesh) mesh=uploadMesh(screen,a::buildJavaTracerVertices(sortKey),15,glm::vec3(1),false,1.f);
+    return *mesh;
 }
 struct MatrixScope {
     MatrixStack::MatrixStackRef ref;
@@ -825,18 +837,21 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                 auto beam=gun::tracer::beam(age,eyeDistance,speed,first,v.message.tracerSize,headDistance,state.tracerFirstPerson);
                 bool submitted=false;
                 auto renderWidth=beam.width;
-                auto const* additive=beam.visible ? tracerAdditiveMaterial(lighting) : nullptr;
-                if (beam.visible && (additive || lighting==1)) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
-                    auto& mesh=tracerMeshFor(*tracer,screen);
+                auto const* energy=beam.visible ? tracerEnergyMaterial(lighting) : nullptr;
+                if (beam.visible && (energy || lighting==1)) if (auto* tracer=assetFor(v,client,true);tracer && tracer->texture) {
+                    Vec4 uvAnim=energy
+                        ? Vec4{a::JavaTracerUvAnim[0],a::JavaTracerUvAnim[1],a::JavaTracerUvAnim[2],a::JavaTracerUvAnim[3]}
+                        : Vec4{0,0,0,0};
                     BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
-                    ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,true,*light,Vec2{1,1},Vec4{0,0,0,0});
+                    ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,true,*light,Vec2{1,1},uvAnim);
                     auto yaw=float(v.rotation.previousYaw+(v.rotation.yaw-v.rotation.previousYaw)*context.mFrameAlpha);
                     auto pitch=float(v.rotation.previousPitch+(v.rotation.pitch-v.rotation.previousPitch)*context.mFrameAlpha);
                     auto pose=first && v.firstTracer.locked ? v.firstTracer.transform(eyeDistance) : glm::mat4(1);
                     pose=glm::rotate(pose,glm::radians(yaw-180.f),glm::vec3(0,1,0));
                     pose=glm::rotate(pose,glm::radians(pitch),glm::vec3(1,0,0));
                     pose=glm::translate(pose,gun::tracer::beamTranslation(first,beam.length));
-                    auto transform=glm::translate(base,glm::vec3(position-vector(camera)))*pose;
+                    auto relTransform=glm::translate(glm::mat4(1),glm::vec3(position-vector(camera)))*pose;
+                    auto transform=base*relTransform;
                     if (screenHeight>0 && !projection.stack->empty() && !view.stack->empty()) {
                         auto const& p=projection.top()._m.get();
                         auto center=p*view.top()._m.get()*transform*glm::vec4(0,0,0,1);
@@ -846,18 +861,24 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                         if (pixelsPerBlock>0 && center.w>0 && std::isfinite(center.w))
                             renderWidth=std::max(renderWidth,2.5*center.w/pixelsPerBlock*v.message.tracerSize);
                     }
+                    auto scaleVec=glm::vec3(float(renderWidth),float(renderWidth),float(beam.length));
+                    auto relModel=glm::scale(relTransform,scaleVec);
+                    auto camLocal=glm::vec3(glm::inverse(relModel)*glm::vec4(0,0,0,1));
+                    auto& mesh=tracerMeshFor(*tracer,screen,a::tracerSortKey(camLocal));
                     MatrixScope matrix(stack);
-                    matrix.ref.mat->_m=glm::scale(transform,glm::vec3(float(renderWidth),float(renderWidth),float(beam.length)));
+                    matrix.ref.mat->_m=glm::scale(transform,scaleVec);
                     Texture texture=*tracer->texture;
-                    {
+                    if (energy) {
+                        mesh.renderMesh(screen,*energy,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
+                    } else if (lighting==1) {
                         std::optional<model::hole::SingleBlockScope> flags;
-                        if (!additive && moving) flags.emplace(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
-                        mesh.renderMesh(screen,additive ? *additive : material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
+                        if (moving) flags.emplace(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
+                        mesh.renderMesh(screen,material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
                     }
                     submitted=true;
                     if (state.diagnostics.insert("tracer-backend:"+std::to_string(lighting)).second) {
                         log().info("[tracer-model] backend={} path={} texture=basic_bullet.png",
-                            lighting,additive ? "additive" : "blend-fallback");
+                            lighting, energy ? "charged_creeper" : "blend-fallback");
                     }
                 }
                 if (v.tracerDiagnostic.active && std::chrono::steady_clock::now()<state.tracerDeadline &&
@@ -908,45 +929,9 @@ void enable() {
     state.enabled=initializedHook;
     if (state.enabled) particleprobe::enable();
     if (!state.enabled) log().error("[ammo-client] particle initialization hook unavailable; ammo effects disabled");
-    command=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
-        auto& cmd=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczammo","TACZ ammo model/particle diagnostics");
-        cmd.overload<DiagnosticParams>().text("tracerdiag").required("count").execute([](CommandOrigin const&,CommandOutput& out,DiagnosticParams const& p) {
-            if (!shooter::worldToken()) return out.error("No world session");
-            if (p.count<0 || p.count>16) return out.error("tracerdiag: 0 stops; 1..16 new tracer bullets for 20 seconds");
-            std::lock_guard lock(mutex);
-            for (auto& [serial,v]:state.visuals) v.tracerDiagnostic={};
-            state.tracerDiagnostic.arm(unsigned(p.count));
-            state.tracerDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(p.count ? 20 : 0);
-            log().info("[ammo-tracer-control] diag={} seconds=20 maxShots=16 maxLinesPerShot=6 frameInterval=5 clientOnly=true",p.count);
-            out.success("Tracer diagnostics armed: "+std::to_string(p.count));
-        });
-        cmd.overload<TracerParams>().text("tracerforce").required("enabled").execute([](CommandOrigin const&,CommandOutput& out,TracerParams const& p) {
-            if (p.enabled!=0 && p.enabled!=1) return out.error("tracerforce: 0 or 1");
-            std::lock_guard lock(mutex); state.tracerForce=p.enabled!=0;
-            log().info("[ammo-tracer-control] force={} clientOnly=true",state.tracerForce);
-            out.success("Client tracer force: "+std::to_string(p.enabled));
-        });
-        cmd.overload<TracerParams>().text("tracerfp").required("enabled").execute([](CommandOrigin const&,CommandOutput& out,TracerParams const& p) {
-            if (p.enabled!=0 && p.enabled!=1) return out.error("tracerfp: 0 or 1");
-            std::lock_guard lock(mutex); state.tracerFirstPerson=p.enabled!=0;
-            log().info("[ammo-tracer-control] firstPerson={} clientOnly=true",state.tracerFirstPerson);
-            out.success("Client first-person tracer: "+std::to_string(p.enabled));
-        });
-        cmd.overload<DiagnosticParams>().text("diag").required("count").execute([](CommandOrigin const&,CommandOutput& out,DiagnosticParams const& p) {
-            if (!shooter::worldToken()) return out.error("No world session");
-            if (p.count<0 || p.count>16) return out.error("diag: 0 stops; 1..16 bullets for 20 seconds");
-            std::lock_guard lock(mutex); auto now=std::chrono::steady_clock::now();
-            if (now<state.rearm) return out.error("Wait one second before rearming");
-            finishDiagnostics(p.count ? "rearm" : "stop");
-            state.rearm=now+std::chrono::seconds(1); state.deadline=now+std::chrono::seconds(p.count ? 20 : 0); state.diagnostic.arm(unsigned(p.count),state.tick);
-            log().info("[ammo-client-control] diag={} tick={} seconds=20 maxShots=16 maxParticleLinesPerShot=64",p.count,state.tick);
-            out.success("Ammo diagnostics armed: "+std::to_string(p.count));
-        });
-    });
 }
 void disable() {
     particleprobe::disable();
-    if (command) ll::event::EventBus::getInstance().removeListener(command); command=nullptr;
     if (initializedHook) AmmoInitialize::unhook();
     initializedHook=false;
     std::lock_guard lock(mutex); clearLocked(); state.enabled=false;

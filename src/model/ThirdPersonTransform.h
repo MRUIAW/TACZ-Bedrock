@@ -37,6 +37,12 @@ inline bool isThirdPersonWorldPass(uint8_t flags) {
     return (flags & worldPass) && !(flags & (firstPersonPass | uiPass));
 }
 
+inline bool isThirdPersonPaperDollPass(uint8_t flags) {
+    constexpr uint8_t firstPersonPass = 1 << 0;
+    constexpr uint8_t uiPass = 1 << 2;
+    return (flags & uiPass) && !(flags & firstPersonPass);
+}
+
 inline glm::vec3 matrixBasisScale(glm::mat4 const& m) {
     return {glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2]))};
 }
@@ -62,6 +68,7 @@ inline glm::mat4 bedrockToJavaThirdPersonHandRotation() {
 }
 
 inline constexpr float ThirdPersonPlayerScale = 0.9375f; // 15/16 vanilla player model scale
+inline constexpr float BedrockThirdPersonItemScale = 0.375f; // vanilla 2D held-item scale inside rightItem bone
 inline constexpr glm::vec3 BedrockToJavaHandBoneOffset{-5.f / 16.f, 0.f, 0.f}; // undo +5px inward 2D item shift
 
 inline glm::mat4 offhandGunShowTransform(glm::vec3 entityFeetRelCamera, float bodyYawDeg, bool sneaking,
@@ -88,11 +95,11 @@ inline glm::mat4 offhandGunShowTransform(glm::vec3 entityFeetRelCamera, float bo
 }
 
 inline glm::mat4 bedrockToJavaThirdPersonHandTransform() {
-    // Restore player scale (undoing only Bedrock's 0.375 item scale), undo Bedrock's 2D
-    // rotation Rz(60)*Rx(-90)*Rz(20) back to rightItem bone space, undo the +5px inward
-    // 2D item offset back to the right hand palm (-6px), then apply Java ItemInHandLayer's
+    // Undo only Bedrock's 0.375 item scale (preserving world player scale AND PaperDoll UI scale),
+    // undo Bedrock's 2D rotation Rz(60)*Rx(-90)*Rz(20) back to rightItem bone space, undo the +5px
+    // inward 2D item offset back to the right hand palm (-6px), then apply Java ItemInHandLayer's
     // Rx(-90)*Ry(180).
-    auto m = glm::scale(glm::mat4(1.f), glm::vec3(ThirdPersonPlayerScale));
+    auto m = glm::scale(glm::mat4(1.f), glm::vec3(1.f / BedrockThirdPersonItemScale));
     m = glm::rotate(m, glm::radians(-20.f), {0, 0, 1});
     m = glm::rotate(m, glm::radians(90.f), {1, 0, 0});
     m = glm::rotate(m, glm::radians(-60.f), {0, 0, 1});
@@ -102,7 +109,7 @@ inline glm::mat4 bedrockToJavaThirdPersonHandTransform() {
 }
 
 inline glm::mat4 thirdPersonJavaHandMatrix(glm::mat4 const& rawWorldMatrix) {
-    return normalizeMatrixBasisScale(rawWorldMatrix) * bedrockToJavaThirdPersonHandTransform();
+    return rawWorldMatrix * bedrockToJavaThirdPersonHandTransform();
 }
 
 inline glm::vec3 sanitizeTransformScale(std::optional<std::array<float, 3>> const& raw) {

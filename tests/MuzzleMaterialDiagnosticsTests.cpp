@@ -1,4 +1,5 @@
 #include <ostream>
+#include <vector>
 #include <doctest/doctest.h>
 #include "model/MuzzleMaterialDiagnostics.h"
 
@@ -97,4 +98,22 @@ TEST_CASE("Muzzle energy UV animation is Java's fixed whole-tile offset, never a
         CHECK(u*energy[2]+energy[0]==u+1.f);
         CHECK(u*background[2]+background[0]==u);
     }
+}
+
+TEST_CASE("Muzzle energy texture premultiplies RGB and zeroes Java alpha-cutout background texels") {
+    std::vector<uint8_t> rgba{
+        71, 112, 76, 0,      // transparent background RGB -> cleared to 0
+        245, 247, 247, 2,    // near-zero alpha artifact (< 26) -> cleared to 0
+        181, 80, 51, 25,     // just below 0.1 cutoff (< 26) -> cleared to 0
+        200, 100, 50, 128,   // translucent flame -> premultiplied RGB
+        255, 255, 255, 255,  // opaque flame core -> preserved
+        99, 88               // trailing incomplete pixel -> untouched
+    };
+    premultiplyEnergyRgba(rgba);
+    CHECK(rgba[0]==0); CHECK(rgba[1]==0); CHECK(rgba[2]==0); CHECK(rgba[3]==0);
+    CHECK(rgba[4]==0); CHECK(rgba[5]==0); CHECK(rgba[6]==0); CHECK(rgba[7]==0);
+    CHECK(rgba[8]==0); CHECK(rgba[9]==0); CHECK(rgba[10]==0); CHECK(rgba[11]==0);
+    CHECK(rgba[12]==100); CHECK(rgba[13]==50); CHECK(rgba[14]==25); CHECK(rgba[15]==128);
+    CHECK(rgba[16]==255); CHECK(rgba[17]==255); CHECK(rgba[18]==255); CHECK(rgba[19]==255);
+    CHECK(rgba[20]==99); CHECK(rgba[21]==88);
 }

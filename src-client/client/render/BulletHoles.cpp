@@ -13,10 +13,6 @@
 #include <type_traits>
 #include <variant>
 #include <glm/gtc/matrix_transform.hpp>
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
-#include "ll/api/event/EventBus.h"
-#include "ll/api/event/command/ClientCommandRegisterEvent.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
@@ -58,7 +54,6 @@
 #include "mod/TaczMod.h"
 
 namespace tacz::client::holes {
-struct DiagnosticParams { int count; };
 namespace {
 namespace h=model::hole;
 using Clock=std::chrono::steady_clock;
@@ -113,7 +108,6 @@ struct State {
 auto& state=*new State;
 std::mutex mutex;
 std::mt19937 random{std::random_device{}()};
-ll::event::ListenerPtr command;
 bool effectsHook=false,packsHook=false;
 void removed(Hole const& hole,char const* reason) {
     if (hole.diagnostic) log().info("[hole-client] remove block=({},{},{}) age={} life={} reason={}",
@@ -365,25 +359,8 @@ void enable() {
         state.enabled=false;
         log().error("[hole-client] required hook unavailable; holes disabled: effects={} packs={}",effectsHook,packsHook);
     }
-    command=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
-        auto& cmd=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczhole","TACZ bullet-hole diagnostics");
-        cmd.overload<DiagnosticParams>().text("diag").required("count").execute([](CommandOrigin const&,CommandOutput& out,DiagnosticParams const& p) {
-            if (!shooter::worldToken()) return out.error("No world session");
-            if (p.count<0 || p.count>64) return out.error("diag: 0 stops; 1..64 holes, 20 seconds");
-            {
-                std::lock_guard lock(mutex);
-                if (Clock::now()<state.rearmAfter) return out.error("Wait one second before rearming diagnostics");
-                state.rearmAfter=Clock::now()+std::chrono::seconds(1);
-                state.diagnostic=p.count; state.deadline=Clock::now()+std::chrono::seconds(20);
-                for (auto& hole:state.pool.values) hole->diagnostic=false;
-            }
-            net::HoleDiagnosticPacket{unsigned(p.count)}.sendToServer();
-            out.success("Hole diagnostics armed on client/server: "+std::to_string(p.count));
-        });
-    });
 }
 void disable() {
-    if (command) ll::event::EventBus::getInstance().removeListener(command); command=nullptr;
     if (effectsHook) HoleEffects::unhook(); if (packsHook) HolePacksChanged::unhook();
     effectsHook=packsHook=false;
     std::lock_guard lock(mutex); clearLocked("disable"); state.enabled=false;

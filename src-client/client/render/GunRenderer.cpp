@@ -15,10 +15,6 @@
 #include <variant>
 #include <type_traits>
 #include <utility>
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
-#include "ll/api/event/EventBus.h"
-#include "ll/api/event/command/ClientCommandRegisterEvent.h"
 
 #include <glm/glm.hpp>
 #include <stb_image.h>
@@ -147,14 +143,6 @@
 #include "model/MuzzleMaterialDiagnostics.h"
 
 namespace tacz::client::render {
-struct ShellDiagnosticParams { int count; }; // external linkage for command reflection
-struct MuzzleDiagnosticParams { int count; };
-struct MuzzleLayerParams { std::string layer; };
-struct SkinDiagnosticParams { int count; };
-struct SkinStrictParams { int value; };
-struct SkinThreadParams {};
-struct ScopePerfParams { int mode; };
-struct RefitViewParams { std::string view; };
 namespace {
 
 using TextureVariant = std::variant<std::monostate, mce::TexturePtr, mce::ClientTexture, mce::ServerTexture>;
@@ -271,9 +259,11 @@ struct GunVisual {
     } diagnostics;
     std::unique_ptr<ResourceLocation> textureLocation;
     std::unique_ptr<ResourceLocation> cutoutLocation;
+    std::unique_ptr<ResourceLocation> energyLocation;
     std::vector<std::unique_ptr<ResourceLocation>> pbrLocations;
     TextureVariant                    texture;
     TextureVariant                    cutoutTexture;
+    TextureVariant                    energyTexture;
     std::weak_ptr<mce::TextureGroup>   textureOwner;
     std::unique_ptr<GunVisual>        shellAsset;
     bool shellAssetAttempted=false, shellBackendWarning=false;
@@ -406,7 +396,7 @@ thread_local bool inNativeFirstPersonRender = false;
 thread_local std::optional<glm::mat4> nativeFirstPersonBase;
 thread_local std::optional<glm::mat4> nativeFirstPersonBaseInv;
 std::optional<uint64_t> firstPersonSmokeSerial;
-std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonFallbackSerial;
+std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonPaperDollDrawSerial, thirdPersonFallbackSerial;
 std::optional<uint64_t> thirdPersonOffhandDrawSerial;
 std::optional<uint64_t> thirdPersonHotbarDrawSerial;
 std::optional<uint64_t> thirdPersonAttachmentDrawSerial, thirdPersonAmmoDrawSerial;
@@ -433,7 +423,6 @@ struct RenderCounters {
 } counters;
 bool waitingForResources = false;
 uint64_t boundPackGeneration=0;
-ll::event::ListenerPtr shellCommandListener;
 model::muzzle::OffsetCache muzzleOffsetCache; // guarded by cacheMutex, read-only public accessor
 auto& muzzleMaterials=*new std::array<std::optional<mce::MaterialPtr>,2>;
 model::muzzle::ResolutionDiagnostic muzzleResolutionDiagnostic; // guarded by cacheMutex
@@ -465,8 +454,9 @@ void releaseVisual(GunVisual& visual) {
     visual.windowBatch.reset();
     visual.windowSource.clear();
     for (auto& variant:visual.rigidMeshes) variant.clear();
-    visual.texture={}; visual.cutoutTexture={};
+    visual.texture={}; visual.cutoutTexture={}; visual.energyTexture={};
     auto owner=visual.textureOwner.lock();
+    if (owner && visual.energyLocation) owner->unloadTexture(*visual.energyLocation,false);
     if (owner && visual.cutoutLocation) owner->unloadTexture(*visual.cutoutLocation,false);
     if (owner && visual.textureLocation) owner->unloadTexture(*visual.textureLocation,false);
     if (owner) {
@@ -1092,6 +1082,25 @@ GunVisual* muzzleAssetFor(ScreenContext& screen,IClientInstance& client,GunVisua
         gpuStarted=true;
         if (!uploadTexture(client,loaded.png,"muzzle/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset))
             throw std::runtime_error("muzzle texture upload failed");
+        int ew = 0, eh = 0, ech = 0;
+        std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decodedEnergy(
+            stbi_load_from_memory(reinterpret_cast<stbi_uc const*>(loaded.png.data()),
+                static_cast<int>(loaded.png.size()), &ew, &eh, &ech, 4),
+            stbi_image_free);
+        if (auto group = client.getTextureGroup(); decodedEnergy && group) {
+            std::vector<uint8_t> energyPixels(
+                decodedEnergy.get(), decodedEnergy.get() + static_cast<size_t>(ew) * static_cast<size_t>(eh) * 4);
+            model::muzzle::premultiplyEnergyRgba(energyPixels);
+            mce::Image energyImage(static_cast<uint32_t>(ew), static_cast<uint32_t>(eh),
+                mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
+            energyImage.mAlphaUsage = mce::AlphaUsage::Transparent;
+            energyImage.setRawImage(mce::Blob(energyPixels.data(), energyPixels.size()));
+            auto energyPath = fmt::format("tacz/runtime/{}/{}/{}/muzzle/{}/{}/energy",
+                resourceKey->world, resourceSerial, ++textureSerial, loaded.textureId.ns, loaded.textureId.path);
+            asset.energyLocation = std::make_unique<ResourceLocation>(Core::PathView(energyPath), ResourceFileSystem::Raw);
+            auto& energyTex = uploadGunImage(*group, *asset.energyLocation, std::move(energyImage));
+            asset.energyTexture = mce::TexturePtr(energyTex, *asset.energyLocation, cg::TextureSetLayerType::Color);
+        }
         buildMesh(screen,asset,false);
         if (!asset.mesh || !asset.mesh->isValid()) throw std::runtime_error("muzzle GPU mesh invalid");
         return &asset;
@@ -1370,7 +1379,9 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
         try {
             if (muzzleLayerDiagnostic.draws(layer==1)) {
                 auto* material=layer==1 ? energy : background;
-                auto const& texture=rtxCutout ? asset->cutoutTexture : asset->texture;
+                auto const& texture=rtxCutout ? asset->cutoutTexture
+                    : (layer==1 && !std::holds_alternative<std::monostate>(asset->energyTexture)) ? asset->energyTexture
+                    : asset->texture;
                 drawMesh->renderMesh(screen,*material,texture,0,drawCount,OffscreenCaptureDescription{},nullptr);
                 if (rtxCutout && muzzleRtxDrawDiagnostic.take(pose.world))
                     logger().info("[muzzle-rtx-draw] world={} serial={} firstLayer={} materialIndex={} material={} texture=java-cutout-.1 uvAnim=({},{},{},{}) (shared by both layers; hard edges, no additive glow)",
@@ -2573,8 +2584,10 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     std::optional<int> hotbarSlot = std::nullopt) {
     auto& client = context.mClientInstance;
     if (!shooter::ownsClient(&client)) return false;
+    bool uiPass = !frame && !dropped
+        && (model::isThirdPersonPaperDollPass(static_cast<uint8_t>(itemFlags)) || context.mIsOnScreen);
     bool slung = !frame && !dropped && !renderingMainHand;
-    bool localThirdPersonMainHand = !frame && !dropped && renderingMainHand && entity
+    bool localThirdPersonMainHand = !uiPass && !frame && !dropped && renderingMainHand && entity
         && entity == client.getLocalPlayer() && client.getOptions().getPlayerViewPerspective() != 0;
     std::optional<anim::Snapshot> tpAnimPose;
     if (localThirdPersonMainHand) tpAnimPose = anim::snapshot();
@@ -2618,9 +2631,15 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     if (visual->rigid.groups.empty() || !prepareThirdPersonMeshes(screen, *visual, twoSided)) {
         return fallback("gun rigid meshes unavailable");
     }
-    auto const* cutout = gunMaterial(6, renderer, client);
+    auto uiMaterial = [&](bool blended) -> mce::MaterialPtr const* {
+        auto const& mat = blended ? renderer.mMatBlendBlock.get() : renderer.mMatAlphaBlock.get();
+        return mat.mRenderMaterialInfoPtr ? &mat : nullptr;
+    };
+    auto const* cutout = uiPass ? uiMaterial(false) : gunMaterial(6, renderer, client);
     if (!cutout) return fallback("held cutout material unavailable");
-    auto const* blend = debug::gunBlend && visual->enableTransparency ? gunMaterial(7, renderer, client) : nullptr;
+    auto const* blend = debug::gunBlend && visual->enableTransparency
+        ? (uiPass ? uiMaterial(true) : gunMaterial(7, renderer, client))
+        : nullptr;
 
     MountedAttachments mounted{};
     auto const& tag = item.mUserData;
@@ -2711,7 +2730,7 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
                     model::attachmentPlacement(locator, assets.adapter ? assets.adapter->mountOffset : std::nullopt));
             }
         }
-        if (!frame && !dropped && renderingMainHand && (gunDraws || attachmentDraws || adapterDraws)) {
+        if (!uiPass && !frame && !dropped && renderingMainHand && (gunDraws || attachmentDraws || adapterDraws)) {
             drawThirdPersonLaserBeams(renderer, context, *entity, *visual, tpFrame, mounted, read, gunId, laserPreview);
         }
     } catch (...) { pop(worldMatrix); throw; }
@@ -2769,6 +2788,13 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
                 gunId, entity == client.getLocalPlayer(), pos[0], pos[1], pos[2], rotate[0], rotate[1], rotate[2],
                 scale[0], scale[1], scale[2]);
         }
+    } else if (uiPass) {
+        if (thirdPersonPaperDollDrawSerial != resourceSerial) {
+            thirdPersonPaperDollDrawSerial = resourceSerial;
+            auto scale = model::matrixBasisScale(rawTop);
+            logger().info("[3p-paperdoll] first draw gun={} mainHand={} flags=0x{:x} basisScale=({:.3f},{:.3f},{:.3f})",
+                gunId, renderingMainHand, static_cast<uint8_t>(itemFlags), scale.x, scale.y, scale.z);
+        }
     } else if (thirdPersonDrawSerial != resourceSerial) {
         thirdPersonDrawSerial = resourceSerial;
         logger().info("[3p-gun] first draw gun={} local={} mainHand={} flags=0x{:x} json={} matrixAsIs={} attachments={} adapters={} {}",
@@ -2800,10 +2826,12 @@ void drawThirdPersonHotbar(ItemInHandRenderer& renderer, BaseActorRenderContext&
 
 // Caller holds cacheMutex. The rest frame is shared with mounted attachments or owned by the ammo cache.
 bool drawWorldItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, GunVisual& visual,
-    glm::mat4 const& worldMatrix, auto const& setupLighting) {
+    glm::mat4 const& worldMatrix, auto const& setupLighting, bool uiPass = false) {
     auto& client = context.mClientInstance;
     auto& screen = context.mScreenContext;
-    auto const* cutout = gunMaterial(6, renderer, client);
+    auto const* cutout = uiPass
+        ? (renderer.mMatAlphaBlock.get().mRenderMaterialInfoPtr ? &renderer.mMatAlphaBlock.get() : nullptr)
+        : gunMaterial(6, renderer, client);
     bool twoSided = debug::gunTwoSided;
     if (!cutout || !prepareThirdPersonMeshes(screen, visual, twoSided)) return false;
 
@@ -2897,10 +2925,11 @@ bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& c
     char const* kind, std::optional<uint64_t>& drawSerial) {
     auto rawTop = context.mScreenContext.camera.worldMatrixStack->top()._m.get();
     auto hand = model::thirdPersonJavaHandMatrix(rawTop);
+    bool uiPass = model::isThirdPersonPaperDollPass(static_cast<uint8_t>(flags)) || context.mIsOnScreen;
     if (!drawWorldItem(renderer, context, visual, hand * placement, [&](ScreenContext& screen) {
         model::setupHeldLighting(renderer, screen, context, entity);
-    })) return false;
-    if (drawSerial != resourceSerial) {
+    }, uiPass)) return false;
+    if (!uiPass && drawSerial != resourceSerial) {
         drawSerial = resourceSerial;
         logger().info("[3p-item] first draw kind={} id={} local={} mainHand={} flags=0x{:x} {}",
             kind, id.toString(), &entity == context.mClientInstance.getLocalPlayer(), mainHand, static_cast<uint8_t>(flags),
@@ -3168,10 +3197,12 @@ LL_TYPE_INSTANCE_HOOK(
     if ((flags & static_cast<uint8_t>(ItemContextFlags::FirstPersonPass)) && !renderingMainHand) {
         if (handleFirstPersonOffhand(*this, renderContext, entity, item, FirstPersonHand::NativeOffhand, world)) return;
     }
-    if (inNativeFirstPersonRender || !model::isThirdPersonWorldPass(flags)) return nativeDraw();
+    bool worldPass = model::isThirdPersonWorldPass(flags);
+    bool paperDollPass = model::isThirdPersonPaperDollPass(flags) && entity.isPlayer();
+    if (inNativeFirstPersonRender || (!worldPass && !paperDollPass)) return nativeDraw();
     if (!world) return nativeDraw();
-    bool inHand = flags & static_cast<uint8_t>(ItemContextFlags::InHand);
-    if (inHand && renderContext.mImpl && shooter::ownsClient(&renderContext.mClientInstance) && entity.isPlayer()) {
+    bool inHand = (flags & static_cast<uint8_t>(ItemContextFlags::InHand)) != 0 || paperDollPass;
+    if (worldPass && inHand && renderContext.mImpl && shooter::ownsClient(&renderContext.mClientInstance) && entity.isPlayer()) {
         try {
             drawThirdPersonHotbar(*this, renderContext, static_cast<Player&>(entity), renderingMainHand, world);
         } catch (std::exception const& e) {
@@ -3187,6 +3218,7 @@ LL_TYPE_INSTANCE_HOOK(
         if (!inHand) {
             probeThirdPersonNonHand(renderContext, item, flags, posAndRotSetByJSON, useMatrixAsIs, world);
         } else if (auto gunState = nbt::readGun(item)) {
+            if (paperDollPass && !renderingMainHand) return;
             slungGun = !renderingMainHand;
             if (drawWorldGun(*this, renderContext, &entity, item, posAndRotSetByJSON, itemFlags, useMatrixAsIs,
                 renderingMainHand, *gunState, world)) return;
@@ -3358,99 +3390,6 @@ bool itemFrameHooked = false;
 } // namespace
 
 void enable() {
-    shellCommandListener=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
-        auto& scope=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczscope","TACZ scope performance diagnostics");
-        scope.overload<ScopePerfParams>().text("perf").required("mode")
-            .execute([](CommandOrigin const&,CommandOutput& output,ScopePerfParams const& params) {
-                std::lock_guard lock(cacheMutex);
-                if (params.mode!=0 && params.mode!=1) return output.error("perf: 0 safe per-group buffers; 1 experimental merged ranges");
-                bool previous=scopePerformance.mergedRanges();
-                scopePerformance.set(params.mode);
-                if (previous!=scopePerformance.mergedRanges()) {
-                    for (auto& [id,v]:cache) { v.windowMeshes.clear(); v.windowBatch.reset(); }
-                    for (auto& [id,v]:attachmentCache) { v.windowMeshes.clear(); v.windowBatch.reset(); }
-                    counters={};
-                    if (scopePerformance.mergedRanges()) logger().warn("[scope-perf] perf=1 EXPERIMENTAL: merged nonzero Mesh ranges caused spikes/fragments in 0.4.87; range units remain unverified. Restore /taczscope perf 0 on any artifact. Not recommended for normal play.");
-                    else logger().info("[scope-perf] perf=0: optimized CPU clipping with original per-group zero-offset Mesh submissions");
-                }
-                output.success(params.mode==0 ? "Scope perf 0: safe per-group submissions" : "Scope perf 1: experimental merged ranges; known visual risk, use perf 0 to restore");
-            });
-        auto& refitView=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczrefitview","TACZ refit 3D view diagnostics (client)");
-        refitView.overload<RefitViewParams>().required("view")
-            .execute([](CommandOrigin const&,CommandOutput& output,RefitViewParams const& params) {
-                auto& controller=model::refitview::controller();
-                auto const& view=params.view;
-                if (view=="open" || view=="close") {
-                    controller.setOpen(view=="open");
-                    return output.success(view=="open" ? "Refit view opening" : "Refit view closing");
-                }
-                int type=model::refitview::None;
-                if (view.size()==1 && view[0]>='0' && view[0]<'0'+model::refitview::SlotCount) type=view[0]-'0';
-                else if (view!="none") return output.error("view: open|close|none|0..5 (0 scope, 1 muzzle, 2 stock, 3 grip, 4 laser, 5 extended mag)");
-                if (!controller.changeView(type)) return output.error("The view can change only once fully open and not already changing");
-                output.success("Refit view "+view);
-            });
-        auto& skin=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczskin","TACZ classic arm skin diagnostics");
-        skin.overload<SkinThreadParams>().text("diag")
-            .execute([](CommandOrigin const&,CommandOutput& output,SkinThreadParams const&) {
-                if (!shooter::worldToken()) return output.error("No world session");
-                armSkinDiagnostics(16);
-                output.success("Skin metadata snapshot logged; 16 decision changes armed for 30 seconds: [arm-skin]");
-            });
-        skin.overload<SkinStrictParams>().text("strict").required("value")
-            .execute([](CommandOrigin const&,CommandOutput& output,SkinStrictParams const& params) {
-                if (params.value!=0 && params.value!=1) return output.error("strict: 0=classic JSON relaxed; 1=JSON empty required");
-                setSkinMetadataStrict(params.value==1);
-                output.success("Skin metadata strict="+std::to_string(params.value));
-            });
-        skin.overload<SkinDiagnosticParams>().text("diag").required("count")
-            .execute([](CommandOrigin const&,CommandOutput& output,SkinDiagnosticParams const& params) {
-                if (!shooter::worldToken()) return output.error("No world session");
-                if (params.count<0 || params.count>64) return output.error("diag: 0 stops; 1..64 decision changes, 30 seconds");
-                armSkinDiagnostics(params.count);
-                output.success("Skin diagnostic armed: "+std::to_string(params.count));
-            });
-        skin.overload<SkinThreadParams>().text("threads")
-            .execute([](CommandOrigin const&,CommandOutput& output,SkinThreadParams const&) {
-                if (!shooter::worldToken()) return output.error("No world session");
-                if (!diagnoseSkinThreads()) return output.error("No active local player/world session");
-                output.success("Skin thread snapshot logged: [skin-thread]");
-            });
-        skin.overload<SkinThreadParams>().text("probe")
-            .execute([](CommandOrigin const&,CommandOutput& output,SkinThreadParams const&) {
-                if (!shooter::worldToken()) return output.error("No world session");
-                if (!probeSkinObject()) return output.error("No active local player/world session");
-                output.success("Skin object snapshot logged: [skin-probe]");
-            });
-        auto& command=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczshell","TACZ local shell diagnostics");
-        command.overload<ShellDiagnosticParams>().text("diag").required("count")
-            .execute([](CommandOrigin const&,CommandOutput& output,ShellDiagnosticParams const& params) {
-                if (!shooter::worldToken()) return output.error("No world session");
-                if (params.count<0 || params.count>64) return output.error("diag: 0 stops; 1..64 requests, 20 seconds");
-                anim::armShellDiagnostics(params.count);
-                output.success("Shell diagnostic armed: "+std::to_string(params.count));
-            });
-        auto& muzzle=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczmuzzle","TACZ local muzzle diagnostics");
-        muzzle.overload<MuzzleDiagnosticParams>().text("diag").required("count")
-            .execute([](CommandOrigin const&,CommandOutput& output,MuzzleDiagnosticParams const& params) {
-                if (!shooter::worldToken()) return output.error("No world session");
-                if (params.count<0 || params.count>64) return output.error("diag: 0 stops; 1..64 flashes, 20 seconds");
-                anim::armMuzzleDiagnostics(params.count);
-                output.success("Muzzle diagnostic armed: "+std::to_string(params.count));
-            });
-        muzzle.overload<MuzzleLayerParams>().text("layer").required("layer")
-            .execute([](CommandOrigin const&,CommandOutput& output,MuzzleLayerParams const& params) {
-                std::lock_guard lock(cacheMutex);
-                if (!shooter::worldToken()) return output.error("No world session");
-                auto layer=model::muzzle::parseDiagnosticLayer(params.layer);
-                if (!layer) return output.error("layer: both|background|energy");
-                if (muzzleLayerDiagnostic.layer!=*layer) {
-                    muzzleLayerDiagnostic.layer=*layer;
-                    logger().info("[muzzle-layer] {} (client-local debug draw selection)",model::muzzle::diagnosticLayerName(*layer));
-                }
-                output.success("Muzzle debug layer: "+std::string(model::muzzle::diagnosticLayerName(*layer)));
-            });
-    });
     enableCameraBones();
     enableSkinTextureSource(); // idempotent, including mod re-enable
     if (!thirdPersonHooked) thirdPersonHooked = ThirdPersonGunHook::hook() == 0;
@@ -3469,8 +3408,6 @@ void enable() {
 }
 
 void disable() {
-    if (shellCommandListener) ll::event::EventBus::getInstance().removeListener(shellCommandListener);
-    shellCommandListener=nullptr;
     disableCameraBones();
     disableThirdPersonPose();
     if (thirdPersonHooked) ThirdPersonGunHook::unhook();

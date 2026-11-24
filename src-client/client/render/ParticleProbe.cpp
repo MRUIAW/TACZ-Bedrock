@@ -11,10 +11,6 @@
 #include <random>
 #include <stdexcept>
 #include <type_traits>
-#include "ll/api/command/CommandHandle.h"
-#include "ll/api/command/CommandRegistrar.h"
-#include "ll/api/event/EventBus.h"
-#include "ll/api/event/command/ClientCommandRegisterEvent.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/deps/core/file/PathView.h"
@@ -36,12 +32,6 @@
 #include "mod/TaczMod.h"
 
 namespace tacz::client::particleprobe {
-// Command reflection requires external linkage.
-struct SampleParams {
-    float dx,dy,dz,vx,vy,vz,ax,ay,az,life,fade,spread;
-    int count;
-};
-struct DirectionParams { float dx,dy,dz; };
 namespace {
 namespace p=model::particleprobe;
 using Clock=std::chrono::steady_clock;
@@ -77,7 +67,6 @@ struct State {
 State state;
 std::recursive_mutex mutex;
 std::atomic<bool> observing=false;
-ll::event::ListenerPtr command;
 std::mt19937_64 random{std::random_device{}()};
 auto& log() { return TaczMod::getInstance().getSelf().getLogger(); }
 int64_t milliseconds() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
@@ -115,27 +104,6 @@ void finish(char const* reason) {
     }
     state.run.reset(); state.queued.reset(); state.records.clear(); state.issued=0; state.rejected=0;
     state.returned=0; state.callErrors=0; state.apiTime={}; state.initializerDelay={}; state.window.clear();
-}
-bool queue(p::Config c,CommandOutput& out) {
-    std::lock_guard lock(mutex);
-    if (!state.enabled||!state.ready||state.reloading||!state.world||state.world!=shooter::worldToken()) {
-        out.error("Probe not ready: wait for an owning client world tick after join/reload"); return false;
-    }
-    if (!p::valid(c)) {
-        out.error("Probe bounds: offset/direction length<=64 (direction>=.001), velocity<=4 blocks/s, acceleration<=2 blocks/s^2, life .25..5 s, fade .05..life s, Gaussian sigma 0...25 blocks/s, count 1..8; range uses fixed 64/96/160/256 offsets"); return false;
-    }
-    if (state.run||state.queued) { out.error("Probe busy: use /taczparticle stop, then wait for the request leases"); return false; }
-    if (!state.budget.available(c.count)) { out.error("Probe budget busy: wait for 160 client ticks AND 8 seconds; process total is limited to 64 requests (restart required after exhaustion)"); return false; }
-    if (c.mode==p::Mode::TrailTest && !trailbreadcrumb::armExperiment()) {
-        out.error("trailtest requires healthy breadcrumbs and is limited to one run per process"); return false;
-    }
-    state.queued=c;
-    ++state.windowId;
-    state.deadline=Clock::now()+std::chrono::seconds(10);
-    particleboundary::arm(state.windowId,state.world,state.dimension,state.pack);
-    log().info("[particle-probe-control] window={} mode={} queued={} spacingTicks={} sizeScale={} world={} pack={} units=blocks-seconds defaultOff=true maxRequests=8 processMaximum=64 windowLimit=10s/200ticks visibility=unobserved",
-        state.windowId,p::modeName(c),c.count,p::spacing(c),c.sizeScale,state.world,state.pack);
-    out.success("Particle probe queued; see [particle-probe] logs; /taczparticle stop cancels pending requests"); return true;
 }
 float get(MolangVariableMap const& map,char const* name) {
     HashedString key(name);
@@ -335,43 +303,9 @@ void resourceReload(bool inProgress) {
 void enable() {
     if (!particleboundary::enable()) log().error("[particle-boundary] tick hook unavailable; boundary observations disabled; E/P unread");
     { std::lock_guard lock(mutex); state.enabled=true; }
-    command=ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([](auto&) {
-        auto& cmd=ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand("taczparticle","Bounded opt-in custom particle probe");
-        cmd.overload().text("start").execute([](CommandOrigin const&,CommandOutput& out) { queue({},out); });
-        cmd.overload<SampleParams>().text("sample").required("dx").required("dy").required("dz")
-            .required("vx").required("vy").required("vz").required("ax").required("ay").required("az")
-            .required("life").required("fade").required("spread").required("count")
-            .execute([](CommandOrigin const&,CommandOutput& out,SampleParams const& a) {
-                p::Config c; c.offset={a.dx,a.dy,a.dz}; c.velocity={a.vx,a.vy,a.vz}; c.acceleration={a.ax,a.ay,a.az};
-                c.life=a.life; c.fade=a.fade; c.spread=a.spread; c.count=unsigned(a.count); queue(c,out);
-            });
-        cmd.overload<DirectionParams>().text("distance").required("dx").required("dy").required("dz")
-            .execute([](CommandOrigin const&,CommandOutput& out,DirectionParams const& a) {
-                p::Config c; c.mode=p::Mode::Distance; c.offset={a.dx,a.dy,a.dz}; c.spread=0; c.count=4; queue(c,out);
-            });
-        cmd.overload<DirectionParams>().text("range").required("dx").required("dy").required("dz")
-            .execute([](CommandOrigin const&,CommandOutput& out,DirectionParams const& a) {
-                queue(p::rangeConfig({a.dx,a.dy,a.dz}),out);
-            });
-        cmd.overload().text("stream").execute([](CommandOrigin const&,CommandOutput& out) { queue(p::streamConfig(),out); });
-        cmd.overload().text("trailtest").execute([](CommandOrigin const&,CommandOutput& out) {
-            queue(p::trailConfig(),out);
-        });
-        cmd.overload().text("stop").execute([](CommandOrigin const&,CommandOutput& out) {
-            std::lock_guard lock(mutex); finish("command-stop");
-            out.success("Probe stopped; existing particles are configured for max 5 native simulation seconds; native cleanup remains unverified; budget retained");
-        });
-        cmd.overload().text("status").execute([](CommandOrigin const&,CommandOutput& out) {
-            std::lock_guard lock(mutex);
-            log().info("[particle-probe-status] ready={} active={} queued={} world={} pack={} leases={} requests={} processTotal={} render=unobserved liveEmitters=unknown boundaryHook={} E=unread P=unread drain=unknown",state.ready,state.run.has_value(),state.queued.has_value(),state.world,state.pack,state.budget.size(),state.issued,state.budget.total(),particleboundary::available());
-            out.success("Particle probe status logged");
-        });
-    });
 }
 void disable() {
     particleboundary::disable();
-    if (command) ll::event::EventBus::getInstance().removeListener(command);
-    command=nullptr;
     std::lock_guard lock(mutex); clear(); state.enabled=false;
 }
 } // namespace tacz::client::particleprobe
