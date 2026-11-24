@@ -22,9 +22,10 @@
 #include "ll/api/event/ListenerBase.h"
 
 #include "ll/api/event/render/UIRenderEvent.h"
-#include "ll/api/input/KeyRegistry.h"
 #include "ll/api/io/Logger.h"
 #include "ll/api/thread/ClientThreadExecutor.h"
+#include "mc/locale/I18n.h"
+#include "mc/locale/Localization.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/game/IMinecraftGame.h"
 #include "mc/client/options/IOptionRegistry.h"
@@ -186,25 +187,6 @@ std::atomic<unsigned> tooltipStyleRemaining{0};
 std::map<std::string,pack::ItemKind,std::less<>> tooltipStyleItems; // tooltipDiagMutex
 uint64_t tooltipStyleWorld=0,tooltipStyleWindow=0; // tooltipDiagMutex
 
-void armTooltipDiagnostics(int seconds, std::string_view trigger) {
-    std::lock_guard lock(tooltipDiagMutex);
-    tooltipDiagUntil=0;
-    tooltipBuildCalls=tooltipRenderCalls=tooltipFontCalls=0;
-    tooltipUpdateStart=tooltipUpdateCalls.load();
-    tooltipSlotUpdateStart=tooltipSlotUpdateCalls.load();
-    tooltipDiagLines=0; tooltipDiagEdges.clear();
-    ++tooltipStyleWindow;
-    tooltipStyleWorld=0;
-    tooltipStyleItems.clear();
-    tooltipStyleSamples.fill(0);
-    tooltipStyleRemaining=seconds ? TooltipStyleMaxLines : 0;
-    tooltipDiagStart=tooltipDiagLast=nowMs();
-    if (seconds) tooltipDiagUntil=tooltipDiagStart+seconds*1000;
-    logger().info("[tooltip-diag] armed seconds={} maxLines=64 trigger={} (default off; read-only)",seconds,trigger);
-    logger().info("[tooltip] hooks update={} calls={} windowCalls=0 slotUpdateCalls=0 code={} phase={}",
-        tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateHookCode,seconds ? "armed" : "stop");
-}
-
 bool tooltipStyleActive() {
     return tooltipStyleRemaining.load(std::memory_order_relaxed) && nowMs()<tooltipDiagUntil.load(std::memory_order_relaxed);
 }
@@ -254,14 +236,43 @@ std::map<InventoryItemRenderer const*,pack::SlotIconBinding> slotIdentities;
 std::map<std::string,uint64_t> iconDrawCounts;
 std::map<std::string,std::string> tooltipIcons;
 struct CachedAttachmentTooltip {
+    pack::ResourceId id;
     pack::AttachmentTooltipVariants variants;
     pack::AttachmentRichTooltip attachment;
     uint64_t lastUsed;
 };
-constexpr size_t AttachmentTooltipKeyLimit=64;
+constexpr size_t AttachmentTooltipKeyLimit=4096;
 std::map<std::string,std::shared_ptr<CachedAttachmentTooltip>> attachmentTooltips;
+std::map<pack::ResourceId,std::shared_ptr<CachedAttachmentTooltip>> attachmentTooltipsById;
+std::map<pack::ResourceId,std::vector<pack::SupportedGunIcon>> supportedGunIconsCache;
 uint64_t attachmentTooltipUse=0; // cacheMutex
 uint64_t tooltipWorld=0;
+void clearTooltipCaches() { // cacheMutex held by caller
+    tooltipIcons.clear();
+    attachmentTooltips.clear();
+    attachmentTooltipsById.clear();
+    supportedGunIconsCache.clear();
+}
+std::shared_ptr<CachedAttachmentTooltip> storeAttachmentTooltipLocked(uint64_t generation,uint64_t packGeneration,
+    std::optional<pack::ResourceId> const& id,pack::AttachmentTooltipVariants variants,pack::AttachmentRichTooltip attachment) {
+    if (tooltipWorld!=generation || tooltipPackGeneration!=packGeneration) clearTooltipCaches();
+    tooltipWorld=generation; tooltipPackGeneration=packGeneration;
+    auto entry=std::make_shared<CachedAttachmentTooltip>(CachedAttachmentTooltip{
+        id.value_or(pack::ResourceId{}),std::move(variants),std::move(attachment),++attachmentTooltipUse});
+    attachmentTooltips.insert_or_assign(entry->variants.collapsed,entry);
+    attachmentTooltips.insert_or_assign(entry->variants.expanded,entry);
+    if (id && !id->ns.empty() && !id->path.empty()) attachmentTooltipsById.insert_or_assign(*id,entry);
+    // A cached native tooltip can survive generation for other slots. Evict
+    // the oldest pair together so a recent hover keeps both Shift lookup keys.
+    while (attachmentTooltips.size()>AttachmentTooltipKeyLimit) {
+        auto oldest=std::min_element(attachmentTooltips.begin(),attachmentTooltips.end(),[](auto const& a,auto const& b) {
+            return a.second->lastUsed<b.second->lastUsed;
+        })->second;
+        std::erase_if(attachmentTooltips,[&](auto const& item) { return item.second==oldest; });
+        std::erase_if(attachmentTooltipsById,[&](auto const& item) { return item.second==oldest; });
+    }
+    return entry;
+}
 thread_local bool tooltipRendering=false;
 struct TooltipImage { float x,y; std::string path; };
 thread_local std::optional<TooltipImage> tooltipImage;
@@ -450,6 +461,12 @@ Texture* texture(mce::TextureGroup& group,std::string const& path,unsigned* uplo
     result.location=std::make_unique<ResourceLocation>(Core::PathView(name),ResourceFileSystem::Raw);
     auto& uploaded=group.uploadTexture(*result.location,cg::ImageBuffer(std::move(image)));
     result.pointer.emplace(uploaded,*result.location,cg::TextureSetLayerType::Color);
+    auto const* uploadedData=result.pointer->mClientTexture.get();
+    if (!uploadedData || !uploadedData->mClientTexture.get() || uploadedData->mIsMissingTexture==IsMissingTexture::Yes) {
+        result.pointer.reset();
+        logger().warn("[hud] uploaded texture missing {}; skipped",path);
+        return nullptr;
+    }
     result.failed=false;
     if (loggedTextureUploads<TextureUploadLogLimit) {
         ++loggedTextureUploads;
@@ -520,8 +537,8 @@ bool bindImages(IClientInstance& client,ScreenContext& screen,std::shared_ptr<mc
     if (!resourceKey || *resourceKey!=key || boundPackGeneration!=packGeneration) {
         releaseTextures();
         if (boundPackGeneration && boundPackGeneration!=packGeneration) {
-            tooltipIcons.clear();
-            attachmentTooltips.clear();
+            clearTooltipCaches();
+            tooltipPackGeneration=0;
             tooltipImage.reset();
             slotIdentities.clear();
         }
@@ -772,9 +789,42 @@ bool refreshSlotIdentity(InventoryItemRenderer& renderer,IClientInstance& client
     }
     return previous!=identity;
 }
-bool slotHasIcon(InventoryItemRenderer const* renderer) {
+bool slotTextureReady(std::string const& path,bool allowUpload) { // cacheMutex held by caller
+    auto const packGeneration=TaczMod::getInstance().gunPacks().generation();
+    if (boundPackGeneration && boundPackGeneration!=packGeneration) {
+        auto bytes=TaczMod::getInstance().gunPacks().readFile(path,pack::ResourceLookup::Direct);
+        int w=0,h=0,n=0;
+        return bytes && bytes->size()<=static_cast<size_t>(std::numeric_limits<int>::max())
+            && stbi_info_from_memory(reinterpret_cast<stbi_uc const*>(bytes->data()),static_cast<int>(bytes->size()),&w,&h,&n)!=0
+            && w>=1 && h>=1 && w<=8192 && h<=8192;
+    }
+    if (auto it=images.find(path);it!=images.end()) {
+        if (it->second.failed) return false;
+        auto const* data=it->second.pointer ? it->second.pointer->mClientTexture.get() : nullptr;
+        return data && data->mClientTexture.get() && data->mIsMissingTexture!=IsMissingTexture::Yes;
+    }
+    if (allowUpload) {
+        if (auto group=textureOwner.lock()) return iconTexture(*group,path)!=nullptr;
+    }
+    auto bytes=TaczMod::getInstance().gunPacks().readFile(path,pack::ResourceLookup::Direct);
+    int w=0,h=0,n=0;
+    bool ok=bytes && bytes->size()<=static_cast<size_t>(std::numeric_limits<int>::max())
+        && stbi_info_from_memory(reinterpret_cast<stbi_uc const*>(bytes->data()),static_cast<int>(bytes->size()),&w,&h,&n)!=0
+        && w>=1 && h>=1 && w<=8192 && h<=8192;
+    if (!ok) {
+        auto& failed=images.try_emplace(path).first->second;
+        failed.failed=true;
+        logger().warn("[hud] missing or invalid slot image {}; falling back to native slot",path);
+    }
+    return ok;
+}
+bool slotHasIcon(InventoryItemRenderer const* renderer,bool allowUpload=false) {
     auto identity=slotIdentity(renderer);
-    return identity && pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity).has_value();
+    if (!identity) return false;
+    auto path=pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity);
+    if (!path || path->empty()) return false;
+    std::lock_guard lock(cacheMutex);
+    return slotTextureReady(*path,allowUpload);
 }
 using CloneSlot=std::shared_ptr<UICustomRenderer> (InventoryItemRenderer::*)() const;
 static_assert(std::is_same_v<decltype(&InventoryItemRenderer::$clone),CloneSlot>);
@@ -817,11 +867,18 @@ LL_TYPE_INSTANCE_HOOK(PackSlotBatch,ll::memory::HookPriority::Normal,InventoryIt
         if (iconDiagnostics.size()<128 && iconDiagnostics.insert(key).second)
             logger().info("[item-icons] batch-entry itemId={} count={} identity={} native={}",mItemId,mItemInstance->mCount,identity ? identity->id.toString() : "none",static_cast<int>(native));
     }
-    if (!identity || !pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity)) return native;
+    auto path=identity ? pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity) : std::nullopt;
+    if (!path || path->empty()) return native;
     // Flat items normally enter an atlas SharedMesh batch. That path does not
     // call render(), and binding a standalone PNG inside it would be wrong.
-    // Use the engine's uncached custom-render path only for our pack-slot items.
+    // Use the engine's uncached custom-render path only for our pack-slot items
+    // whose PNG can actually load, keeping broken/missing PNGs on native sprites.
     std::lock_guard lock(cacheMutex);
+    if (!slotTextureReady(*path,true)) {
+        if (iconDiagnostics.insert("batch-failed:"+*path).second)
+            logger().warn("[item-icons] batch fallback id={} path={} native={}",identity->id.toString(),*path,static_cast<int>(native));
+        return native;
+    }
     if (iconDiagnostics.insert("batch:"+identity->id.toString()).second)
         logger().info("[item-icons] batch id={} native={} selected=Default world={}",identity->id.toString(),static_cast<int>(native),shooter::worldToken());
     return UIBatchType::Default;
@@ -847,8 +904,7 @@ LL_TYPE_INSTANCE_HOOK(PackSlotIcon,ll::memory::HookPriority::Normal,InventoryIte
     // This common slot renderer serves hotbar/inventory/container slots. No
     // by-value UIItemRenderInfo, RenderMetadata or function_ref placeholder hooks.
     if (pass>0 && enabled && shooter::worldToken() && shooter::ownsClient(&client) && !mHidingIcon) {
-        auto identity=slotIdentity(this,&owner);
-        if (identity && pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity)) return; // flat PNG has no native mesh/glint passes
+        if (slotHasIcon(this)) return; // flat PNG has no native mesh/glint passes
     }
     if (enabled && shooter::worldToken() && shooter::ownsClient(&client)) {
         std::lock_guard lock(cacheMutex);
@@ -1140,14 +1196,40 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
     tooltipTrace("render",owner.mName.get(),shift,reinterpret_cast<uintptr_t>(&owner));
     // Resolve the original, unwrapped content before native cached formatting.
     // Keep only value strings; never retain a stack, control or renderer pointer.
+    auto const& packs=TaczMod::getInstance().gunPacks();
+    auto const packGeneration=packs.generation();
     std::shared_ptr<CachedAttachmentTooltip> attachment;
     {
         std::lock_guard lock(cacheMutex);
-        if (tooltipWorld==shooter::worldToken()) {
-            auto it=attachmentTooltips.find(mContent.get());
-            if (it!=attachmentTooltips.end()) {
+        if (tooltipWorld==generation && tooltipPackGeneration==packGeneration) {
+            if (auto it=attachmentTooltips.find(mContent.get());it!=attachmentTooltips.end()) {
                 attachment=it->second;
                 attachment->lastUsed=++attachmentTooltipUse;
+            }
+        }
+    }
+    if (!attachment) {
+        if (auto decodedId=pack::decodeTooltipIdentityMarker(mContent.get()); decodedId && packs.attachment(*decodedId)) {
+            {
+                std::lock_guard lock(cacheMutex);
+                if (tooltipWorld==generation && tooltipPackGeneration==packGeneration) {
+                    if (auto it=attachmentTooltipsById.find(*decodedId);it!=attachmentTooltipsById.end()) {
+                        attachment=it->second;
+                        attachment->lastUsed=++attachmentTooltipUse;
+                    }
+                }
+            }
+            if (!attachment) {
+                auto const locale=getI18n().getCurrentLanguage()->getFullLanguageCode();
+                auto rebuilt=pack::buildAttachmentTooltip(packs,*decodedId,locale,{},{},{},false);
+                rebuilt.upperLines.front()+=pack::tooltipIdentityMarker(decodedId->toString());
+                pack::ItemTooltip const collapsed{rebuilt.textLines(false),std::nullopt};
+                pack::ItemTooltip const expanded{rebuilt.textLines(true),std::nullopt};
+                pack::AttachmentTooltipVariants variants{collapsed.text(),expanded.text()};
+                std::lock_guard lock(cacheMutex);
+                if (enabled && generation==shooter::worldToken() && packGeneration==packs.generation()) {
+                    attachment=storeAttachmentTooltipLocked(generation,packGeneration,decodedId,std::move(variants),std::move(rebuilt));
+                }
             }
         }
     }
@@ -1191,8 +1273,48 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
             auto const& viewport=client.getGuiData()->mScreenSizeData->clientUIScreenSize.get();
             auto const cursor=mCursorPosition.get();
             if (shift && rich.supportBanner) {
-                if (drawAttachmentTooltip(context,*font,rich,cursor.x,cursor.y,viewport.x,viewport.y,alpha,owner.mName.get(),shift,
-                        TooltipSurface::Inventory,layer)) return;
+                std::vector<pack::SupportedGunIcon> cachedGuns;
+                bool useCachedGuns=false;
+                if (rich.supportedGuns.empty()) {
+                    auto targetId=attachment->id;
+                    if (targetId.ns.empty() || targetId.path.empty()) {
+                        if (auto decoded=pack::decodeTooltipIdentityMarker(mContent.get())) targetId=*decoded;
+                    }
+                    if (!targetId.ns.empty() && !targetId.path.empty()) {
+                        bool cacheHit=false;
+                        {
+                            std::lock_guard lock(cacheMutex);
+                            if (tooltipWorld==generation && tooltipPackGeneration==packGeneration) {
+                                if (auto it=supportedGunIconsCache.find(targetId);it!=supportedGunIconsCache.end()) {
+                                    cachedGuns=it->second;
+                                    cacheHit=true;
+                                }
+                            }
+                        }
+                        if (!cacheHit) {
+                            cachedGuns=pack::buildSupportedGunIcons(packs,targetId);
+                            std::lock_guard lock(cacheMutex);
+                            if (enabled && generation==shooter::worldToken() && packGeneration==packs.generation()) {
+                                if (tooltipWorld!=generation || tooltipPackGeneration!=packGeneration) {
+                                    clearTooltipCaches();
+                                    tooltipWorld=generation;
+                                    tooltipPackGeneration=packGeneration;
+                                }
+                                supportedGunIconsCache.insert_or_assign(targetId,cachedGuns);
+                            }
+                        }
+                        useCachedGuns=true;
+                    }
+                }
+                if (useCachedGuns) {
+                    pack::AttachmentRichTooltip richWithGuns=rich;
+                    richWithGuns.supportedGuns=std::move(cachedGuns);
+                    if (drawAttachmentTooltip(context,*font,richWithGuns,cursor.x,cursor.y,viewport.x,viewport.y,alpha,owner.mName.get(),shift,
+                            TooltipSurface::Inventory,layer)) return;
+                } else {
+                    if (drawAttachmentTooltip(context,*font,rich,cursor.x,cursor.y,viewport.x,viewport.y,alpha,owner.mName.get(),shift,
+                            TooltipSurface::Inventory,layer)) return;
+                }
             } else {
                 auto lines=pack::tooltipLines(value);
                 if (drawTooltip(context,*font,lines,cursor.x,cursor.y,viewport.x,viewport.y,alpha,owner.mName.get(),shift,
@@ -1407,21 +1529,7 @@ bool drawAttachmentTooltip(MinecraftUIRenderContext& context,Font& bitmapFont,pa
     return drawTooltip(context,bitmapFont,lines,cursorX,cursorY,viewportW,viewportH,alpha,id,shift,surface,layer);
 }
 
-void load() {
-    constexpr auto KeyName="tacz_tooltip_diag";
-    try {
-        auto& key=ll::input::KeyRegistry::getInstance().getOrCreateKey(KeyName,{VK_F9});
-        key.registerButtonDownHandler([](FocusImpact focus,IClientInstance& current) {
-            if (!enabled || focus!=FocusImpact::Neutral || !shooter::ownsClient(&current)) return;
-            if (!current.getLevel() || !current.getLocalPlayer() || !current.isInWorldAndNotShowingAnyMenuScreens()
-                || !current.getScreenName().starts_with("hud_screen")) return;
-            armTooltipDiagnostics(30,"key");
-        });
-        logger().info("[tooltip-key] registered=true name={} default=F9",key.getFullName());
-    } catch (...) {
-        logger().warn("[tooltip-key] registered=false name={} default=F9",KeyName);
-    }
-}
+void load() {}
 
 bool drawUiImage(MinecraftUIRenderContext& context,std::string const& path,glm::vec2 pos,glm::vec2 size,
     mce::Color color,float alpha,glm::vec2 uv,glm::vec2 span) {
@@ -1477,7 +1585,7 @@ void onPackReload() {
     boundPackGeneration=0;
     tooltipPackGeneration=0;
     countAt=-1; ammoGun.clear();
-    tooltipIcons.clear(); attachmentTooltips.clear(); tooltipWorld=0; tooltipImage.reset();
+    clearTooltipCaches(); tooltipWorld=0; tooltipImage.reset();
     slotIdentities.clear();
 }
 void releaseWorld(IClientInstance const* client) {
@@ -1487,7 +1595,7 @@ void releaseWorld(IClientInstance const* client) {
     guiIconBatches.clear();
     releaseTextures(); world=0; clientOwner=0; boundPackGeneration=0; tooltipPackGeneration=0; countAt=-1; ammoGun.clear(); marker={};
     heatScale=.25f;
-    tooltipIcons.clear(); attachmentTooltips.clear(); tooltipWorld=0; tooltipImage.reset();
+    clearTooltipCaches(); tooltipWorld=0; tooltipImage.reset();
     slotIdentities.clear();
     cursorDiagnostics.clear();
     iconDrawCounts.clear();
@@ -1497,7 +1605,7 @@ void rememberTooltip(std::string text,std::string icon) {
     auto generation=shooter::worldToken(); if (!enabled || !generation) return;
     auto packGeneration=TaczMod::getInstance().gunPacks().generation();
     std::lock_guard lock(cacheMutex);
-    if (tooltipWorld!=generation || tooltipPackGeneration!=packGeneration) { tooltipIcons.clear(); attachmentTooltips.clear(); }
+    if (tooltipWorld!=generation || tooltipPackGeneration!=packGeneration) clearTooltipCaches();
     tooltipWorld=generation; tooltipPackGeneration=packGeneration;
     if (tooltipIcons.size()>=16) tooltipIcons.clear();
     tooltipIcons[std::move(text)]=std::move(icon);
@@ -1509,28 +1617,20 @@ void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants,pack::At
     auto generation=shooter::worldToken(); if (!enabled || !generation) return;
     auto packGeneration=TaczMod::getInstance().gunPacks().generation();
     std::lock_guard lock(cacheMutex);
-    if (tooltipWorld!=generation || tooltipPackGeneration!=packGeneration) { tooltipIcons.clear(); attachmentTooltips.clear(); }
+    if (tooltipWorld!=generation || tooltipPackGeneration!=packGeneration) clearTooltipCaches();
     tooltipWorld=generation; tooltipPackGeneration=packGeneration;
     auto collapsed=attachmentTooltips.find(variants.collapsed);
     auto expanded=attachmentTooltips.find(variants.expanded);
     if (collapsed!=attachmentTooltips.end() && expanded!=attachmentTooltips.end() && collapsed->second==expanded->second) {
         auto& cached=*collapsed->second;
-        if (cached.variants.collapsed==variants.collapsed && cached.variants.expanded==variants.expanded && cached.attachment==attachment) {
+        if (cached.variants.collapsed==variants.collapsed && cached.variants.expanded==variants.expanded) {
             cached.lastUsed=++attachmentTooltipUse;
             return;
         }
     }
-    auto entry=std::make_shared<CachedAttachmentTooltip>(CachedAttachmentTooltip{std::move(variants),std::move(attachment),++attachmentTooltipUse});
-    attachmentTooltips.insert_or_assign(entry->variants.collapsed,entry);
-    attachmentTooltips.insert_or_assign(entry->variants.expanded,entry);
-    // A cached native tooltip can survive generation for other slots. Evict
-    // the oldest pair together so a recent hover keeps both Shift lookup keys.
-    while (attachmentTooltips.size()>AttachmentTooltipKeyLimit) {
-        auto oldest=std::min_element(attachmentTooltips.begin(),attachmentTooltips.end(),[](auto const& a,auto const& b) {
-            return a.second->lastUsed<b.second->lastUsed;
-        })->second;
-        std::erase_if(attachmentTooltips,[&](auto const& item) { return item.second==oldest; });
-    }
+    auto id=pack::decodeTooltipIdentityMarker(variants.collapsed);
+    if (!id) id=pack::decodeTooltipIdentityMarker(variants.expanded);
+    storeAttachmentTooltipLocked(generation,packGeneration,id,std::move(variants),std::move(attachment));
 }
 void traceTooltipGeneration(std::string const& id,bool shift) { tooltipTrace("generate",id,shift); }
 void rememberTooltipStyleItem(std::string const& text,pack::ItemKind kind) {
@@ -1576,7 +1676,7 @@ void disable() {
     tooltipBackground.reset();
     guiIconBatches.clear();
     releaseTextures(); world=0; clientOwner=0; countAt=-1; marker={};
-    tooltipIcons.clear(); attachmentTooltips.clear(); tooltipWorld=0; tooltipImage.reset();
+    clearTooltipCaches(); tooltipWorld=0; tooltipImage.reset();
     slotIdentities.clear();
     cursorDiagnostics.clear();
     iconDrawCounts.clear();

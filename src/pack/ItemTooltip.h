@@ -57,9 +57,12 @@ struct AttachmentRichTooltip {
 };
 std::vector<std::string> tooltipLines(std::string_view text);
 std::string tooltipIdentityMarker(std::string_view id);
+std::optional<ResourceId> decodeTooltipIdentityMarker(std::string_view text);
 ItemTooltip buildItemTooltip(GunPackRegistry const&,ItemIdentity const&,std::string const& locale,
     TooltipState const& state={},std::string const& customName={});
+std::vector<SupportedGunIcon> buildSupportedGunIcons(GunPackRegistry const&,ResourceId const&);
 AttachmentRichTooltip buildAttachmentTooltip(GunPackRegistry const&,ResourceId const&,std::string const& locale,
-    TooltipState const& state={},std::string const& customName={},std::span<std::string const> lore={});
+    TooltipState const& state={},std::string const& customName={},std::span<std::string const> lore={},
+    bool includeSupportedGuns=true);
 std::optional<int> tooltipAmmoIconLine(std::string_view drawn,std::string_view built);
 }

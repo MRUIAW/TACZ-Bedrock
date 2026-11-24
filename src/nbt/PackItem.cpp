@@ -27,6 +27,9 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <mutex>
+#include <utility>
 #endif
 #include "ll/api/service/Bedrock.h"
 #include <type_traits>
@@ -135,6 +138,21 @@ LL_TYPE_INSTANCE_HOOK(PackRedactedHover,ll::memory::HookPriority::Normal,ItemSta
 LL_TYPE_INSTANCE_HOOK(PackRedactedName,ll::memory::HookPriority::Normal,ItemStackBase,&ItemStackBase::getRedactedName,Redacted) {
     auto name=resolvedName(*this); return name ? Redacted("§r§f"+pack::stripFormatting(*name)) : origin();
 }
+struct MemoizedAttachmentTooltip {
+    pack::AttachmentRichTooltip attachment;
+    pack::AttachmentTooltipVariants variants;
+    size_t collapsedLines=0;
+    size_t expandedLines=0;
+};
+std::mutex attachmentMemoMutex;
+uint64_t attachmentMemoGeneration=0;
+std::map<std::pair<std::string,pack::ResourceId>,MemoizedAttachmentTooltip> attachmentMemo;
+constexpr size_t AttachmentMemoLimit=4096;
+void clearAttachmentMemo() {
+    std::lock_guard lock(attachmentMemoMutex);
+    attachmentMemo.clear();
+    attachmentMemoGeneration=0;
+}
 LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase,&ItemStackBase::getFormattedHovertext,Redacted,Level& level,bool category) {
     if (!client::shooter::worldToken()) return origin(level,category);
     auto identity=readItemIdentity(*this); if (!identity) return origin(level,category);
@@ -174,13 +192,41 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
         std::string text;
         size_t lineCount=0;
         if (identity->kind==pack::ItemKind::Attachment) {
-            auto attachment=pack::buildAttachmentTooltip(packs,identity->id,locale,state,customName,lore);
-            attachment.upperLines.front()+=pack::tooltipIdentityMarker(identity->id.toString());
-            pack::ItemTooltip const collapsed{attachment.textLines(false),std::nullopt};
-            pack::ItemTooltip const expanded{attachment.textLines(true),std::nullopt};
-            pack::AttachmentTooltipVariants variants{collapsed.text(),expanded.text()};
+            pack::AttachmentRichTooltip attachment;
+            pack::AttachmentTooltipVariants variants;
+            bool const cacheable=customName.empty() && lore.empty() && !state.laserColor;
+            auto const packGeneration=packs.generation();
+            if (cacheable) {
+                std::lock_guard lock(attachmentMemoMutex);
+                if (attachmentMemoGeneration!=packGeneration) {
+                    attachmentMemo.clear();
+                    attachmentMemoGeneration=packGeneration;
+                }
+                if (auto it=attachmentMemo.find({locale,identity->id});it!=attachmentMemo.end()) {
+                    attachment=it->second.attachment;
+                    variants=it->second.variants;
+                    lineCount=state.attachmentShift ? it->second.expandedLines : it->second.collapsedLines;
+                }
+            }
+            if (attachment.upperLines.empty()) {
+                attachment=pack::buildAttachmentTooltip(packs,identity->id,locale,state,customName,lore,false);
+                attachment.upperLines.front()+=pack::tooltipIdentityMarker(identity->id.toString());
+                pack::ItemTooltip const collapsed{attachment.textLines(false),std::nullopt};
+                pack::ItemTooltip const expanded{attachment.textLines(true),std::nullopt};
+                variants={collapsed.text(),expanded.text()};
+                lineCount=(state.attachmentShift ? expanded : collapsed).lines.size();
+                if (cacheable) {
+                    std::lock_guard lock(attachmentMemoMutex);
+                    if (attachmentMemoGeneration!=packGeneration) {
+                        attachmentMemo.clear();
+                        attachmentMemoGeneration=packGeneration;
+                    }
+                    if (attachmentMemo.size()>=AttachmentMemoLimit) attachmentMemo.clear();
+                    attachmentMemo.insert_or_assign(std::pair{locale,identity->id},
+                        MemoizedAttachmentTooltip{attachment,variants,collapsed.lines.size(),expanded.lines.size()});
+                }
+            }
             text=variants.select(state.attachmentShift);
-            lineCount=(state.attachmentShift ? expanded : collapsed).lines.size();
             client::hud::rememberAttachmentTooltip(std::move(variants),std::move(attachment));
         } else {
             auto tooltip=pack::buildItemTooltip(packs,*identity,locale,state,customName);
@@ -222,6 +268,7 @@ void enablePackItems() {
 void disablePackItems() {
     disableAmmoInventory();
 #ifdef TACZ_CLIENT
+    clearAttachmentMemo();
     if (nameHook) PackHoverName::unhook();
     if (plainNameHook) PackName::unhook();
     if (redactedHoverHook) PackRedactedHover::unhook();
@@ -232,6 +279,9 @@ void disablePackItems() {
 }
 void onPackReload() {
     clearStackLimitBridge();
+#ifdef TACZ_CLIENT
+    clearAttachmentMemo();
+#endif
     auto& mod = TaczMod::getInstance();
     for (auto const& [id, ammo] : mod.gunPacks().ammos()) if (ammo.index.stackSize > 64)
         mod.getSelf().getLogger().warn("[pack-items] {} stack_size={} exceeds Bedrock1..64; using64", id.toString(), ammo.index.stackSize);

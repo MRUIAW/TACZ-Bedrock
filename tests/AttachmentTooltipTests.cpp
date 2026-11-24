@@ -96,12 +96,14 @@ TEST_CASE("Attachment supported gun names have a bounded text adaptation at 0 16
     // Explicit root rule avoids fixture tag dependencies for the boundary table.
     attachment.id={"test","scope"}; attachments.emplace(attachment.id,attachment);
     auto& tags=const_cast<pack::AttachmentTagTable&>(packs.allowAttachments());
+    auto& ruleTags=const_cast<gun::AttachmentTagTable&>(packs.ruleTags());
     for (size_t count:{0u,1u,16u,17u,256u}) {
-        guns.clear(); tags.clear();
+        guns.clear(); tags.clear(); ruleTags.clear();
         for (size_t i=0;i<count;++i) {
             pack::ResourceId id{"test","gun_"+std::to_string(1000+i)};
             auto gun=sample; gun.id=id; gun.data.allowAttachmentTypes={"SCOPE"}; guns.emplace(id,gun);
             tags[id]={"test:scope"};
+            ruleTags[id.ns+":allow_attachments/"+id.path]={"test:scope"};
         }
         auto identity=pack::ItemIdentity{pack::ItemKind::Attachment,attachment.id};
         auto plain=pack::buildItemTooltip(packs,identity,"en_us");
@@ -143,4 +145,60 @@ TEST_CASE("Attachment muzzle summaries ignore negative nonfinite and identity fa
             } else CHECK(tooltip.text().find(row.color+packs.localize(prefix+"."+row.suffix,"en_us"))!=std::string::npos);
         }
     }
+}
+TEST_CASE("decodeTooltipIdentityMarker round-trips embedded markers and rejects malformed inputs") {
+    for (std::string_view id:{"tacz:scope_acog_ta31","custom_pack:nested/muzzle_01","a:b.c-d_e"}) {
+        auto marker=pack::tooltipIdentityMarker(id);
+        CHECK(pack::decodeTooltipIdentityMarker(marker)==pack::ResourceId::parse(id));
+        CHECK(pack::decodeTooltipIdentityMarker("§r§fSame §eTitle§r"+marker+"\n§7+ Weight§r")==pack::ResourceId::parse(id));
+    }
+    CHECK_FALSE(pack::decodeTooltipIdentityMarker("").has_value());
+    CHECK_FALSE(pack::decodeTooltipIdentityMarker("§r§r").has_value());
+    CHECK_FALSE(pack::decodeTooltipIdentityMarker("§r§7§4").has_value()); // missing closing §r
+    CHECK_FALSE(pack::decodeTooltipIdentityMarker("§r§7§4§6§r").has_value()); // odd nibble count
+    CHECK_FALSE(pack::decodeTooltipIdentityMarker("§r§7§g§r").has_value()); // non-hex nibble
+    CHECK_FALSE(pack::decodeTooltipIdentityMarker("§r§4§1§3§a§6§2§r").has_value()); // uppercase 'A' invalid in ResourceId
+    CHECK_FALSE(pack::decodeTooltipIdentityMarker("§r§2§0§r").has_value()); // space invalid in ResourceId
+    CHECK_FALSE(pack::decodeTooltipIdentityMarker("Line 0\n"+pack::tooltipIdentityMarker("tacz:scope_acog_ta31")).has_value()); // line 1 ignored
+}
+TEST_CASE("buildAttachmentTooltip with includeSupportedGuns=false pairs equivalently with buildSupportedGunIcons") {
+    auto packs=tooltipPacks();
+    auto full=pack::buildAttachmentTooltip(packs,scope.id,"en_us");
+    auto textOnly=pack::buildAttachmentTooltip(packs,scope.id,"en_us",{},{},{},false);
+    CHECK(textOnly.upperLines==full.upperLines);
+    CHECK(textOnly.shiftHint==full.shiftHint);
+    CHECK(textOnly.supportBanner==full.supportBanner);
+    CHECK(textOnly.lowerLines==full.lowerLines);
+    CHECK(textOnly.supportedGuns.empty());
+
+    auto icons=pack::buildSupportedGunIcons(packs,scope.id);
+    CHECK_FALSE(icons.empty());
+    CHECK(icons==full.supportedGuns);
+    CHECK(pack::buildSupportedGunIcons(packs,{"missing","attachment"}).empty());
+}
+TEST_CASE("buildSupportedGunIcons resolves gun allow_attachments and #tag rules from packs.ruleTags") {
+    auto packs=tooltipPacks();
+    auto& guns=const_cast<std::map<pack::ResourceId,pack::GunEntry>&>(packs.guns());
+    REQUIRE_FALSE(guns.empty());
+    auto sample=guns.begin()->second;
+    auto& attachments=const_cast<std::map<pack::ResourceId,pack::AttachmentEntry>&>(packs.attachments());
+    auto att=attachments.at(scope.id);
+    att.id={"test","tagged_scope"};
+    attachments.emplace(att.id,att);
+
+    guns.clear();
+    auto gunByTag=sample; gunByTag.id={"test","tag_rifle"}; gunByTag.data.allowAttachmentTypes={"SCOPE"}; guns.emplace(gunByTag.id,gunByTag);
+    auto gunBlocked=sample; gunBlocked.id={"test","blocked_rifle"}; gunBlocked.data.allowAttachmentTypes={"SCOPE"}; guns.emplace(gunBlocked.id,gunBlocked);
+    auto gunWrongType=sample; gunWrongType.id={"test","wrong_type"}; gunWrongType.data.allowAttachmentTypes={"MUZZLE"}; guns.emplace(gunWrongType.id,gunWrongType);
+
+    auto& ruleTags=const_cast<gun::AttachmentTagTable&>(packs.ruleTags());
+    ruleTags.clear();
+    ruleTags["test:optics"]={"test:tagged_scope"};
+    ruleTags["test:allow_attachments/tag_rifle"]={"#test:optics"};
+    ruleTags["test:allow_attachments/wrong_type"]={"#test:optics"};
+
+    auto icons=pack::buildSupportedGunIcons(packs,att.id);
+    REQUIRE(icons.size()==1);
+    CHECK(icons[0].id==gunByTag.id);
+    CHECK(icons==pack::buildAttachmentTooltip(packs,att.id,"en_us").supportedGuns);
 }

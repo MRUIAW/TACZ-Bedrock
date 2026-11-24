@@ -1341,8 +1341,18 @@ void render(ll::event::UIRenderEvent& event) {
         hud::drawTooltip(context, font, hoverMaterialTip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
     } else if (hoverRecipe) {
         if (hoverRecipe->result.kind == pack::RecipeResultKind::Attachment) {
-            auto attTip = pack::buildAttachmentTooltip(*packs, hoverRecipe->result.id, locale);
-            hud::drawAttachmentTooltip(context, font, attTip, pointer.x, pointer.y, size.x, size.y, 1.f,
+            static uint64_t                     cachedGen = 0;
+            static pack::ResourceId             cachedId;
+            static std::string                  cachedLocale;
+            static pack::AttachmentRichTooltip  cachedAttTip;
+            auto const                          gen = packs->generation();
+            if (cachedGen != gen || cachedId != hoverRecipe->result.id || cachedLocale != locale) {
+                cachedAttTip = pack::buildAttachmentTooltip(*packs, hoverRecipe->result.id, locale);
+                cachedGen    = gen;
+                cachedId     = hoverRecipe->result.id;
+                cachedLocale = locale;
+            }
+            hud::drawAttachmentTooltip(context, font, cachedAttTip, pointer.x, pointer.y, size.x, size.y, 1.f,
                 hoverRecipe->result.id.toString(), shooter::tooltipShiftHeld(), hud::TooltipSurface::Refit);
         } else if (auto ident = wb::recipeResultIdentity(hoverRecipe->result)) {
             pack::TooltipState state;

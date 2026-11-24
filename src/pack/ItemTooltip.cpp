@@ -1,8 +1,9 @@
 #include "pack/ItemTooltip.h"
-#include "pack/AttachmentCompatibility.h"
+#include "gun/AllowAttachment.h"
 #include "gun/AttachmentEffects.h"
 #include "gun/LaserColor.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <iomanip>
@@ -23,21 +24,31 @@ std::string argument(std::string s,std::string const& arg) {
     auto at=s.find("%s"); if (at!=std::string::npos) s.replace(at,2,arg); return s;
 }
 using Json=nlohmann::json;
-Json field(Json const& data,char const* key) {
-    return data.is_object() ? data.value(key,Json{}) : Json{};
+Json const* field(Json const* data,char const* key) {
+    if (!data || !data->is_object()) return nullptr;
+    auto it=data->find(key);
+    return it==data->end() ? nullptr : &*it;
+}
+Json const* field(Json const& data,char const* key) {
+    return field(&data,key);
+}
+double number(Json const* data,char const* key,double fallback=0) {
+    auto const* value=field(data,key);
+    return value && value->is_number() && std::isfinite(value->get<double>()) ? value->get<double>() : fallback;
 }
 double number(Json const& data,char const* key,double fallback=0) {
-    auto value=field(data,key);
-    return value.is_number() && std::isfinite(value.get<double>()) ? value.get<double>() : fallback;
+    return number(&data,key,fallback);
 }
 // A tooltip probe against Java's fixed sample value (IJsonProperty.initComponents): the same
 // AttachmentPropertyManager.eval a gun uses, including the modifier's Lua function.
-int modifierDirection(Json const& value,double sample,bool rounded=false) {
-    if (!value.is_object()) return 0;
-    auto result=gun::evaluateModifiers(sample,{gun::staticModifier(&value)});
+int modifierDirection(gun::StaticModifier const& modifier,double sample,bool rounded=false) {
+    auto result=gun::evaluateModifiers(sample,{modifier});
     if (!std::isfinite(result)) return 0;
     if (rounded) result=std::floor(result+.5); // Java Math.round
     return result>sample ? 1 : result<sample ? -1 : 0;
+}
+int modifierDirection(Json const* value,double sample,bool rounded=false) {
+    return value && value->is_object() ? modifierDirection(gun::staticModifier(value),sample,rounded) : 0;
 }
 std::string rgbHex(int color) {
     char text[8]; std::snprintf(text,sizeof text,"#%06X",static_cast<unsigned>(color)&0xFFFFFFu);
@@ -97,7 +108,7 @@ void attachmentDetails(std::vector<std::string>& lines,AttachmentEntry const& en
     auto probe=[&](char const* key,double sample,bool better,bool rounded=false) {
         signedLine(key,modifierDirection(field(raw,key),sample,rounded),better);
     };
-    if (field(raw,"recoil_push").is_object()) line("§b","tooltip.tacz.attachment.recoil_push");
+    if (auto const* push=field(raw,"recoil_push"); push && push->is_object()) line("§b","tooltip.tacz.attachment.recoil_push");
     if (data.flashHider && std::isfinite(*data.flashHider) && *data.flashHider>=0)
         signedLine("flash_hider",*data.flashHider>1 ? 1 : *data.flashHider<1 ? -1 : 0,false);
     if (data.smokeHider && std::isfinite(*data.smokeHider) && *data.smokeHider>=0)
@@ -122,49 +133,51 @@ void attachmentDetails(std::vector<std::string>& lines,AttachmentEntry const& en
         line(data.extendedMagLevel==1 ? "§7" : data.extendedMagLevel==2 ? "§9" : "§d",
              "tooltip.tacz.attachment.extended_mag_level_"+std::to_string(data.extendedMagLevel));
     // AttachmentPropertyManager registration order, including deprecated fields.
-    auto ads=field(raw,"ads");
-    if (ads.is_null()) ads=Json{{"addend",number(raw,"ads_addend")}};
-    signedLine("ads",modifierDirection(ads,.2),false);
+    auto const* ads=field(raw,"ads");
+    auto adsMod=(ads && !ads->is_null()) ? gun::staticModifier(ads) : gun::StaticModifier{number(raw,"ads_addend"),0,1,false,{}};
+    signedLine("ads",modifierDirection(adsMod,.2),false);
     probe("ammo_speed",300,true); probe("armor_ignore",.5,true); probe("damage",9,true);
     probe("effective_range",25,true);
-    if (field(field(raw,"explosion"),"explode")==true) line("§6","tooltip.tacz.attachment.explosion");
+    if (auto const* explode=field(field(raw,"explosion"),"explode"); explode && *explode==true) line("§6","tooltip.tacz.attachment.explosion");
     probe("head_shot",2,true);
-    for (auto key:{"entity","block"}) if (field(field(raw,"ignite"),key)==true)
+    for (auto key:{"entity","block"}) if (auto const* ignite=field(field(raw,"ignite"),key); ignite && *ignite==true)
         line("§a",std::string("tooltip.tacz.attachment.ignite.")+key);
-    auto inaccuracy=field(raw,"inaccuracy");
-    if (inaccuracy.is_null()) inaccuracy=Json{{"addend",number(raw,"inaccuracy_addend")}};
+    auto const* inaccuracy=field(raw,"inaccuracy");
+    auto inaccuracyMod=(inaccuracy && !inaccuracy->is_null()) ? gun::staticModifier(inaccuracy) : gun::StaticModifier{number(raw,"inaccuracy_addend"),0,1,false,{}};
     // Dispersion increase means accuracy decrease: Java deliberately reverses
     // the translation suffix as well as the green/red direction here.
-    signedLine("inaccuracy",-modifierDirection(inaccuracy,5),true);
+    signedLine("inaccuracy",-modifierDirection(inaccuracyMod,5),true);
     for (auto key:{"aim_inaccuracy","sneak_inaccuracy","lie_inaccuracy"})
         signedLine(key,-modifierDirection(field(raw,key),5),true);
     probe("knockback",.2,true); probe("pierce",5,true,true);
+    auto const* recoil=field(raw,"recoil");
+    auto const* recoilModifier=field(raw,"recoil_modifier");
     for (auto key:{"pitch","yaw"}) {
-        auto recoil=field(raw,"recoil");
-        auto value=field(recoil,key);
-        if (recoil.is_null()) value=Json{{"percent",number(field(raw,"recoil_modifier"),key)}};
-        signedLine(key,modifierDirection(value,1),false);
+        auto const* value=field(recoil,key);
+        auto mod=(recoil && !recoil->is_null()) ? gun::staticModifier(value) : gun::StaticModifier{0,number(recoilModifier,key),1,false,{}};
+        signedLine(key,modifierDirection(mod,1),false);
     }
     probe("rpm",300,true,true);
-    auto silence=field(raw,"silence"),distance=field(silence,"distance");
-    if (distance.is_null()) distance=Json{{"addend",number(silence,"distance_addend")}};
-    auto soundDirection=modifierDirection(distance,64,true); // Java default configuration (GunConfig:21)
+    auto const* silence=field(raw,"silence");
+    auto const* distance=field(silence,"distance");
+    auto distMod=(distance && !distance->is_null()) ? gun::staticModifier(distance) : gun::StaticModifier{number(silence,"distance_addend"),0,1,false,{}};
+    auto soundDirection=modifierDirection(distMod,64,true); // Java default configuration (GunConfig:21)
     // Java 1.2.0 uses .increase in both branches (SilenceModifier:80-82).
     if (soundDirection) line(soundDirection>0 ? "§c" : "§a","tooltip.tacz.attachment.sound_distance.increase");
-    if (field(silence,"use_silence_sound")==true) line("§a","tooltip.tacz.attachment.silence");
-    auto weight=field(raw,"weight_modifier");
-    if (weight.is_null()) weight=Json{{"addend",number(raw,"weight")}};
-    signedLine("weight",modifierDirection(weight,.2),false);
-    auto movement=field(raw,"movement_speed");
-    for (auto const& [fieldName,key]:std::vector<std::pair<char const*,char const*>>{
-        {"base","movement_speed"},{"aim","aim_speed"},{"reload","reload_speed"}}) {
+    if (auto const* useSilence=field(silence,"use_silence_sound"); useSilence && *useSilence==true) line("§a","tooltip.tacz.attachment.silence");
+    auto const* weight=field(raw,"weight_modifier");
+    auto weightMod=(weight && !weight->is_null()) ? gun::staticModifier(weight) : gun::StaticModifier{number(raw,"weight"),0,1,false,{}};
+    signedLine("weight",modifierDirection(weightMod,.2),false);
+    auto const* movement=field(raw,"movement_speed");
+    for (auto const& [fieldName,key]:std::array<std::pair<char const*,char const*>,3>{{
+        {"base","movement_speed"},{"aim","aim_speed"},{"reload","reload_speed"}}}) {
         auto amount=number(movement,fieldName); signedLine(key,amount>0 ? 1 : amount<0 ? -1 : 0,true);
     }
 }
 
 template<class Visitor>
 void forEachSupportedGun(GunPackRegistry const& packs,AttachmentEntry const& entry,Visitor&& visit) {
-    auto const tags=attachmentRuleTags(packs);
+    auto const& tags=packs.ruleTags();
     auto const attachmentId=entry.id.toString();
     std::string_view type=entry.index.type;
     for (auto const& names:gun::AttachmentTypes) if (names.serialized==type) { type=names.constant; break; }
@@ -207,13 +220,20 @@ std::vector<std::string> AttachmentRichTooltip::textLines(bool shift) const {
     lines.insert(lines.end(),lowerLines.begin(),lowerLines.end());
     return lines;
 }
+std::vector<SupportedGunIcon> buildSupportedGunIcons(GunPackRegistry const& packs,ResourceId const& id) {
+    std::vector<SupportedGunIcon> out;
+    auto entry=packs.attachment(id);
+    if (!entry) return out;
+    forEachSupportedGun(packs,*entry,[&](ResourceId const& gun) {
+        out.push_back({gun,itemIcon(packs,{ItemKind::Gun,gun})});
+    });
+    return out;
+}
 AttachmentRichTooltip buildAttachmentTooltip(GunPackRegistry const& packs,ResourceId const& id,std::string const& locale,
-    TooltipState const& state,std::string const& customName,std::span<std::string const> lore) {
+    TooltipState const& state,std::string const& customName,std::span<std::string const> lore,bool includeSupportedGuns) {
     auto entry=packs.attachment(id);
     auto out=attachmentText(packs,id,entry,locale,state,customName);
-    if (entry) forEachSupportedGun(packs,*entry,[&](ResourceId const& gun) {
-        out.supportedGuns.push_back({gun,itemIcon(packs,{ItemKind::Gun,gun})});
-    });
+    if (entry && includeSupportedGuns) out.supportedGuns=buildSupportedGunIcons(packs,id);
     for (auto const& line:lore) out.lowerLines.push_back("§r§7"+line+"§r");
     // Match the native hover's line splitting so multiline pack text or lore
     // contributes its full height to the sections around the icon grid.
@@ -238,6 +258,49 @@ std::string tooltipIdentityMarker(std::string_view id) {
     std::string out="§r";
     for (unsigned char c:id) { out+="§"; out+=hex[c>>4]; out+="§"; out+=hex[c&15]; }
     return out+"§r";
+}
+std::optional<ResourceId> decodeTooltipIdentityMarker(std::string_view text) {
+    constexpr std::string_view section="§";
+    constexpr std::string_view reset="§r";
+    constexpr size_t nibbleBytes=section.size()+1;
+    if (auto const lineEnd=text.find('\n'); lineEnd!=std::string_view::npos) text=text.substr(0,lineEnd);
+    if (!text.empty() && text.back()=='\r') text.remove_suffix(1);
+    auto hexValue=[](char c) -> int {
+        if (c>='0' && c<='9') return c-'0';
+        if (c>='a' && c<='f') return 10+(c-'a');
+        return -1;
+    };
+    size_t searchEnd=text.size();
+    while (searchEnd>=reset.size()*2) {
+        auto closePos=text.rfind(reset,searchEnd-reset.size());
+        if (closePos==std::string_view::npos || closePos<reset.size()) break;
+        auto openPos=text.rfind(reset,closePos-reset.size());
+        if (openPos==std::string_view::npos) break;
+        auto payload=text.substr(openPos+reset.size(),closePos-(openPos+reset.size()));
+        if (!payload.empty() && payload.size()%(nibbleBytes*2)==0) {
+            std::string decoded;
+            decoded.reserve(payload.size()/(nibbleBytes*2));
+            bool ok=true;
+            for (size_t i=0;i<payload.size();i+=nibbleBytes*2) {
+                if (payload.substr(i,section.size())!=section || payload.substr(i+nibbleBytes,section.size())!=section) {
+                    ok=false;
+                    break;
+                }
+                int hi=hexValue(payload[i+section.size()]);
+                int lo=hexValue(payload[i+nibbleBytes+section.size()]);
+                if (hi<0 || lo<0) {
+                    ok=false;
+                    break;
+                }
+                decoded.push_back(static_cast<char>((hi<<4)|lo));
+            }
+            if (ok) {
+                if (auto parsed=ResourceId::parse(decoded)) return parsed;
+            }
+        }
+        searchEnd=closePos;
+    }
+    return std::nullopt;
 }
 std::optional<int> tooltipAmmoIconLine(std::string_view drawn,std::string_view built) {
     auto marker=built.find(AmmoIconMarker);
