@@ -15,7 +15,6 @@
 #include "ll/api/event/input/MouseInputEvent.h"
 #include "ll/api/event/render/UIRenderEvent.h"
 #include "ll/api/input/KeyRegistry.h"
-#include "ll/api/memory/Hook.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/game/IMinecraftGame.h"
@@ -25,10 +24,8 @@
 #include "mc/client/gui/FontRepository.h"
 #include "mc/client/gui/GuiData.h"
 #include "mc/client/gui/TextMeasureData.h"
-#include "mc/client/gui/screens/SceneFactory.h"
 #include "mc/client/gui/screens/ScreenView.h"
 #include "mc/client/gui/screens/UIScene.h"
-#include "mc/client/gui/screens/interfaces/ISceneStack.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
 #include "mc/deps/core/string/HashedString.h"
@@ -42,6 +39,7 @@
 #include "client/ui/ActionBar.h"
 #include "client/ui/GunDiagram.h"
 #include "client/ui/GunHud.h"
+#include "client/ui/ModalScene.h"
 #include "client/ui/RefitButtons.h"
 #include "client/ui/RefitSounds.h"
 #include "client/ui/UiImages.h"
@@ -83,7 +81,6 @@ std::recursive_mutex mutex;
 IClientInstance* client = nullptr;
 LocalPlayer* openedPlayer = nullptr;
 std::shared_ptr<AbstractScene> scene;
-std::shared_ptr<AbstractScene> retired;
 float inverseScale = 0;
 bool closing = false;
 std::optional<Click> pendingClick;
@@ -120,21 +117,14 @@ constexpr int RenderFallbackMinCalls = 30;
 struct Stats {
     int opens = 0, closes = 0, keyDowns = 0, installs = 0, unloads = 0, timeouts = 0;
     int results[5] = {};
-    bool hookExit = false, hookEntrance = false, hookBehind = false;
-    int hookCodes[3] = {-1, -1, -1};
     bool keyRegistered = false;
     std::string keyName, lastExit = "none";
 } stats;
 
-std::atomic<bool> hooksReady{false};
 ll::event::ListenerPtr listeners[4];
 
-Bedrock::NotNullNonOwnerPtr<ISceneStack> sceneStack(IClientInstance& current) {
-    return current.getSceneFactory().mUseClientInstanceStack ? current.getClientSceneStack() : current.getMainSceneStack();
-}
-
 bool ownsTop() {
-    return client && scene && sceneStack(*client)->getTopScene() == scene.get();
+    return client && scene && modal::isTop(*client, scene.get());
 }
 
 void clearInbox() {
@@ -418,7 +408,7 @@ void render(ll::event::UIRenderEvent& event) {
             model::refitview::controller().setOpen(false);
             autoReason = mdl::closeReasonName(reason);
             pendingClick.reset();
-            sceneStack(*client)->schedulePopScreen(1);
+            modal::scheduleClose(*client, scene.get());
         }
         return;
     }
@@ -667,73 +657,24 @@ public:
     }
 };
 
-LL_TYPE_INSTANCE_HOOK(RefitWorldBehind, ll::memory::HookPriority::Normal, UIScene, &UIScene::$renderGameBehind, bool) {
+void onModalPopped() {
     std::lock_guard lock(mutex);
-    if (scene.get() == reinterpret_cast<AbstractScene*>(this)) return true;
-    return origin();
-}
-
-LL_TYPE_INSTANCE_HOOK(RefitSceneExit, ll::memory::HookPriority::Normal, UIScene, &UIScene::$onScreenExit,
-    void, bool isPopping, bool doScreenTransitions, std::shared_ptr<AbstractScene> pushedScene) {
-    bool owned;
-    {
-        std::lock_guard lock(mutex);
-        owned = scene.get() == reinterpret_cast<AbstractScene*>(this);
-    }
-    origin(isPopping, owned ? false : doScreenTransitions, std::move(pushedScene));
-    if (owned && isPopping) {
-        std::lock_guard lock(mutex);
-        if (scene.get() == reinterpret_cast<AbstractScene*>(this)) {
-            uploadColors(client ? client->getLocalPlayer() : nullptr, true); // Java onClose: the edited colours go up once
-            ++stats.closes;
-            stats.lastExit = pendingEscape ? "escape" : autoReason.empty() ? "popped" : autoReason;
-            logger().info("[refit] closed n={} reason={} installs={} unloads={} results=success:{} refused:{} nospace:{} stale:{} error:{} timeouts={}",
-                stats.closes, stats.lastExit, stats.installs, stats.unloads, stats.results[0], stats.results[1], stats.results[2],
-                stats.results[3], stats.results[4], stats.timeouts);
-            retired = scene;
-            clearState();
-        }
-    }
-}
-
-LL_TYPE_INSTANCE_HOOK(RefitSceneEntrance, ll::memory::HookPriority::Normal, UIScene, &UIScene::$onScreenEntrance,
-    void, bool isRevisiting, bool doScreenTransitions) {
-    bool owned;
-    {
-        std::lock_guard lock(mutex);
-        owned = scene.get() == reinterpret_cast<AbstractScene*>(this);
-    }
-    origin(isRevisiting, owned ? false : doScreenTransitions);
-}
-
-bool installHooks() {
-    int code = -1;
-    try { code = RefitWorldBehind::hook(); } catch (...) { code = -1; }
-    stats.hookCodes[0] = code; stats.hookBehind = code == 0;
-    code = -1;
-    try { code = RefitSceneExit::hook(); } catch (...) { code = -1; }
-    stats.hookCodes[1] = code; stats.hookExit = code == 0;
-    code = -1;
-    try { code = RefitSceneEntrance::hook(); } catch (...) { code = -1; }
-    stats.hookCodes[2] = code; stats.hookEntrance = code == 0;
-    logger().info("[refit] hooks renderGameBehind={} code={} onScreenExit={} code={} onScreenEntrance={} code={}",
-        stats.hookBehind, stats.hookCodes[0], stats.hookExit, stats.hookCodes[1], stats.hookEntrance, stats.hookCodes[2]);
-    return stats.hookBehind && stats.hookExit && stats.hookEntrance;
-}
-
-void removeHooks() {
-    if (stats.hookBehind) RefitWorldBehind::unhook();
-    if (stats.hookExit) RefitSceneExit::unhook();
-    if (stats.hookEntrance) RefitSceneEntrance::unhook();
-    stats.hookBehind = stats.hookExit = stats.hookEntrance = false;
+    if (!scene) return;
+    uploadColors(client ? client->getLocalPlayer() : nullptr, true); // Java onClose: the edited colours go up once
+    ++stats.closes;
+    stats.lastExit = pendingEscape ? "escape" : autoReason.empty() ? "popped" : autoReason;
+    logger().info("[refit] closed n={} reason={} installs={} unloads={} results=success:{} refused:{} nospace:{} stale:{} error:{} timeouts={}",
+        stats.closes, stats.lastExit, stats.installs, stats.unloads, stats.results[0], stats.results[1], stats.results[2],
+        stats.results[3], stats.results[4], stats.timeouts);
+    clearState();
 }
 
 } // namespace
 
 void open(IClientInstance& current) {
     std::lock_guard lock(mutex);
-    if (!hooksReady) { logger().warn("[refit] open refused: hooks not ready"); return; }
-    if (scene) return;
+    if (!modal::ready()) { logger().warn("[refit] open refused: hooks not ready"); return; }
+    if (scene || modal::isOpen()) return;
     auto* player = current.getLocalPlayer();
     auto held = player ? nbt::readGun(player->getSelectedItem()) : std::nullopt;
     mdl::OpenInputs inputs;
@@ -748,8 +689,6 @@ void open(IClientInstance& current) {
         if (refusal == mdl::OpenRefusal::NoGun) ui::showActionBar(*player, tr("gui.tacz.refit.no_gun", currentLocale()));
         return;
     }
-    scene = current.getSceneFactory().createCommonDialogInfoScreen("TACZ", "");
-    if (!scene) { logger().warn("[refit] createCommonDialogInfoScreen returned null"); return; }
     client = &current;
     openedPlayer = player;
     openedSlot = player->getSelectedItemSlot();
@@ -760,8 +699,13 @@ void open(IClientInstance& current) {
     clearInbox();
     accepting = true;
     model::refitview::controller().setOpen(true);
+    scene = modal::open(current, {onModalPopped});
+    if (!scene) {
+        logger().warn("[refit] modal::open returned null");
+        clearState();
+        return;
+    }
     ++stats.opens;
-    sceneStack(current)->pushScreen(scene, false);
     logger().info("[refit] opened n={} screen={} gun={} slot={}", stats.opens, current.getScreenName(), openedGun.toString(), openedSlot);
 }
 
@@ -786,12 +730,11 @@ void load() {
 }
 
 void enable() {
-    hooksReady = installHooks();
     auto& bus = ll::event::EventBus::getInstance();
 
     auto& registry = ll::input::KeyRegistry::getInstance();
     logger().info("[refit] key at enable: registered={} hasKey={} registeredKeys={} hooksReady={}",
-        stats.keyRegistered, registry.hasKey("tacz_refit"), registry.getRegisteredKeys().size(), hooksReady.load());
+        stats.keyRegistered, registry.hasKey("tacz_refit"), registry.getRegisteredKeys().size(), modal::ready());
 
     listeners[0] = bus.emplaceListener<ll::event::BeforeUIRenderEvent>([](ll::event::BeforeUIRenderEvent& event) {
         std::lock_guard lock(mutex);
@@ -845,12 +788,13 @@ void enable() {
             pendingEscape = true;
             closing = true;
             model::refitview::controller().setOpen(false);
-            sceneStack(*client)->schedulePopScreen(1);
+            modal::scheduleClose(*client, scene.get());
         }
     });
 
     listeners[3] = bus.emplaceListener<ll::event::ClientExitLevelEvent>([](auto&) {
         std::lock_guard lock(mutex);
+        modal::clear(scene.get());
         clearState();
     });
 }
@@ -864,7 +808,7 @@ void onPackReload() {
         model::refitview::controller().setOpen(false);
         autoReason = "pack-reload";
         pendingClick.reset();
-        if (ownsTop()) sceneStack(*client)->schedulePopScreen(1);
+        modal::scheduleClose(*client, scene.get());
     }
 }
 
@@ -875,10 +819,8 @@ void disable() {
         listener = nullptr;
     }
     std::lock_guard lock(mutex);
-    removeHooks();
-    hooksReady = false;
+    modal::clear(scene.get());
     clearState();
-    retired.reset();
 }
 
 std::optional<int> previewLaserColor(pack::ResourceId const& gunId, std::string_view slotType) {

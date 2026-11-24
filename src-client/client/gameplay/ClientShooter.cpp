@@ -65,6 +65,7 @@
 #include "gun/InputSwallow.h"
 #include "gun/InputHandoff.h"
 #include "gun/ItemFrameRules.h"
+#include "gun/WorkbenchCraft.h"
 #include "gun/Sprint.h"
 #include "gun/DrawRules.h"
 #include "gun/ClientWorldSession.h"
@@ -303,6 +304,20 @@ bool targetsItemFrame() {
     if (hit.mType != HitResultType::Tile) return false;
     auto const& type = region->getBlock(hit.mBlock).getBlockType();
     return gun::isItemFrameBlockName(type.mNameInfo->mFullName->getString());
+}
+
+bool targetsGunSmithTable() {
+    auto client = ll::service::getClientInstance();
+    if (!client || !worldSession.current() || &*client != joinedClient.load()) return false;
+    auto* player = client->getLocalPlayer();
+    if (!player || player->isSneaking()) return false;
+    auto* level = client->getLevel();
+    auto* region = client->getRegion();
+    if (!level || !region) return false;
+    auto const& hit = level->getHitResult();
+    if (hit.mType != HitResultType::Tile) return false;
+    auto const& type = region->getBlock(hit.mBlock).getBlockType();
+    return gun::workbench::isGunSmithTableBlockName(type.mNameInfo->mFullName->getString());
 }
 
 // ShootKey tests IGun, not whether its data/display is known or ready to fire.
@@ -1085,7 +1100,7 @@ void enable() {
             bool down = event.buttonData() == MouseAction::DataDown;
             bool gameplay = inGameplay();
             bool gunHeld = down && gameplay && heldGun().has_value();
-            bool itemFrameInteraction = down && gameplay && (gunHeld || hasMainHandGun()) && targetsItemFrame();
+            bool itemFrameInteraction = down && gameplay && (gunHeld || hasMainHandGun()) && (targetsItemFrame() || targetsGunSmithTable());
             if (aim::mouse(down && !itemFrameInteraction, gameplay, gunHeld && !itemFrameInteraction)) event.cancel();
             return;
         }

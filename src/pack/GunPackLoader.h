@@ -15,6 +15,7 @@
 #include "pack/PackItems.h"
 #include "pack/AttachmentData.h"
 #include "pack/AttachmentVariantData.h"
+#include "pack/WorkbenchData.h"
 #include "gun/AttachmentVariantRules.h"
 #include "gun/SlotAdapters.h"
 
@@ -146,6 +147,16 @@ public:
     [[nodiscard]] std::map<ResourceId, AmmoEntry> const& ammos() const { return mAmmo; }
     [[nodiscard]] std::vector<LoadedPack> const&         packs() const { return mPacks; }
 
+    // Gun Smith Table data: recipes, merged recipe filters, workbench blocks, and pack metadata.
+    [[nodiscard]] std::map<ResourceId, WorkbenchRecipe> const& recipes() const { return mRecipes; }
+    [[nodiscard]] WorkbenchRecipe const*                       recipe(ResourceId const& id) const;
+    [[nodiscard]] std::map<ResourceId, RecipeFilter> const&    recipeFilters() const { return mRecipeFilters; }
+    [[nodiscard]] RecipeFilter const*                          recipeFilter(ResourceId const& id) const;
+    [[nodiscard]] std::map<ResourceId, BlockEntry> const&      blocks() const { return mBlocks; }
+    [[nodiscard]] BlockEntry const*                            block(ResourceId const& id) const;
+    [[nodiscard]] std::map<std::string, PackInfo> const&       packInfos() const { return mPackInfos; }
+    [[nodiscard]] PackInfo const*                              packInfo(std::string const& ns) const;
+
     // Lua sources found under data/<ns>/scripts/*.lua, keyed by id (e.g. tacz:xmag_reload_logic).
     [[nodiscard]] std::map<ResourceId, std::string> const& dataScripts() const { return mDataScripts; }
     [[nodiscard]] std::map<ResourceId, std::string> const& assetScripts() const { return mAssetScripts; }
@@ -172,6 +183,10 @@ private:
     LanguageTable                          mLanguages;
     std::map<std::string,std::map<std::string,LanguageOrigin>> mLanguageOrigins;
     std::map<std::string,std::string>       mPackDisplayNames; // namespace -> gunpack_info.name translation key
+    std::map<std::string, PackInfo>          mPackInfos;
+    std::map<ResourceId, WorkbenchRecipe>    mRecipes;
+    std::map<ResourceId, RecipeFilter>       mRecipeFilters;
+    std::map<ResourceId, BlockEntry>         mBlocks;
     std::map<ResourceId, std::string>        mDataScripts;
     std::map<ResourceId, std::string>        mAssetScripts;
     std::set<std::string,std::less<>>        mAssetPaths;

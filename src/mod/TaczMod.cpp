@@ -7,6 +7,7 @@
 #include "server/ServerProbe.h"
 #include "server/Shooter.h"
 #include "server/Refit.h"
+#include "server/Workbench.h"
 #include "server/HitInput.h"
 #include "nbt/PackItem.h"
 #include "nbt/StackLimitProbe.h"
@@ -21,6 +22,8 @@
 #include "client/render/BulletHoles.h"
 #include "client/render/SkinTextureSource.h"
 #include "client/ui/GunHud.h"
+#include "client/ui/GunSmithTableScreen.h"
+#include "client/ui/ModalScene.h"
 #include "client/ui/RefitScreen.h"
 #endif
 
@@ -91,6 +94,7 @@ bool TaczMod::enable() {
     server::bullet::enable();
     server::shooter::enable();
     server::refit::enable();
+    server::workbench::enable();
 #ifdef TACZ_CLIENT
     client::probe::enable();
     client::shooter::enable();
@@ -98,7 +102,9 @@ bool TaczMod::enable() {
     client::render::enable();
     client::holes::enable();
     client::hud::enable();
+    client::modal::enable();
     client::refit::enable();
+    client::workbench::enable();
 #endif
     return true;
 }
@@ -108,7 +114,9 @@ bool TaczMod::disable() {
     nbt::disableStackLimitProbe();
     nbt::disablePackItems();
 #ifdef TACZ_CLIENT
+    client::workbench::disable();
     client::refit::disable();
+    client::modal::disable();
     client::hud::disable();
     client::holes::disable();
     client::render::disable();
@@ -116,6 +124,7 @@ bool TaczMod::disable() {
     client::bullet::disable();
     client::probe::disable();
 #endif
+    server::workbench::disable();
     server::refit::disable();
     server::shooter::disable();
     server::hitinput::disable();

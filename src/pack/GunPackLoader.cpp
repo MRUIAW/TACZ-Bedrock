@@ -115,7 +115,9 @@ std::map<ResourceId, RawFile> collect(
 } // namespace
 
 std::unique_ptr<PackSource> openFolderPack(fs::path const& root) {
-    return std::make_unique<FolderPack>(root, toUtf8(root.filename()));
+    std::error_code ec;
+    auto            resolved = fs::canonical(root, ec);
+    return std::make_unique<FolderPack>(ec ? root : resolved, toUtf8(root.filename()));
 }
 
 std::string validateGun(GunIndexData const& index, GunData& data) {
@@ -161,6 +163,7 @@ void GunPackRegistry::clear() {
     mGunDisplays.clear();
     mParticleDefinitions.clear();
     mAmmoSlots.clear(); mAmmoShells.clear(); mLanguages.clear(); mLanguageOrigins.clear(); mPackDisplayNames.clear();
+    mPackInfos.clear(); mRecipes.clear(); mRecipeFilters.clear(); mBlocks.clear();
     mDataScripts.clear();
     mAssetScripts.clear();
     mAssetPaths.clear();
@@ -354,6 +357,7 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
                 auto text=readFile(file,ResourceLookup::Direct); if (!text) continue;
                 auto info=parseJsonText(*text);
                 if (auto name=info.find("name");name!=info.end() && name->is_string()) mPackDisplayNames[ns]=name->get<std::string>();
+                mPackInfos[ns]=parsePackInfo(info);
             } catch (std::exception const& e) { warn("Invalid pack info "+file+": "+e.what()); }
             continue;
         }
@@ -483,10 +487,58 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
         info(message); // a missing install/uninstall sound only stays silent
         mAttachmentAssetIssues.emplace(id,std::move(missing));
     }
+    // Workbench recipes, multi-pack merged recipe filters, and block definitions.
+    for (auto& [id, file] : collect(*this, "data/", "recipes", ".json", warn)) {
+        try {
+            if (auto recipe = parseWorkbenchRecipe(id, parseJsonText(file.text), file.pack)) {
+                mRecipes.emplace(id, std::move(*recipe));
+            }
+        } catch (std::exception const& e) {
+            warn("Failed to load recipe " + id.toString() + ": " + e.what());
+        }
+    }
+    for (auto const& file : listFiles("data/")) {
+        auto id = fileToId(file, "data/", "recipe_filters", ".json");
+        if (!id) continue;
+        for (auto const& source : resolve(file, ResourceLookup::ListedStack)) {
+            if (!source.bytes) {
+                warn("Cannot read recipe filter " + source.pack + "/" + file);
+                continue;
+            }
+            try {
+                auto parsed = parseRecipeFilter(parseJsonText(*source.bytes), warn);
+                auto it     = mRecipeFilters.find(*id);
+                if (it == mRecipeFilters.end()) {
+                    mRecipeFilters.emplace(*id, std::move(parsed));
+                } else {
+                    it->second.merge(parsed);
+                }
+            } catch (std::exception const& e) {
+                warn("Invalid recipe filter " + source.pack + "/" + file + ": " + e.what());
+            }
+        }
+    }
+    auto blockData  = parseAll("data/", "data/blocks", parseBlockData);
+    auto blockIndex = parseAll("data/", "index/blocks", parseBlockIndex);
+    for (auto& [id, entry] : blockIndex) {
+        auto& [index, packName] = entry;
+        BlockData data;
+        if (index.data) {
+            if (auto it = blockData.find(*index.data); it != blockData.end()) {
+                data = it->second.first;
+            } else {
+                warn("Block " + id.toString() + ": there is no corresponding data file");
+                continue;
+            }
+        }
+        mBlocks.emplace(id, BlockEntry{id, std::move(index), std::move(data), std::move(packName)});
+    }
+
     info(
         "Loaded " + std::to_string(mGuns.size()) + " gun(s), " + std::to_string(mAmmo.size()) + " ammo type(s), "
         + std::to_string(mAttachments.size()) + " attachment(s), " + std::to_string(mVariants.size()) + " variant(s), "
-        + std::to_string(mSlotAdapters.size()) + " slot adapter(s), " + std::to_string(mDataScripts.size()) + " gun logic script(s)"
+        + std::to_string(mSlotAdapters.size()) + " slot adapter(s), " + std::to_string(mRecipes.size()) + " recipe(s), "
+        + std::to_string(mBlocks.size()) + " block(s), " + std::to_string(mDataScripts.size()) + " gun logic script(s)"
     );
 }
 
@@ -535,6 +587,26 @@ std::vector<SlotAdapterEntry const*> GunPackRegistry::slotAdaptersFor(ResourceId
 GunDisplay const* GunPackRegistry::gunDisplay(ResourceId const& id) const {
     auto it = mGunDisplays.find(id);
     return it == mGunDisplays.end() ? nullptr : &it->second;
+}
+
+WorkbenchRecipe const* GunPackRegistry::recipe(ResourceId const& id) const {
+    auto it = mRecipes.find(id);
+    return it == mRecipes.end() ? nullptr : &it->second;
+}
+
+RecipeFilter const* GunPackRegistry::recipeFilter(ResourceId const& id) const {
+    auto it = mRecipeFilters.find(id);
+    return it == mRecipeFilters.end() ? nullptr : &it->second;
+}
+
+BlockEntry const* GunPackRegistry::block(ResourceId const& id) const {
+    auto it = mBlocks.find(id);
+    return it == mBlocks.end() ? nullptr : &it->second;
+}
+
+PackInfo const* GunPackRegistry::packInfo(std::string const& ns) const {
+    auto it = mPackInfos.find(ns);
+    return it == mPackInfos.end() ? nullptr : &it->second;
 }
 
 std::optional<std::string> GunPackRegistry::readFile(std::string_view path) const {

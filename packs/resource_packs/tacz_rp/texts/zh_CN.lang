@@ -18,3 +18,4 @@ itemGroup.name.tacz_extended_mag=TACZ | 扩容弹匣
 itemGroup.name.tacz_laser=TACZ | 激光指示器
 itemGroup.name.tacz_attachment_other=TACZ | 其他配件
 itemGroup.name.tacz_ammo=TACZ | 弹药
+tile.tacz:gun_smith_table.name=枪械工作台

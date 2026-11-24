@@ -18,3 +18,4 @@ itemGroup.name.tacz_extended_mag=TACZ | Extended Mag
 itemGroup.name.tacz_laser=TACZ | Laser
 itemGroup.name.tacz_attachment_other=TACZ | Other Attachments
 itemGroup.name.tacz_ammo=TACZ | Ammo
+tile.tacz:gun_smith_table.name=Gun Smith Table

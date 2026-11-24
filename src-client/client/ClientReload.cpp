@@ -16,6 +16,7 @@
 #include "client/render/GunRenderer.h"
 #include "client/sound/GunSound.h"
 #include "client/ui/GunHud.h"
+#include "client/ui/GunSmithTableScreen.h"
 #include "client/ui/RefitScreen.h"
 #include "mod/TaczMod.h"
 #include "nbt/PackItem.h"
@@ -30,6 +31,7 @@ ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); 
 
 void invalidateCachesOnClientThread() {
     refit::onPackReload();
+    workbench::onPackReload();
     anim::clear();
     sound::clear();
     holes::clear();

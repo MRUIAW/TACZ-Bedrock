@@ -125,5 +125,21 @@
   "gui.tacz.gun_refit.property_diagrams.pierce": "Pierce",
   "gui.tacz.gun_refit.property_diagrams.sprint_time": "SPT",
   "gui.tacz.gun_refit.property_diagrams.ammo_speed": "Ammo Speed",
-  "gui.tacz.gun_refit.property_diagrams.weight": "Weight"
+  "gui.tacz.gun_refit.property_diagrams.weight": "Weight",
+  "block.tacz.gun_smith_table": "Gun Smith Table",
+  "gui.tacz.gun_smith_table.preview": "Preview",
+  "gui.tacz.gun_smith_table.ingredient": "Ingredient: ",
+  "gui.tacz.gun_smith_table.craft": "Craft",
+  "gui.tacz.gun_smith_table.count": "Count: %d",
+  "gui.tacz.gun_smith_table.license": "§nLicense§r: ",
+  "gui.tacz.gun_smith_table.authors": "§nAuthors§r: ",
+  "gui.tacz.gun_smith_table.date": "§nDate:§r ",
+  "gui.tacz.gun_smith_table.error": "Error",
+  "gui.tacz.gun_smith_table.error.id": "ID: %s",
+  "gui.tacz.gun_smith_table.filter": "Filter",
+  "gui.tacz.gun_smith_table.filter.all": "Select All",
+  "gui.tacz.gun_smith_table.filter.handgun": "By Item In Hand",
+  "gui.tacz.gun_smith_table.filter.search": "Search...",
+  "gui.tacz.gun_smith_table.filter.hand.empty": "No matching recipes\nHeld item filter is on",
+  "gui.tacz.gun_smith_table.filter.hand.clear": "Clear held filter"
 }

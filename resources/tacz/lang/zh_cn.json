@@ -125,5 +125,21 @@
   "gui.tacz.gun_refit.property_diagrams.sprint_time": "跑射延迟",
   "gui.tacz.gun_refit.property_diagrams.unknown": "未知",
   "gui.tacz.gun_refit.property_diagrams.weight": "重量",
-  "gui.tacz.gun_refit.property_diagrams.yaw": "水平后坐力"
+  "gui.tacz.gun_refit.property_diagrams.yaw": "水平后坐力",
+  "block.tacz.gun_smith_table": "枪械工作台",
+  "gui.tacz.gun_smith_table.preview": "预览",
+  "gui.tacz.gun_smith_table.ingredient": "材料：",
+  "gui.tacz.gun_smith_table.craft": "制造",
+  "gui.tacz.gun_smith_table.count": "数量：%d",
+  "gui.tacz.gun_smith_table.license": "§n许可证§r：",
+  "gui.tacz.gun_smith_table.authors": "§n作者§r：",
+  "gui.tacz.gun_smith_table.date": "§n日期§r：",
+  "gui.tacz.gun_smith_table.error": "错误",
+  "gui.tacz.gun_smith_table.error.id": "ID：%s",
+  "gui.tacz.gun_smith_table.filter": "过滤器",
+  "gui.tacz.gun_smith_table.filter.all": "全选",
+  "gui.tacz.gun_smith_table.filter.handgun": "按手中物品",
+  "gui.tacz.gun_smith_table.filter.search": "搜索...",
+  "gui.tacz.gun_smith_table.filter.hand.empty": "没有匹配配方\n手持物品筛选已开启",
+  "gui.tacz.gun_smith_table.filter.hand.clear": "取消手持筛选"
 }

@@ -11,6 +11,7 @@
 #include "net/UnloadPackets.h"
 #include "net/MeleePackets.h"
 #include "net/RefitPackets.h"
+#include "net/WorkbenchPackets.h"
 
 namespace tacz::net {
 using ll::network::PacketSide;
@@ -46,4 +47,10 @@ static_assert(MeleeRequestPacket::Side == PacketSide::Server && MeleeRequestPack
 static_assert(MeleeActionPacket::Side == PacketSide::Client && MeleeActionPacket::Optional);
 static_assert(MeleeRequestPacket::PacketVersion == gun::melee::Revision && gun::melee::Revision == 1);
 static_assert(MeleeActionPacket::PacketVersion == MeleeRequestPacket::PacketVersion);
+static_assert(WorkbenchOpenPacket::Side == PacketSide::Client && WorkbenchOpenPacket::Optional);
+static_assert(WorkbenchCraftRequestPacket::Side == PacketSide::Server && WorkbenchCraftRequestPacket::Optional);
+static_assert(WorkbenchCraftResultPacket::Side == PacketSide::Client && WorkbenchCraftResultPacket::Optional);
+static_assert(WorkbenchOpenPacket::PacketVersion == gun::workbench::ProtocolRevision && gun::workbench::ProtocolRevision == 1);
+static_assert(WorkbenchCraftRequestPacket::PacketVersion == WorkbenchOpenPacket::PacketVersion);
+static_assert(WorkbenchCraftResultPacket::PacketVersion == WorkbenchOpenPacket::PacketVersion);
 } // namespace tacz::net
