@@ -90,17 +90,26 @@ struct OverrideRegistry {
 
 struct Config {
     bool enableCrawl = true;
-    bool enableCrawlWithoutGun = true;
-    bool holdToCrawl = false;
+    bool enableCrawlWithoutGun = false;
+    bool holdToCrawl = true;
     bool keyEnabled = true;
     unload::KeyBinding crawlKey{'C', 0};
+    int configVersion = 2;
 
     std::string keyText() const { return keyEnabled ? crawlKey.text() : "Disabled"; }
 };
 
+inline constexpr bool matchesCrawlKey(unload::KeyBinding const& binding, int code, unsigned heldModifiers) noexcept {
+    return code == binding.key && (heldModifiers & binding.modifiers) == binding.modifiers;
+}
+
 inline Config parseConfig(nlohmann::json const& raw) {
     Config out;
     if (!raw.is_object()) return out;
+    int rawVersion = 0;
+    if (auto it = raw.find("configVersion"); it != raw.end() && it->is_number_integer()) {
+        rawVersion = it->get<int>();
+    }
     if (auto it = raw.find("enableCrawl"); it != raw.end() && it->is_boolean()) {
         out.enableCrawl = it->get<bool>();
     }
@@ -120,11 +129,19 @@ inline Config parseConfig(nlohmann::json const& raw) {
             out.crawlKey = *parsed;
         }
     }
+    bool const exactV1Defaults =
+        rawVersion < 2 && out.enableCrawl && out.enableCrawlWithoutGun && !out.holdToCrawl;
+    if (exactV1Defaults) {
+        out.enableCrawlWithoutGun = false;
+        out.holdToCrawl = true;
+    }
+    out.configVersion = rawVersion > 2 ? rawVersion : 2;
     return out;
 }
 
 inline void applyConfigToJson(nlohmann::json& json, Config const& cfg) {
     if (!json.is_object()) json = nlohmann::json::object();
+    json["configVersion"] = cfg.configVersion;
     json["enableCrawl"] = cfg.enableCrawl;
     json["enableCrawlWithoutGun"] = cfg.enableCrawlWithoutGun;
     json["holdToCrawl"] = cfg.holdToCrawl;

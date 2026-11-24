@@ -1112,3 +1112,68 @@ TEST_CASE("Gun display rejects short and non-numeric transform scale arrays") {
         CHECK_THROWS_AS(pack::parseGunDisplay(pack::parseJsonText(json)), pack::ParseError);
     }
 }
+
+TEST_CASE("SlungBodyPose crawling and swimming match Bedrock prone transform in 3P world and PaperDoll") {
+    constexpr glm::vec3 feetRelCamera(1.5f, -2.f, 0.75f);
+    constexpr pack::LayerGunShow hk416dOffhand{{3.f, 20.f, 3.5f}, {0.f, 0.f, 60.f}, {0.5f, 0.5f, 0.5f}};
+
+    // Default SlungBodyPose matches bool sneaking overloads.
+    for (bool sneaking : {false, true}) {
+        model::SlungBodyPose const pose{.sneaking = sneaking};
+        checkMatrix(
+            model::layerGunShowInModelSpace(pose, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale),
+            model::layerGunShowInModelSpace(sneaking, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale));
+        checkMatrix(
+            model::offhandGunShowTransform(feetRelCamera, 35.f, pose, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale),
+            model::offhandGunShowTransform(feetRelCamera, 35.f, sneaking, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale));
+    }
+
+    auto referenceProneOffhand = [&](float bodyYawDeg, float swimAmount, float pitchDeg) {
+        auto m = glm::translate(glm::mat4(1.f), feetRelCamera);
+        m = glm::rotate(m, glm::radians(180.f - bodyYawDeg), {0.f, 1.f, 0.f});
+        m = glm::scale(m, glm::vec3(model::ThirdPersonPlayerScale));
+        float const pRad = glm::radians(pitchDeg);
+        m = glm::translate(m, {0.f, (std::sin(pRad) * 17.f + 5.f) * swimAmount / 16.f, (std::cos(pRad) * 17.f) * swimAmount / 16.f});
+        m = glm::rotate(m, glm::radians(-(90.f + pitchDeg) * swimAmount), {1.f, 0.f, 0.f});
+        m = glm::scale(m, {-1.f, -1.f, 1.f});
+        m = glm::translate(m, {0.f, -1.501f, 0.f});
+        m = glm::translate(m, {-hk416dOffhand.pos[0] / 16.f, 1.5f - hk416dOffhand.pos[1] / 16.f, hk416dOffhand.pos[2] / 16.f});
+        m = glm::scale(m, {-hk416dOffhand.scale[0], -hk416dOffhand.scale[1], hk416dOffhand.scale[2]});
+        m = glm::rotate(m, glm::radians(hk416dOffhand.rotate[2]), {0.f, 0.f, 1.f});
+        m = glm::rotate(m, glm::radians(hk416dOffhand.rotate[1]), {0.f, 1.f, 0.f});
+        return glm::rotate(m, glm::radians(hk416dOffhand.rotate[0]), {1.f, 0.f, 0.f});
+    };
+
+    // Pure crawling ignores pitchDeg (horizontal prone).
+    model::SlungBodyPose const crawlPose{.sneaking = true, .crawling = true, .swimming = false, .swimAmount = 1.f, .pitchDeg = 42.f};
+    auto const crawlWorld = model::offhandGunShowTransform(feetRelCamera, 0.f, crawlPose, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale);
+    checkFinitePlacement(crawlWorld);
+    checkMatrix(crawlWorld, referenceProneOffhand(0.f, 1.f, 0.f), 1e-5);
+    auto const standingWorld = model::offhandGunShowTransform(feetRelCamera, 0.f, false, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale);
+    CHECK(crawlWorld[3].y < standingWorld[3].y);
+
+    // Swimming uses clamped pitchDeg and partial swimAmount blend.
+    model::SlungBodyPose const swimPose{.crawling = false, .swimming = true, .swimAmount = 0.5f, .pitchDeg = 30.f};
+    auto const swimWorld = model::offhandGunShowTransform(feetRelCamera, 90.f, swimPose, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale);
+    checkFinitePlacement(swimWorld);
+    checkMatrix(swimWorld, referenceProneOffhand(90.f, 0.5f, 30.f), 1e-5);
+
+    // Non-finite swimAmount and pitchDeg sanitize cleanly without NaNs.
+    constexpr auto inf = std::numeric_limits<float>::infinity();
+    model::SlungBodyPose const badSwim{.crawling = false, .swimming = true, .swimAmount = std::numeric_limits<float>::quiet_NaN(), .pitchDeg = inf};
+    checkMatrix(
+        model::layerGunShowInModelSpace(badSwim, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale),
+        model::layerGunShowInModelSpace(false, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale));
+    model::SlungBodyPose const badPitch{.crawling = false, .swimming = true, .swimAmount = 2.f, .pitchDeg = inf};
+    checkMatrix(
+        model::offhandGunShowTransform(feetRelCamera, 0.f, badPitch, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale),
+        referenceProneOffhand(0.f, 1.f, 0.f), 1e-5);
+
+    // PaperDoll: HUD mini-player uses SlungBodyPose while upright Inventory PaperDoll stays upright.
+    auto const hudEntry = glm::scale(glm::translate(glm::mat4(1.f), {60.f, 80.f, 10.f}), {-15.f, 15.f, 15.f});
+    auto const hudRoot = model::paperDollPlayerModelRoot(hudEntry, {0.f, 0.f, 0.f}, 0.f);
+    auto const hudUpright = hudRoot * model::layerGunShowInModelSpace(model::SlungBodyPose{}, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale);
+    auto const hudCrawling = hudRoot * model::layerGunShowInModelSpace(crawlPose, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale);
+    checkFinitePlacement(hudCrawling);
+    CHECK(hudCrawling[3].y < hudUpright[3].y);
+}

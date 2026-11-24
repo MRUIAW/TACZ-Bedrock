@@ -4,6 +4,7 @@
 #include "server/CrawlIntent.h"
 #include "gun/CrawlIntent.h"
 #include "debug/CrawlProbe.h"
+#include "net/CrawlConfigPacket.h"
 #include "net/CrawlIntentPacket.h"
 #include "nbt/GunItem.h"
 #include "mod/TaczMod.h"
@@ -28,10 +29,18 @@ namespace {
 namespace c=gun::crawlintent;
 using Scope=gun::crawltrial::Scope;
 std::atomic<bool> enabled{true};
+std::atomic<bool> overrideActive{false};
 std::mutex mutex;
 c::Input input;
 Scope bound;
-bool sent=false,withoutGun=true,wasActive=false;
+c::Config localConfig{};
+struct ServerConfigOverride {
+    bool enableCrawl = true;
+    bool enableCrawlWithoutGun = false;
+};
+std::optional<ServerConfigOverride> serverConfig;
+bool sent=false,withoutGun=false,wasActive=false;
+unsigned requiredModifiers=0;
 struct Key { bool down,eligible; };
 std::deque<Key> keys;
 gun::crawltrial::diagnostics::IntentLogBudget budget;
@@ -39,6 +48,12 @@ debug::crawlprobe::ProcessRate processRate;
 uint64_t sequence=0,completedTick=0,lastState=0;
 uint64_t now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
+unsigned liveModifiers() noexcept {
+    auto held=[](int code) { return (GetKeyState(code)&0x8000)!=0; };
+    return (held(VK_LMENU)||held(VK_RMENU) ? gun::unload::Alt : 0u)
+        | (held(VK_LCONTROL)||held(VK_RCONTROL) ? gun::unload::Ctrl : 0u)
+        | (held(VK_LSHIFT)||held(VK_RSHIFT) ? gun::unload::Shift : 0u);
+}
 Scope current() {
     auto world=shooter::worldToken(); if (!world) return {};
     auto client=ll::service::getClientInstance(); if (!client || !shooter::ownsClient(&*client)) return {};
@@ -62,19 +77,55 @@ bool send(bool desired,char const* reason) {
     log("send",fmt::format("packetDesired={} reason={}",desired,reason)); return true;
 }
 void release(char const* reason) {
+    overrideActive.store(false,std::memory_order_release);
     server::crawlintent::setClientCrawlOverride(0,0,false);
     if (sent || input.desired) send(false,reason);
     sent=false; input.clear(); keys.clear();
 }
+void applyEffectiveConfigLocked() {
+    bool const effEnable=serverConfig ? serverConfig->enableCrawl : localConfig.enableCrawl;
+    bool const effWithoutGun=serverConfig ? serverConfig->enableCrawlWithoutGun : localConfig.enableCrawlWithoutGun;
+    withoutGun=effWithoutGun;
+    bool const effActive=effEnable && localConfig.keyEnabled;
+    enabled.store(effActive,std::memory_order_relaxed);
+    if (!effActive) {
+        overrideActive.store(false,std::memory_order_release);
+        server::crawlintent::setClientCrawlOverride(0,0,false);
+        if (sent || input.desired) send(false,"server-config-disable");
+        sent=false; input.clear(); keys.clear();
+        wasActive=false;
+    }
+}
+class CrawlConfigHandler final : public ll::network::PacketHandlerBase<CrawlConfigHandler,net::CrawlConfigPacket> {
+public:
+    void handlePacket(NetworkIdentifier const&,NetEventCallback&,ll::network::PacketSide side,net::CrawlConfigPacket const& packet) const {
+        if (side!=ll::network::PacketSide::Client) return;
+        bool localHold=false;
+        std::string localKey;
+        {
+            std::lock_guard lock(mutex);
+            serverConfig=ServerConfigOverride{packet.enableCrawl,packet.enableCrawlWithoutGun};
+            applyEffectiveConfigLocked();
+            localHold=localConfig.holdToCrawl;
+            localKey=localConfig.keyText();
+        }
+        logger().info("[crawl-intent] synced server crawl config enableCrawl={} enableCrawlWithoutGun={} localHoldToCrawl={} localKey={}",
+            packet.enableCrawl,packet.enableCrawlWithoutGun,localHold,localKey);
+    }
+};
 } // namespace
 
 void enable() {
     auto cfg=server::crawlintent::config();
     shooter::configureCrawlKey(cfg.keyText());
+    overrideActive.store(false,std::memory_order_release);
     {
         std::lock_guard lock(mutex);
+        localConfig=cfg;
+        serverConfig.reset();
         input={};
         input.hold=cfg.holdToCrawl;
+        requiredModifiers=cfg.crawlKey.modifiers;
         withoutGun=cfg.enableCrawlWithoutGun;
         keys.clear();
         bound={};
@@ -91,8 +142,11 @@ void enable() {
 
 void disable() {
     enabled.store(false,std::memory_order_relaxed);
+    overrideActive.store(false,std::memory_order_release);
     std::lock_guard lock(mutex);
     release("disable");
+    serverConfig.reset();
+    withoutGun=localConfig.enableCrawlWithoutGun;
     bound={};
     wasActive=false;
     budget={};
@@ -101,11 +155,34 @@ void disable() {
 
 bool active() { return enabled.load(std::memory_order_relaxed); }
 
+bool isOverrideActive() { return overrideActive.load(std::memory_order_acquire); }
+
 void clear() {
+    overrideActive.store(false,std::memory_order_release);
+    server::crawlintent::setClientCrawlOverride(0,0,false);
+    std::lock_guard lock(mutex);
+    bool const wasEnabled=active();
+    serverConfig.reset();
+    applyEffectiveConfigLocked();
+    if (!wasEnabled && !sent && !input.desired) {
+        keys.clear();
+        bound={};
+        wasActive=false;
+        budget={};
+        return;
+    }
+    release("lifecycle");
+    bound={};
+    wasActive=false;
+    budget={};
+}
+
+void onFocusLost() {
+    overrideActive.store(false,std::memory_order_release);
     server::crawlintent::setClientCrawlOverride(0,0,false);
     if (!active()) return;
     std::lock_guard lock(mutex);
-    release("lifecycle");
+    release("focus-lost");
     bound={};
     wasActive=false;
     budget={};
@@ -129,8 +206,13 @@ void key(bool down,bool eligible,gun::crawltrial::diagnostics::Gates gates) {
     // Resolve a fast release on the next tick too; never let a second edge erase it.
     if (!eligible || (!down && input.hold)) release("key-release-or-gate");
     if (eligible) {
-        if (keys.size()<16) keys.push_back({down,eligible});
-        else release("key-queue-limit");
+        if (!keys.empty() && keys.back().down==down && keys.back().eligible==eligible) {
+            // Coalesce OS key-repeat so holding the crawl key never hits the 16-entry queue limit.
+        } else if (keys.size()<16) {
+            keys.push_back({down,eligible});
+        } else {
+            release("key-queue-limit");
+        }
     }
     if (shouldLog) log("key-event",fmt::format("down={} eligible={} gateReason={}",down,eligible,gates.reason()));
 }
@@ -174,11 +256,16 @@ void tick(Level& level,uint64_t completed) {
         }
     }
     keys.clear();
+    if (input.hold && input.down && requiredModifiers!=0
+        && (liveModifiers() & requiredModifiers)!=requiredModifiers) {
+        release("modifier-release");
+    }
     if (input.hold && input.down && input.key(true,rules.allowed(),completed)) {
         if (!send(input.desired,"hold-tick")) input.clear();
     }
     if (input.desired && !rules.allowed()) release(rules.reason());
     bool const activeOverride=input.desired && rules.allowed();
+    overrideActive.store(activeOverride,std::memory_order_release);
     server::crawlintent::setClientCrawlOverride(
         static_cast<uint32_t>(ec.mRegistry.mId),
         static_cast<uint32_t>(ec.mEntity.mRawId),

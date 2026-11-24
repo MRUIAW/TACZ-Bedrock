@@ -186,30 +186,71 @@ TEST_CASE("crawl input hold releases immediately with cooldown") {
 TEST_CASE("crawl config defaults migrate legacy json and preserve custom keys") {
     auto defaults = c::parseConfig(nlohmann::json::object());
     CHECK(defaults.enableCrawl);
-    CHECK(defaults.enableCrawlWithoutGun);
-    CHECK_FALSE(defaults.holdToCrawl);
+    CHECK_FALSE(defaults.enableCrawlWithoutGun);
+    CHECK(defaults.holdToCrawl);
     CHECK(defaults.keyEnabled);
     CHECK(defaults.crawlKey.key == 'C');
     CHECK(defaults.crawlKey.modifiers == 0);
+    CHECK(defaults.configVersion == 2);
     CHECK(defaults.keyText() == "C");
 
-    // Legacy 0.4.65 config/crawl.json migrates cleanly and preserves extra keys.
-    nlohmann::json legacy = {{"enableCrawl", true}, {"enableCrawlWithoutGun", false}, {"customUserFlag", 7}};
-    auto migrated = c::parseConfig(legacy);
-    CHECK(migrated.enableCrawl);
-    CHECK_FALSE(migrated.enableCrawlWithoutGun);
-    CHECK_FALSE(migrated.holdToCrawl);
-    CHECK(migrated.keyText() == "C");
-    c::applyConfigToJson(legacy, migrated);
-    CHECK(legacy["enableCrawl"] == true);
-    CHECK(legacy["enableCrawlWithoutGun"] == false);
-    CHECK(legacy["holdToCrawl"] == false);
-    CHECK(legacy["crawlKey"] == "C");
-    CHECK(legacy["customUserFlag"] == 7);
+    // Exact unmodified 0.4.155 defaults migrate once to v2 (preserving custom crawlKey & extra keys).
+    nlohmann::json v1Defaults = {
+        {"enableCrawl", true},
+        {"enableCrawlWithoutGun", true},
+        {"holdToCrawl", false},
+        {"crawlKey", "Alt+X"},
+        {"customUserFlag", 7}
+    };
+    auto migratedV1 = c::parseConfig(v1Defaults);
+    CHECK(migratedV1.enableCrawl);
+    CHECK_FALSE(migratedV1.enableCrawlWithoutGun);
+    CHECK(migratedV1.holdToCrawl);
+    CHECK(migratedV1.configVersion == 2);
+    CHECK(migratedV1.keyText() == "Alt+X");
+    c::applyConfigToJson(v1Defaults, migratedV1);
+    CHECK(v1Defaults["configVersion"] == 2);
+    CHECK(v1Defaults["enableCrawl"] == true);
+    CHECK(v1Defaults["enableCrawlWithoutGun"] == false);
+    CHECK(v1Defaults["holdToCrawl"] == true);
+    CHECK(v1Defaults["crawlKey"] == "Alt+X");
+    CHECK(v1Defaults["customUserFlag"] == 7);
 
-    // Custom hold mode and chord key.
-    auto custom = c::parseConfig(nlohmann::json{{"holdToCrawl", true}, {"crawlKey", "Alt+X"}});
-    CHECK(custom.holdToCrawl);
+    // Explicitly user-modified 0.4.155 settings are never overwritten by migration.
+    auto userToggleGunOnly = c::parseConfig(nlohmann::json{
+        {"enableCrawl", true}, {"enableCrawlWithoutGun", false}, {"holdToCrawl", false}
+    });
+    CHECK(userToggleGunOnly.enableCrawl);
+    CHECK_FALSE(userToggleGunOnly.enableCrawlWithoutGun);
+    CHECK_FALSE(userToggleGunOnly.holdToCrawl);
+    CHECK(userToggleGunOnly.configVersion == 2);
+
+    auto userHoldWithoutGun = c::parseConfig(nlohmann::json{
+        {"enableCrawl", true}, {"enableCrawlWithoutGun", true}, {"holdToCrawl", true}
+    });
+    CHECK(userHoldWithoutGun.enableCrawl);
+    CHECK(userHoldWithoutGun.enableCrawlWithoutGun);
+    CHECK(userHoldWithoutGun.holdToCrawl);
+
+    auto userDisabledCrawl = c::parseConfig(nlohmann::json{
+        {"enableCrawl", false}, {"enableCrawlWithoutGun", true}, {"holdToCrawl", false}
+    });
+    CHECK_FALSE(userDisabledCrawl.enableCrawl);
+    CHECK(userDisabledCrawl.enableCrawlWithoutGun);
+    CHECK_FALSE(userDisabledCrawl.holdToCrawl);
+
+    // v2 configs keep old values if the user explicitly opted back into them.
+    auto explicitV2 = c::parseConfig(nlohmann::json{
+        {"configVersion", 2}, {"enableCrawl", true}, {"enableCrawlWithoutGun", true}, {"holdToCrawl", false}
+    });
+    CHECK(explicitV2.enableCrawl);
+    CHECK(explicitV2.enableCrawlWithoutGun);
+    CHECK_FALSE(explicitV2.holdToCrawl);
+    CHECK(explicitV2.configVersion == 2);
+
+    // Custom toggle mode and chord key.
+    auto custom = c::parseConfig(nlohmann::json{{"holdToCrawl", false}, {"crawlKey", "Alt+X"}});
+    CHECK_FALSE(custom.holdToCrawl);
     CHECK(custom.keyEnabled);
     CHECK(custom.crawlKey.key == 'X');
     CHECK(custom.crawlKey.modifiers == tacz::gun::unload::Alt);
@@ -224,10 +265,35 @@ TEST_CASE("crawl config defaults migrate legacy json and preserve custom keys") 
         {"enableCrawl", "yes"}, {"enableCrawlWithoutGun", 123}, {"holdToCrawl", nullptr}, {"crawlKey", "NotAKey"}
     });
     CHECK(malformed.enableCrawl);
-    CHECK(malformed.enableCrawlWithoutGun);
-    CHECK_FALSE(malformed.holdToCrawl);
+    CHECK_FALSE(malformed.enableCrawlWithoutGun);
+    CHECK(malformed.holdToCrawl);
     CHECK(malformed.keyEnabled);
+    CHECK(malformed.configVersion == 2);
     CHECK(malformed.keyText() == "C");
+}
+
+TEST_CASE("crawl key matching tolerates extra held modifiers such as sprint Ctrl or Shift") {
+    using namespace tacz::gun::unload;
+    KeyBinding plainC{'C', 0};
+    CHECK(c::matchesCrawlKey(plainC, 'C', 0));
+    CHECK(c::matchesCrawlKey(plainC, 'C', Ctrl));        // W+Ctrl+C
+    CHECK(c::matchesCrawlKey(plainC, 'C', Shift));       // Shift+C
+    CHECK(c::matchesCrawlKey(plainC, 'C', Alt | Ctrl | Shift));
+    CHECK_FALSE(c::matchesCrawlKey(plainC, 'X', 0));
+    CHECK_FALSE(c::matchesCrawlKey(plainC, 'X', Ctrl));
+
+    KeyBinding altC{'C', Alt};
+    CHECK(c::matchesCrawlKey(altC, 'C', Alt));
+    CHECK(c::matchesCrawlKey(altC, 'C', Alt | Ctrl));
+    CHECK(c::matchesCrawlKey(altC, 'C', Alt | Shift));
+    CHECK_FALSE(c::matchesCrawlKey(altC, 'C', 0));
+    CHECK_FALSE(c::matchesCrawlKey(altC, 'C', Ctrl));
+
+    KeyBinding chordX{'X', Ctrl | Shift};
+    CHECK(c::matchesCrawlKey(chordX, 'X', Ctrl | Shift));
+    CHECK(c::matchesCrawlKey(chordX, 'X', Alt | Ctrl | Shift));
+    CHECK_FALSE(c::matchesCrawlKey(chordX, 'X', Ctrl));
+    CHECK_FALSE(c::matchesCrawlKey(chordX, 'X', Shift));
 }
 
 TEST_CASE("crawl intent detailed and heartbeat budgets are bounded independently") {

@@ -51,6 +51,11 @@
 #include "mc/deps/core/resource/ResourceLocation.h"
 #include "mc/deps/core/renderer/RenderMaterialInfo.h"
 #include "mc/deps/core/string/HashedString.h"
+#include "mc/deps/ecs/gamerefs_entity/EntityContext.h"
+#include "mc/entity/components/ActorRotationComponent.h"
+#include "mc/entity/components/SwimAmountComponent.h"
+#include "mc/util/MolangScriptArg.h"
+#include "mc/util/MolangVariableMap.h"
 #include "mc/deps/core_graphics/ImageBuffer.h"
 #include "mc/deps/core_graphics/TextureSetLayerType.h"
 #include "mc/deps/core_graphics/enums/PrimitiveMode.h"
@@ -2591,9 +2596,27 @@ void logDroppedDraw(char const* kind, std::string const& id, float bob) {
 }
 
 struct PaperDollSlungPlacement {
-    glm::mat4 modelRoot;
-    float     prevDiff = -1.f;
+    glm::mat4            modelRoot;
+    model::SlungBodyPose bodyPose{};
+    float                prevDiff = -1.f;
 };
+
+model::SlungBodyPose readSlungBodyPose(Actor const& actor, float alpha) {
+    float const t = std::isfinite(alpha) ? std::clamp(alpha, 0.f, 1.f) : 0.f;
+    bool const sneaking = actor.isSneaking() && !actor.isSleeping();
+    bool const crawling = actor.isCrawling();
+    bool const swimming = actor.isSwimming();
+    auto const& ec = actor.getEntityContext();
+    float swimAmount = (crawling || swimming) ? 1.f : 0.f;
+    if (auto c = ec.tryGetComponent<SwimAmountComponent>()) {
+        swimAmount = std::lerp(float(c->mSwimAmountPrev), float(c->mSwimAmount), t);
+    }
+    float pitchDeg = actor.getRotation().x;
+    if (auto rot = ec.tryGetComponent<ActorRotationComponent>()) {
+        pitchDeg = std::lerp(rot->mRotPrev->x, rot->mRot->x, t);
+    }
+    return {sneaking, crawling, swimming, swimAmount, pitchDeg};
+}
 
 bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor* entity,
     ItemStackBase const& item, bool posAndRotSetByJSON, ItemContextFlags itemFlags, bool useMatrixAsIs,
@@ -2701,7 +2724,7 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             if (hotbarSlot && !visual->hotbarShow.contains(*hotbarSlot)) return false;
             auto const& show = hotbarSlot ? visual->hotbarShow.at(*hotbarSlot) : visual->offhandShow;
             placement = paperDollSlung->modelRoot
-                * model::layerGunShowInModelSpace(entity->isSneaking(), show.pos, show.rotate, show.scale)
+                * model::layerGunShowInModelSpace(paperDollSlung->bodyPose, show.pos, show.rotate, show.scale)
                 * model::fixedPlacement(visual->model, visual->fixedScale);
         } else if (slung) {
             float alpha = context.mFrameAlpha;
@@ -2711,8 +2734,9 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             float feetY = entity->getAABB().min.y + (position.y - entity->getPosition().y);
             glm::vec3 feet{position.x - camera.x, feetY - camera.y, position.z - camera.z};
             auto const& show = hotbarSlot ? visual->hotbarShow.at(*hotbarSlot) : visual->offhandShow;
-            placement = model::offhandGunShowTransform(feet, entity->getInterpolatedBodyRot(alpha), entity->isSneaking(),
-                show.pos, show.rotate, show.scale) * model::fixedPlacement(visual->model, visual->fixedScale);
+            placement = model::offhandGunShowTransform(feet, entity->getInterpolatedBodyRot(alpha),
+                readSlungBodyPose(*entity, alpha), show.pos, show.rotate, show.scale)
+                * model::fixedPlacement(visual->model, visual->fixedScale);
         } else {
             placement = model::thirdPersonJavaHandMatrix(rawTop)
                 * model::thirdPersonPlacement(visual->model, visual->thirdPersonScale);
@@ -3300,7 +3324,16 @@ void drawPaperDollSlungGuns(BaseActorRenderContext& renderContext, ActorRenderDa
     float const bodyYaw = player.getInterpolatedBodyRot(alpha);
     auto const dmgGlide = ActorRenderData::getDamageOrGlidingXYRotation(player, alpha, false);
     auto const modelRoot = model::paperDollPlayerModelRoot(entryMatrix, {pos.x, pos.y, pos.z}, bodyYaw, dmgGlide);
-    PaperDollSlungPlacement const slungPlacement{modelRoot, compareWithPreviousRenderTransform(player, modelRoot)};
+    HashedString const kIsPaperdoll{"is_paperdoll"};
+    auto const& isPaperdollArg = actorRenderData.mVariables.getMolangVariable(
+        kIsPaperdoll.getHash(), kIsPaperdoll.c_str());
+    bool const isInventoryPaperdoll = isPaperdollArg.mType == MolangScriptArgType::Float
+        && float(isPaperdollArg.mPOD.mFloat) > 0.5f;
+    model::SlungBodyPose const bodyPose = isInventoryPaperdoll
+        ? model::SlungBodyPose{}
+        : readSlungBodyPose(player, alpha);
+    PaperDollSlungPlacement const slungPlacement{
+        modelRoot, bodyPose, compareWithPreviousRenderTransform(player, modelRoot)};
 
     auto& renderer = renderContext.mItemInHandRenderer;
     auto const& offhand = player.getOffhandSlot();

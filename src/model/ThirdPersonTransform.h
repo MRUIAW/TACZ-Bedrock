@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -72,10 +73,35 @@ inline constexpr float ThirdPersonPlayerScale = 0.9375f; // 15/16 vanilla player
 inline constexpr float BedrockThirdPersonItemScale = 0.375f; // vanilla 2D held-item scale inside rightItem bone
 inline constexpr glm::vec3 BedrockToJavaHandBoneOffset{-5.f / 16.f, 0.f, 0.f}; // undo +5px inward 2D item shift
 
-inline glm::mat4 layerGunShowInModelSpace(bool sneaking,
+struct SlungBodyPose {
+    bool sneaking = false;
+    bool crawling = false;
+    bool swimming = false;
+    float swimAmount = 0.f;
+    float pitchDeg = 0.f;
+};
+
+inline glm::mat4 layerGunShowInModelSpace(SlungBodyPose const& pose,
     std::array<float, 3> const& pos, std::array<float, 3> const& rotate, std::array<float, 3> const& scale) {
     glm::mat4 matrix(1.f);
-    if (sneaking) {
+    float const s = std::isfinite(pose.swimAmount) ? std::clamp(pose.swimAmount, 0.f, 1.f) : 0.f;
+    if (s > 0.f) {
+        float const pitch = (pose.crawling && !pose.swimming)
+            ? 0.f
+            : (std::isfinite(pose.pitchDeg) ? std::clamp(pose.pitchDeg, -90.f, 90.f) : 0.f);
+        float const pRad = glm::radians(pitch);
+        // Conjugate Bedrock animation.player.crawl/swim into Y-down player model space (C^-1 * T * Rx * C).
+        matrix = glm::translate(matrix, {0.f, 1.501f, 0.f});
+        matrix = glm::scale(matrix, {-1.f, -1.f, 1.f});
+        matrix = glm::translate(matrix, {
+            0.f,
+            (std::sin(pRad) * 17.f + 5.f) * s / 16.f,
+            (std::cos(pRad) * 17.f) * s / 16.f
+        });
+        matrix = glm::rotate(matrix, glm::radians(-(90.f + pitch) * s), {1.f, 0.f, 0.f});
+        matrix = glm::scale(matrix, {-1.f, -1.f, 1.f});
+        matrix = glm::translate(matrix, {0.f, -1.501f, 0.f});
+    } else if (pose.sneaking) {
         // Conjugate Bedrock's vanilla feet-local player.sneaking root pose and body offset
         // into Y-down player model space: (S(-1,-1,1)*T(0,-1.501,0))^-1 * sneak * (S(-1,-1,1)*T(0,-1.501,0)).
         matrix = glm::translate(matrix, {0, 1.501f, 0});
@@ -94,7 +120,12 @@ inline glm::mat4 layerGunShowInModelSpace(bool sneaking,
     return glm::rotate(matrix, glm::radians(rotate[0]), {1, 0, 0});
 }
 
-inline glm::mat4 offhandGunShowTransform(glm::vec3 entityFeetRelCamera, float bodyYawDeg, bool sneaking,
+inline glm::mat4 layerGunShowInModelSpace(bool sneaking,
+    std::array<float, 3> const& pos, std::array<float, 3> const& rotate, std::array<float, 3> const& scale) {
+    return layerGunShowInModelSpace(SlungBodyPose{.sneaking = sneaking}, pos, rotate, scale);
+}
+
+inline glm::mat4 offhandGunShowTransform(glm::vec3 entityFeetRelCamera, float bodyYawDeg, SlungBodyPose const& pose,
     std::array<float, 3> const& pos, std::array<float, 3> const& rotate, std::array<float, 3> const& scale) {
     auto matrix = glm::translate(glm::mat4(1.f), entityFeetRelCamera);
     matrix = glm::rotate(matrix, glm::radians(180.f - bodyYawDeg), {0, 1, 0});
@@ -103,7 +134,12 @@ inline glm::mat4 offhandGunShowTransform(glm::vec3 entityFeetRelCamera, float bo
     // translation to (pos.x/16, pos.y/16 + 0.001, pos.z/16) above the feet.
     matrix = glm::scale(matrix, {-1, -1, 1});
     matrix = glm::translate(matrix, {0, -1.501f, 0});
-    return matrix * layerGunShowInModelSpace(sneaking, pos, rotate, scale);
+    return matrix * layerGunShowInModelSpace(pose, pos, rotate, scale);
+}
+
+inline glm::mat4 offhandGunShowTransform(glm::vec3 entityFeetRelCamera, float bodyYawDeg, bool sneaking,
+    std::array<float, 3> const& pos, std::array<float, 3> const& rotate, std::array<float, 3> const& scale) {
+    return offhandGunShowTransform(entityFeetRelCamera, bodyYawDeg, SlungBodyPose{.sneaking = sneaking}, pos, rotate, scale);
 }
 
 inline glm::mat4 paperDollPlayerModelRoot(glm::mat4 const& entryMatrix, glm::vec3 const& actorRenderPos,

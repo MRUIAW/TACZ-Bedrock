@@ -19,6 +19,8 @@
 #include "mc/client/entity/systems/ClientInputUpdateSystem.h"
 #include "mc/entity/components/MoveInputComponent.h"
 #include "mc/entity/components/RawMoveInputComponent.h"
+#include "mc/deps/vanilla_components/ActorDataFlagComponent.h"
+#include "mc/world/actor/ActorFlags.h"
 #include "mc/network/LoopbackPacketSender.h"
 #include "mc/network/packet/PlayerAuthInputPacket.h"
 #include "mc/network/packet/PlayerActionPacket.h"
@@ -28,12 +30,14 @@
 #include "client/gameplay/ClientShooter.h"
 #include "client/gameplay/ClientRecoil.h"
 #include "client/animation/GunAnimation.h"
+#include "client/CrawlIntent.h"
 #include "client/HitInput.h"
 #include "client/CrawlProbe.h"
 #include "client/CrawlTrial.h"
 #include "model/Aiming.h"
 #include "model/CrawlPitch.h"
 #include "model/SprintInput.h"
+#include "gun/NativeCrawl.h"
 #include "gun/Sprint.h"
 #include "gun/UnloadKey.h"
 #include "gun/MeleeProtocol.h"
@@ -64,9 +68,9 @@ std::atomic<unsigned> togglePresses{0};
 bool holdToAim = true; // read from our own config at enable, before callbacks install
 float screenDistance = 1.33f, sensitivityMultiplier = 1.f;
 model::CrawlPitchLimits crawlPitch;
-std::atomic<uintptr_t> sprintInput{0}, sprintPlayer{0};
-std::atomic<bool> sprintBlocked{false};
-std::atomic<uintptr_t> sprintSender{0};
+std::atomic<uintptr_t> sprintInput{0}, sprintPlayerOwner{0};
+std::atomic<bool> sprintBlocked{false}, crawlTickBlocked{false};
+std::atomic<uintptr_t> sprintSenderOwner{0};
 std::atomic<SubClientId> sprintSubId{};
 std::atomic<uint64_t> rawSprintFiltered{0}, authSprintFiltered{0}, actionSprintFiltered{0};
 std::atomic<uint64_t> nativeResumeOffered{0};
@@ -170,6 +174,13 @@ LL_TYPE_INSTANCE_HOOK(AimSensitivityHook, ll::memory::HookPriority::Normal, Loca
     if (state.world != shooter::worldToken()) { origin(delta); return; }
     origin(Vec2{applied.pitch, applied.yaw});
 }
+bool crawlFlagActive(ActorDataFlagComponent const& flags) noexcept {
+    return gun::nativeCrawl(
+        flags.mValue.test(static_cast<size_t>(ActorFlags::Crawling)),
+        flags.mValue.test(static_cast<size_t>(ActorFlags::Swimming))
+    );
+}
+
 using InputSignature = void (*)(MovementAbilitiesComponent const&, MobEffectsComponent const&, ActorDataFlagComponent const&,
     ActorOwnerComponent&, MoveInputComponent&, Optional<PassengerComponent const>, Optional<WasInWaterFlagComponent const>);
 static_assert(std::is_same_v<decltype(&ClientInputUpdateSystem::inputHandlerUpdatePlayerState), InputSignature>);
@@ -197,11 +208,16 @@ LL_STATIC_HOOK(AimSprintInput, ll::memory::HookPriority::Normal,
     thread_local uintptr_t gateOwner=0;
     auto owner=reinterpret_cast<uintptr_t>(&input);
     if (world!=gateWorld || owner!=gateOwner) { gate={}; gateWorld=world; gateOwner=owner; }
-    bool blocked=sprintBlocked.load();
+    bool const crawlBlocked = crawlintent::isOverrideActive() || crawlFlagActive(flags);
+    crawlTickBlocked.store(crawlBlocked, std::memory_order_release);
+    bool const blocked = sprintBlocked.load() || crawlBlocked;
     auto decision=gate.sample(blocked,input.mRawInputState->mFlagValues->test(static_cast<size_t>(MoveInputState::Flag::SprintDown)),
         input.mFlagValues->test(static_cast<size_t>(MoveInputComponent::Flag::Sprinting)));
     if (!blocked) {
-        if (decision.resumed) ++nativeResumeOffered;
+        if (decision.resumed) {
+            ++nativeResumeOffered;
+            input.mInputState->mFlagValues->set(static_cast<size_t>(MoveInputState::Flag::SprintDown), false);
+        }
         origin(abilities,effects,flags,actor,input,riding,water);
         return;
     }
@@ -222,7 +238,10 @@ LL_STATIC_HOOK(AimSprintRaw,ll::memory::HookPriority::Normal,&ClientInputUpdateS
     RawMoveInputComponent& raw,Optional<SneakingComponent const> sneak,Optional<WasInWaterFlagComponent const> water) {
     origin(abilities,input,flags,raw,sneak,water);
     crawlprobe::input("raw-post-native",input,flags,&raw);
-    if (!shooter::worldToken() || !sprintBlocked.load() || sprintInput.load()!=reinterpret_cast<uintptr_t>(&input)) return;
+    if (!shooter::worldToken() || sprintInput.load()!=reinterpret_cast<uintptr_t>(&input)) return;
+    bool const crawlBlocked = crawlintent::isOverrideActive() || crawlFlagActive(flags);
+    crawlTickBlocked.store(crawlBlocked, std::memory_order_release);
+    if (!sprintBlocked.load() && !crawlBlocked) return;
     auto bit=static_cast<size_t>(MoveInputState::Flag::SprintDown);
     if (raw.mRawInput->mFlagValues->test(bit)) ++rawSprintFiltered;
     raw.mRawInput->mFlagValues->set(bit,false); // separate native prediction consumer
@@ -233,7 +252,10 @@ LL_TYPE_INSTANCE_HOOK(AimSprintPacket,ll::memory::HookPriority::Normal,LoopbackP
     &LoopbackPacketSender::$sendToServer,void,Packet& packet) {
     crawltrial::inject(*static_cast<PacketSender*>(this),packet);
     crawlprobe::packet("send-pre",*static_cast<PacketSender*>(this),packet);
-    if (shooter::worldToken() && sprintPlayer.load() && sprintSender.load()==reinterpret_cast<uintptr_t>(static_cast<PacketSender*>(this))
+    if (shooter::worldToken()
+        && (sprintBlocked.load() || crawlTickBlocked.load() || crawlintent::isOverrideActive())
+        && sprintPlayerOwner.load()
+        && sprintSenderOwner.load()==reinterpret_cast<uintptr_t>(static_cast<PacketSender*>(this))
         && packet.mSenderSubId==sprintSubId.load()) {
         if (packet.getId()==MinecraftPacketIds::PlayerAuthInputPacket) {
             auto& flags=static_cast<PlayerAuthInputPacket&>(packet).mInputData->mContainer;
@@ -257,7 +279,11 @@ LL_TYPE_INSTANCE_HOOK(AimSprintPacket,ll::memory::HookPriority::Normal,LoopbackP
 }
 LL_TYPE_INSTANCE_HOOK(AimSprintState, ll::memory::HookPriority::Normal, LocalPlayer,
     &LocalPlayer::$setSprinting, void, bool value) {
-    if (shooter::worldToken() && sprintPlayer.load() == reinterpret_cast<uintptr_t>(this)) value = false;
+    if (shooter::worldToken()
+        && (sprintBlocked.load() || crawlTickBlocked.load() || crawlintent::isOverrideActive())
+        && sprintPlayerOwner.load() == reinterpret_cast<uintptr_t>(this)) {
+        value = false;
+    }
     origin(value);
 }
 LL_TYPE_INSTANCE_HOOK(AimFocusHook, ll::memory::HookPriority::Normal, MinecraftGame,
@@ -297,6 +323,7 @@ void handoff(bool switchedToGun, bool gameplay) {
 }
 bool nativeSprintIntent(LocalPlayer& player) {
     if (!shooter::worldToken() || focusReset.load()) return false;
+    if (gun::nativeCrawl(player.isCrawling(), player.isSwimming()) || crawlintent::isOverrideActive()) return false;
     auto input = player.getEntityContext().tryGetComponent<MoveInputComponent>();
     // Existing input hook restores this native latch after its temporary mask.
     // RawMoveInput/auth packet bits are separate, already-filtered consumers.
@@ -359,13 +386,15 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     // LocalPlayerSprint.java:27-29: synced intent, not target/progress>0. Keep
     // native/input/wire latch gates even while local put-away disallows ADS.
     bool blockSprint = gun::blocksSprint(stopSprint, shooter::syncedIsAiming(), reload);
-    sprintPlayer = blockSprint ? reinterpret_cast<uintptr_t>(&player) : 0;
+    bool const crawlBlocked = crawlintent::isOverrideActive()
+        || gun::nativeCrawl(player.isCrawling(), player.isSwimming());
     auto input = player.getEntityContext().tryGetComponent<MoveInputComponent>();
-    sprintInput = (usable || blockSprint) && input ? reinterpret_cast<uintptr_t>(&*input) : 0;
-    sprintBlocked=blockSprint;
-    sprintSender=blockSprint ? reinterpret_cast<uintptr_t>(&client.getPacketSender()) : 0;
-    sprintSubId=client.getClientSubId();
-    if (blockSprint) player.setSprinting(false);
+    sprintPlayerOwner = gameplay ? reinterpret_cast<uintptr_t>(&player) : 0;
+    sprintInput = gameplay && input ? reinterpret_cast<uintptr_t>(&*input) : 0;
+    sprintBlocked = blockSprint;
+    sprintSenderOwner = gameplay ? reinterpret_cast<uintptr_t>(&client.getPacketSender()) : 0;
+    sprintSubId = client.getClientSubId();
+    if (blockSprint || crawlBlocked) player.setSprinting(false);
     static auto sprintLogAt=Clock::now();
     if (now-sprintLogAt>=std::chrono::seconds(1)) {
         auto raw=rawSprintFiltered.exchange(0),auth=authSprintFiltered.exchange(0),action=actionSprintFiltered.exchange(0);
@@ -420,9 +449,10 @@ void clear() {
     // clear() may run after teardown: never send into a retired world; server cleanup
     // covers disconnect/world stop. Active-session selection/life changes publish releases above.
     shootSprintIntent = {};
-    sprintInput = sprintPlayer = 0;
+    sprintInput = sprintPlayerOwner = 0;
     sprintBlocked=false;
-    sprintSender=0;
+    crawlTickBlocked=false;
+    sprintSenderOwner=0;
     rawSprintFiltered=authSprintFiltered=actionSprintFiltered=0;
     nativeResumeOffered=0;
     resetPhysical();

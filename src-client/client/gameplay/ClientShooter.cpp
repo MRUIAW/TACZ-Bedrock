@@ -52,6 +52,7 @@
 #include "client/HitInput.h"
 #include "client/CrawlProbe.h"
 #include "client/CrawlTrial.h"
+#include "gun/CrawlIntent.h"
 #include "client/animation/GunAnimation.h"
 #include "client/animation/ViewTurnInertia.h"
 #include "client/gameplay/ClientAim.h"
@@ -1045,7 +1046,7 @@ void inputFocusLost() {
     std::lock_guard lock(inputhandoff::mutex());
     physicalLeft=false;
     crawltrial::clear();
-    crawlintent::clear();
+    crawlintent::onFocusLost();
     appFocused=false; triggerDown=false; unloadPressed=unloadKeyDown=false;
     meleeInput.clear();
     reloadKeyPressed=fireSelectPressed=inspectPressed=false;
@@ -1142,7 +1143,7 @@ void enable() {
             bool conflict=unloadKey.matches(key,modifiers) || (meleeKey.enabled && meleeKey.matches(key,modifiers));
             bool textboxFocused=event.controller().mTextboxIsFocused;
             bool gameplay=inGameplay();
-            bool matching=crawlKey.matches(key,modifiers);
+            bool matching=gun::crawlintent::matchesCrawlKey(crawlKey,key,modifiers);
             bool eligible=!conflict && (matching || !event.isDown()) && !textboxFocused && gameplay;
             crawlintent::key(event.isDown(),eligible,{conflict,matching ? 0u : modifiers,textboxFocused,gameplay});
         }

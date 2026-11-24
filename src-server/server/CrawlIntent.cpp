@@ -2,9 +2,13 @@
 #include "gun/CrawlIntent.h"
 #include "gun/CrawlObservability.h"
 #include "debug/CrawlProbe.h"
+#include "net/CrawlConfigPacket.h"
 #include "net/CrawlIntentPacket.h"
 #include "nbt/GunItem.h"
 #include "mod/TaczMod.h"
+#include "ll/api/event/EventBus.h"
+#include "ll/api/event/ListenerBase.h"
+#include "ll/api/event/player/PlayerJoinEvent.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/service/Bedrock.h"
 #include "mc/network/ServerNetworkHandler.h"
@@ -70,6 +74,7 @@ gun::crawltrial::diagnostics::IntentLogBudget rejectedBudget;
 uint64_t generation=0;
 c::Config crawlConfig;
 bool bboxHooked=false;
+ll::event::ListenerPtr joinListener;
 
 std::mutex overrideMutex;
 c::OverrideRegistry overrides;
@@ -256,13 +261,23 @@ public:
 } // namespace
 
 void enable() {
+    bool migratedV1Defaults = false;
     {
         std::lock_guard lock(mutex);
         crawlConfig = {};
         try {
             auto path=TaczMod::getInstance().getSelf().getModDir()/"config"/"crawl.json";
             nlohmann::json json=nlohmann::json::object();
-            if (std::ifstream input{path};input) json=nlohmann::json::parse(input);
+            if (std::ifstream input{path};input) {
+                json=nlohmann::json::parse(input);
+                int const rawVer = (json.is_object() && json.contains("configVersion") && json["configVersion"].is_number_integer())
+                    ? json["configVersion"].get<int>() : 0;
+                bool const hadV1Bools = json.is_object()
+                    && json.contains("enableCrawl") && json["enableCrawl"].is_boolean() && json["enableCrawl"].get<bool>()
+                    && json.contains("enableCrawlWithoutGun") && json["enableCrawlWithoutGun"].is_boolean() && json["enableCrawlWithoutGun"].get<bool>()
+                    && json.contains("holdToCrawl") && json["holdToCrawl"].is_boolean() && !json["holdToCrawl"].get<bool>();
+                migratedV1Defaults = rawVer < 2 && hadV1Bools;
+            }
             crawlConfig = c::parseConfig(json);
             c::applyConfigToJson(json, crawlConfig);
             std::filesystem::create_directories(path.parent_path());
@@ -272,6 +287,9 @@ void enable() {
             logger().warn("[crawl-intent] config unavailable: {}",error.what());
         }
     }
+    if (migratedV1Defaults) {
+        logger().info("[crawl-intent] migrated 0.4.155 default config -> configVersion=2 holdToCrawl=true enableCrawlWithoutGun=false");
+    }
     clearAllOverrides();
     hookCalls.store(0, std::memory_order_relaxed);
     firstHitLogged.store(false, std::memory_order_relaxed);
@@ -279,13 +297,27 @@ void enable() {
     if (!bboxHooked) {
         bboxHooked = CrawlBBoxStateHook::hook() == 0;
     }
+    if (!joinListener) {
+        joinListener = ll::event::EventBus::getInstance().emplaceListener<ll::event::PlayerJoinEvent>(
+            [](ll::event::PlayerJoinEvent& event) {
+                auto& player = event.self();
+                if (player.isClientSide()) return;
+                auto const cfg = config();
+                net::CrawlConfigPacket{cfg.enableCrawl, cfg.enableCrawlWithoutGun}.sendTo(player);
+            }
+        );
+    }
     logger().info("[crawl-bbox] PlayerBoundingBoxStateUpdateSystem::tickPlayerBoundingBoxStateUpdateSystem hook={}", bboxHooked);
     auto cfg = config();
-    logger().info("[crawl-intent] config enableCrawl={} enableCrawlWithoutGun={} holdToCrawl={} crawlKey={}",
-        cfg.enableCrawl, cfg.enableCrawlWithoutGun, cfg.holdToCrawl, cfg.keyText());
+    logger().info("[crawl-intent] config version={} enableCrawl={} enableCrawlWithoutGun={} holdToCrawl={} crawlKey={}",
+        cfg.configVersion, cfg.enableCrawl, cfg.enableCrawlWithoutGun, cfg.holdToCrawl, cfg.keyText());
 }
 
 void disable() {
+    if (joinListener) {
+        ll::event::EventBus::getInstance().removeListener(joinListener);
+        joinListener = nullptr;
+    }
     clear();
     clearAllOverrides();
     if (bboxHooked) {
