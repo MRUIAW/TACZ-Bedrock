@@ -38,11 +38,13 @@
 #include "mc/world/level/Level.h"
 #include "mc/world/level/ShapeType.h"
 #include "mc/world/level/block/Block.h"
+#include "mc/world/level/block/TargetBlock.h"
 #include "mc/world/phys/AABB.h"
 #include "mc/world/phys/HitResult.h"
 #include "mc/world/phys/HitResultType.h"
 
 #include "debug/RenderDebug.h"
+#include "gun/BulletBlockHit.h"
 #include "gun/BulletHit.h"
 #include "gun/BulletPhysics.h"
 #include "gun/TracerCounter.h"
@@ -149,7 +151,7 @@ void placeBullet(Actor& actor, Bullet& b, bool final = false) {
     place(actor, b.motion); b.placed = true; ++b.placements;
 }
 void removeActor(Actor& actor, Bullet& b) {
-    placeBullet(actor, b, true); // final authoritative endpoint, even between scheduled placements
+    if (!b.placed) placeBullet(actor, b, true); // final authoritative endpoint, even between scheduled placements
     actor.remove();
 }
 void sendVisual(Level& level,Bullet const& b,bool removed=false,bool moved=false) {
@@ -266,10 +268,66 @@ struct PendingExplosion {
     ActorUniqueID target{};
     bool headshot=false;
 };
+struct PendingBlockHit {
+    Bullet               bullet;
+    BlockPos             blockPos;
+    glm::dvec3           hitPos;
+    model::hole::Message hole;
+};
 void queueExplosion(Bullet& b,glm::dvec3 position,std::vector<PendingExplosion>& pending,
     ActorUniqueID target={},bool headshot=false) {
     b.motion.pos=position;
     pending.push_back({b,target,headshot});
+}
+
+void dispatchBlockHits(
+    Level&                          level,
+    std::vector<PendingBlockHit>&   hits,
+    gun::DisplacementHistory const& explosionHistory
+) {
+    for (auto& hit : hits) {
+        auto& b = hit.bullet;
+        auto* actor = level.fetchEntity(b.entity, false);
+        if (!actor || actor->mRemoved || actor->getDimensionId() != b.dimension) continue;
+        placeBullet(*actor, b, true);
+        auto& region = actor->getDimensionBlockSource();
+        bool wasTarget = false;
+        if (region.hasChunksAt(hit.blockPos, 0, false)) {
+            auto const& struck = region.getBlock(hit.blockPos);
+            bool const air = struck.isAir();
+            wasTarget = !air && native::holeTarget(struck);
+            switch (gun::blockhit::selectCallback(air, wasTarget, region.getLevel().isClientSide())) {
+            case gun::blockhit::CallbackKind::TargetBlock:
+                static_cast<TargetBlock const&>(struck.getBlockType())
+                    ._processHitByProjectileAtPos(toVec3(hit.hitPos), region, hit.blockPos, *actor);
+                break;
+            case gun::blockhit::CallbackKind::VanillaProjectileHit:
+                struck.getBlockType().onProjectileHit(region, hit.blockPos, *actor);
+                break;
+            case gun::blockhit::CallbackKind::None:
+                break;
+            }
+        }
+        if (b.explosive) {
+            explodeAmmo(level, {b.entity, b.shooter, {}, b.dimension, hit.hitPos, b.explosion}, explosionHistory);
+        } else if (region.hasChunksAt(hit.blockPos, 0, false)) {
+            auto const& after = region.getBlock(hit.blockPos);
+            bool const airAfter = after.isAir();
+            if (gun::blockhit::shouldSendHole(
+                    b.explosive, airAfter, wasTarget, !airAfter && native::holeTarget(after), hit.hole.face
+                )) {
+                level.forEachPlayer([&](Player& viewer) {
+                    if (model::hole::recipient(viewer.getDimensionId(), toGlm(viewer.getFeetPos()), hit.hole)) {
+                        net::BulletHolePacket{hit.hole}.sendTo(viewer);
+                    }
+                    return true;
+                });
+            }
+        }
+        if (auto* remaining = level.fetchEntity(b.entity, false); remaining && !remaining->mRemoved) {
+            removeActor(*remaining, b);
+        }
+    }
 }
 
 std::vector<EntityHit> findEntityHits(
@@ -390,7 +448,13 @@ void hitEntity(Bullet& b, Actor&, Actor* shooter, EntityHit const& hit) {
 }
 
 // Advances one bullet by a tick. Returns false when it should be removed.
-bool tick(Level& level, Bullet& b, std::string& reason,std::vector<PendingExplosion>& pending) {
+bool tick(
+    Level&                         level,
+    Bullet&                        b,
+    std::string&                   reason,
+    std::vector<PendingExplosion>& pending,
+    std::vector<PendingBlockHit>&  pendingBlockHits
+) {
     ++b.observedTicks; b.placed = false; b.water = false;
     Actor* actor = level.fetchEntity(b.entity, false);
     if (!actor) {
@@ -457,24 +521,13 @@ bool tick(Level& level, Bullet& b, std::string& reason,std::vector<PendingExplos
             if (alive) placeBullet(*actor,b); else { reason="lifetime"; removeActor(*actor,b); }
             return alive;
         }
-        if (b.explosive) {
-            queueExplosion(b,end,pending);
-            reason="explosion block";
-            return false;
-        }
-        auto const& struck=region.getBlock(blockHit.mBlock);
-        bool target=native::holeTarget(struck);
-        if (model::hole::eligible(true,b.explosive,false,target) && hole.face<6) {
-            level.forEachPlayer([&](Player& viewer) {
-                if (model::hole::recipient(viewer.getDimensionId(),toGlm(viewer.getFeetPos()),hole)) {
-                    net::BulletHolePacket{hole}.sendTo(viewer);
-                }
-                return true;
-            });
-        }
+        // Defer vanilla block projectile callbacks, explosion/bullet hole, and actor removal
+        // until after mutex unlock so block callbacks cannot deadlock on BulletSystem::mutex.
         b.motion.pos = end;
-        reason = fmt::format("hit block ({}, {}, {})", blockHit.mBlock.x, blockHit.mBlock.y, blockHit.mBlock.z);
-        removeActor(*actor, b);
+        pendingBlockHits.push_back({b, blockHit.mBlock, end, std::move(hole)});
+        reason = b.explosive
+            ? "explosion block"
+            : fmt::format("hit block ({}, {}, {})", blockHit.mBlock.x, blockHit.mBlock.y, blockHit.mBlock.z);
         return false;
     }
     b.water = native::bulletInWater(region, b.motion.pos);
@@ -489,6 +542,7 @@ bool tick(Level& level, Bullet& b, std::string& reason,std::vector<PendingExplos
 
 void tickAll(Level& level) {
     std::vector<PendingExplosion> pending;
+    std::vector<PendingBlockHit>  pendingBlockHits;
     std::unique_lock lock(mutex);
     ++experimentTick;
     std::erase_if(experimentArms, [](auto const& entry) { return experimentTick >= entry.second.budget.until; });
@@ -508,7 +562,7 @@ void tickAll(Level& level) {
         sendVisual(level,*it); // pre-movement velocity, as Java's particle/pose tick
         auto previous=it->motion.pos;
         std::string reason;
-        bool alive = tick(level, *it, reason,pending);
+        bool alive = tick(level, *it, reason, pending, pendingBlockHits);
         if (it->experimentDiagnostic) experimentLog(*it, level.fetchEntity(it->entity, true), alive);
         if (alive) {
             ++it;
@@ -527,11 +581,17 @@ void tickAll(Level& level) {
     // Whole-map replacement drops despawned actors at the next checkpoint;
     // getOrCreateUniqueID avoids sharing the unassigned legacy sentinel (-1).
     gun::DisplacementHistory explosionHistory;
-    if (!pending.empty()) explosionHistory=targetHistory;
+    bool const hasExplosiveBlockHit = std::ranges::any_of(
+        pendingBlockHits, [](PendingBlockHit const& hit) { return hit.bullet.explosive; }
+    );
+    if (gun::blockhit::needsExplosionHistory(!pending.empty(), hasExplosiveBlockHit)) {
+        explosionHistory = targetHistory;
+    }
     targetHistory.sample(std::move(positions));
     lock.unlock();
-    // Native explosions and their damage/block/plugin callbacks may re-enter fire
-    // or shooter state. Only values/IDs cross this boundary; no bullet mutex held.
+    // Native explosions, vanilla block projectile callbacks, and their damage/block/plugin
+    // callbacks may re-enter fire or shooter state. Only values/IDs cross this boundary;
+    // no bullet mutex held.
     for (auto& request:pending) {
         auto& b=request.bullet;
         auto* actor=level.fetchEntity(b.entity,false);
@@ -542,6 +602,7 @@ void tickAll(Level& level) {
             hitEntity(b,*actor,shooter,{target,b.motion.pos,0,request.headshot});
         explodeAmmo(level,{b.entity,b.shooter,request.target,b.dimension,b.motion.pos,b.explosion},explosionHistory);
     }
+    dispatchBlockHits(level, pendingBlockHits, explosionHistory);
 }
 
 } // namespace
@@ -611,6 +672,7 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
             logger().warn("Cannot spawn tacz:bullet; is the TACZ behavior pack loaded?");
             return;
         }
+        actor->setOwner(shooter.getOrCreateUniqueID());
         place(*actor, motion);
 
         std::lock_guard lock(mutex);

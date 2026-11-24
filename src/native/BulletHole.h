@@ -3,15 +3,14 @@
 #include "model/BulletHole.h"
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/block/Block.h"
-#ifndef TACZ_SERVER
 #include "mc/world/level/block/TargetBlock.h"
-#endif
 #include "mc/world/phys/AABB.h"
 
 namespace tacz::native {
 inline bool holeTarget(Block const& block) {
 #ifdef TACZ_SERVER
-    // LL 26.60.3 server lacks the MCAPI TargetBlock::$vftable export (link failure); use ID temporarily and restore vftable once fixed.
+    // Keep TargetBlock::$vftable() client-only; server matches the block type name while
+    // TargetBlock's full class definition stays available on both Client and Server builds.
     return block.getTypeName()=="minecraft:target";
 #else
     // Typed native class identity; no block-name/namespace special case or RVA.
