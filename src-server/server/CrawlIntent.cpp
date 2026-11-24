@@ -5,29 +5,44 @@
 #include "net/CrawlIntentPacket.h"
 #include "nbt/GunItem.h"
 #include "mod/TaczMod.h"
+#include "ll/api/memory/Hook.h"
 #include "ll/api/service/Bedrock.h"
 #include "mc/network/ServerNetworkHandler.h"
+#include "mc/network/packet/PlayerAuthInputPacketPayload.h"
 #include "mc/server/ServerPlayer.h"
 #include "mc/world/level/Level.h"
 #include "mc/world/level/Tick.h"
-#include "mc/world/level/BlockSource.h"
 #include "mc/deps/ecs/gamerefs_entity/EntityContext.h"
+#include "mc/deps/ecs/gamerefs_entity/EntityRegistry.h"
+#include "mc/deps/ecs/strict/StrictEntityContext.h"
 #include "mc/deps/vanilla_components/AABBShapeComponent.h"
-#include "mc/entity/components/UserEntityIdentifierComponent.h"
+#include "mc/entity/components/MoveInputComponent.h"
 #include "mc/entity/components/PlayerInputRequestComponent.h"
 #include "mc/entity/components/ServerPlayerCurrentMovementComponent.h"
-#include "mc/world/actor/provider/SynchedActorDataAccess.h"
+#include "mc/entity/components/UserEntityIdentifierComponent.h"
+#include "mc/entity/systems/PlayerBoundingBoxStateUpdateSystem.h"
+#include "mc/input/MoveInputState.h"
 #include "mc/legacy/ActorRuntimeID.h"
+#include <atomic>
 #include <chrono>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace tacz::server::crawlintent {
 namespace {
 namespace c=gun::crawlintent;
+
+#ifdef TACZ_CLIENT
+constexpr bool kAllowClientOverride = true;
+#else
+constexpr bool kAllowClientOverride = false;
+#endif
+
 struct Scope {
     uintptr_t world=0,actor=0;
     uint64_t runtime=0,generation=0;
@@ -40,69 +55,181 @@ struct Entry {
     std::optional<NetworkIdentifier> network;
     gun::crawltrial::diagnostics::IntentLogBudget budget;
     uint64_t writtenTick=UINT64_MAX,heldTicks=0,lastState=0;
-    float standingHeight=0;
+    bool hasEntityKey=false,authJump=false;
+    uint64_t entityKey=0;
 };
 struct Pending { NetworkIdentifier network; Scope scope; bool desired; int64_t sequence; };
+
+// Lock order: mutex -> overrideMutex (never reversed). Hook only acquires overrideMutex
+// on the slow path (when at least one override is active) and never logs while holding it.
 std::mutex mutex;
 std::unordered_map<int64_t,Entry> entries;
 std::deque<Pending> pending;
 debug::crawlprobe::ProcessRate processRate;
 gun::crawltrial::diagnostics::IntentLogBudget rejectedBudget;
 uint64_t generation=0;
-bool enabled=true,withoutGun=true;
+c::Config crawlConfig;
+bool bboxHooked=false;
+
+std::mutex overrideMutex;
+c::OverrideRegistry overrides;
+std::atomic<bool> anyOverrideActive{false};
+std::atomic<uint64_t> hookCalls{0};
+std::atomic<bool> firstHitLogged{false};
+std::atomic<bool> rewindLogged{false};
+
 uint64_t now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
+
+uint64_t playerEntityKey(Player const& p) {
+    auto const& ec = p.getEntityContext();
+    return c::entityKey(static_cast<uint32_t>(ec.mRegistry.mId), static_cast<uint32_t>(ec.mEntity.mRawId));
+}
+
+void setServerRegistry(uint32_t registryId) {
+    std::lock_guard lock(overrideMutex);
+    overrides.setServerRegistry(registryId);
+}
+
+void setServerOverride(uint64_t key, bool active) {
+    std::lock_guard lock(overrideMutex);
+    overrides.setServerOverride(key, active);
+    anyOverrideActive.store(overrides.anyActive(), std::memory_order_release);
+}
+
+void clearServerOverrides() {
+    std::lock_guard lock(overrideMutex);
+    overrides.clearServer();
+    anyOverrideActive.store(overrides.anyActive(), std::memory_order_release);
+}
+
+void clearAllOverrides() {
+    std::lock_guard lock(overrideMutex);
+    overrides.clearAll();
+    anyOverrideActive.store(false, std::memory_order_release);
+}
+
+using BBoxStateUpdateSignature = void (*)(
+    ::StrictEntityContext const&,
+    ::AABBShapeComponent const&,
+    ::PlayerInputRequestComponent&,
+    float,
+    ::GetCollisionShapeViews const&,
+    ::IConstBlockSource const&
+);
+static_assert(std::is_same_v<
+    decltype(&PlayerBoundingBoxStateUpdateSystem::tickPlayerBoundingBoxStateUpdateSystem),
+    BBoxStateUpdateSignature
+>);
+
+LL_STATIC_HOOK(
+    CrawlBBoxStateHook,
+    ll::memory::HookPriority::Normal,
+    &PlayerBoundingBoxStateUpdateSystem::tickPlayerBoundingBoxStateUpdateSystem,
+    void,
+    ::StrictEntityContext const&    context,
+    ::AABBShapeComponent const&     aabb,
+    ::PlayerInputRequestComponent&  request,
+    float                           sneakHeight,
+    ::GetCollisionShapeViews const& collisionViews,
+    ::IConstBlockSource const&      region
+) {
+    origin(context, aabb, request, sneakHeight, collisionViews, region);
+    try {
+        hookCalls.fetch_add(1, std::memory_order_relaxed);
+        uint32_t const regId = static_cast<uint32_t>(context.mRegistryId);
+        uint32_t const entId = static_cast<uint32_t>(context.mEntity->mRawId);
+        if (!firstHitLogged.exchange(true, std::memory_order_relaxed)) {
+            logger().info(
+                "[crawl-bbox] first hit registry={} entity={} stand={} sneak={} crawl={}",
+                regId,
+                entId,
+                bool(request.mUnblockedToStand),
+                bool(request.mUnblockedToSneak),
+                bool(request.mUnblockedToCrawl)
+            );
+        }
+        if (!anyOverrideActive.load(std::memory_order_acquire)) return;
+        c::OverrideMatchResult match;
+        {
+            std::lock_guard lock(overrideMutex);
+            match = overrides.match(regId, entId, kAllowClientOverride);
+        }
+        if (!match.matched()) return;
+        c::tightenBoundingBoxRequest(request.mUnblockedToStand, request.mUnblockedToSneak);
+        if (match.kind == c::OverrideMatch::ClientRewind && !rewindLogged.exchange(true, std::memory_order_relaxed)) {
+            logger().info(
+                "[crawl-bbox] rewind-entity registry={} entity={} clientReg={} serverReg={}",
+                regId,
+                entId,
+                match.clientRegistryId,
+                match.hasServerRegistry ? std::to_string(match.serverRegistryId) : std::string("none")
+            );
+        }
+    } catch (...) {
+        // Safe fallback: native origin(...) already ran unconditionally.
+    }
+}
+
 void log(Entry& e,char const* event,uint64_t tick,std::string const& fields,bool final=false) {
     if (!(final ? e.budget.finish() : e.budget.take(now()))) return;
     if (!processRate.take(now(),final)) { ++e.budget.suppressed; return; }
     logger().info("[crawl-intent] side=server event={} sequence={} world={} runtime={} dim={} subId={} serverTick={} localMonotonicMs={} desired={} ownedIntent={} heldTicks={} suppressed={} {}",
         event,e.state.sequence,e.scope.world,e.scope.runtime,e.scope.dim,e.scope.subId,tick,now(),e.state.desired,e.state.ownedIntent,e.heldTicks,e.budget.suppressed,fields);
 }
-bool protectedNative(Player& p,Entry const& e) {
-    auto const& ec=p.getEntityContext();
-    if (auto request=ec.tryGetComponent<PlayerInputRequestComponent>()) return !bool(request->mUnblockedToStand);
-    // The server often has no PlayerInputRequestComponent. Probe collision shapes
-    // using the actual height captured before our first write, never a guessed pose size.
-    if (!ec.tryGetComponent<AABBShapeComponent>() || e.standingHeight<=0) return true;
-    auto box=p.getAABB();
-    box.min.y+=.001f; box.max.y=box.min.y+e.standingHeight-.002f;
-    auto& source=p.getDimensionBlockSource();
-    if (!source.hasChunksAt(box,false)) return true;
-    std::vector<AABB> shapes;
-    source.fetchCollisionShapes(shapes,box,true,std::nullopt,nullptr);
-    for (auto const& shape:shapes) if (shape.intersects(box)) return true;
-    return false;
-}
-c::Checks checks(Player& p) {
+
+c::Checks checks(Player& p, bool authJump) {
     c::Checks result;
-    result.enabled=enabled; result.alive=p.isAlive()&&!p.isDead(); result.spectator=p.isSpectator();
-    result.riding=p.getVehicle()!=nullptr; result.swimming=p.isSwimming(); result.grounded=p.isOnGround();
-    result.sleeping=p.isSleeping(); result.gliding=p.isGliding();
-    if (auto movement=p.getEntityContext().tryGetComponent<ServerPlayerCurrentMovementComponent>())
-        result.jumping=movement->mCurrentUpdate->mInputData->mContainer.test(6) || movement->mCurrentUpdate->mInputData->mContainer.test(31);
+    result.enabled=crawlConfig.enableCrawl && bboxHooked;
+    result.alive=p.isAlive()&&!p.isDead();
+    result.spectator=p.isSpectator();
+    result.riding=p.getVehicle()!=nullptr;
+    result.swimming=p.isSwimming();
+    result.inWater=p.isInWater();
+    result.flying=p.isFlying();
+    result.grounded=p.isOnGround();
+    result.sleeping=p.isSleeping();
+    result.gliding=p.isGliding();
+    bool jump = authJump;
+    if (auto movement=p.getEntityContext().tryGetComponent<ServerPlayerCurrentMovementComponent>()) {
+        auto const& input = *movement->mCurrentUpdate->mInputData;
+        jump = jump || c::hasServerJumpInput(
+            input.contains(PlayerAuthInputPacketPayload::InputData::Jumping),
+            input.contains(PlayerAuthInputPacketPayload::InputData::StartJumping),
+            input.contains(PlayerAuthInputPacketPayload::InputData::JumpDown)
+        );
+    }
+    if (auto move=p.getEntityContext().tryGetComponent<MoveInputComponent>()) {
+        jump = jump || c::hasClientJumpInput(
+            move->mFlagValues->test(static_cast<std::size_t>(MoveInputComponent::Flag::Jumping)),
+            move->mRawInputState->mFlagValues->test(static_cast<std::size_t>(MoveInputState::Flag::JumpDown)),
+            move->mInputState->mFlagValues->test(static_cast<std::size_t>(MoveInputState::Flag::JumpDown))
+        );
+    }
+    result.jumping=jump;
     auto item=nbt::readGun(p.getSelectedItem());
     auto gun=item ? TaczMod::getInstance().gunPacks().gun(item->gunId) : nullptr;
-    result.gunAllowed=item ? gun && gun->data.canCrawl : withoutGun;
+    result.gunAllowed=item ? gun && gun->data.canCrawl : crawlConfig.enableCrawlWithoutGun;
     return result;
 }
+
 void execute(Player& p,Entry& e,uint64_t tick,c::Checks rules) {
     bool before=p.isCrawling();
     if (e.writtenTick!=UINT64_MAX && tick==e.writtenTick+1) {
         e.heldTicks=before ? e.heldTicks+1 : 0;
         log(e,"readback",tick,fmt::format("previousWriteTick={} nextTickCrawl={} result={}",e.writtenTick,before,before?"held":"cleared-by-engine"));
     }
-    if (!e.state.ownedIntent && !before) {
-        if (p.getEntityContext().tryGetComponent<AABBShapeComponent>()) e.standingHeight=p.getAABB().max.y-p.getAABB().min.y;
-    }
-    bool protect=protectedNative(p,e);
-    auto write=e.state.step(rules,before,protect);
-    if (write!=c::Write::None) SynchedActorDataAccess::setActorFlag(p.getEntityContext(),ActorFlags::Crawling,write==c::Write::Set);
-    e.writtenTick=write==c::Write::Set ? tick : UINT64_MAX;
+    bool wasActive=e.state.ownedIntent;
+    bool active=e.state.step(rules);
+    if (e.hasEntityKey) setServerOverride(e.entityKey, active);
+    e.writtenTick=active ? tick : UINT64_MAX;
+    if (!active) e.heldTicks=0;
     auto const& box=p.getAABB();
     auto shape=p.getEntityContext().tryGetComponent<AABBShapeComponent>();
-    log(e,"execute",tick,fmt::format("canCrawl={} reason={} enabled={} alive={} spectator={} riding={} swimming={} grounded={} sleeping={} gliding={} jumping={} gunAllowed={} protectedNative={} write={} before={} after={} aabbHeight={} eyeHeight={}",
-        rules.allowed(),rules.reason(),rules.enabled,rules.alive,rules.spectator,rules.riding,rules.swimming,rules.grounded,rules.sleeping,rules.gliding,rules.jumping,rules.gunAllowed,protect,
-        write==c::Write::Set?"true":write==c::Write::Clear?"false":"none",before,p.isCrawling(),shape?fmt::format("{}",box.max.y-box.min.y):"unavailable",shape?fmt::format("{}",p.getEyePos().y-box.min.y):"unavailable"));
+    char const* writeState = active ? "true" : wasActive ? "false" : "none";
+    log(e,"execute",tick,fmt::format("canCrawl={} reason={} enabled={} alive={} spectator={} riding={} swimming={} inWater={} flying={} grounded={} sleeping={} gliding={} jumping={} gunAllowed={} override={} write={} before={} aabbHeight={} eyeHeight={}",
+        rules.allowed(),rules.reason(),rules.enabled,rules.alive,rules.spectator,rules.riding,rules.swimming,rules.inWater,rules.flying,rules.grounded,rules.sleeping,rules.gliding,rules.jumping,rules.gunAllowed,active,
+        writeState,before,shape?fmt::format("{}",box.max.y-box.min.y):"unavailable",shape?fmt::format("{}",p.getEyePos().y-box.min.y):"unavailable"));
     if (now()-e.lastState>=2000 && e.budget.take(now(),true) && processRate.take(now(),true)) {
         e.lastState=now();
         // Heartbeats have their own rolling budget so a long trial remains observable.
@@ -110,6 +237,7 @@ void execute(Player& p,Entry& e,uint64_t tick,c::Checks rules) {
             e.state.sequence,e.scope.world,e.scope.runtime,e.scope.dim,e.scope.subId,tick,e.state.desired,e.state.ownedIntent,p.isCrawling(),e.heldTicks,e.budget.suppressed);
     }
 }
+
 class CrawlIntentHandler final : public ll::network::PacketHandlerBase<CrawlIntentHandler,net::CrawlIntentPacket> {
 public:
     void handlePacket(NetworkIdentifier const& id,NetEventCallback&,ll::network::PacketSide side,net::CrawlIntentPacket const& packet) const {
@@ -126,33 +254,98 @@ public:
     }
 };
 } // namespace
+
 void enable() {
-    enabled=withoutGun=true;
-    try {
-        auto path=TaczMod::getInstance().getSelf().getModDir()/"config"/"crawl.json";
-        nlohmann::json config=nlohmann::json::object();
-        if (std::ifstream input{path};input) config=nlohmann::json::parse(input);
-        enabled=config.value("enableCrawl",true); withoutGun=config.value("enableCrawlWithoutGun",true);
-        config["enableCrawl"]=enabled; config["enableCrawlWithoutGun"]=withoutGun;
-        std::filesystem::create_directories(path.parent_path()); std::ofstream output{path}; output<<config.dump(2)<<'\n';
-    } catch (std::exception const& error) { logger().warn("[crawl-intent] config unavailable: {}",error.what()); }
+    {
+        std::lock_guard lock(mutex);
+        crawlConfig = {};
+        try {
+            auto path=TaczMod::getInstance().getSelf().getModDir()/"config"/"crawl.json";
+            nlohmann::json json=nlohmann::json::object();
+            if (std::ifstream input{path};input) json=nlohmann::json::parse(input);
+            crawlConfig = c::parseConfig(json);
+            c::applyConfigToJson(json, crawlConfig);
+            std::filesystem::create_directories(path.parent_path());
+            std::ofstream output{path};
+            output<<json.dump(2)<<'\n';
+        } catch (std::exception const& error) {
+            logger().warn("[crawl-intent] config unavailable: {}",error.what());
+        }
+    }
+    clearAllOverrides();
+    hookCalls.store(0, std::memory_order_relaxed);
+    firstHitLogged.store(false, std::memory_order_relaxed);
+    rewindLogged.store(false, std::memory_order_relaxed);
+    if (!bboxHooked) {
+        bboxHooked = CrawlBBoxStateHook::hook() == 0;
+    }
+    logger().info("[crawl-bbox] PlayerBoundingBoxStateUpdateSystem::tickPlayerBoundingBoxStateUpdateSystem hook={}", bboxHooked);
+    auto cfg = config();
+    logger().info("[crawl-intent] config enableCrawl={} enableCrawlWithoutGun={} holdToCrawl={} crawlKey={}",
+        cfg.enableCrawl, cfg.enableCrawlWithoutGun, cfg.holdToCrawl, cfg.keyText());
 }
+
+void disable() {
+    clear();
+    clearAllOverrides();
+    if (bboxHooked) {
+        CrawlBBoxStateHook::unhook();
+        bboxHooked = false;
+    }
+    firstHitLogged.store(false, std::memory_order_relaxed);
+    rewindLogged.store(false, std::memory_order_relaxed);
+}
+
+c::Config config() {
+    std::lock_guard lock(mutex);
+    return crawlConfig;
+}
+
+void observeJump(int64_t uniqueId, bool jump) {
+    if (!jump) return;
+    std::lock_guard lock(mutex);
+    if (auto found = entries.find(uniqueId); found != entries.end()) {
+        found->second.authJump = true;
+    }
+}
+
+#ifdef TACZ_CLIENT
+void setClientCrawlOverride(uint32_t registryId, uint32_t entityId, bool active) {
+    std::lock_guard lock(overrideMutex);
+    overrides.setClientOverride(registryId, entityId, active);
+    anyOverrideActive.store(overrides.anyActive(), std::memory_order_release);
+}
+#endif
+
 void tick(Level& level) {
     std::lock_guard lock(mutex);
     uint64_t tick=level.getCurrentTick().tickID;
     std::unordered_set<int64_t> online;
+    bool recordedServerReg=false;
     level.forEachPlayer([&](Player& p) {
         auto id=p.getEntityContext().tryGetComponent<UserEntityIdentifierComponent>();
         if (!id || p.isClientSide()) return true;
+        auto const& ec = p.getEntityContext();
+        uint32_t const regId = static_cast<uint32_t>(ec.mRegistry.mId);
+        uint64_t const eKey = c::entityKey(regId, static_cast<uint32_t>(ec.mEntity.mRawId));
+        if (!recordedServerReg) {
+            setServerRegistry(regId);
+            recordedServerReg = true;
+        }
         auto key=p.getOrCreateUniqueID().rawID; online.insert(key);
         auto& e=entries[key];
         Scope scope{reinterpret_cast<uintptr_t>(&level),reinterpret_cast<uintptr_t>(&p),p.getRuntimeID().rawID,e.scope.generation,int(p.getDimensionId()),int(id->mClientSubId)};
         if (!e.scope.world) scope.generation=++generation;
         if (e.scope.world && (e.scope!=scope || !e.network || !id->mNetworkId->equalsTypeData(*e.network))) {
-            auto rules=checks(p); rules.sameScope=false; e.state.desired=false;
+            auto rules=checks(p, e.authJump); rules.sameScope=false; e.state.desired=false;
             if (e.state.ownedIntent) execute(p,e,tick,rules);
+            else if (e.hasEntityKey) setServerOverride(e.entityKey, false);
             auto replay=e.state.sequence; e={}; e.state.sequence=replay; scope.generation=++generation;
         }
+        if (e.hasEntityKey && e.entityKey!=eKey) {
+            setServerOverride(e.entityKey, false);
+        }
+        e.hasEntityKey=true; e.entityKey=eKey;
         e.scope=scope; e.network=*id->mNetworkId;
         return true;
     });
@@ -169,31 +362,56 @@ void tick(Level& level) {
         }
         char const* reason=request.sequence<=0 ? "sequence" : e.state.accept(request.desired,uint64_t(request.sequence),tick);
         if (std::string_view(reason)!="none") log(e,"reject",tick,fmt::format("reason={} packetSequence={}",reason,request.sequence));
-        else if (request.desired && !checks(*p).allowed()) { e.state.desired=false; log(e,"reject",tick,fmt::format("reason={}",checks(*p).reason())); }
+        else if (request.desired) {
+            auto rules = checks(*p, e.authJump);
+            if (!rules.allowed()) {
+                e.state.desired=false;
+                log(e,"reject",tick,fmt::format("reason={}",rules.reason()));
+            }
+        }
     }
     pending.clear();
     level.forEachPlayer([&](Player& p) {
         auto found=entries.find(p.getOrCreateUniqueID().rawID);
         if (found!=entries.end()) {
             auto& e=found->second;
-            if (e.state.desired || e.state.ownedIntent || e.writtenTick!=UINT64_MAX) execute(p,e,tick,checks(p));
+            if (e.state.desired || e.state.ownedIntent || e.writtenTick!=UINT64_MAX) execute(p,e,tick,checks(p, e.authJump));
+            e.authJump = false;
         }
         return true;
     });
-    std::erase_if(entries,[&](auto const& pair) { return !online.contains(pair.first); });
+    std::erase_if(entries,[&](auto const& pair) {
+        if (online.contains(pair.first)) return false;
+        if (pair.second.hasEntityKey) setServerOverride(pair.second.entityKey, false);
+        return true;
+    });
 }
+
 void erase(Player& p,bool disconnect) {
+    uint64_t const currentKey = playerEntityKey(p);
     std::lock_guard lock(mutex);
-    auto found=entries.find(p.getOrCreateUniqueID().rawID); if (found==entries.end()) return;
-    auto& e=found->second; e.state.desired=false;
-    auto rules=checks(p); rules.sameScope=false;
+    auto found=entries.find(p.getOrCreateUniqueID().rawID);
+    if (found==entries.end()) {
+        setServerOverride(currentKey, false);
+        return;
+    }
+    auto& e=found->second;
+    e.state.desired=false;
+    auto rules=checks(p, e.authJump); rules.sameScope=false;
     if (e.state.ownedIntent) execute(p,e,p.getLevel().getCurrentTick().tickID,rules);
+    if (e.hasEntityKey) setServerOverride(e.entityKey, false);
+    setServerOverride(currentKey, false);
     log(e,"summary",p.getLevel().getCurrentTick().tickID,"reason=lifecycle",true);
     auto replay=e.state.sequence; e={}; e.state.sequence=replay; e.scope.generation=++generation;
     if (disconnect) entries.erase(found);
 }
+
 void clear() {
     if (auto level=ll::service::getLevel()) level->forEachPlayer([](Player& p) { erase(p,true); return true; });
-    std::lock_guard lock(mutex); entries.clear(); pending.clear(); ++generation;
+    std::lock_guard lock(mutex);
+    entries.clear();
+    pending.clear();
+    ++generation;
+    clearServerOverrides();
 }
 } // namespace tacz::server::crawlintent

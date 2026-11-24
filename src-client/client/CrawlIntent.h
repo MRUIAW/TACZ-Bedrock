@@ -3,6 +3,8 @@
 #include "gun/CrawlObservability.h"
 class Level;
 namespace tacz::client::crawlintent {
+void enable();
+void disable();
 bool active();
 void clear();
 void refresh();

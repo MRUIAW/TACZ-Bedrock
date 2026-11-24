@@ -61,6 +61,12 @@ LL_TYPE_INSTANCE_HOOK(ReceivedAuthInput, ll::memory::HookPriority::Normal, Serve
         int dimension = player->getDimensionId();
         auto key = player->getOrCreateUniqueID().rawID;
         bool handledTeleport = packet.mInputData->contains(PlayerAuthInputPacketPayload::InputData::HandledTeleport);
+        bool authJump = gun::crawlintent::hasServerJumpInput(
+            packet.mInputData->contains(PlayerAuthInputPacketPayload::InputData::Jumping),
+            packet.mInputData->contains(PlayerAuthInputPacketPayload::InputData::StartJumping),
+            packet.mInputData->contains(PlayerAuthInputPacketPayload::InputData::JumpDown)
+        );
+        if (authJump) crawlintent::observeJump(key, true);
         {
             std::lock_guard lock(mutex);
             auto& record = records[key];
@@ -149,7 +155,7 @@ void enable() {
     listeners[4] = bus.emplaceListener<ll::event::ServerLevelTickEvent>([](auto& event) { crawlintent::tick(event.level()); expireTeleports(event.level()); });
 }
 void disable() {
-    crawlintent::clear();
+    crawlintent::disable();
     if (receiving) ReceivedAuthInput::unhook();
     if (dimensionHooked) AuthInputDimension::unhook();
     if (teleportHooked) AuthInputTeleport::unhook();

@@ -26,6 +26,7 @@ uint64_t worldToken();
 bool ownsClient(IClientInstance const* client); // cached identity only, no native service access
 void configureUnloadKey(std::string const& text);
 void configureMeleeKey(std::string const& text);
+void configureCrawlKey(std::string const& text);
 void inputFocusLost();
 bool tooltipShiftHeld(); // physical key state, foreground process + active world guarded
 // The refit screen's S button: switches the held gun's fire mode at the next frame, like G but also while the

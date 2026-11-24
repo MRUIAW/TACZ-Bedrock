@@ -113,6 +113,8 @@ std::atomic<bool> inspectPressed{false};
 std::atomic<bool> unloadPressed{false}, unloadKeyDown{false}, appFocused{true};
 gun::unload::KeyBinding unloadKey;
 gun::melee::Binding meleeKey;
+bool crawlKeyEnabled=true;
+gun::unload::KeyBinding crawlKey{'C',0};
 gun::melee::InputLatch meleeInput;
 uint64_t meleeSequence=0;
 gun::melee::Cursor meleeCursor;
@@ -1004,6 +1006,11 @@ uint64_t worldToken() { return worldSession.current(); }
 bool ownsClient(IClientInstance const* client) { return worldSession.current() && client && joinedClient.load()==client; }
 void configureUnloadKey(std::string const& text) { unloadKey=gun::unload::parseKey(text).value_or(gun::unload::KeyBinding{}); }
 void configureMeleeKey(std::string const& text) { meleeKey=gun::melee::parseBinding(text,unloadKey).value_or(gun::melee::Binding{}); }
+void configureCrawlKey(std::string const& text) {
+    if (text=="Disabled") { crawlKeyEnabled=false; crawlKey={'C',0}; return; }
+    crawlKeyEnabled=true;
+    crawlKey=gun::unload::parseKey(text).value_or(gun::unload::KeyBinding{'C',0});
+}
 void requestFireSelect() { refitFireSelect = true; }
 std::optional<pack::FireMode> displayedFireMode(pack::ResourceId const& gun, int slot, std::optional<pack::FireMode> actual) {
     if (!predictedMode) return actual;
@@ -1068,6 +1075,7 @@ void adjustShootInterval(int64_t delta) {
 void enable() {
     inputhandoff::enable();
     crawlprobe::enable();
+    crawlintent::enable();
     auto& bus = ll::event::EventBus::getInstance();
 
     listeners[0] = bus.emplaceListener<ll::event::input::MouseInputEvent>([](ll::event::input::MouseInputEvent& event) {
@@ -1114,8 +1122,14 @@ void enable() {
             bool gameplay=inGameplay();
             crawltrial::key(event.isDown(),!conflict && modifiers==0 && !textboxFocused && gameplay,
                 {conflict,modifiers,textboxFocused,gameplay});
-            crawlintent::key(event.isDown(),!conflict && modifiers==0 && !textboxFocused && gameplay,
-                {conflict,modifiers,textboxFocused,gameplay});
+        }
+        if (crawlKeyEnabled && key==crawlKey.key) {
+            bool conflict=unloadKey.matches(key,modifiers) || (meleeKey.enabled && meleeKey.matches(key,modifiers));
+            bool textboxFocused=event.controller().mTextboxIsFocused;
+            bool gameplay=inGameplay();
+            bool matching=crawlKey.matches(key,modifiers);
+            bool eligible=!conflict && (matching || !event.isDown()) && !textboxFocused && gameplay;
+            crawlintent::key(event.isDown(),eligible,{conflict,matching ? 0u : modifiers,textboxFocused,gameplay});
         }
         if (meleeKey.enabled && key==meleeKey.key.key) {
             bool matching=meleeKey.matches(key,modifiers);
@@ -1208,6 +1222,7 @@ void enable() {
 void disable() {
     inputhandoff::disable();
     crawlprobe::disable();
+    crawlintent::disable();
     aim::disable();
     if (hooked) ShooterFrameHook::unhook();
     if (leaveHooked) LeaveWorldHook::unhook();
