@@ -840,4 +840,27 @@ std::optional<ShellDisplay> parseAmmoShell(nlohmann::json const& j) {
     return {};
 }
 
+BlockDisplay parseBlockDisplay(nlohmann::json const& j) {
+    requireObject(j, "block display");
+    BlockDisplay display;
+    if (auto it = j.find("model"); it != j.end() && !it->is_null()) {
+        display.model = toResourceId(*it, "model");
+    }
+    if (auto it = j.find("texture"); it != j.end() && !it->is_null()) {
+        display.texture = toResourceId(*it, "texture");
+    }
+    if (auto* transforms = object(j, "transforms")) {
+        for (auto const& [key, val] : transforms->items()) {
+            if (val.is_null()) continue;
+            requireObject(val, "block display transform");
+            ItemTransform tr;
+            if (auto v = readVector3(val, "rotation")) tr.rotation = *v;
+            if (auto v = readVector3(val, "translation")) tr.translation = *v;
+            if (auto v = readVector3(val, "scale")) tr.scale = *v;
+            display.transforms.emplace(key, tr);
+        }
+    }
+    return display;
+}
+
 } // namespace tacz::pack

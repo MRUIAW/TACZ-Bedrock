@@ -11,6 +11,7 @@
 
 #include "pack/GunData.h"
 #include "pack/GunDisplay.h"
+#include "pack/GunPackParser.h"
 #include "pack/ResourceId.h"
 #include "pack/PackItems.h"
 #include "pack/AttachmentData.h"
@@ -154,6 +155,8 @@ public:
     [[nodiscard]] RecipeFilter const*                          recipeFilter(ResourceId const& id) const;
     [[nodiscard]] std::map<ResourceId, BlockEntry> const&      blocks() const { return mBlocks; }
     [[nodiscard]] BlockEntry const*                            block(ResourceId const& id) const;
+    [[nodiscard]] std::map<ResourceId, BlockDisplay> const&    blockDisplays() const { return mBlockDisplays; }
+    [[nodiscard]] BlockDisplay const*                          blockDisplay(ResourceId const& id) const;
     [[nodiscard]] std::map<std::string, PackInfo> const&       packInfos() const { return mPackInfos; }
     [[nodiscard]] PackInfo const*                              packInfo(std::string const& ns) const;
 
@@ -187,6 +190,7 @@ private:
     std::map<ResourceId, WorkbenchRecipe>    mRecipes;
     std::map<ResourceId, RecipeFilter>       mRecipeFilters;
     std::map<ResourceId, BlockEntry>         mBlocks;
+    std::map<ResourceId, BlockDisplay>       mBlockDisplays;
     std::map<ResourceId, std::string>        mDataScripts;
     std::map<ResourceId, std::string>        mAssetScripts;
     std::set<std::string,std::less<>>        mAssetPaths;

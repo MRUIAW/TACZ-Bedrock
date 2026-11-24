@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -34,7 +36,21 @@ AttachmentData parseAttachmentData(nlohmann::json const& json);
 AttachmentDisplay parseAttachmentDisplay(nlohmann::json const& json);
 VariantIndexData parseVariantIndex(nlohmann::json const& json);
 SlotAdapterIndexData parseSlotAdapterIndex(nlohmann::json const& json);
+struct ItemTransform {
+    std::array<float, 3> rotation{0.f, 0.f, 0.f};
+    std::array<float, 3> translation{0.f, 0.f, 0.f};
+    std::array<float, 3> scale{1.f, 1.f, 1.f};
+    bool operator==(ItemTransform const&) const = default;
+};
+
+struct BlockDisplay {
+    ResourceId                           model;
+    ResourceId                           texture;
+    std::map<std::string, ItemTransform> transforms;
+};
+
 GunDisplay    parseGunDisplay(nlohmann::json const& json);
+BlockDisplay  parseBlockDisplay(nlohmann::json const& json);
 AdsPreset     parseAdsPreset(nlohmann::json const& json);
 std::optional<ShellDisplay> parseAmmoShell(nlohmann::json const& json);
 

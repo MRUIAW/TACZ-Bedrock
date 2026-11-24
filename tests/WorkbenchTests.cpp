@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "gun/WorkbenchCraft.h"
+#include "model/GeoModel.h"
+#include "model/WorkbenchRender.h"
 #include "pack/GunPackLoader.h"
 #include "pack/GunPackParser.h"
 #include "pack/WorkbenchData.h"
@@ -366,16 +368,14 @@ TEST_CASE("Workbench: TACZ-1.2.0 default pack loads 199 recipes, filters, blocks
     CHECK(craftedTag.at("AttachmentSCOPE").at("Count") == 1);
     CHECK(craftedTag.at("AttachmentSCOPE").at("id") == "tacz:attachment");
 
-    // 5. Verify BP block & crafting recipe JSONs exist and are valid JSON
+    // 5. Verify static workbench BP/RP files were removed (registered via pure C++) and recipe remains
     auto root = std::filesystem::path(TACZ_PROJECT_DIR);
-    {
-        std::ifstream f(root / "packs/behavior_packs/tacz_bp/blocks/gun_smith_table.json");
-        REQUIRE(f.good());
-        auto j = nlohmann::json::parse(f);
-        auto const& desc = j.at("minecraft:block").at("description");
-        CHECK(desc.at("identifier") == "tacz:gun_smith_table");
-        CHECK(desc.at("states").at("tacz:part") == nlohmann::json::array({0, 1}));
-    }
+    CHECK_FALSE(std::filesystem::exists(root / "packs/behavior_packs/tacz_bp/blocks/gun_smith_table.json"));
+    CHECK_FALSE(std::filesystem::exists(root / "packs/resource_packs/tacz_rp/models/blocks/gun_smith_table_foot.geo.json"));
+    CHECK_FALSE(std::filesystem::exists(root / "packs/resource_packs/tacz_rp/models/blocks/gun_smith_table_head.geo.json"));
+    CHECK_FALSE(std::filesystem::exists(root / "packs/resource_packs/tacz_rp/textures/blocks/gun_smith_table.png"));
+    CHECK_FALSE(std::filesystem::exists(root / "packs/resource_packs/tacz_rp/textures/terrain_texture.json"));
+    CHECK_FALSE(std::filesystem::exists(root / "packs/resource_packs/tacz_rp/blocks.json"));
     {
         std::ifstream f(root / "packs/behavior_packs/tacz_bp/recipes/gun_smith_table.json");
         REQUIRE(f.good());
@@ -384,5 +384,117 @@ TEST_CASE("Workbench: TACZ-1.2.0 default pack loads 199 recipes, filters, blocks
         CHECK(r.at("result").at("item") == "tacz:gun_smith_table");
         CHECK(r.at("key").at("L").at("tag") == "minecraft:logs");
     }
+
+    // 6. Verify display/blocks/*.json loaded from default pack
+    CHECK(packs.blockDisplays().size() == 3);
+    auto const* tableDisplay = packs.blockDisplay({"tacz", "gun_smith_table"});
+    REQUIRE(tableDisplay != nullptr);
+    CHECK(tableDisplay->model == pack::ResourceId{"tacz", "block/gun_smith_table"});
+    CHECK(tableDisplay->texture == pack::ResourceId{"tacz", "block/uv/gun_smith_table"});
+    REQUIRE(tableDisplay->transforms.contains("gui"));
+    CHECK(tableDisplay->transforms.at("gui").rotation == std::array{15.f, -145.f, 0.f});
+    CHECK(tableDisplay->transforms.at("gui").translation == std::array{-2.5f, -3.75f, 0.f});
+    CHECK(tableDisplay->transforms.at("gui").scale == std::array{0.4f, 0.4f, 0.4f});
+
+    // Rasterize real gun_smith_table GeoModel with an opaque synthetic 128x128 texture
+    auto geoBytes = packs.readFile(pack::assetPath(tableDisplay->model, "geo_models", ".json"), pack::ResourceLookup::Direct);
+    REQUIRE(geoBytes.has_value());
+    auto geo = model::parseGeoModel(pack::parseJsonText(*geoBytes));
+    auto verts = model::bake(geo, [](auto const&, auto const*) { return model::Visit::Draw; });
+    CHECK_FALSE(verts.empty());
+    std::vector<uint8_t> tex(128 * 128 * 4, 200);
+    for (size_t i = 3; i < tex.size(); i += 4) tex[i] = 255;
+    auto icon = model::workbench::rasterizeGuiIcon(
+        verts,
+        model::workbench::resolveDisplayTransform(*tableDisplay, "gui"),
+        tex,
+        128,
+        128,
+        128
+    );
+    CHECK(icon.width == 128);
+    CHECK(icon.height == 128);
+    REQUIRE(icon.rgba.size() == 128 * 128 * 4);
+    size_t opaqueCount = 0;
+    for (size_t i = 3; i < icon.rgba.size(); i += 4) {
+        if (icon.rgba[i] == 255) ++opaqueCount;
+    }
+    CHECK(opaqueCount > 1000);
+    CHECK(opaqueCount < 128 * 128);
 }
 #endif
+
+TEST_CASE("Workbench: face offset, foot pos calculation, block orientation math, and CPU Z-buffer icon rasterizer") {
+    CHECK(wb::offsetByFace(10, 64, -5, 0) == wb::GridPos{10, 63, -5});
+    CHECK(wb::offsetByFace(10, 64, -5, 1) == wb::GridPos{10, 65, -5});
+    CHECK(wb::offsetByFace(10, 64, -5, 2) == wb::GridPos{10, 64, -6});
+    CHECK(wb::offsetByFace(10, 64, -5, 3) == wb::GridPos{10, 64, -4});
+    CHECK(wb::offsetByFace(10, 64, -5, 4) == wb::GridPos{9, 64, -5});
+    CHECK(wb::offsetByFace(10, 64, -5, 5) == wb::GridPos{11, 64, -5});
+
+    CHECK(wb::workbenchFootPos(10, 64, -5, 1, true) == wb::GridPos{10, 64, -5});
+    CHECK(wb::workbenchFootPos(10, 64, -5, 1, false) == wb::GridPos{10, 65, -5});
+
+    // Block model transform aligns GeoModel head (+1, 1, 0) with footToHeadOffset(cardinal)
+    for (std::string_view dir : {"north", "east", "south", "west"}) {
+        auto const off = wb::footToHeadOffset(dir);
+        auto const mat = model::workbench::blockModelTransform(dir);
+        glm::vec3 const worldHead = glm::vec3(mat * glm::vec4(1.f, 1.f, 0.f, 1.f));
+        CHECK(worldHead.x == doctest::Approx(0.5f + static_cast<float>(off.dx)).epsilon(1e-4f));
+        CHECK(worldHead.y == doctest::Approx(0.5f).epsilon(1e-4f));
+        CHECK(worldHead.z == doctest::Approx(0.5f + static_cast<float>(off.dz)).epsilon(1e-4f));
+    }
+
+    // BlockDisplay parser test
+    auto parsed = pack::parseBlockDisplay(pack::parseJsonText(R"({
+        "model": "tacz:block/test",
+        "texture": "tacz:block/uv/test",
+        "transforms": {
+            "gui": {"rotation": [15, -145, 0], "translation": [-2.5, -3.75, 0], "scale": [0.4, 0.4, 0.4]}
+        }
+    })"));
+    CHECK(parsed.model == pack::ResourceId{"tacz", "block/test"});
+    CHECK(parsed.texture == pack::ResourceId{"tacz", "block/uv/test"});
+    CHECK(parsed.transforms.at("gui").scale == std::array{0.4f, 0.4f, 0.4f});
+
+    // CPU Z-buffer + alpha cutout test:
+    // Back quad (green) at z = -0.2 (GeoModel y = 1.0, z = -0.2 -> after itemDisplayTransform z = -0.2)
+    // Front quad (red with transparent center texel) at z = +0.2
+    std::vector<model::Vertex> quads = {
+        // Back quad (samples texel (0,0) = solid green)
+        {{-0.4f, 0.6f, -0.2f}, {0.1f, 0.1f}, {0.f, 0.f, 1.f}},
+        {{ 0.4f, 0.6f, -0.2f}, {0.1f, 0.1f}, {0.f, 0.f, 1.f}},
+        {{ 0.4f, 1.4f, -0.2f}, {0.1f, 0.1f}, {0.f, 0.f, 1.f}},
+        {{-0.4f, 1.4f, -0.2f}, {0.1f, 0.1f}, {0.f, 0.f, 1.f}},
+        // Front quad (samples texel (1,0) = transparent alpha=0)
+        {{-0.2f, 0.8f,  0.2f}, {0.9f, 0.1f}, {0.f, 0.f, 1.f}},
+        {{ 0.2f, 0.8f,  0.2f}, {0.9f, 0.1f}, {0.f, 0.f, 1.f}},
+        {{ 0.2f, 1.2f,  0.2f}, {0.9f, 0.1f}, {0.f, 0.f, 1.f}},
+        {{-0.2f, 1.2f,  0.2f}, {0.9f, 0.1f}, {0.f, 0.f, 1.f}},
+        // Front solid quad (samples texel (0,1) = solid red) on right side
+        {{ 0.1f, 0.8f,  0.3f}, {0.1f, 0.9f}, {0.f, 0.f, 1.f}},
+        {{ 0.3f, 0.8f,  0.3f}, {0.1f, 0.9f}, {0.f, 0.f, 1.f}},
+        {{ 0.3f, 1.2f,  0.3f}, {0.1f, 0.9f}, {0.f, 0.f, 1.f}},
+        {{ 0.1f, 1.2f,  0.3f}, {0.1f, 0.9f}, {0.f, 0.f, 1.f}},
+    };
+    // 2x2 texture: (0,0)=green opaque, (1,0)=transparent, (0,1)=red opaque, (1,1)=blue opaque
+    std::vector<uint8_t> tex2x2 = {
+        0, 255, 0, 255,   0, 0, 0, 0,
+        255, 0, 0, 255,   0, 0, 255, 255,
+    };
+    pack::ItemTransform identityTr;
+    auto icon = model::workbench::rasterizeGuiIcon(quads, identityTr, tex2x2, 2, 2, 128);
+    REQUIRE(icon.rgba.size() == 128 * 128 * 4);
+    // Center pixel (64,64) is covered by transparent front quad -> back green quad shows through
+    size_t const center = (64 * 128 + 64) * 4;
+    CHECK(icon.rgba[center + 0] == 0);
+    CHECK(icon.rgba[center + 1] > 0);
+    CHECK(icon.rgba[center + 3] == 255);
+    // Note Rz(180) maps x=+0.2 -> x=-0.2 -> pixel x = (-0.2 + 0.5)*128 = 38 (left side!)
+    size_t const frontRed = (64 * 128 + 38) * 4;
+    CHECK(icon.rgba[frontRed + 0] > 0);
+    CHECK(icon.rgba[frontRed + 1] == 0);
+    CHECK(icon.rgba[frontRed + 3] == 255);
+    // Corner pixel (0,0) is outside all quads -> transparent
+    CHECK(icon.rgba[3] == 0);
+}

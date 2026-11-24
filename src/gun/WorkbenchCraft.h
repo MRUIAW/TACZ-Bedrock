@@ -46,6 +46,30 @@ struct GridOffset {
     constexpr bool operator==(GridOffset const&) const = default;
 };
 
+struct GridPos {
+    int x = 0;
+    int y = 0;
+    int z = 0;
+    constexpr bool operator==(GridPos const&) const = default;
+};
+
+constexpr GridPos offsetByFace(int x, int y, int z, uint8_t face) {
+    switch (face) {
+    case 0: return {x, y - 1, z};
+    case 1: return {x, y + 1, z};
+    case 2: return {x, y, z - 1};
+    case 3: return {x, y, z + 1};
+    case 4: return {x - 1, y, z};
+    case 5: return {x + 1, y, z};
+    default: return {x, y, z};
+    }
+}
+
+constexpr GridPos workbenchFootPos(int clickedX, int clickedY, int clickedZ, uint8_t face, bool clickedReplaceable) {
+    return clickedReplaceable ? GridPos{clickedX, clickedY, clickedZ}
+                              : offsetByFace(clickedX, clickedY, clickedZ, face);
+}
+
 // Matches Java GunSmithTableBlockB (FOOT -> HEAD clockwise from player look direction)
 // paired with Bedrock minecraft:placement_direction (y_rotation_offset: 180.0).
 // cardinal_direction is the direction the table FRONT faces (toward the placer):

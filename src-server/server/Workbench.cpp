@@ -124,14 +124,9 @@ optional_ref<Block const> makeTablePartnerBlock(Block const& footBlock, TableBlo
     return Block::tryGetFromRegistry(HashedString{"tacz:gun_smith_table"}, states);
 }
 
-bool isReplaceableForPartner(Block const& block) {
-    if (block.isAir()) return true;
-    auto const& mat = block.getMaterial();
-    if (mat.mLiquid) return true;
-    std::string const& name = block.getTypeName();
-    return name == "minecraft:short_grass" || name == "minecraft:tall_grass" || name == "minecraft:fern"
-        || name == "minecraft:large_fern" || name == "minecraft:snow_layer" || name == "minecraft:vine"
-        || name == "minecraft:deadbush" || name == "minecraft:seagrass" || name == "minecraft:fire";
+bool isReplaceableForPartner(BlockSource const& region, BlockPos const& pos, Block const& block) {
+    if (block.isAir() || block.getMaterial().mLiquid) return true;
+    return block.getBlockType().canBeBuiltOver(block, region, pos);
 }
 
 bool isWithinHeightAndLoaded(BlockSource const& region, BlockPos const& pos) {
@@ -456,11 +451,26 @@ void enable() {
         if (!isServerSidePlayer(player)) return;
         auto const& held = player.getSelectedItem();
         if (held.isNull() || !wb::isGunSmithTableBlockName(held.getTypeName())) return;
-        auto& region     = player.getDimensionBlockSource();
-        auto const dir   = wb::cardinalFromYaw(player.getRotation().y);
-        auto const off   = wb::footToHeadOffset(dir);
-        BlockPos const partner{event.pos().x + off.dx, event.pos().y, event.pos().z + off.dz};
-        if (!isWithinHeightAndLoaded(region, partner) || !isReplaceableForPartner(region.getBlock(partner))) {
+        auto& region = player.getDimensionBlockSource();
+        if (!isWithinHeightAndLoaded(region, event.pos())) {
+            event.cancel();
+            return;
+        }
+        auto const& clicked         = region.getBlock(event.pos());
+        bool const  replacesClicked = clicked.getBlockType().canBeBuiltOver(clicked, region, event.pos());
+        auto const  foot            = wb::workbenchFootPos(
+            event.pos().x,
+            event.pos().y,
+            event.pos().z,
+            event.face(),
+            replacesClicked
+        );
+        BlockPos const footPos{foot.x, foot.y, foot.z};
+        auto const     dir = wb::cardinalFromYaw(player.getRotation().y);
+        auto const     off = wb::footToHeadOffset(dir);
+        BlockPos const partner{footPos.x + off.dx, footPos.y, footPos.z + off.dz};
+        if (!isWithinHeightAndLoaded(region, footPos) || !isReplaceableForPartner(region, footPos, region.getBlock(footPos))
+            || !isWithinHeightAndLoaded(region, partner) || !isReplaceableForPartner(region, partner, region.getBlock(partner))) {
             event.cancel();
         }
     });
@@ -474,7 +484,7 @@ void enable() {
         if (state.part != 0) return;
         auto& region     = player.getDimensionBlockSource();
         BlockPos const partner = partnerOf(event.pos(), state);
-        if (!isWithinHeightAndLoaded(region, partner) || !isReplaceableForPartner(region.getBlock(partner))) {
+        if (!isWithinHeightAndLoaded(region, partner) || !isReplaceableForPartner(region, partner, region.getBlock(partner))) {
             return;
         }
         if (auto headBlock = makeTablePartnerBlock(placed, state, 1)) {

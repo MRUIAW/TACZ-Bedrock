@@ -163,7 +163,7 @@ void GunPackRegistry::clear() {
     mGunDisplays.clear();
     mParticleDefinitions.clear();
     mAmmoSlots.clear(); mAmmoShells.clear(); mLanguages.clear(); mLanguageOrigins.clear(); mPackDisplayNames.clear();
-    mPackInfos.clear(); mRecipes.clear(); mRecipeFilters.clear(); mBlocks.clear();
+    mPackInfos.clear(); mRecipes.clear(); mRecipeFilters.clear(); mBlocks.clear(); mBlockDisplays.clear();
     mDataScripts.clear();
     mAssetScripts.clear();
     mAssetPaths.clear();
@@ -518,6 +518,9 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
             }
         }
     }
+    for (auto& [id, entry] : parseAll("assets/", "display/blocks", parseBlockDisplay)) {
+        mBlockDisplays.emplace(id, std::move(entry.first));
+    }
     auto blockData  = parseAll("data/", "data/blocks", parseBlockData);
     auto blockIndex = parseAll("data/", "index/blocks", parseBlockIndex);
     for (auto& [id, entry] : blockIndex) {
@@ -530,6 +533,9 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
                 warn("Block " + id.toString() + ": there is no corresponding data file");
                 continue;
             }
+        }
+        if (index.display && !mBlockDisplays.contains(*index.display)) {
+            warn("Block " + id.toString() + ": display '" + index.display->toString() + "' not found");
         }
         mBlocks.emplace(id, BlockEntry{id, std::move(index), std::move(data), std::move(packName)});
     }
@@ -602,6 +608,11 @@ RecipeFilter const* GunPackRegistry::recipeFilter(ResourceId const& id) const {
 BlockEntry const* GunPackRegistry::block(ResourceId const& id) const {
     auto it = mBlocks.find(id);
     return it == mBlocks.end() ? nullptr : &it->second;
+}
+
+BlockDisplay const* GunPackRegistry::blockDisplay(ResourceId const& id) const {
+    auto it = mBlockDisplays.find(id);
+    return it == mBlockDisplays.end() ? nullptr : &it->second;
 }
 
 PackInfo const* GunPackRegistry::packInfo(std::string const& ns) const {
