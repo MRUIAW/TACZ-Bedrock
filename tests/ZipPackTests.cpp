@@ -467,3 +467,43 @@ TEST_CASE("ZipPackSource holds no persistent file lock and handles deletion grac
     // Subsequent read fails gracefully without crashing.
     CHECK_FALSE(pack->read("gunpack.meta.json"));
 }
+
+TEST_CASE("GunPackRegistry::loadFolder scans both unpacked folders and .zip archives") {
+    TempDir tmp;
+
+    // Unpacked folder pack
+    fs::create_directories(tmp.path / "folder_pack" / "data" / "fld" / "index" / "ammo");
+    {
+        std::ofstream meta(tmp.path / "folder_pack" / "gunpack.meta.json", std::ios::binary);
+        meta << R"({"namespace":"fld"})";
+        std::ofstream ammo(tmp.path / "folder_pack" / "data" / "fld" / "index" / "ammo" / "556.json", std::ios::binary);
+        ammo << R"({"name":"fld.ammo.556","stack_size":60})";
+    }
+
+    // Valid .zip gunpack (with uppercase .ZIP extension to test case-insensitivity)
+    writeBinaryFile(
+        tmp.path / "zip_gunpack.ZIP",
+        buildZipBytes({
+            {"gunpack.meta.json", R"({"namespace":"zipf"})", 0},
+            {"data/zipf/index/ammo/9mm.json", R"({"name":"zipf.ammo.9mm","stack_size":45})", 8},
+        })
+    );
+
+    // Non-gunpack .zip (no gunpack.meta.json) is ignored without breaking valid packs
+    writeBinaryFile(tmp.path / "random_other.zip", buildZipBytes({{"readme.txt", "not a gunpack", 0}}));
+
+    // Corrupt .zip produces warning and does not crash
+    std::string const garbage = "not-a-zip";
+    writeBinaryFile(tmp.path / "broken.zip", std::vector<uint8_t>(garbage.begin(), garbage.end()));
+
+    std::vector<std::string> warnings;
+    tacz::pack::GunPackRegistry registry;
+    registry.loadFolder(tmp.path, [](std::string const&) {}, [&](std::string const& w) { warnings.push_back(w); });
+
+    REQUIRE(registry.packs().size() == 2);
+    CHECK(registry.ammo(tacz::pack::ResourceId{"fld", "556"}) != nullptr);
+    CHECK(registry.ammo(tacz::pack::ResourceId{"zipf", "9mm"}) != nullptr);
+    CHECK(std::any_of(warnings.begin(), warnings.end(), [](std::string const& w) {
+        return w.find("broken.zip") != std::string::npos;
+    }));
+}

@@ -1,4 +1,6 @@
 #include "client/render/GunRenderer.h"
+#include "client/render/WorkbenchRenderer.h"
+#include "gun/WorkbenchCraft.h"
 
 #include <algorithm>
 #include <exception>
@@ -2967,6 +2969,22 @@ void logFirstPersonOffhandFailure(std::string_view reason) {
 bool handleFirstPersonOffhand(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
     ItemStack const& item, FirstPersonHand hand, uint64_t world) {
     try {
+        if (workbenchrender::isWorkbenchItem(item)) {
+            auto& screen = context.mScreenContext;
+            auto& stack = screen.camera.worldMatrixStack.get();
+            if (hand == FirstPersonHand::NativeOffhand && nativeFirstPersonBase && !stack.stack->empty()) {
+                auto matrix = stack.push(false);
+                matrix.stack->_isDirty = true;
+                matrix.mat->_m = *nativeFirstPersonBase;
+                bool drawn = false;
+                try {
+                    drawn = workbenchrender::renderItem(context, item, workbenchrender::ItemPose::FirstPersonLeft, true);
+                } catch (...) { pop(matrix); throw; }
+                pop(matrix);
+                return drawn;
+            }
+            return workbenchrender::renderItem(context, item, workbenchrender::ItemPose::FirstPersonLeft, true);
+        }
         auto identity = nbt::readItemIdentity(item);
         if (!identity) return false;
         if (hand == FirstPersonHand::NativeOffhand && identity->kind == pack::ItemKind::Gun) return true;
@@ -3142,8 +3160,9 @@ LL_TYPE_INSTANCE_HOOK(
     try {
         auto gunState = nbt::readGun(*item);
         auto identity = gunState ? std::nullopt : nbt::readItemIdentity(*item);
+        bool const isWorkbench = !gunState && !identity && workbenchrender::isWorkbenchItem(*item);
         auto& stack = context.mScreenContext.camera.worldMatrixStack.get();
-        if ((gunState || identity) && !stack.stack->empty()) {
+        if ((gunState || identity || isWorkbench) && !stack.stack->empty()) {
             // Bedrock supplies the camera-relative render position, including pickup motion.
             auto const& position = entityRenderData.position.get();
             auto bobSpin = model::droppedItemBobSpin(static_cast<float>(itemActor.mAge) + context.mFrameAlpha,
@@ -3157,6 +3176,17 @@ LL_TYPE_INSTANCE_HOOK(
             if (gunState) {
                 if (drawWorldGun(context.mItemInHandRenderer, context, actor, *item, false, ItemContextFlags::None,
                     false, false, *gunState, world, &dropped)) return;
+            } else if (isWorkbench) {
+                model::setupHeldLighting(context.mItemInHandRenderer, context.mScreenContext, context, itemActor);
+                auto matrix = stack.push(false);
+                matrix.stack->_isDirty = true;
+                matrix.mat->_m = dropped.worldMatrix;
+                bool drawn = false;
+                try {
+                    drawn = workbenchrender::renderItem(context, *item, workbenchrender::ItemPose::Ground, false);
+                } catch (...) { pop(matrix); throw; }
+                pop(matrix);
+                if (drawn) return;
             } else if (drawDroppedStandaloneItem(context, itemActor, *identity, world, dropped)) return;
         }
     } catch (std::exception const& e) {
@@ -3194,9 +3224,26 @@ LL_TYPE_INSTANCE_HOOK(
     auto world = shooter::worldToken();
     if (!world || renderAlphaLayer) return nativeDraw();
     auto const& name = block.getBlockType().mNameInfo->mFullName->getString();
+    auto& context = entityRenderContext;
+    if (gun::workbench::isGunSmithTableBlockName(name)) {
+        if (!context.mImpl || !shooter::ownsClient(&context.mClientInstance)) return nativeDraw();
+        try {
+            if (auto const* blockActor = renderSource.getBlockEntity(worldPos)) {
+                if (workbenchrender::renderWorldBlockActor(context, const_cast<BlockActor&>(*blockActor), renderSource)) {
+                    return;
+                }
+            }
+        } catch (std::exception const& e) {
+            std::lock_guard lock(cacheMutex);
+            itemFrameFallback(e.what());
+        } catch (...) {
+            std::lock_guard lock(cacheMutex);
+            itemFrameFallback("unknown render exception");
+        }
+        return nativeDraw();
+    }
     if (!gun::isItemFrameBlockName(name)) return nativeDraw();
 
-    auto& context = entityRenderContext;
     if (!context.mImpl || !shooter::ownsClient(&context.mClientInstance)) return nativeDraw();
 
     try {
@@ -3207,9 +3254,10 @@ LL_TYPE_INSTANCE_HOOK(
             ItemInstance const& framedItem = frameActor.mItem.get();
             auto gunState = nbt::readGun(framedItem);
             auto identity = gunState ? std::nullopt : nbt::readItemIdentity(framedItem);
+            bool const isWorkbench = !gunState && !identity && workbenchrender::isWorkbenchItem(framedItem);
             auto& stack = context.mScreenContext.camera.worldMatrixStack.get();
             auto* light = context.mClientInstance.getLightTexture();
-            if ((gunState || identity) && light && !stack.stack->empty()) {
+            if ((gunState || identity || isWorkbench) && light && !stack.stack->empty()) {
                 auto facing = block.getState<int>(VanillaStates::FacingDirection()).value_or(2);
                 float rotation = frameActor.mRotation;
                 bool fullbright = frameActor.mIgnoreLighting || name == "minecraft:glow_frame" || name == "glow_frame";
@@ -3220,6 +3268,17 @@ LL_TYPE_INSTANCE_HOOK(
                 if (gunState) {
                     if (drawWorldGun(context.mItemInHandRenderer, context, nullptr, framedItem, false,
                         ItemContextFlags::None, false, false, *gunState, world, nullptr, &frame)) return;
+                } else if (isWorkbench) {
+                    frame.setupLighting(context.mScreenContext);
+                    auto matrix = stack.push(false);
+                    matrix.stack->_isDirty = true;
+                    matrix.mat->_m = frame.worldMatrix;
+                    bool drawn = false;
+                    try {
+                        drawn = workbenchrender::renderItem(context, framedItem, workbenchrender::ItemPose::Fixed, false);
+                    } catch (...) { pop(matrix); throw; }
+                    pop(matrix);
+                    if (drawn) return;
                 } else if (drawItemFrameStandaloneItem(context, *identity, world, frame)) return;
             }
         }
@@ -3285,6 +3344,14 @@ LL_TYPE_INSTANCE_HOOK(
             if (!renderingMainHand && entity.isPlayer()
                 && nbt::readGun(static_cast<Player const&>(entity).getSelectedItem()).has_value()) return;
             if (drawThirdPersonStandaloneItem(*this, renderContext, entity, itemFlags, renderingMainHand, *identity, world)) return;
+        } else if (workbenchrender::isWorkbenchItem(item)) {
+            if (!renderingMainHand && entity.isPlayer()
+                && nbt::readGun(static_cast<Player const&>(entity).getSelectedItem()).has_value()) return;
+            model::setupHeldLighting(*this, renderContext.mScreenContext, renderContext, entity);
+            auto const pose = renderingMainHand
+                                ? workbenchrender::ItemPose::ThirdPersonRight
+                                : workbenchrender::ItemPose::ThirdPersonLeft;
+            if (workbenchrender::renderItem(renderContext, item, pose, false)) return;
         }
     } catch (std::exception const& e) {
         std::lock_guard lock(cacheMutex);
@@ -3414,7 +3481,8 @@ LL_TYPE_INSTANCE_HOOK(
 
         auto const& offhand = player->getOffhandSlot();
         auto identity = nbt::readItemIdentity(offhand);
-        if (!identity) return false;
+        bool const isWorkbench = !identity && workbenchrender::isWorkbenchItem(offhand);
+        if (!identity && !isWorkbench) return false;
 
         bool mainNull = player->getSelectedItem().isNull();
         auto& stack = renderContext.mScreenContext.camera.worldMatrixStack.get();
@@ -3425,8 +3493,11 @@ LL_TYPE_INSTANCE_HOOK(
             localX = local[3].x;
         }
         bool isOffhand = mainNull || (hasLocal && localX < 0.f);
-        probeNativeFirstPersonObject(renderContext, *identity, mainNull, localX, isOffhand, itemFlags, world);
+        if (identity) probeNativeFirstPersonObject(renderContext, *identity, mainNull, localX, isOffhand, itemFlags, world);
         if (!isOffhand) return false;
+        if (isWorkbench) {
+            return handleFirstPersonOffhand(*this, renderContext, *player, offhand, FirstPersonHand::NativeOffhand, world);
+        }
         if (identity->kind == pack::ItemKind::Gun) return true;
         if (identity->kind == pack::ItemKind::Attachment || identity->kind == pack::ItemKind::Ammo) {
             return handleFirstPersonOffhand(*this, renderContext, *player, offhand, FirstPersonHand::NativeOffhand, world);
@@ -3467,9 +3538,15 @@ LL_TYPE_INSTANCE_HOOK(
         replacesMainHand = mainHandGun;
         if (!replacesMainHand && world && shooter::ownsClient(&context.mClientInstance)) {
             if (auto* player = context.mClientInstance.getLocalPlayer()) {
-                auto identity = nbt::readItemIdentity(player->getSelectedItem());
-                if (identity && identity->kind != pack::ItemKind::Gun) {
-                    replacesMainHand = drawFirstPersonPackItem(*this, context, *player, *identity, FirstPersonHand::Main, world);
+                auto const& selected = player->getSelectedItem();
+                if (workbenchrender::isWorkbenchItem(selected)) {
+                    replacesMainHand = workbenchrender::renderItem(
+                        context, selected, workbenchrender::ItemPose::FirstPersonRight, true);
+                } else {
+                    auto identity = nbt::readItemIdentity(selected);
+                    if (identity && identity->kind != pack::ItemKind::Gun) {
+                        replacesMainHand = drawFirstPersonPackItem(*this, context, *player, *identity, FirstPersonHand::Main, world);
+                    }
                 }
             }
         }
@@ -3569,6 +3646,7 @@ void enable() {
 }
 
 void disable() {
+    workbenchrender::releaseWorld();
     disableCameraBones();
     disableThirdPersonPose();
     if (paperDollSlungHooked) PaperDollSlungGunHook::unhook();
@@ -3594,6 +3672,7 @@ void disable() {
 }
 
 void releaseWorld(IClientInstance const* client) {
+    workbenchrender::releaseWorld();
     std::lock_guard lock(cacheMutex);
     releaseRuntimeParticles(client);
     // endWorld validates the owning client before calling, even if no gun was drawn.

@@ -14,11 +14,13 @@
 #include "gun/MeleeProtocol.h"
 #include "gun/AttachmentEffects.h"
 #include "lua/ModifierScript.h"
+#include "block/WorkbenchBlock.h"
 #ifdef TACZ_CLIENT
 #include "client/ClientProbe.h"
 #include "client/BulletExperiment.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/render/GunRenderer.h"
+#include "client/render/WorkbenchRenderer.h"
 #include "client/render/BulletHoles.h"
 #include "client/render/SkinTextureSource.h"
 #include "client/ui/GunHud.h"
@@ -57,6 +59,7 @@ bool TaczMod::load() {
 #else
     getSelf().getLogger().info("Loading TACZ {} (server)...", TACZ_VERSION);
 #endif
+    block::workbench::load();
     reloadGunPacks();
     server::creative::load();
     server::probe::load();
@@ -94,6 +97,7 @@ bool TaczMod::enable() {
     server::bullet::enable();
     server::shooter::enable();
     server::refit::enable();
+    block::workbench::enable();
     server::workbench::enable();
 #ifdef TACZ_CLIENT
     client::probe::enable();
@@ -125,6 +129,7 @@ bool TaczMod::disable() {
     client::probe::disable();
 #endif
     server::workbench::disable();
+    block::workbench::disable();
     server::refit::disable();
     server::shooter::disable();
     server::hitinput::disable();

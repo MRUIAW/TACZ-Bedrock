@@ -1,5 +1,6 @@
 #include "client/ui/GunHud.h"
 #include "client/ui/UiImages.h"
+#include "client/render/WorkbenchRenderer.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -849,17 +850,20 @@ LL_TYPE_INSTANCE_HOOK(PackSlotUpdate,ll::memory::HookPriority::Normal,InventoryI
     bool identityChanged=refreshSlotIdentity(*this,client,owner,scene);
     // A drawImage/flushImages call is immediate, not persistent mesh content.
     // Keep these custom slots dirty so native UI caching never replays an empty mesh.
-    return changed || identityChanged || (enabled && shooter::worldToken() && shooter::ownsClient(&client) && slotHasIcon(this));
+    return changed || identityChanged || (enabled && shooter::worldToken() && shooter::ownsClient(&client)
+        && (workbenchrender::isWorkbenchItem(mItemInstance.get()) || slotHasIcon(this)));
 }
 static_assert(std::is_same_v<decltype(&InventoryItemRenderer::$getNumRenderPasses),int (InventoryItemRenderer::*)() const>);
 LL_TYPE_INSTANCE_HOOK(PackSlotPasses,ll::memory::HookPriority::Normal,InventoryItemRenderer,&InventoryItemRenderer::$getNumRenderPasses,int) {
-    if (enabled && shooter::worldToken() && slotHasIcon(this)) return 1;
+    if (enabled && shooter::worldToken()
+        && (workbenchrender::isWorkbenchItem(mItemInstance.get()) || slotHasIcon(this))) return 1;
     return origin();
 }
 static_assert(std::is_same_v<decltype(&InventoryItemRenderer::$getBatchType),UIBatchType (InventoryItemRenderer::*)() const>);
 LL_TYPE_INSTANCE_HOOK(PackSlotBatch,ll::memory::HookPriority::Normal,InventoryItemRenderer,&InventoryItemRenderer::$getBatchType,UIBatchType) {
     auto native=origin();
     if (!enabled || !shooter::worldToken()) return native;
+    if (workbenchrender::isWorkbenchItem(mItemInstance.get())) return UIBatchType::Default;
     auto identity=slotIdentity(this);
     {
         std::lock_guard lock(cacheMutex);
@@ -904,7 +908,7 @@ LL_TYPE_INSTANCE_HOOK(PackSlotIcon,ll::memory::HookPriority::Normal,InventoryIte
     // This common slot renderer serves hotbar/inventory/container slots. No
     // by-value UIItemRenderInfo, RenderMetadata or function_ref placeholder hooks.
     if (pass>0 && enabled && shooter::worldToken() && shooter::ownsClient(&client) && !mHidingIcon) {
-        if (slotHasIcon(this)) return; // flat PNG has no native mesh/glint passes
+        if (workbenchrender::isWorkbenchItem(mItemInstance.get()) || slotHasIcon(this)) return; // flat PNG has no native mesh/glint passes
     }
     if (enabled && shooter::worldToken() && shooter::ownsClient(&client)) {
         std::lock_guard lock(cacheMutex);
@@ -914,6 +918,13 @@ LL_TYPE_INSTANCE_HOOK(PackSlotIcon,ll::memory::HookPriority::Normal,InventoryIte
     }
     if (enabled && !pass && shooter::worldToken() && shooter::ownsClient(&client) && !mHidingIcon) {
         try {
+            if (workbenchrender::isWorkbenchItem(mItemInstance.get())) {
+                float alpha=effectiveControlAlpha(owner);
+                if (alpha<=0.f) return;
+                owner._setCachedPosition();
+                auto pos=owner.mCachedPosition.get(),size=owner.mSize.get();
+                if (size.x>0 && size.y>0 && workbenchrender::drawGuiIcon(context,mItemInstance.get(),pos,size,alpha)) return;
+            }
             auto identity=slotIdentity(this,&owner);
             if (!identity) {
                 refreshSlotIdentity(*this,client,owner,context.mCurrentScene);
@@ -963,6 +974,10 @@ LL_TYPE_STATIC_HOOK(PackFlyingIcon,ll::memory::HookPriority::Normal,FlyingItemRe
     MinecraftUIRenderContext& context,IClientInstance& client,ui::FlyingItem& item,float x,float y,float scale,int zOrder) {
     auto size=model::flyingIconSize(x,y,scale);
     if (enabled && shooter::worldToken() && shooter::ownsClient(&client)) try {
+        if (size && workbenchrender::isWorkbenchItem(item.item.get())
+            && workbenchrender::drawGuiIcon(context,item.item.get(),{x,y},{*size,*size},1.0f)) {
+            return;
+        }
         auto identity=nbt::readItemIdentity(item.item.get());
         auto path=identity ? pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity) : std::nullopt;
         if (path && size) {
@@ -1057,6 +1072,10 @@ LL_TYPE_INSTANCE_HOOK(PackGuiItem,ll::memory::HookPriority::Normal,ItemRenderer,
     BaseActorRenderContext& context,ItemStack const& item,int frame,float x,float y,bool foil,float transparency,float light,float scale,int zOrder) {
     IClientInstance& client=context.mClientInstance;
     if (enabled && shooter::ownsClient(&client) && validGuiIconGeometry(x,y,scale)) try {
+        if (workbenchrender::isWorkbenchItem(item)) {
+            if (foil) return;
+            if (workbenchrender::drawGuiQuad(context,item,x,y,scale,guiIconUnit(transparency,0),guiIconUnit(light,1))) return;
+        }
         auto identity=nbt::readItemIdentity(item);
         auto path=identity ? pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity) : std::nullopt;
         if (path) {

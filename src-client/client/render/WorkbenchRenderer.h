@@ -38,6 +38,16 @@ bool drawGuiIcon(
     float                     alpha
 );
 
+bool drawGuiQuad(
+    BaseActorRenderContext& context,
+    ItemStackBase const&    item,
+    float                   x,
+    float                   y,
+    float                   scale,
+    float                   alpha,
+    float                   light
+);
+
 void onPackReload();
 void releaseWorld();
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -10,6 +11,7 @@
 #include "pack/BuiltinAssets.h"
 #include "pack/GunAnimations.h"
 #include "pack/ParticleTranslation.h"
+#include "pack/ZipPackSource.h"
 
 namespace tacz::pack {
 namespace {
@@ -191,8 +193,16 @@ void GunPackRegistry::loadFolder(fs::path const& folder, LogFn const& info, LogF
     for (auto const& entry : entries) {
         if (fs::is_directory(entry, ec)) {
             if (fs::is_regular_file(entry / "gunpack.meta.json", ec)) packs.push_back(openFolderPack(entry));
-        } else if (entry.extension() == ".zip") {
-            warn("Zip gun packs are not supported yet, skipping " + toUtf8(entry.filename()));
+        } else if (fs::is_regular_file(entry, ec)) {
+            auto ext = entry.extension().string();
+            std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (ext == ".zip") {
+                if (auto zip = openZipPack(entry)) {
+                    if (zip->contains("gunpack.meta.json")) packs.push_back(std::move(zip));
+                } else {
+                    warn("Failed to open zip gun pack " + toUtf8(entry.filename()));
+                }
+            }
         }
     }
     load(std::move(packs), info, warn);

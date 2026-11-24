@@ -71,6 +71,7 @@
 #include "mc/deps/nbt/CompoundTagVariant.h"
 #include "mc/deps/renderer/Camera.h"
 #include "mc/deps/renderer/MatrixStack.h"
+#include "mc/deps/renderer/ShaderColor.h"
 #include "mc/world/item/ItemStackBase.h"
 #include "mc/world/level/BlockPos.h"
 #include "mc/world/level/BlockSource.h"
@@ -735,6 +736,31 @@ bool renderItem(
     return true;
 }
 
+bool ensureGuiTextureLocked(mce::TextureGroup& group, pack::ResourceId const& blockId, WorkbenchVisual& visual) {
+    if (!visual.guiTexture) {
+        mce::Image image(
+            static_cast<uint32>(visual.cpuIcon.width),
+            static_cast<uint32>(visual.cpuIcon.height),
+            mce::ImageFormat::RGBA8Unorm,
+            mce::ImageUsage::SRGB
+        );
+        image.mAlphaUsage = mce::AlphaUsage::Transparent;
+        image.setRawImage(mce::Blob(visual.cpuIcon.rgba.data(), visual.cpuIcon.rgba.size()));
+        auto guiName = fmt::format(
+            "tacz/workbench-gui/{}/{}/{}/{}",
+            resourceKey->world,
+            resourceSerial,
+            ++textureSerial,
+            blockId.toString()
+        );
+        visual.guiLocation = std::make_unique<ResourceLocation>(Core::PathView(guiName), ResourceFileSystem::Raw);
+        auto& uploaded      = group.uploadTexture(*visual.guiLocation, cg::ImageBuffer(std::move(image)));
+        visual.guiTexture.emplace(uploaded, *visual.guiLocation, cg::TextureSetLayerType::Color);
+    }
+    auto const* data = visual.guiTexture->mClientTexture.get();
+    return data && data->mClientTexture.get() && data->mIsMissingTexture != IsMissingTexture::Yes;
+}
+
 bool drawGuiIcon(
     MinecraftUIRenderContext& context,
     ItemStackBase const&      item,
@@ -762,32 +788,73 @@ bool drawGuiIcon(
         return false;
     }
 
-    if (!visual->guiTexture) {
-        mce::Image image(
-            static_cast<uint32>(visual->cpuIcon.width),
-            static_cast<uint32>(visual->cpuIcon.height),
-            mce::ImageFormat::RGBA8Unorm,
-            mce::ImageUsage::SRGB
-        );
-        image.mAlphaUsage = mce::AlphaUsage::Transparent;
-        image.setRawImage(mce::Blob(visual->cpuIcon.rgba.data(), visual->cpuIcon.rgba.size()));
-        auto guiName = fmt::format(
-            "tacz/workbench-gui/{}/{}/{}/{}",
-            resourceKey->world,
-            resourceSerial,
-            ++textureSerial,
-            blockId->toString()
-        );
-        visual->guiLocation = std::make_unique<ResourceLocation>(Core::PathView(guiName), ResourceFileSystem::Raw);
-        auto& uploaded      = context.mTextureGroup->uploadTexture(*visual->guiLocation, cg::ImageBuffer(std::move(image)));
-        visual->guiTexture.emplace(uploaded, *visual->guiLocation, cg::TextureSetLayerType::Color);
-    }
-
+    if (!ensureGuiTextureLocked(*context.mTextureGroup, *blockId, *visual)) return false;
     auto const* data = visual->guiTexture->mClientTexture.get();
-    if (!data || !data->mClientTexture.get() || data->mIsMissingTexture == IsMissingTexture::Yes) return false;
 
     context.drawImage(*data->mClientTexture, pos, size, {0.f, 0.f}, {1.f, 1.f}, false);
     context.flushImages(mce::Color{1.f, 1.f, 1.f, 1.f}, alpha, HashedString{"ui_textured_and_glcolor"});
+    return true;
+}
+
+bool drawGuiQuad(
+    BaseActorRenderContext& context,
+    ItemStackBase const&    item,
+    float                   x,
+    float                   y,
+    float                   scale,
+    float                   alpha,
+    float                   light
+) {
+    auto const blockId = resolveWorkbenchBlockId(item);
+    if (!blockId) return false;
+
+    float const iconSize = 16.f * scale;
+    if (!(iconSize > 0.f) || !std::isfinite(iconSize) || !std::isfinite(x) || !std::isfinite(y)) return false;
+
+    auto const world    = shooter::worldToken();
+    auto&      client   = context.mClientInstance;
+    auto       textures = client.getTextureGroup();
+    if (!world || !shooter::ownsClient(&client) || !textures) return false;
+
+    auto&      screen  = context.mScreenContext;
+    auto       buffers = screen.tessellator.mBufferResourceService.lock();
+    auto const key     = makeKey(client, world, textures.get(), buffers.get());
+
+    std::lock_guard lock(cacheMutex);
+    auto const      packs = TaczMod::getInstance().gunPacksSnapshot();
+    if (!ensureScopeLocked(key, *packs)) return false;
+
+    auto* visual = ensureVisualLocked(client, screen, *textures, *packs, *blockId, false);
+    if (!visual || visual->cpuIcon.rgba.empty() || visual->cpuIcon.width <= 0 || visual->cpuIcon.height <= 0) {
+        return false;
+    }
+
+    if (!ensureGuiTextureLocked(*textures, *blockId, *visual)) return false;
+    mce::MaterialPtr const material(mce::RenderMaterialGroup::common(), HashedString{"ui_textured_and_glcolor"});
+    if (!material.mRenderMaterialInfoPtr) return false;
+
+    Tessellator quad(screen.tessellator.mBufferResourceService);
+    quad.begin({}, mce::PrimitiveMode::QuadList, 4, false);
+    quad.color(1.f, 1.f, 1.f, 1.f);
+    quad.mNextUV[0] = glm::vec2{0.f, 1.f}; quad.vertex(x, y + iconSize, 0.f);
+    quad.mNextUV[0] = glm::vec2{1.f, 1.f}; quad.vertex(x + iconSize, y + iconSize, 0.f);
+    quad.mNextUV[0] = glm::vec2{1.f, 0.f}; quad.vertex(x + iconSize, y, 0.f);
+    quad.mNextUV[0] = glm::vec2{0.f, 0.f}; quad.vertex(x, y, 0.f);
+    auto mesh = quad.end(Tessellator::UploadMode::Buffered, "tacz workbench gui", SupplementaryFieldAutoGenerationMode::None);
+    if (!mesh.isValid()) return false;
+
+    ShaderColor& shader = screen.currentShaderColor;
+    struct RestoreColor {
+        ShaderColor& shader;
+        mce::Color   previous;
+        ~RestoreColor() {
+            shader.color = previous;
+            shader.dirty = true;
+        }
+    } const restore{shader, shader.color};
+    shader.color = mce::Color{light, light, light, alpha};
+    shader.dirty = true;
+    mesh.renderMesh(screen, material, *visual->guiTexture, 0, 4, OffscreenCaptureDescription{}, nullptr);
     return true;
 }
 

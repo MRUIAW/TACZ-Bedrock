@@ -16,6 +16,7 @@
 #include "client/gameplay/ClientShooter.h"
 #include "client/render/BulletHoles.h"
 #include "client/render/GunRenderer.h"
+#include "client/render/WorkbenchRenderer.h"
 #include "client/sound/GunSound.h"
 #include "client/ui/GunHud.h"
 #include "client/ui/GunSmithTableScreen.h"
@@ -39,6 +40,7 @@ void invalidateCachesOnClientThread() {
     sound::clear();
     holes::clear();
     render::onPackReload();
+    workbenchrender::onPackReload();
     hud::onPackReload();
     recoil::requestClear();
     if (auto client = ll::service::getClientInstance()) {

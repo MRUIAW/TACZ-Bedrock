@@ -1,6 +1,6 @@
 # TaCZ-Bedrock 当前进度与后续开发计划（交接文档）
 
-> 当前基线：`dev`（**TaCZ 0.4.154**，2026-11-24，已实机验收）
+> 当前基线：`dev`（**TaCZ 0.4.156**，2026-11-25，待实机复测）
 > 目标环境：Minecraft Bedrock `1.26.60.05` / LeviLamina `26.60.9`
 > 行为契约：以 `_reference/TACZ-1.2.0`（Forge 1.20.1）为主行为标准，保持对 1.1.8 旧枪包向后兼容
 > 配套规范：先阅读 [开发规范与工程约束](HANDOFF-DEV-RULES.md)、[实机部署与启停测试手册](HANDOFF-DEPLOY-AND-TEST.md) 与 [路线图](ROADMAP.md)

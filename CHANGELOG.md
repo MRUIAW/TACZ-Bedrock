@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.156] - 2026-11-25
+
+### Added
+- `.zip` gunpack archive support via `ZipPackSource` (`zlib v1.3.2` static, ZIP64 & UTF-8 Chinese filename support, zero persistent Windows file lock, clean hot-unload behavior) wired into `GunPackRegistry::loadFolder`.
+- Pure-C++ gun smith table (`tacz:gun_smith_table`) block registration (`BlockDefinitionGroup::loadResources` + `digestServerBlockProperties` + `BlockPalette::cacheBlockComponentData`), `BlockShape::BlockActorRendererOnly` block graphics, native `VanillaBlockActor` (`createBlockActor` / `loadStatic`), and dynamic 3D world/item/baked isometric GUI icon renderer (`src/block/WorkbenchBlock.*`, `src-client/client/render/WorkbenchRenderer.*`, `src/model/WorkbenchRender.h`, `docs/WORKBENCH-BLOCK-HOOKS-0.4.156.md`), replacing all static BP/RP block JSON/geo/texture files.
+- Authoritative BDS→Client crawl policy sync (`CrawlConfigPacket`: `enableCrawl`, `enableCrawlWithoutGun`) and `CrawlIntent` v2 defaults (`holdToCrawl = true`, `enableCrawlWithoutGun = false`) with automatic one-time migration from unmodified `0.4.155` configs.
+
+### Fixed
+- Eliminated Creative Inventory attachment expand lag and restored Shift-hover compatible guns grid: `PackTooltip` no longer scans supported guns during `getFormattedHovertext` and memoizes standard attachment tooltips; `forEachSupportedGun` reuses cached `packs.ruleTags()` and avoids JSON clones; `GunHud` raises `AttachmentTooltipKeyLimit` to `4096`, caches `supportedGuns` lazily on Shift+paint, and recovers evicted/reloaded attachment tooltips via embedded `decodeTooltipIdentityMarker`. Also cached hovered attachment tooltips in `GunSmithTableScreen`.
+- Fixed pure-white quad fallback on missing/moved slot PNGs (`slotTextureReady` / PNG validation before `UIBatchType::Default`), removed leftover `F9` `tacz_tooltip_diag` keybinding, and pruned removed gunpack items & refreshed stale group icons on `/tacz reload` across server & client `CreativeItemRegistry` (`MCAPI`-only).
+- Aligned C-key crawling 1:1 with Java: modifier-tolerant `matchesCrawlKey` (`W+Ctrl+C` & `Shift+C`), OS key-repeat coalescing, modifier-release handling for chords, sprint preservation across crawl via existing `AimSprint*` hooks, and prone/swimming slung gun pose (`SlungBodyPose`, `SwimAmountComponent`, `ActorRotationComponent`, `is_paperdoll`) in 3P world and HUD PaperDoll.
+- Fixed Gun Smith Table placement (`PlayerPlacingBlockEvent` offsetting clicked block by `event.face()` / `canBeBuiltOver`), switched `tacz:bullet` to `"runtime_identifier": "minecraft:snowball"` (no health bar) with relaxed `BulletExperiment` interpolator gate, added Java `LightTexture` warm red→black cooling curve & `enable_bullet_hole` toggle for bullet holes, and aligned tracers 1:1 with Java (removed `2.5 px` width floor, uniform `(0,1,0)` vertex normals to eliminate prism shading, interpolated short-range hit endpoints, and captured early interpolated `firstTracer`).
+
+## [0.4.155] - 2026-11-24
+
+### Added
+- Streamlined `/tacz` to 7 subcommands, removed 21 obsolete debug files, and added thread-safe `/tacz reload`, `/tacz attachment_lock`, PaperDoll slung guns, vanilla TargetBlock redstone & block `onProjectileHit`, C-key crawling MVP, Creative Inventory integration, and Gun Smith Table MVP.
+
 ## [0.4.154] - 2026-11-24
 
 ### Fixed
