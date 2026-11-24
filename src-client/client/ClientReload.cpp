@@ -7,7 +7,9 @@
 
 #include "ll/api/io/Logger.h"
 #include "ll/api/network/packet/Packet.h"
+#include "ll/api/service/Bedrock.h"
 #include "ll/api/thread/ClientThreadExecutor.h"
+#include "mc/client/game/ClientInstance.h"
 
 #include "client/animation/GunAnimation.h"
 #include "client/gameplay/ClientRecoil.h"
@@ -21,6 +23,7 @@
 #include "mod/TaczMod.h"
 #include "nbt/PackItem.h"
 #include "net/ReloadGunPacksPacket.h"
+#include "server/CreativeCatalog.h"
 
 namespace tacz::client::reload {
 namespace {
@@ -38,6 +41,9 @@ void invalidateCachesOnClientThread() {
     render::onPackReload();
     hud::onPackReload();
     recoil::requestClear();
+    if (auto client = ll::service::getClientInstance()) {
+        server::creative::onGunPacksReloadedClient(*client);
+    }
 }
 
 class ReloadGunPacksHandler final : public ll::network::PacketHandlerBase<ReloadGunPacksHandler, net::ReloadGunPacksPacket> {

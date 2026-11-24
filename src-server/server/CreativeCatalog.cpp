@@ -2,8 +2,10 @@
 
 #include <exception>
 #include <memory>
+#include <new>
 #include <string>
 #include <type_traits>
+#include <unordered_set>
 #include <vector>
 
 #include "ll/api/memory/Hook.h"
@@ -14,15 +16,34 @@
 #include "mc/deps/nbt/FloatTag.h"
 #include "mc/deps/nbt/IntTag.h"
 #include "mc/deps/nbt/StringTag.h"
+#include "mc/deps/shared_types/item/CreativeItemCategory.h"
 #include "mc/world/item/CraftingItemCatalogMergeResult.h"
 #include "mc/world/item/CreativeItemInitializer.h"
 #include "mc/world/item/Item.h"
 #include "mc/world/item/ItemInstance.h"
 #include "mc/world/item/ItemStack.h"
+#include "mc/world/item/registry/CreativeGroupInfo.h"
+#include "mc/world/item/registry/CreativeItemEntry.h"
+#include "mc/world/item/registry/CreativeItemGroupCategory.h"
+#include "mc/world/item/registry/CreativeItemRegistry.h"
 #include "mc/world/item/registry/ItemRegistryRef.h"
+#include "mc/world/level/Level.h"
+#ifdef TACZ_CLIENT
+#include "mc/client/game/IClientInstance.h"
+#endif
 
 #include "mod/TaczMod.h"
+#include "nbt/PackItem.h"
 #include "pack/CreativeCatalog.h"
+
+inline bool operator==(CreativeItemNetId const& a, CreativeItemNetId const& b) noexcept {
+    return a.mRawId == b.mRawId;
+}
+
+template <>
+struct std::hash<CreativeItemNetId> {
+    size_t operator()(CreativeItemNetId const& id) const noexcept { return std::hash<uint>{}(id.mRawId); }
+};
 
 namespace tacz::server::creative {
 
@@ -210,6 +231,132 @@ LL_TYPE_INSTANCE_HOOK(
     }
 }
 
+static_assert(std::is_same_v<uint, uint32_t>);
+
+// Both Server and Client prune CreativeItemRegistry in-place (filtering group.mItemIndexes,
+// erasing pruned mCreativeNetIds, refreshing removed group.mIcon, and removing empty tacz_*
+// groups from Equipment). Tail-popping mCreativeItems via CreativeItemInitializer is avoided
+// because initializeFromCraftingItemCatalog populates mItemsCategory alongside/after
+// mEquipmentCategory (so TACZ items are not guaranteed to be a trailing suffix), pop_back()
+// invokes ~CreativeItemEntry() / ~EnableNonOwnerReferences(), and addChildGroup is MCNAPI.
+void pruneCreativeRegistry(CreativeItemRegistry* reg, char const* side) {
+    if (!reg) return;
+
+    auto& categories = reg->mCreativeGroupCategories.get();
+    auto  catIt      = categories.find(SharedTypes::CreativeItemCategory::Equipment);
+    if (catIt == categories.end()) return;
+
+    auto const                 packs         = TaczMod::getInstance().gunPacksSnapshot();
+    CreativeItemGroupCategory& equipCat      = catIt->second;
+    auto&                      groups        = reg->mCreativeGroups.get();
+    auto const&                creativeItems = reg->mCreativeItems.get();
+    auto&                      groupIndexes  = equipCat.mGroupIndexes.get();
+
+    std::unordered_set<uint> removedNetRawIds;
+    std::unordered_set<uint> removedGroupIndexes;
+    size_t                   removedItems    = 0;
+    size_t                   remainingGroups = 0;
+
+    for (uint const groupIdx : groupIndexes) {
+        if (groupIdx >= groups.size()) continue;
+        CreativeGroupInfo& group = groups[groupIdx];
+        if (!isTaczCreativeGroupName(group.mName.get().getString())) continue;
+
+        auto&      itemIndexes = group.mItemIndexes.get();
+        bool const iconAlive   = isCreativeIdentityAlive(*packs, nbt::readItemIdentity(group.mIcon.get()));
+        auto       plan        = planCreativeGroupPrune(
+            itemIndexes,
+            [&](uint32_t entryIdx) {
+                if (entryIdx >= creativeItems.size()) return false;
+                return isCreativeIdentityAlive(
+                    *packs,
+                    nbt::readItemIdentity(creativeItems[entryIdx].mItemInstance.get())
+                );
+            },
+            iconAlive
+        );
+
+        if (!plan.removedItemIndexes.empty()) {
+            for (uint32_t const removedIdx : plan.removedItemIndexes) {
+                if (removedIdx < creativeItems.size()) {
+                    removedNetRawIds.insert(creativeItems[removedIdx].mCreativeNetId.get().mRawId);
+                }
+            }
+            removedItems += plan.removedItemIndexes.size();
+            itemIndexes = std::move(plan.keptItemIndexes);
+        }
+
+        if (plan.shouldRemoveGroup) {
+            removedGroupIndexes.insert(groupIdx);
+            removedGroupIndexes.insert(group.mIndex);
+        } else {
+            ++remainingGroups;
+            if (plan.replacementIconItemIndex) {
+                uint32_t const iconIdx = *plan.replacementIconItemIndex;
+                if (iconIdx < creativeItems.size()) {
+                    ItemInstance& icon = group.mIcon.get();
+                    icon.~ItemInstance();
+                    new (&icon) ItemInstance(static_cast<ItemStackBase const&>(creativeItems[iconIdx].mItemInstance.get()));
+                }
+            }
+        }
+    }
+
+    if (!removedGroupIndexes.empty()) {
+        std::erase_if(groupIndexes, [&](uint idx) { return removedGroupIndexes.contains(idx); });
+        auto& namedGroups = equipCat.mNamedGroupIndex.get();
+        for (auto it = namedGroups.begin(); it != namedGroups.end();) {
+            if (removedGroupIndexes.contains(it->second)) {
+                it = namedGroups.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    if (!removedNetRawIds.empty()) {
+        auto& netIdIndex = reg->mCreativeNetIdIndex.get();
+        auto  netIdHashMatches = [](std::unordered_map<CreativeItemNetId, uint64> const& map) {
+            if (map.empty() || map.bucket_count() == 0) return false;
+            size_t checked = 0;
+            for (auto const& [netId, _] : map) {
+                size_t const b     = map.bucket(netId);
+                bool         found = false;
+                for (auto lit = map.begin(b), lend = map.end(b); lit != lend; ++lit) {
+                    if (lit->first.mRawId == netId.mRawId) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) return false;
+                if (++checked >= 4) break;
+            }
+            return true;
+        };
+        if (netIdHashMatches(netIdIndex)) {
+            for (auto it = netIdIndex.begin(); it != netIdIndex.end();) {
+                if (removedNetRawIds.contains(it->first.mRawId)) {
+                    it = netIdIndex.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        } else {
+            TaczMod::getInstance().getSelf().getLogger().warn(
+                "[creative] skipped mCreativeNetIdIndex erase on side={} due to hash layout mismatch",
+                side
+            );
+        }
+    }
+
+    TaczMod::getInstance().getSelf().getLogger().info(
+        "[creative] reloaded/pruned side={} removedItems={} remainingGroups={}",
+        side,
+        removedItems,
+        remainingGroups
+    );
+}
+
 } // namespace
 
 void load() {
@@ -227,5 +374,29 @@ void disable() {
         hooked = false;
     }
 }
+
+void onGunPacksReloadedServer(Level& level) {
+    try {
+        auto reg = level.getItemRegistry().getCreativeItemRegistry();
+        pruneCreativeRegistry(reg.get(), "server");
+    } catch (std::exception const& e) {
+        TaczMod::getInstance().getSelf().getLogger().warn("[creative] server reload prune failed: {}", e.what());
+    } catch (...) {
+        TaczMod::getInstance().getSelf().getLogger().warn("[creative] server reload prune failed with unknown error");
+    }
+}
+
+#ifdef TACZ_CLIENT
+void onGunPacksReloadedClient(IClientInstance& client) {
+    try {
+        auto reg = client.getItemRegistry().getCreativeItemRegistry();
+        pruneCreativeRegistry(reg.get(), "client");
+    } catch (std::exception const& e) {
+        TaczMod::getInstance().getSelf().getLogger().warn("[creative] client reload prune failed: {}", e.what());
+    } catch (...) {
+        TaczMod::getInstance().getSelf().getLogger().warn("[creative] client reload prune failed with unknown error");
+    }
+}
+#endif
 
 } // namespace tacz::server::creative

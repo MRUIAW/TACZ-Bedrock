@@ -30,6 +30,7 @@
 #include "net/ReloadGunPacksPacket.h"
 #include "pack/GiveAmmoArguments.h"
 #include "pack/GiveAttachmentArguments.h"
+#include "server/CreativeCatalog.h"
 #include "server/InventoryWatch.h"
 #include "server/Shooter.h"
 #ifdef TACZ_CLIENT
@@ -112,6 +113,9 @@ void registerCommands(CommandRegistry const* target = nullptr) {
         .execute([](CommandOrigin const& origin, CommandOutput& output) {
             auto const start = std::chrono::steady_clock::now();
             TaczMod::getInstance().reloadGunPacks();
+            if (auto level = ll::service::getLevel()) {
+                creative::onGunPacksReloadedServer(*level);
+            }
             nbt::onPackReload();
             shooter::onPackReload();
             auto const seq = reloadSequence.fetch_add(1, std::memory_order_relaxed) + 1;

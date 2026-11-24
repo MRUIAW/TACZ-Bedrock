@@ -12,6 +12,7 @@
 
 #include "pack/CreativeCatalog.h"
 #include "pack/GunPackLoader.h"
+#include "../src-server/server/CreativeCatalog.h"
 
 using namespace tacz;
 
@@ -443,5 +444,91 @@ TEST_CASE("Resource pack language files cover every CreativeCatalog group identi
         CHECK_FALSE(en.at(k).empty());
         REQUIRE(zh.contains(k));
         CHECK_FALSE(zh.at(k).empty());
+    }
+}
+
+TEST_CASE("Creative pruning helpers identify tacz_* groups and resolve alive pack identities") {
+    CHECK(tacz::server::creative::isTaczCreativeGroupName("itemGroup.name.tacz_rifle"));
+    CHECK(tacz::server::creative::isTaczCreativeGroupName("itemGroup.name.tacz_ammo"));
+    CHECK(tacz::server::creative::isTaczCreativeGroupName("itemGroup.name.tacz_attachment_other"));
+    CHECK_FALSE(tacz::server::creative::isTaczCreativeGroupName("itemGroup.name.sword"));
+    CHECK_FALSE(tacz::server::creative::isTaczCreativeGroupName("tacz_rifle"));
+    CHECK_FALSE(tacz::server::creative::isTaczCreativeGroupName(""));
+
+    auto source = std::make_unique<CreativeMemoryPack>("tacz");
+    source->addGun("tacz", "ak47", "rifle", 10);
+    source->addAttachment("tacz", "scope_1", "scope", 10, false);
+    source->addAttachment("tacz", "hidden_scope", "scope", 20, true);
+    source->addAmmo("tacz", "762x39", 10);
+    auto const packs = loadSinglePack(std::move(source));
+
+    auto const akId     = pack::ItemIdentity{pack::ItemKind::Gun, *pack::ResourceId::parse("tacz:ak47")};
+    auto const deadGun  = pack::ItemIdentity{pack::ItemKind::Gun, *pack::ResourceId::parse("tacz:m4a1")};
+    auto const visAtt   = pack::ItemIdentity{pack::ItemKind::Attachment, *pack::ResourceId::parse("tacz:scope_1")};
+    auto const hidAtt   = pack::ItemIdentity{pack::ItemKind::Attachment, *pack::ResourceId::parse("tacz:hidden_scope")};
+    auto const deadAtt  = pack::ItemIdentity{pack::ItemKind::Attachment, *pack::ResourceId::parse("tacz:missing")};
+    auto const ammoId   = pack::ItemIdentity{pack::ItemKind::Ammo, *pack::ResourceId::parse("tacz:762x39")};
+    auto const deadAmmo = pack::ItemIdentity{pack::ItemKind::Ammo, *pack::ResourceId::parse("tacz:9mm")};
+
+    CHECK(tacz::server::creative::isCreativeIdentityAlive(packs, akId));
+    CHECK_FALSE(tacz::server::creative::isCreativeIdentityAlive(packs, deadGun));
+    CHECK(tacz::server::creative::isCreativeIdentityAlive(packs, visAtt));
+    CHECK_FALSE(tacz::server::creative::isCreativeIdentityAlive(packs, hidAtt));
+    CHECK_FALSE(tacz::server::creative::isCreativeIdentityAlive(packs, deadAtt));
+    CHECK(tacz::server::creative::isCreativeIdentityAlive(packs, ammoId));
+    CHECK_FALSE(tacz::server::creative::isCreativeIdentityAlive(packs, deadAmmo));
+    CHECK_FALSE(tacz::server::creative::isCreativeIdentityAlive(packs, std::nullopt));
+}
+
+TEST_CASE("Creative group prune plan filters items, refreshes stale icon, and marks empty groups") {
+    std::vector<uint32_t> const groupIndexes{10, 11, 12, 13};
+
+    SUBCASE("Partial prune with surviving icon keeps original icon") {
+        auto const plan = tacz::server::creative::planCreativeGroupPrune(
+            groupIndexes,
+            [](uint32_t idx) { return idx == 11 || idx == 13; },
+            true
+        );
+        CHECK(plan.keptItemIndexes == std::vector<uint32_t>{11, 13});
+        CHECK(plan.removedItemIndexes == std::vector<uint32_t>{10, 12});
+        CHECK_FALSE(plan.replacementIconItemIndex.has_value());
+        CHECK_FALSE(plan.shouldRemoveGroup);
+    }
+
+    SUBCASE("Partial prune with removed icon picks first surviving item as replacement icon") {
+        auto const plan = tacz::server::creative::planCreativeGroupPrune(
+            groupIndexes,
+            [](uint32_t idx) { return idx == 12 || idx == 13; },
+            false
+        );
+        CHECK(plan.keptItemIndexes == std::vector<uint32_t>{12, 13});
+        CHECK(plan.removedItemIndexes == std::vector<uint32_t>{10, 11});
+        REQUIRE(plan.replacementIconItemIndex.has_value());
+        CHECK(*plan.replacementIconItemIndex == 12);
+        CHECK_FALSE(plan.shouldRemoveGroup);
+    }
+
+    SUBCASE("Full prune marks group for removal without icon replacement") {
+        auto const plan = tacz::server::creative::planCreativeGroupPrune(
+            groupIndexes,
+            [](uint32_t) { return false; },
+            false
+        );
+        CHECK(plan.keptItemIndexes.empty());
+        CHECK(plan.removedItemIndexes == groupIndexes);
+        CHECK_FALSE(plan.replacementIconItemIndex.has_value());
+        CHECK(plan.shouldRemoveGroup);
+    }
+
+    SUBCASE("No-op prune preserves all items and leaves icon untouched") {
+        auto const plan = tacz::server::creative::planCreativeGroupPrune(
+            groupIndexes,
+            [](uint32_t) { return true; },
+            true
+        );
+        CHECK(plan.keptItemIndexes == groupIndexes);
+        CHECK(plan.removedItemIndexes.empty());
+        CHECK_FALSE(plan.replacementIconItemIndex.has_value());
+        CHECK_FALSE(plan.shouldRemoveGroup);
     }
 }
