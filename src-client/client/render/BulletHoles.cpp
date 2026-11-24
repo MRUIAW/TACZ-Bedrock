@@ -141,6 +141,8 @@ void receive(LocalPlayer& player) {
     while (!state.inbox.empty()) {
         auto p=std::move(state.inbox.front()); state.inbox.pop_front();
         if (p.world!=world || p.epoch!=state.epoch || p.message.dimension!=dimension) continue;
+        auto const& packs=TaczMod::getInstance().gunPacks();
+        if (!pack::holeEnabled(packs,p.message)) continue;
         auto hole=std::make_unique<Hole>(); hole->message=std::move(p.message);
         hole->diagnostic=state.diagnostic && Clock::now()<state.deadline;
         if (hole->diagnostic) --state.diagnostic;
@@ -151,7 +153,7 @@ void receive(LocalPlayer& player) {
             std::uniform_int_distribution<uint32_t> life(0,uint32_t(state.configLife/2-1));
             hole->life=h::lifetime(state.configLife,life(random));
         }
-        hole->tracer=pack::holeTracer(TaczMod::getInstance().gunPacks(),hole->message);
+        hole->tracer=pack::holeTracer(packs,hole->message);
         if (hole->diagnostic) log().info("[hole-client] received block=({},{},{}) face={} life={} offsets={}/{} tint=({:.4f},{:.4f},{:.4f})",
             hole->message.block.x,hole->message.block.y,hole->message.block.z,hole->message.face,hole->life,
             hole->u,hole->v,hole->tracer.x,hole->tracer.y,hole->tracer.z);

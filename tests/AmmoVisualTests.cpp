@@ -226,3 +226,48 @@ TEST_CASE("ammo tracer shares hole colour precedence and white fallback") {
     packs=ammoAssets({{"tracer_color","#00FF00"}},{{"ammo",{{"tracer_color","bad"}}}});
     CHECK(pack::ammoTracerColour(packs,m)==glm::vec3(1));
 }
+TEST_CASE("java tracer vertices have uniform up normals and preserve face UVs") {
+    auto base=a::buildJavaTracerVertices();
+    REQUIRE(base.size()==48);
+    for (auto const& v:base) {
+        CHECK(v.normal==glm::vec3{0.f,1.f,0.f});
+        CHECK(glm::length(v.normal)==doctest::Approx(1.f));
+    }
+    // Top/bottom quads (quads 2 and 3 in halo/core) retain flipped UV.y orientation.
+    CHECK(base[8].uv!=base[0].uv);
+    for (glm::vec3 cam:{glm::vec3{3,3,3},glm::vec3{-3,-3,-3},glm::vec3{0,3,0}}) {
+        auto sorted=a::buildJavaTracerVertices(a::tracerSortKey(cam));
+        REQUIRE(sorted.size()==48);
+        for (auto const& v:sorted) CHECK(v.normal==glm::vec3{0.f,1.f,0.f});
+    }
+}
+TEST_CASE("tracer terminal segment interpolates and discards zero-length hits") {
+    auto sameTick=a::makeTerminalSegment(false,{99,99,99},{10,20,30},{2,0,0});
+    REQUIRE(sameTick.active);
+    CHECK(sameTick.from==glm::dvec3{8,20,30});
+    CHECK(sameTick.to==glm::dvec3{10,20,30});
+    CHECK(a::interpolateTerminal(sameTick.from,sameTick.to,0.f)==glm::dvec3{8,20,30});
+    CHECK(a::interpolateTerminal(sameTick.from,sameTick.to,0.5f)==glm::dvec3{9,20,30});
+    CHECK(a::interpolateTerminal(sameTick.from,sameTick.to,1.f)==glm::dvec3{10,20,30});
+
+    auto multiTick=a::makeTerminalSegment(true,{100,64,-12},{105,64,-12},{20,0,0});
+    REQUIRE(multiTick.active);
+    CHECK(multiTick.from==glm::dvec3{100,64,-12});
+    CHECK(multiTick.to==glm::dvec3{105,64,-12});
+    CHECK(a::interpolateTerminal(multiTick.from,multiTick.to,0.25f)==glm::dvec3{101.25,64,-12});
+
+    CHECK_FALSE(a::makeTerminalSegment(true,{10,20,30},{10,20,30},{5,0,0}).active);
+    CHECK_FALSE(a::makeTerminalSegment(false,{},{10,20,30},{0,0,0}).active);
+    CHECK_FALSE(a::makeTerminalSegment(false,{},{10,20,30},{1e-5,0,0}).active);
+    CHECK_FALSE(a::makeTerminalSegment(false,{},{std::numeric_limits<double>::quiet_NaN(),0,0},{1,0,0}).active);
+}
+TEST_CASE("tracer actor rotation interpolation handles wraparound and alpha clamping") {
+    auto wrapped=a::interpolateActorRotation({10.f,179.f},{20.f,-179.f},0.5f);
+    CHECK(wrapped.x==doctest::Approx(15.f));
+    CHECK(wrapped.y==doctest::Approx(180.f));
+    auto negWrapped=a::interpolateActorRotation({-5.f,-170.f},{5.f,170.f},0.5f);
+    CHECK(negWrapped.x==doctest::Approx(0.f));
+    CHECK(negWrapped.y==doctest::Approx(-180.f));
+    CHECK(a::interpolateActorRotation({1.f,2.f},{3.f,4.f},-0.5f)==glm::vec2{1.f,2.f});
+    CHECK(a::interpolateActorRotation({1.f,2.f},{3.f,4.f},1.5f)==glm::vec2{3.f,4.f});
+}

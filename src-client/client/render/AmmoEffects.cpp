@@ -38,6 +38,8 @@
 #include "mc/client/renderer/blockactor/MovingBlockActorRenderer.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
 #include "mc/common/Globals.h"
+#include "mc/deps/ecs/gamerefs_entity/EntityContext.h"
+#include "mc/entity/components/ActorRotationComponent.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/deps/core/container/Blob.h"
 #include "mc/deps/core/file/PathView.h"
@@ -94,6 +96,13 @@ using Texture=std::variant<std::monostate,mce::TexturePtr,mce::ClientTexture,mce
 auto& log() { return TaczMod::getInstance().getSelf().getLogger(); }
 Vec3 native(glm::dvec3 v) { return {float(v.x),float(v.y),float(v.z)}; }
 glm::dvec3 vector(Vec3 const& v) { return {v.x,v.y,v.z}; }
+glm::vec2 interpolatedRotation(LocalPlayer const& player, float alpha) {
+    if (auto rot=std::as_const(player.getEntityContext()).tryGetComponent<ActorRotationComponent>()) {
+        return a::interpolateActorRotation({rot->mRotPrev->x,rot->mRotPrev->y},{rot->mRot->x,rot->mRot->y},alpha);
+    }
+    auto const& rot=player.getRotation();
+    return {rot.x,rot.z};
+}
 struct Emission {
     std::string_view effect;
     glm::dvec3 velocity;
@@ -171,6 +180,7 @@ struct Visual {
     glm::vec3 tracerColour{1};
     glm::dvec3 velocity{};
     glm::dvec3 simPrevPos{},simPos{};
+    glm::dvec3 terminalFrom{},terminalTo{};
     int rotationAge=-1,particleAge=-1,simAge=-1;
     uint64_t seen=0;
     bool driven=false,diagnostic=false,drawLogged=false;
@@ -572,7 +582,7 @@ mce::MaterialPtr const* tracerEnergyMaterial(int lighting) {
 }
 
 std::unique_ptr<mce::Mesh> uploadMesh(ScreenContext& screen,std::span<model::Vertex const> vertices,
-    int sky,glm::vec3 colour,bool twoSided,float alpha=1.f) {
+    int sky,glm::vec3 colour,bool twoSided,float alpha=1.f,bool generateFields=true) {
     size_t vertexCount=vertices.size()*(twoSided ? 2 : 1);
     Tessellator batch(screen.tessellator.mBufferResourceService);
     batch.begin({},mce::PrimitiveMode::QuadList,int(vertexCount),false); batch.color(colour.r,colour.g,colour.b,alpha);
@@ -585,9 +595,10 @@ std::unique_ptr<mce::Mesh> uploadMesh(ScreenContext& screen,std::span<model::Ver
         for (size_t k=0;k<4;++k) emit(vertices[q+k],1.f);
         if (twoSided) for (size_t k=4;k-- > 0;) emit(vertices[q+k],-1.f);
     }
-    constexpr auto fields=static_cast<SupplementaryFieldAutoGenerationMode>(3);
+    static_assert(static_cast<unsigned>(SupplementaryFieldAutoGenerationMode::None)==0);
+    auto fields=generateFields ? static_cast<SupplementaryFieldAutoGenerationMode>(3) : SupplementaryFieldAutoGenerationMode::None;
     auto mesh=std::make_unique<mce::Mesh>(batch.end(Tessellator::UploadMode::Buffered,"tacz ammo",fields));
-    if (!mesh->isValid() || mesh->mMeshData->mTangents->size()!=vertexCount) throw std::runtime_error("ammo mesh/tangents invalid");
+    if (!mesh->isValid() || (generateFields && mesh->mMeshData->mTangents->size()!=vertexCount)) throw std::runtime_error("ammo mesh/tangents invalid");
     return mesh;
 }
 mce::Mesh& meshFor(Asset& asset,ScreenContext& screen,int sky) {
@@ -597,7 +608,7 @@ mce::Mesh& meshFor(Asset& asset,ScreenContext& screen,int sky) {
 }
 mce::Mesh& tracerMeshFor(Asset& asset,ScreenContext& screen,uint16_t sortKey) {
     auto& mesh=asset.tracerMeshes[sortKey];
-    if (!mesh) mesh=uploadMesh(screen,a::buildJavaTracerVertices(sortKey),15,glm::vec3(1),false,1.f);
+    if (!mesh) mesh=uploadMesh(screen,a::buildJavaTracerVertices(sortKey),15,glm::vec3(1),false,1.f,false);
     return *mesh;
 }
 struct MatrixScope {
@@ -628,15 +639,22 @@ void beginTick(ClientLevel& level) {
             if (it==state.visuals.end() || it->second.message.removed ||
                 it->second.message.runtime!=m.runtime || it->second.message.unique!=m.unique) continue;
             if (m.tracerEnd && (m.tracer || state.tracerForce)) {
-                // A hit and its spawn can arrive in one tick. Draw the confirmed
-                // endpoint for this tick even after the native actor is gone.
                 auto& v=it->second;
-                v.markRemoved();
-                v.message=m;
-                v.seen=state.tick;
-                v.velocity=m.velocity;
-                v.velocityFallback=false;
-                v.rotation.launch(m.velocity);
+                auto terminal=a::makeTerminalSegment(v.simAge>=0,v.simPos,*m.tracerEnd,m.velocity);
+                if (!terminal.active) {
+                    state.visuals.erase(it);
+                } else {
+                    // A hit and its spawn can arrive in one tick. Interpolate from the
+                    // last simulated position (or end - velocity) to the confirmed endpoint.
+                    v.markRemoved();
+                    v.message=m;
+                    v.seen=state.tick;
+                    v.velocity=m.velocity;
+                    v.velocityFallback=false;
+                    v.terminalFrom=terminal.from;
+                    v.terminalTo=terminal.to;
+                    v.rotation.launch(m.velocity);
+                }
             } else {
                 state.visuals.erase(it);
             }
@@ -651,6 +669,12 @@ void beginTick(ClientLevel& level) {
         }
         if (created) {
             v.velocity=m.velocity;
+            if ((m.tracer || state.tracerForce) && m.owner==player->getOrCreateUniqueID().rawID && state.tracerFirstPerson) {
+                if (auto muzzle=render::muzzleOffset()) {
+                    auto rot=interpolatedRotation(*player,client->getFrameAlpha());
+                    v.firstTracer.capture(muzzle->tracerView,rot.x,rot.y);
+                }
+            }
             if ((m.tracer || state.tracerForce) && std::chrono::steady_clock::now()<state.tracerDeadline)
                 v.tracerDiagnostic.active=state.tracerDiagnostic.take();
             v.rotation.launch(m.velocity);
@@ -784,10 +808,6 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
     auto* moving=static_cast<MovingBlockActorRenderer*>(renderers[BlockActorRendererId::MovingBlock].get());
     auto const& material=lighting && moving ? moving->mBlockMaterials[int(BlockRenderLayer::RenderlayerBlend)].get() : context.mItemInHandRenderer.mMatBlendBlock.get();
     auto camera=context.mImpl->mCameraPosition.get(); auto base=stack.top()._m.get();
-    auto const& projection=screen.camera.projectionMatrixStack.get();
-    auto const& view=screen.camera.viewMatrixStack.get();
-    auto gui=client.getGuiData();
-    auto screenHeight=gui->mScreenSizeDataValid ? gui->mScreenSizeData->clientScreenSize.get().y : 0.f;
     for (auto& [serial,v]:state.visuals) {
         auto const& tracerEnd=v.message.tracerEnd;
         if (v.actorRemoved && !tracerEnd) continue;
@@ -809,7 +829,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                 // when the native actor is visible and still interpolating a placement.
                 auto position=vector(actorPosition);
                 auto age=v.message.age;
-                if (tracerEnd) position=*tracerEnd;
+                if (tracerEnd) position=a::interpolateTerminal(v.terminalFrom,v.terminalTo,context.mFrameAlpha);
                 else if (v.simAge>=0) {
                     position=glm::mix(v.simPrevPos,v.simPos,double(context.mFrameAlpha));
                     age=v.simAge;
@@ -822,8 +842,8 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                 // before the Java age/distance visibility gate, independently per bullet.
                 if (first && state.tracerFirstPerson && !v.firstTracer.locked) {
                     if (auto muzzle=render::muzzleOffset()) {
-                        auto rotation=player->getRotation(); // existing pitch .x / yaw .z convention
-                        v.firstTracer.capture(muzzle->tracerView,rotation.x,rotation.z);
+                        auto rot=interpolatedRotation(*player,context.mFrameAlpha);
+                        v.firstTracer.capture(muzzle->tracerView,rot.x,rot.y);
                     }
                 }
                 auto beam=gun::tracer::beam(age,eyeDistance,speed,first,v.message.tracerSize,headDistance,state.tracerFirstPerson);
@@ -844,15 +864,6 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                     pose=glm::translate(pose,gun::tracer::beamTranslation(first,beam.length));
                     auto relTransform=glm::translate(glm::mat4(1),glm::vec3(position-vector(camera)))*pose;
                     auto transform=base*relTransform;
-                    if (screenHeight>0 && !projection.stack->empty() && !view.stack->empty()) {
-                        auto const& p=projection.top()._m.get();
-                        auto center=p*view.top()._m.get()*transform*glm::vec4(0,0,0,1);
-                        auto pixelsPerBlock=.5*screenHeight*std::abs(p[1][1]);
-                        // A subpixel core can disappear along most of the streak.
-                        // Apply the coverage floor before the pack's size multiplier.
-                        if (pixelsPerBlock>0 && center.w>0 && std::isfinite(center.w))
-                            renderWidth=std::max(renderWidth,2.5*center.w/pixelsPerBlock*v.message.tracerSize);
-                    }
                     auto scaleVec=glm::vec3(float(renderWidth),float(renderWidth),float(beam.length));
                     auto relModel=glm::scale(relTransform,scaleVec);
                     auto camLocal=glm::vec3(glm::inverse(relModel)*glm::vec4(0,0,0,1));

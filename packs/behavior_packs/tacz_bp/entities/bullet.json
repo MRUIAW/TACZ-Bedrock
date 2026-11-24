@@ -3,6 +3,7 @@
   "minecraft:entity": {
     "description": {
       "identifier": "tacz:bullet",
+      "runtime_identifier": "minecraft:snowball",
       "is_spawnable": false,
       "is_summonable": true,
       "is_experimental": false

@@ -2,14 +2,28 @@
 #include "pack/GunPackParser.h"
 
 namespace tacz::pack {
-glm::vec3 holeTracer(GunPackRegistry const& packs,model::hole::Message const& m) {
+namespace {
+GunDisplay const* resolveGunDisplay(GunPackRegistry const& packs,model::hole::Message const& m) {
     auto gunId=ResourceId::parse(m.gun),displayId=ResourceId::parse(m.display);
     GunDisplay const* display=nullptr;
     // Java's default-display sentinel is API semantics, not a pack special case.
     if (displayId && m.display!="tacz:default") display=packs.gunDisplay(*displayId);
     if (!display && gunId) if (auto gun=packs.gun(*gunId);gun && gun->index.display)
         display=packs.gunDisplay(*gun->index.display);
+    return display;
+}
+std::optional<nlohmann::json> loadAmmoDisplay(GunPackRegistry const& packs,model::hole::Message const& m) {
+    if (auto id=ResourceId::parse(m.ammo)) if (auto entry=packs.ammo(*id);entry && entry->index.display) {
+        if (auto text=packs.readFile(assetPath(*entry->index.display,"display/ammo",".json"),ResourceLookup::Listed))
+            try { return parseJsonText(*text); } catch (...) { return {}; }
+    }
+    return {};
+}
+} // namespace
+glm::vec3 holeTracer(GunPackRegistry const& packs,model::hole::Message const& m) {
+    auto* display=resolveGunDisplay(packs,m);
     auto parse=[](nlohmann::json const& j)->std::optional<glm::vec3> {
+        if (!j.is_object()) return {};
         auto it=j.find("tracer_color");
         if (it==j.end() || !it->is_string()) return {};
         auto s=it->get<std::string>();
@@ -20,10 +34,21 @@ glm::vec3 holeTracer(GunPackRegistry const& packs,model::hole::Message const& m)
         auto ammo=display->raw.find("ammo");
         if (ammo!=display->raw.end() && ammo->is_object()) if (auto c=parse(*ammo)) return *c;
     }
-    if (auto id=ResourceId::parse(m.ammo)) if (auto entry=packs.ammo(*id);entry && entry->index.display) {
-        if (auto text=packs.readFile(assetPath(*entry->index.display,"display/ammo",".json"),ResourceLookup::Listed))
-            if (auto c=parse(parseJsonText(*text))) return *c;
-    }
+    if (auto ammo=loadAmmoDisplay(packs,m)) if (auto c=parse(*ammo)) return *c;
     return glm::vec3(1);
+}
+bool holeEnabled(GunPackRegistry const& packs,model::hole::Message const& m) {
+    auto parse=[](nlohmann::json const& j)->std::optional<bool> {
+        if (!j.is_object()) return {};
+        auto it=j.find("enable_bullet_hole");
+        if (it==j.end() || !it->is_boolean()) return {};
+        return it->get<bool>();
+    };
+    if (auto* display=resolveGunDisplay(packs,m)) {
+        auto ammo=display->raw.find("ammo");
+        if (ammo!=display->raw.end() && ammo->is_object()) if (auto enabled=parse(*ammo)) return *enabled;
+    }
+    if (auto ammo=loadAmmoDisplay(packs,m)) if (auto enabled=parse(*ammo)) return *enabled;
+    return true;
 }
 }

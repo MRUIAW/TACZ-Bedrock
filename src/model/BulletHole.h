@@ -105,7 +105,15 @@ inline glm::vec3 colour(std::string_view text) {
     }
     return {float((n>>16)&255)/255,float((n>>8)&255)/255,float(n&255)/255};
 }
-inline glm::vec3 tint(glm::vec3 tracer,int64_t age) { return tracer*(float(light(age))/15.f); }
+inline glm::vec3 javaLightTexture(int light) {
+    float f=float(std::clamp(light,0,15))/15.f;
+    float b=f/(4.f-3.f*f);
+    return {b,b*((b*.6f+.4f)*.6f+.4f),b*(b*b*.6f+.4f)};
+}
+inline glm::vec3 tint(glm::vec3 tracer,int64_t age) {
+    int L=light(age);
+    return tracer*(float(L)/15.f)*javaLightTexture(L);
+}
 inline constexpr std::array<glm::vec3,6> normals={glm::vec3{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
 // Direction.getRotation applied to (-1,.01,-1),(-1,.01,1),(1,.01,1),(1,.01,-1).
 inline std::array<glm::vec3,4> vertices(uint8_t face) {

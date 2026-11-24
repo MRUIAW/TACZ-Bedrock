@@ -40,6 +40,7 @@ model::firstsegment::Corrections firstCorrections;
 int64_t firstNowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 gun::bullet::DiagnosticBudget budget;
 bool unavailableLogged = false;
+bool interpolatorAbsentLogged = false;
 uint64_t scopeWorld = 0, ticks = 0;
 std::optional<int> dimension;
 auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
@@ -186,12 +187,9 @@ void tick(ClientLevel& level) {
         glm::dvec3 interpBefore = interpolator ? fromNative(*interpolator->mPos) : glm::dvec3{};
         std::array<int,3> stepsBefore{};
         if (interpolator) stepsBefore = {interpolator->mPositionSteps,interpolator->mRotationSteps,interpolator->mHeadYawSteps};
-        if (actor && !interpolator) {
-            unavailable("MovementInterpolatorComponent missing on first affected bullet; deferred world-dependent startup check");
-            if (b.diagnostic && !b.interpolatorMissingLogged) {
-                logger().info("[bullet-exp-client] serial={} phase=interpolator-missing (native every5 fallback, no component creation)",b.spawn.serial);
-                b.interpolatorMissingLogged = true;
-            }
+        if (actor && !interpolator && !interpolatorAbsentLogged) {
+            interpolatorAbsentLogged = true;
+            logger().info("[bullet-exp-client] MovementInterpolatorComponent absent; driving via _setPos/mPosPrev");
         }
         bool water = false;
         bool alive = b.tick([&](glm::dvec3 position) {
@@ -201,7 +199,7 @@ void tick(ClientLevel& level) {
             water = actor && native::bulletInWater(actor->getDimensionBlockSource(),position); return water;
         });
         if (alive) ammo::afterDrive(b.spawn.serial,b.spawn.runtime,b.spawn.unique,b.previous,b.motion.pos,b.motion.vel,b.motion.age);
-        bool canDrive = driver.available && static_cast<bool>(interpolator);
+        bool canDrive = driver.available;
         glm::dvec3 half{};
         if (actor) {
             int variant = driver.marker ? 0 : 1;

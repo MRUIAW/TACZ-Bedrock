@@ -29,6 +29,8 @@ inline std::vector<Vertex> buildJavaTracerVertices() {
         if (halo[i].normal.y != 0.f) uv = glm::vec2(0.5f) - uv;
         halo[i].uv = uv;
         core[i].uv = uv + glm::vec2(0.5f, 0);
+        halo[i].normal = glm::vec3{0.f, 1.f, 0.f};
+        core[i].normal = glm::vec3{0.f, 1.f, 0.f};
     }
     halo.insert(halo.end(), core.begin(), core.end());
     return halo;
@@ -176,6 +178,27 @@ inline glm::mat4 pose(Rotation const& r,float alpha) {
     m=glm::rotate(m,glm::radians(pitch),glm::vec3(1,0,0));
     m=glm::translate(m,glm::vec3(0,1.5f,0));
     return glm::scale(m,glm::vec3(-1,-1,1));
+}
+struct TerminalSegment {
+    glm::dvec3 from{}, to{};
+    bool active = false;
+};
+inline TerminalSegment makeTerminalSegment(bool hasSimPos, glm::dvec3 simPos, glm::dvec3 tracerEnd, glm::dvec3 velocity) {
+    glm::dvec3 from = hasSimPos ? simPos : (tracerEnd - velocity);
+    if (!std::isfinite(from.x) || !std::isfinite(from.y) || !std::isfinite(from.z) ||
+        !std::isfinite(tracerEnd.x) || !std::isfinite(tracerEnd.y) || !std::isfinite(tracerEnd.z)) {
+        return {};
+    }
+    double len = glm::length(tracerEnd - from);
+    if (!std::isfinite(len) || len < 1e-4) return {};
+    return {from, tracerEnd, true};
+}
+inline glm::dvec3 interpolateTerminal(glm::dvec3 from, glm::dvec3 to, float alpha) {
+    return glm::mix(from, to, double(alpha));
+}
+inline glm::vec2 interpolateActorRotation(glm::vec2 prev, glm::vec2 cur, float alpha) {
+    float t = std::clamp(alpha, 0.f, 1.f);
+    return {std::lerp(prev.x, cur.x, t), prev.y + std::remainder(cur.y - prev.y, 360.f) * t};
 }
 // Companion protocol: the tested 91-byte bullet-drive v1 is never reinterpreted.
 struct Message {

@@ -74,10 +74,22 @@ TEST_CASE("hole Java cooling colour light lifetime fade including config endpoin
     CHECK(lifetime(400,0)==400); CHECK(lifetime(400,199)==599);
     CHECK(lifetime(0,8)==0); CHECK(lifetime(1,8)==1);
     CHECK(lifetime(INT32_MAX,UINT32_MAX)>0); // defined wide arithmetic, not signed overflow
+    for (int l=0;l<=15;++l) {
+        auto lt=javaLightTexture(l);
+        if (l==0) CHECK(lt==glm::vec3(0));
+        else if (l==15) CHECK(lt==glm::vec3(1));
+        else {
+            float f=float(l)/15.f;
+            CHECK(lt.r==doctest::Approx(f/(4.f-3.f*f)));
+            CHECK(lt.r>lt.g); CHECK(lt.g>lt.b); CHECK(lt.b>0);
+        }
+    }
+    CHECK(javaLightTexture(-3)==glm::vec3(0));
+    CHECK(javaLightTexture(20)==glm::vec3(1));
     for (int age=0;age<650;++age) {
         int l=std::max(15-age/2,0);
         CHECK(light(age)==l);
-        CHECK(tint({.2f,.4f,.8f},age)==glm::vec3(.2f,.4f,.8f)*(float(l)/15));
+        CHECK(tint({.2f,.4f,.8f},age)==glm::vec3(.2f,.4f,.8f)*(float(l)/15.f)*javaLightTexture(l));
         auto packed=int(std::round(lightUV(age).y*65535));
         CHECK((packed&15)==l); CHECK(((packed>>4)&15)==l); CHECK((packed&256)==0);
         CHECK(lightUV(age).x==0);
@@ -150,7 +162,7 @@ class HoleSource final:public tacz::pack::PackSource {
 public:
     std::string label="synthetic-hole";
     std::map<std::string,std::string> files;
-    explicit HoleSource(std::string gunColour) {
+    explicit HoleSource(std::string gunColour,std::string ammoDisplay=R"({"tracer_color":"#80FF40"})") {
         files={
             {"gunpack.meta.json",R"({"namespace":"synthetic"})"},
             {"data/synthetic/index/guns/rifle.json",R"({"name":"rifle","type":"modern_kinetic","data":"synthetic:rifle","display":"synthetic:base"})"},
@@ -158,7 +170,7 @@ public:
             {"data/synthetic/index/ammo/round.json",R"({"name":"round","display":"synthetic:round"})"},
             {"assets/synthetic/display/guns/base.json",R"({"ammo":{"tracer_color":"#112233"}})"},
             {"assets/synthetic/display/guns/alternate.json",std::move(gunColour)},
-            {"assets/synthetic/display/ammo/round.json",R"({"tracer_color":"#80FF40"})"}
+            {"assets/synthetic/display/ammo/round.json",std::move(ammoDisplay)}
         };
     }
     std::string const& name() const override { return label; }
@@ -190,4 +202,26 @@ TEST_CASE("hole tracer resolves captured display then ammo then white using synt
     p=load(R"({"ammo":{"tracer_color":"0xFF0000"}})"); CHECK(pack::holeTracer(p,m)==glm::vec3(1));
     p=load(R"({})"); CHECK(pack::holeTracer(p,m)==colour("#80FF40"));
     m.ammo="missing:ammo"; CHECK(pack::holeTracer(p,m)==glm::vec3(1));
+}
+TEST_CASE("hole enable_bullet_hole follows gun display then ammo display then true default") {
+    using namespace tacz;
+    auto load=[](std::string gunDisplay,std::string ammoDisplay) {
+        pack::GunPackRegistry p; std::vector<std::unique_ptr<pack::PackSource>> sources;
+        sources.push_back(std::make_unique<HoleSource>(std::move(gunDisplay),std::move(ammoDisplay)));
+        p.load(std::move(sources),[](auto const&){},[](auto const&){}); return p;
+    };
+    Message m; m.gun="synthetic:rifle"; m.ammo="synthetic:round"; m.display="synthetic:alternate";
+    auto p=load(R"({"ammo":{"enable_bullet_hole":false}})",R"({"enable_bullet_hole":true})");
+    CHECK_FALSE(pack::holeEnabled(p,m));
+    p=load(R"({"ammo":{"enable_bullet_hole":true}})",R"({"enable_bullet_hole":false})");
+    CHECK(pack::holeEnabled(p,m));
+    p=load(R"({"ammo":{}})",R"({"enable_bullet_hole":false})");
+    CHECK_FALSE(pack::holeEnabled(p,m));
+    m.display="tacz:default"; CHECK_FALSE(pack::holeEnabled(p,m));
+    m.display="synthetic:alternate";
+    p=load(R"({"ammo":{"enable_bullet_hole":"false"}})",R"({"enable_bullet_hole":false})");
+    CHECK_FALSE(pack::holeEnabled(p,m));
+    p=load(R"({})",R"({})");
+    CHECK(pack::holeEnabled(p,m));
+    m.ammo="missing:ammo"; CHECK(pack::holeEnabled(p,m));
 }
