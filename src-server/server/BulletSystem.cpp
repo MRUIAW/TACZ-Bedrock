@@ -50,9 +50,7 @@
 #include "gun/ShootRules.h"
 #include "pack/AttachmentEffects.h"
 #include "mod/TaczMod.h"
-#include "net/DebugPackets.h"
 #include "net/HitFeedbackPacket.h"
-#include "server/HitDiagnostic.h"
 #include "server/HitInput.h"
 #include "gun/BulletExperiment.h"
 #include "native/BulletWater.h"
@@ -74,7 +72,6 @@
 #include "mc/world/attribute/SharedAttributes.h"
 
 namespace tacz::server::bullet {
-struct HoleDiagnosticParams { int count; };
 namespace {
 
 using Cause = SharedTypes::Legacy::ActorDamageCause;
@@ -98,7 +95,6 @@ struct Bullet {
     float tracerSize=1;
     pack::ExplosionData explosion;
     int explosionDelay=0;
-    debug::hit::Tag diagnostic;
     uint64_t runtime = 0;
     int dimension = 0;
     std::vector<ActorUniqueID> viewers;
@@ -115,18 +111,6 @@ gun::DisplacementHistory targetHistory;
 Level const* historyLevel = nullptr;
 
 std::array<ll::event::ListenerPtr, 2> listeners;
-unsigned holeDiagnostic=0;
-std::chrono::steady_clock::time_point holeDeadline;
-std::chrono::steady_clock::time_point holeRearmAfter;
-class HoleDiagnosticHandler final:public ll::network::PacketHandlerBase<HoleDiagnosticHandler,net::HoleDiagnosticPacket> {
-public:
-    void handlePacket(NetworkIdentifier const&,NetEventCallback&,ll::network::PacketSide,net::HoleDiagnosticPacket const& p) const {
-        std::lock_guard lock(mutex);
-        if (std::chrono::steady_clock::now()<holeRearmAfter) return;
-        holeRearmAfter=std::chrono::steady_clock::now()+std::chrono::seconds(1);
-        holeDiagnostic=std::min(p.count,64u); holeDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
-    }
-};
 uint64_t experimentTick = 0;
 struct DiagnosticArm { gun::bullet::DiagnosticBudget budget; };
 std::unordered_map<int64_t, DiagnosticArm> experimentArms;
@@ -320,7 +304,6 @@ std::vector<EntityHit> findEntityHits(
             candidate->getVehicle() != nullptr,
         };
         auto pos = gun::clip(gun::fixedHitbox(target), from, to);
-        hitdiag::candidate(bullet.diagnostic, bullet.serial, bullet.motion.age, *candidate, target, from, to);
         if (!pos) continue;
         double eyeY = candidate->getHeadPos().y;
         hits.push_back({candidate, *pos, glm::length(*pos - from), gun::isHeadshot(pos->y, eyeY)});
@@ -329,10 +312,8 @@ std::vector<EntityHit> findEntityHits(
     return hits;
 }
 
-void reportHit(Actor const* shooter, std::string const& info) {
+void reportHit(Actor const*, std::string const& info) {
     logger().info("{}", info);
-    // Shown on the shooter's probe HUD ("server: ...") as in-game feedback.
-    if (shooter && shooter->isPlayer()) net::DebugAckPacket{0, info}.sendTo(*static_cast<Player const*>(shooter));
 }
 
 void hitEntity(Bullet& b, Actor&, Actor* shooter, EntityHit const& hit) {
@@ -447,7 +428,6 @@ bool tick(Level& level, Bullet& b, std::string& reason,std::vector<PendingExplos
     );
     bool hitBlock = blockHit.mType == HitResultType::Tile;
     auto end      = hitBlock ? toGlm(blockHit.mPos) : to;
-    hitdiag::segment(b.diagnostic, b.serial, b.motion.age, from, end, to, hitBlock);
 
     for (auto const& hit : findEntityHits(region, *actor, shooter, from, end, b)) {
         if (b.explosive) {
@@ -472,10 +452,6 @@ bool tick(Level& level, Bullet& b, std::string& reason,std::vector<PendingExplos
         ll::event::EventBus::getInstance().publish(event);
         // Java cancellation returns before block-hit effects and bullet discard.
         if (event.isCancelled()) {
-            if (holeDiagnostic && std::chrono::steady_clock::now()<holeDeadline) {
-                --holeDiagnostic;
-                logger().info("[hole-server] cancelled hit=({:.6f},{:.6f},{:.6f}) face={} recipients=0",end.x,end.y,end.z,hole.face);
-            }
             b.water=native::bulletInWater(region,b.motion.pos);
             bool alive=b.motion.step(b.water);
             if (alive) placeBullet(*actor,b); else { reason="lifetime"; removeActor(*actor,b); }
@@ -488,19 +464,13 @@ bool tick(Level& level, Bullet& b, std::string& reason,std::vector<PendingExplos
         }
         auto const& struck=region.getBlock(blockHit.mBlock);
         bool target=native::holeTarget(struck);
-        size_t recipients=0;
         if (model::hole::eligible(true,b.explosive,false,target) && hole.face<6) {
             level.forEachPlayer([&](Player& viewer) {
                 if (model::hole::recipient(viewer.getDimensionId(),toGlm(viewer.getFeetPos()),hole)) {
-                    net::BulletHolePacket{hole}.sendTo(viewer); ++recipients;
+                    net::BulletHolePacket{hole}.sendTo(viewer);
                 }
                 return true;
             });
-        }
-        if (holeDiagnostic && std::chrono::steady_clock::now()<holeDeadline) {
-            --holeDiagnostic;
-            logger().info("[hole-server] hit=({:.6f},{:.6f},{:.6f}) block=({},{},{}) face={} dimension={} recipients={} explosive={} target={}",
-                end.x,end.y,end.z,hole.block.x,hole.block.y,hole.block.z,hole.face,b.dimension,recipients,b.explosive,target);
         }
         b.motion.pos = end;
         reason = fmt::format("hit block ({}, {}, {})", blockHit.mBlock.x, blockHit.mBlock.y, blockHit.mBlock.z);
@@ -602,10 +572,9 @@ RoundAim roundAim(Player& shooter) {
 }
 
 void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gun, std::optional<pack::FireMode> mode,
-    gun::RoundInaccuracy const& inaccuracy, RoundAim const& round, debug::hit::Tag diagnostic,
+    gun::RoundInaccuracy const& inaccuracy, RoundAim const& round,
     gun::CycleSpread const* scriptedSpread) {
     static std::mt19937 rng{std::random_device{}()};
-    auto const& input = round.input;
     auto   origin    = round.aim.origin;
     auto   direction = round.aim.direction;
     // The shooter's AttachmentCacheProperty: the installed attachments' modifiers on speed, damage, pierce and knockback.
@@ -670,7 +639,6 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
             b.explosionDelay=gun::explosion::delayTicks(b.explosion.delay);
             b.pierce=1;
         }
-        b.diagnostic    = diagnostic;
         b.runtime       = actor->getRuntimeID().rawID;
         b.dimension     = actor->getDimensionId();
         b.placements    = 1;
@@ -690,8 +658,6 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         if (b.experimentDiagnostic)
             logger().info("[bullet-exp-server] serial={} age=0 phase=spawn runtime={} placed=true viewers={} sim=({:.6f},{:.6f},{:.6f})",
                 b.serial,b.runtime,b.viewers.size(),motion.pos.x,motion.pos.y,motion.pos.z);
-        hitdiag::spawn(shooter, diagnostic, b.serial, i, origin, direction, velocity, input,
-            inherited, inaccuracy);
         bullets.push_back(std::move(b));
         sendVisual(shooter.getLevel(),bullets.back());
         logger().info(
@@ -709,7 +675,6 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
 void enable() {
     auto& bus    = ll::event::EventBus::getInstance();
     listeners[0] = bus.emplaceListener<ll::event::ServerLevelTickEvent>([](ll::event::ServerLevelTickEvent& event) {
-        hitdiag::tick(event.level());
         tickAll(event.level());
     });
     // The world is going away: its entities, and with them our handles, are no longer valid.
@@ -718,10 +683,8 @@ void enable() {
         for (auto& b : bullets) experimentSummary(b,"server-stop");
         bullets.clear();
         { std::lock_guard tracerLock(tracerMutex); tracerCounts.clear(); }
-        holeDiagnostic=0;
         experimentArms.clear();
         targetHistory.clear(); historyLevel = nullptr;
-        hitdiag::clear();
     });
 }
 
@@ -735,10 +698,8 @@ void disable() {
     for (auto& b : bullets) experimentSummary(b,"disable");
     bullets.clear();
     { std::lock_guard tracerLock(tracerMutex); tracerCounts.clear(); }
-    holeDiagnostic=0;
     experimentArms.clear();
     targetHistory.clear(); historyLevel = nullptr;
-    hitdiag::clear();
 }
 
 } // namespace tacz::server::bullet

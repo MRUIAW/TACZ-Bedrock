@@ -5,9 +5,7 @@
 #include "events/GunMeleeEvent.h"
 #include "debug/InventoryWatch.h"
 #include "server/HitInput.h"
-#include "server/RecoilSync.h"
 #include "server/CrawlProbe.h"
-#include "debug/RecoilSync.h"
 
 #include <array>
 #include <chrono>
@@ -71,7 +69,6 @@
 #include "gun/HeatSync.h"
 #include "gun/RecoilPush.h"
 #include "gun/RecoilMotionPacket.h"
-#include "debug/RecoilPushDebug.h"
 #include "gun/Sprint.h"
 #include "model/Aiming.h"
 #include "lua/GunLogic.h"
@@ -82,7 +79,6 @@
 #include "nbt/GunItem.h"
 #include "net/GunPackets.h"
 #include "server/BulletSystem.h"
-#include "server/HitDiagnostic.h"
 
 namespace tacz::server::shooter {
 namespace {
@@ -94,12 +90,6 @@ uint64_t meleeWorld=1, nextMeleeAction=0;
 gun::melee::ActionClock meleeClock;
 uint64_t meleeAcceptTick=UINT64_MAX;
 unsigned meleeAccepts=0;
-
-struct RecoilPushTrace {
-    uint64_t tick, revision;
-    glm::dvec3 position;
-    pack::ResourceId gunId;
-};
 
 ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 
@@ -164,12 +154,12 @@ struct ShooterState {
     gun::sync::Baseline  syncBaseline;
     std::optional<uint64_t> publishedRuntimeId;
     std::optional<int> observedDimension;
-    std::vector<RecoilPushTrace> recoilPushTraces; // values only; at most 3 ticks, diagnostics only
 };
 
-std::mutex                                 mutex;
-std::unordered_map<int64_t, ShooterState> states; // by ActorUniqueID
-std::unique_ptr<lua::GunLogic>             logic;
+std::mutex                                     mutex;
+std::unordered_map<int64_t, ShooterState>     states; // by ActorUniqueID
+std::shared_ptr<pack::GunPackRegistry const>   logicPacks;
+std::unique_ptr<lua::GunLogic>                 logic;
 // Comparison-only SERVER actor identities. Separate lock: native callbacks may
 // run from inside shooter code already holding mutex. Never dereference an owner.
 std::mutex sprintMutex;
@@ -210,7 +200,8 @@ pack::GunEntry const* gunEntry(pack::ResourceId const& id) { return TaczMod::get
 
 lua::GunLogic& gunLogic() {
     if (!logic) {
-        logic = std::make_unique<lua::GunLogic>(TaczMod::getInstance().gunPacks(), [](std::string const& msg) {
+        logicPacks = TaczMod::getInstance().gunPacksSnapshot();
+        logic = std::make_unique<lua::GunLogic>(*logicPacks, [](std::string const& msg) {
             logger().warn("{}", msg);
         }, gun::CycleTasks::Clock{}, [](std::string const& msg) { logger().info("{}", msg); });
     }
@@ -225,9 +216,9 @@ Player* taskPlayer(int64_t key) {
 
 struct HeldContext {
     nbt::GunItemState item;
+    std::shared_ptr<pack::GunPackRegistry const> packs;
     std::shared_ptr<CompoundTag> tag;
     gun::HoldIdentity identity;
-    debug::hit::Tag diagnostic;
     uintptr_t actor = 0;
     int dimension = 0;
     gun::unload::SlotStamp unloadStamp;
@@ -275,10 +266,10 @@ std::optional<int> rpmOf(nbt::GunItemState const& item, pack::GunData const& dat
 
 // Every retained closure owns its original item state and resolves the player by
 // key. No player reference, state reference or selected-item NBT pointer escapes.
-lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::GunEntry const& entry, ShooterState const& s, debug::hit::Tag diagnostic = {}, std::shared_ptr<bool> unloadInvalid = {}) {
+lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::GunEntry const& entry, ShooterState const& s, std::shared_ptr<bool> unloadInvalid = {}) {
     lua::ScriptApi api;
     auto key = keyOf(player);
-    auto context = std::make_shared<HeldContext>(HeldContext{item, {}, {s.selectionGeneration, player.getSelectedItemSlot(), item.gunId}, diagnostic});
+    auto context = std::make_shared<HeldContext>(HeldContext{item, TaczMod::getInstance().gunPacksSnapshot(), {}, {s.selectionGeneration, player.getSelectedItemSlot(), item.gunId}});
     context->actor = reinterpret_cast<uintptr_t>(&player);
     context->dimension = static_cast<int>(player.getDimensionId());
     if (unloadInvalid) {
@@ -407,10 +398,8 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
             gun::nativeCrawl(p->isCrawling(), p->isSwimming()),[&](auto type,float base) {
                 return pack::attachmentInaccuracy(TaczMod::getInstance().gunPacks(),*a.data,context->item.attachments,type,base);
             });
-        // Shared immutable registry object, as in Java (not a per-shot copy).
-        // reloadGunPacks is called only by mod load, before shooter enable;
-        // all tasks are destroyed on world end/disable. Runtime pack reload is
-        // deferred and must introduce snapshot ownership before changing this.
+        // HeldContext owns a refcounted GunPackRegistry snapshot, and onPackReload()
+        // resets logic and bumps selectionGeneration so retired data stays valid.
         auto const* data = a.data;
         return [key, context, data, mode = a.fireMode, inaccuracy, consume] {
             return fireRound(key, context, *data, mode, inaccuracy, consume);
@@ -445,7 +434,6 @@ void observeSelection(Player& player, ShooterState& s) {
     // used by actions, but publication always waits for the next shooter tick.
     if (s.observedDimension && *s.observedDimension != dimension) {
         bullet::resetTracer(player);
-        s.recoilPushTraces.clear();
         // Retire delayed cycles as well as charge/input on a dimension change.
         ++s.selectionGeneration;
         if (logic) logic->cancelShots(keyOf(player));
@@ -475,7 +463,6 @@ void observeSelection(Player& player, ShooterState& s) {
         std::lock_guard lock(sprintMutex);
         if (sprintLifeResets.erase(keyOf(player))) {
             bullet::resetTracer(player);
-            s.recoilPushTraces.clear();
             ++s.selectionGeneration;
             s.charge.clear();
             s.chargeActive = false;
@@ -484,7 +471,6 @@ void observeSelection(Player& player, ShooterState& s) {
             if (logic) logic->clearTasks(keyOf(player));
         }
         if (s.sprintOwner != static_cast<Mob*>(&player)) {
-            s.recoilPushTraces.clear();
             sprintBlockedOwners.erase(s.sprintOwner);
             s.sprintOwner = static_cast<Mob*>(&player);
         }
@@ -675,7 +661,7 @@ void handleUnload(Player& player, gun::unload::Request const& request) {
         auto before = effectiveAmmo(*item,entry->data);
         if (!before) { out.status = Status::NoAmmo; return out; }
         auto invalid = std::make_shared<bool>(false);
-        auto api = scriptApi(player,*item,*entry,s,{},invalid);
+        auto api = scriptApi(player,*item,*entry,s,invalid);
         if (!api.sameHold()) return out; // immediately before script/default dispatch
         bool ok = false;
         try {
@@ -727,8 +713,7 @@ bool recoilSameDimension(Player& player, int dimension) {
         && !player.getEntityContext().tryGetComponent<PlayerChangeDimensionRequestComponent>();
 }
 
-void applyRecoilPush(Player& player, pack::ResourceId const& gunId, pack::GunData const& data,
-    gun::RoundAim const& aim) {
+void applyRecoilPush(Player& player, pack::GunData const& data, gun::RoundAim const& aim) {
     if (!data.recoilPush) return;
     auto before = player.getPosDelta();
     bool passenger = player.getVehicle() != nullptr;
@@ -739,12 +724,7 @@ void applyRecoilPush(Player& player, pack::ResourceId const& gunId, pack::GunDat
     auto const& after = push->velocity;
     auto dimension = static_cast<int>(player.getDimensionId());
     bool explicitEnabled = gun::recoilmotion::enabled.load(std::memory_order_relaxed);
-    auto syncShot = recoilsync::arm(player);
     player.lerpMotion(Vec3{static_cast<float>(after.x), static_cast<float>(after.y), static_cast<float>(after.z)});
-    Vec3 afterLerp;
-    if (syncShot) afterLerp = player.getPosDelta();
-    char const* explicitPacket = "skipped";
-    std::optional<gun::recoilmotion::TickSelection> packetTick;
     if (!explicitEnabled) {
         player.sendMotionPacketIfNeeded(); // exact 0.4.48 A/B path
     } else if (gun::recoilmotion::notification(push->strength, player.isPlayer(), passenger,
@@ -752,53 +732,21 @@ void applyRecoilPush(Player& player, pack::ResourceId const& gunId, pack::GunDat
         == gun::recoilmotion::Notification::Explicit) {
         auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::SetActorMotion);
         if (!packet || packet->getId() != MinecraftPacketIds::SetActorMotion) {
-            explicitPacket = "failed";
             logger().error("[recoil-motion-packet] factory failed player={}", keyOf(player));
         } else {
-            packetTick = recoilMotionTick(player);
+            auto packetTick = recoilMotionTick(player);
             auto& motion = static_cast<SetActorMotionPacket&>(*packet);
             motion.mRuntimeId = player.getRuntimeID();
             motion.mMotion = Vec3{static_cast<float>(after.x), static_cast<float>(after.y), static_cast<float>(after.z)};
-            motion.mTick->mValue = packetTick->value;
+            motion.mTick->mValue = packetTick.value;
             auto readback = player.getPosDelta(); // immediately before sending, even with diagnostics off
             if (!gun::recoilmotion::readbackMatches(after, {readback.x, readback.y, readback.z}))
                 logger().warn("[recoil-motion-packet] readback mismatch player={} requested=({},{},{}) readback=({},{},{})",
                     keyOf(player), after.x, after.y, after.z, readback.x, readback.y, readback.z);
             if (player.isAlive() && !player.isDead() && recoilOwnerReady(player) && recoilSameDimension(player, dimension)) {
-                player.sendNetworkPacket(*packet); // owner only; observed by existing AmmoSyncSend
-                explicitPacket = "sent"; // send call completed, not a delivery acknowledgement
+                player.sendNetworkPacket(*packet); // owner only
             }
         }
-    }
-    if (syncShot) recoilsync::call(player,*syncShot,
-        Vec3{static_cast<float>(after.x),static_cast<float>(after.y),static_cast<float>(after.z)},afterLerp,player.getPosDelta(),
-        explicitPacket, packetTick);
-    if (!debug::recoilPush) return;
-    logger().info("[recoil-push] gun={} type={} strength={:.6f} dir=({:.6f},{:.6f},{:.6f}) vBefore=({:.6f},{:.6f},{:.6f}) vAfter=({:.6f},{:.6f},{:.6f}) tick={} passenger={} player={}",
-        gunId.toString(), gun::recoilPushTypeName(push->type), push->strength,
-        aim.direction.x, aim.direction.y, aim.direction.z, before.x, before.y, before.z,
-        after.x, after.y, after.z, recoilPushTick, passenger, player.getRealName());
-    auto position = player.getPosition();
-    stateOf(player).recoilPushTraces.push_back({recoilPushTick, debug::recoilPushRevision.load(),
-        {position.x, position.y, position.z}, gunId});
-}
-
-void traceRecoilPush(Player& player, ShooterState& state) {
-    auto& traces = state.recoilPushTraces;
-    std::erase_if(traces, [&](auto const& trace) {
-        return !debug::recoilPush || trace.revision != debug::recoilPushRevision.load()
-            || recoilPushTick > trace.tick + 3 || !player.isAlive() || player.isDead();
-    });
-    for (auto& trace : traces) {
-        if (recoilPushTick <= trace.tick) continue;
-        auto velocity = player.getPosDelta();
-        auto position = player.getPosition();
-        auto delta = glm::dvec3{position.x, position.y, position.z} - trace.position;
-        logger().info("[recoil-push-follow] gun={} tick={} shotTick={} age={} posDelta=({:.6f},{:.6f},{:.6f}) pos=({:.6f},{:.6f},{:.6f}) displacement=({:.6f},{:.6f},{:.6f}) player={}",
-            trace.gunId.toString(), recoilPushTick, trace.tick, recoilPushTick-trace.tick,
-            velocity.x, velocity.y, velocity.z, position.x, position.y, position.z,
-            delta.x, delta.y, delta.z, player.getRealName());
-        trace.position = {position.x, position.y, position.z};
     }
 }
 
@@ -830,7 +778,7 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
     if (data.heat) {
         auto found = states.find(key);
         if (found == states.end()) return false;
-        auto api = scriptApi(player, *item, *gunEntry(item->gunId), found->second, context->diagnostic);
+        auto api = scriptApi(player, *item, *gunEntry(item->gunId), found->second);
         bool heated = gunLogic().handleShootHeat(api); // after successful ammo reduction, once per cycle, not per pellet
         api.commitView();
         if (!heated) return false; // Java exception skips projectile emission; pre-error writes persist
@@ -840,14 +788,14 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
         context->item = *refreshed;
     }
     auto round = bullet::roundAim(player); // exactly one unspread aim/input snapshot per cycle
-    applyRecoilPush(player, item->gunId, data, round.aim);
+    applyRecoilPush(player, data, round.aim);
     // Synchronous same-VM calls; only numeric offsets cross into BulletSystem.
     // Capture cycle rotation once above and retain preparation-time inaccuracy.
     gun::CycleSpread spread;
     if (data.script) {
         auto found = states.find(key);
         if (found == states.end()) return false;
-        auto api = scriptApi(player, context->item, *gunEntry(item->gunId), found->second, context->diagnostic);
+        auto api = scriptApi(player, context->item, *gunEntry(item->gunId), found->second);
         gun::SpreadBudget budget;
         int pellets = std::max(data.bullet.bulletAmount, 1);
         for (int i = 0; i < pellets; ++i) {
@@ -858,12 +806,12 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
         api.commitView();
         if (!player.isAlive() || player.isDead() || !sameHold(key, *context)) return false;
     }
-    bullet::fire(player,item->gunId, data, mode, inaccuracy, round, context->diagnostic, data.script ? &spread : nullptr);
+    bullet::fire(player, item->gunId, data, mode, inaccuracy, round, data.script ? &spread : nullptr);
     return !spread.failed;
 }
 
 // LivingEntityShoot.shoot. Returns a reason when the trigger pull is refused.
-char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClientTick, int64_t chargeSequence) {
+char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequence) {
     auto item = nbt::readGun(player.getSelectedItem());
     if (!item) return "NOT_GUN";
     auto const* entry = gunEntry(item->gunId);
@@ -919,7 +867,7 @@ char const* handleShoot(Player& player, int64_t timestamp, uint64_t packetClient
     s.lastShot = timestamp;
     if (chargeData) s.charge.fired(*chargeData);
     else s.charge.firedProgress = 0;
-    auto api = scriptApi(player, *item, *entry, s, hitdiag::trigger(player, timestamp, packetClientTick));
+    auto api = scriptApi(player, *item, *entry, s);
     gunLogic().shoot(api, timestamp, recoilPushTick);
     api.commitView();
     // Bounded trigger observation, not a client rotation override.
@@ -1310,8 +1258,6 @@ void tick(Level& level) {
     // Establish timing even for players who have not shot/reloaded yet.
     level.forEachPlayer([&](Player& player) {
         observeSelection(player, stateOf(player));
-        traceRecoilPush(player, stateOf(player));
-        recoilsync::tick(player);
         crawlprobe::tick(player);
         return true;
     });
@@ -1432,8 +1378,7 @@ public:
     void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::ShootPacket const& packet) const {
         auto* player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
-        hitdiag::shootHandler(*player);
-        if (char const* refused = handleShoot(*player, packet.timestamp, packet.inputTick, packet.chargeSequence)) {
+        if (char const* refused = handleShoot(*player, packet.timestamp, packet.chargeSequence)) {
             // A refused predicted shot must receive a fresh grant on the next
             // eligible tick (network clock resync / sprint recovery included).
             { std::lock_guard lock(mutex); stateOf(*player).charge.ready = false; }
@@ -1519,6 +1464,29 @@ public:
 
 void diagnosticShot(int64_t key) { if (logic) logic->diagnosticShot(key); }
 
+void onPackReload() {
+    std::lock_guard lock(mutex);
+    logic.reset();
+    logicPacks.reset();
+    {
+        std::lock_guard syncLock(syncQueueMutex);
+        for (auto& [key, s] : states) {
+            ++s.selectionGeneration;
+            s.reloadState = gun::ReloadStateType::NotReloading;
+            s.reloadStartedMs = -1;
+            s.reloadSlot = -1;
+            s.reloadGunId = {};
+            s.reloadValue = {};
+            s.isBolting = false;
+            s.boltTimestamp = -1;
+            s.charge.clear();
+            s.chargeActive = false;
+            s.melee = {};
+            pendingFullSync[key] = "pack-reload";
+        }
+    }
+}
+
 void enable() {
     invwatch::enable();
     sprintHooked=ServerAimSprint::hook()==0;
@@ -1529,7 +1497,6 @@ void enable() {
     });
     listeners[1] = bus.emplaceListener<ll::event::PlayerDisconnectEvent>([](ll::event::PlayerDisconnectEvent& event) {
         bullet::resetTracer(event.self());
-        recoilsync::erase(event.self());
         crawlprobe::erase(event.self());
         std::lock_guard lock(mutex);
         auto            key = keyOf(event.self());
@@ -1544,7 +1511,6 @@ void enable() {
         if (logic) logic->removeShooter(key);
     });
     listeners[2] = bus.emplaceListener<ll::event::ServerStoppingEvent>([](ll::event::ServerStoppingEvent&) {
-        recoilsync::clear();
         crawlprobe::clear();
         std::lock_guard lock(mutex);
         states.clear();
@@ -1553,9 +1519,9 @@ void enable() {
         { std::lock_guard syncLock(syncQueueMutex); pendingFullSync.clear(); }
         { std::lock_guard sprintLock(sprintMutex); sprintBlockedOwners.clear(); sprintLifeResets.clear(); }
         logic.reset(); // a fresh Lua state per world, as TACZ reloads scripts with the data packs
+        logicPacks.reset();
     });
     listeners[3] = bus.emplaceListener<ll::event::PlayerDieEvent>([](ll::event::PlayerDieEvent& event) {
-        recoilsync::erase(event.self());
         crawlprobe::erase(event.self());
         queueShootSprintReset(event.self());
     });
@@ -1564,7 +1530,6 @@ void enable() {
         queueFullSync(event.self(), "join");
     });
     listeners[4] = bus.emplaceListener<ll::event::PlayerRespawnEvent>([](ll::event::PlayerRespawnEvent& event) {
-        recoilsync::erase(event.self());
         crawlprobe::erase(event.self());
         queueShootSprintReset(event.self());
         queueFullSync(event.self(), "respawn");
@@ -1597,6 +1562,7 @@ void disable() {
     meleeClock={};
     { std::lock_guard syncLock(syncQueueMutex); pendingFullSync.clear(); }
     logic.reset();
+    logicPacks.reset();
 }
 
 } // namespace tacz::server::shooter

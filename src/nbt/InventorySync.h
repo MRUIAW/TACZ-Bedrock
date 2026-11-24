@@ -10,5 +10,4 @@ void recordSentInventorySlot(Player& player,int slot,int before,char const* reas
 void enableInventorySyncDiagnostics();
 void disableInventorySyncDiagnostics();
 bool setAmmoSyncDiagnostics(bool enabled);
-bool retainRecoilSyncSend(bool enabled);
 }

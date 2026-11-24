@@ -1,9 +1,6 @@
 #include "client/render/BulletHoles.h"
-#include "client/render/WorldFovDiagnostics.h"
 #include "client/render/AmmoEffects.h"
-#include "client/render/ParticleProbe.h"
 #include "client/render/CampfireTrail.h"
-#include "client/render/ParticleTickObserver.h"
 
 #include <chrono>
 #include <fstream>
@@ -305,10 +302,8 @@ void draw(BaseActorRenderContext& context) {
 // Fresh production hook. Primary LevelRendererCamera override, original always first.
 LL_TYPE_INSTANCE_HOOK(HoleEffects,ll::memory::HookPriority::Normal,LevelRendererPlayer,
     &LevelRendererPlayer::$renderEntityEffects,void,BaseActorRenderContext& context) {
-    auto boundary=particleboundary::Scope::render(context);
     origin(context);
     if (!shooter::worldToken() || !shooter::ownsClient(&context.mClientInstance)) return;
-    fovdiag::projection(context.mClientInstance, context.mScreenContext.camera, context.mScreenContext.isDrawingFirstPersonObjects);
     ammo::draw(*this,context);
     std::lock_guard lock(mutex);
     if (!state.enabled) return;
@@ -325,11 +320,11 @@ LL_TYPE_INSTANCE_HOOK(HolePacksChanged,ll::memory::HookPriority::Normal,ClientIn
     &ClientInstance::$onActiveResourcePacksChanged,void,
     Bedrock::NotNullNonOwnerPtr<ActorResourceDefinitionGroup> const& definitions) {
     bool owned=shooter::ownsClient(thisFor<IClientInstance>());
-    struct ProbeReloadScope {
+    struct TrailReloadScope {
         bool owned;
-        explicit ProbeReloadScope(bool value):owned(value) { if (owned) { particleprobe::resourceReload(true); campfiretrail::resourceReload(true); } }
-        ~ProbeReloadScope() { if (owned) { particleprobe::resourceReload(false); campfiretrail::resourceReload(false); } }
-    } probeReload(owned);
+        explicit TrailReloadScope(bool value):owned(value) { if (owned) campfiretrail::resourceReload(true); }
+        ~TrailReloadScope() { if (owned) campfiretrail::resourceReload(false); }
+    } trailReload(owned);
     if (owned) clear();
     origin(definitions);
 }

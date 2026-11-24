@@ -16,11 +16,8 @@ inline std::atomic<int> gunMaterial{6};
 inline std::atomic<bool> gunTwoSided{false};
 inline std::atomic<bool> freezePose{false};
 inline std::atomic<bool> meshDiagnostics{false}; // expensive read-only comparisons, opt in
-inline std::atomic<bool> adsFovDiagnostics{false}; // read-only world FOV, integrated client only
-inline std::atomic<uint64_t> adsFovRevision{0}; // independent of render settings/rebuilds
 inline std::atomic<int> gunRenderPath{1}; // 0 animated CPU bake; 1 immutable rigid meshes + bone matrices
 inline std::atomic<bool> gunBlend{true}; // TACZ display transparency + cutout mask compatibility; 0 legacy A/B
-inline std::atomic<bool> probeHud{false};
 inline std::atomic<uint64_t> hudRevision{0}; // one-shot /tacz rdebug hud snapshot, no overlay pollution
 inline std::atomic<int> gunSampler{0}; // 0 established upload (default); 1 experimental one-mip/no-drop container
 // 0 native depth; 1 isolated GL-style .05..16; 2 isolated .10..16. Diagnostic only.

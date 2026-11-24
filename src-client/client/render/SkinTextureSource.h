@@ -20,7 +20,6 @@ void clearSkinTextureSource(); // revoke selected candidate; callback catalog st
 void armSkinDiagnostics(int count); // 0 stops; at most 64 decision changes, 30 seconds
 void setSkinMetadataStrict(bool strict); // client-only, process-local; default relaxed
 bool diagnoseSkinThreads(); // explicit command only; one read-only snapshot, false without a local world
-bool probeSkinObject(); // explicit command only; independent field validation, no rendering changes
 
 struct RenderSkinTexture {
     std::vector<uint8_t> rgba; // owned CPU bytes; never an engine image pointer

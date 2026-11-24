@@ -10,6 +10,7 @@ namespace tacz::client::refit {
 void load();
 void enable();
 void disable();
+void onPackReload();
 void open(IClientInstance& client);
 std::string status();
 // Empty slotType identifies the gun. Attachment slots use their NBT type constants.

@@ -1,6 +1,7 @@
 #include "pack/GunPackLoader.h"
 
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -12,6 +13,8 @@
 
 namespace tacz::pack {
 namespace {
+
+std::atomic<uint64_t> gNextPackGeneration{0};
 
 namespace fs = std::filesystem;
 
@@ -147,7 +150,7 @@ std::string validateGun(GunIndexData const& index, GunData& data) {
 }
 
 void GunPackRegistry::clear() {
-    ++mGeneration;
+    mGeneration = gNextPackGeneration.fetch_add(1, std::memory_order_relaxed) + 1;
     mSources.clear();
     mPacks.clear();
     mGuns.clear();

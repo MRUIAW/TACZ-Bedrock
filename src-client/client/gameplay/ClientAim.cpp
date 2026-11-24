@@ -46,8 +46,6 @@
 #include "pack/AttachmentEffects.h"
 #include "mc/world/item/ItemStack.h"
 #include "net/GunPackets.h"
-#include "debug/RenderDebug.h"
-#include "client/render/WorldFovDiagnostics.h"
 
 namespace tacz::client::aim {
 namespace {
@@ -145,7 +143,6 @@ LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendere
     fovClient=state.client; fovGun=state.gun;
     return *lastRenderedFov;
     }();
-    if (debug::adsFovDiagnostics) fovdiag::result(mClientInstance, snapshot(), variable, base, returned, frozenBase);
     return returned;
 }
 LL_TYPE_INSTANCE_HOOK(AimSensitivityHook, ll::memory::HookPriority::Normal, LocalPlayer,
@@ -309,7 +306,6 @@ bool nativeSprintIntent(LocalPlayer& player) {
 }
 void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::ResourceId> gun,
     pack::GunData const* data, pack::GunDisplay const* display, bool selectionChanged, bool allowed, bool stopSprint) {
-    fovdiag::frame();
     auto now = Clock::now();
     double elapsed = lastFrame ? std::chrono::duration<double>(now - *lastFrame).count() : 0;
     lastFrame = now;

@@ -12,7 +12,6 @@
 
 #include "ll/api/io/Logger.h"
 #include "mc/deps/core/utility/optional_ref.h"
-#include "ll/api/network/packet/Packet.h"
 #include "ll/api/service/TargetedBedrock.h"
 
 #include "mc/client/game/ClientInstance.h"
@@ -40,7 +39,6 @@
 #include "nbt/AmmoItem.h"
 #include "nbt/InventoryAmmo.h"
 #include "nbt/GunItem.h"
-#include "net/DebugPackets.h"
 #include "pack/GunAnimations.h"
 #include "pack/AttachmentEffects.h"
 
@@ -65,6 +63,7 @@ struct Session {
     std::array<std::optional<int>, gun::RenderAttachmentSlots> attachmentLaserColors{};
     uint64_t attachmentGeneration=0;
     lua::AnimationContext context;
+    std::shared_ptr<pack::GunPackRegistry const> packs;
     pack::GunEntry const* entry = nullptr;
     animation::AnimationFile const* clips = nullptr;
     std::unique_ptr<lua::AnimationStateMachine> machine;
@@ -84,6 +83,7 @@ struct Session {
 // VM/cache belong exclusively to the client frame thread. Packets only enqueue requests;
 // the renderer reads immutable published poses under the snapshot lock.
 std::map<pack::ResourceId, animation::AnimationFile> cache;
+uint64_t cacheGeneration = 0;
 std::optional<pack::ResourceId> currentGun;
 gun::HandSwitch hand;
 animation::WalkDistance walk;
@@ -104,11 +104,6 @@ unsigned diagnosticTicks = 0;
 double diagnosticStart = 0;
 std::unique_ptr<Session> session;
 std::mutex mutex;
-struct DebugRequest {
-    std::string gun, name;
-    uint64_t world;
-};
-std::optional<DebugRequest> request;
 Snapshot published;
 std::optional<pack::ResourceId> publishedGun;
 model::shell::Mailbox shellMailbox;
@@ -277,16 +272,6 @@ void trigger(std::string const& input) {
     session->machine->setTime(nowSeconds());
     session->machine->trigger(input);
 }
-
-class AnimationDebugHandler final : public ll::network::PacketHandlerBase<AnimationDebugHandler, net::AnimationDebugPacket> {
-public:
-    void handlePacket(NetworkIdentifier const&, NetEventCallback&, ll::network::PacketSide, net::AnimationDebugPacket const& packet) const {
-        auto world = shooter::worldToken();
-        if (!world) return;
-        std::lock_guard lock(mutex);
-        request = DebugRequest{packet.gunId, packet.name, world};
-    }
-};
 } // namespace
 
 void reveal() {
@@ -295,7 +280,14 @@ void reveal() {
     currentGun = hand.visible.gun;
     auto const& gun = currentGun;
     if (!gun) return;
-    auto const& packs = TaczMod::getInstance().gunPacks();
+    auto packsPtr = TaczMod::getInstance().gunPacksSnapshot();
+    auto const& packs = *packsPtr;
+    if (cacheGeneration != packs.generation()) {
+        cache.clear();
+        missingShellSettings.clear();
+        missingShellLocators.clear();
+        cacheGeneration = packs.generation();
+    }
     auto entry = packs.gun(*gun);
     if (!entry || !entry->index.display) return;
     auto display = packs.gunDisplay(*entry->index.display);
@@ -303,6 +295,7 @@ void reveal() {
     auto [it, inserted] = cache.try_emplace(*entry->index.display);
     if (inserted) it->second = pack::loadGunAnimations(packs, *display, [](auto const& msg) { logger().warn("{}", msg); });
     session = std::make_unique<Session>();
+    session->packs = std::move(packsPtr);
     session->entry = entry;
     session->clips = &it->second;
     session->context.params = display->stateMachineParam;
@@ -355,6 +348,7 @@ void reveal() {
 bool held(std::optional<pack::ResourceId> const& gun, int slot) {
     if (slot < 0) { if (session || currentGun) clear(); return false; }
     auto const& packs = TaczMod::getInstance().gunPacks();
+    if (cacheGeneration && cacheGeneration != packs.generation()) clear();
     auto next = gun ? packs.gun(*gun) : nullptr;
     auto selection = gun::HandSelection{gun, slot};
     bool changed = selection != hand.selected;
@@ -387,15 +381,7 @@ bool held(std::optional<pack::ResourceId> const& gun, int slot) {
 void update() {
     auto world = shooter::worldToken();
     if (!world) return;
-    std::optional<DebugRequest> debug;
-    { std::lock_guard lock(mutex); debug.swap(request); }
-    if (debug && debug->world == world && !hand.puttingAway && session && currentGun && debug->gun == currentGun->toString()) {
-        if (!session->machine->playDebug(debug->name, nowSeconds())) {
-            std::string names;
-            for (auto const& [name, clip] : *session->clips) names += (names.empty() ? "" : ", ") + name;
-            logger().info("[anim] Unknown '{}'. Available: {}", debug->name, names);
-        } else logger().info("[anim] Debug {} once, then return to Lua", debug->name);
-    }
+    if (cacheGeneration && cacheGeneration != TaczMod::getInstance().gunPacks().generation()) clear();
     animation::Pose pose;
     if (session) {
         refresh();
@@ -644,6 +630,7 @@ void clear() {
     diagnosticStart = diagnosticDistance = diagnosticNative = 0;
     diagnosticTicks = 0;
     cache.clear();
+    cacheGeneration = 0;
     std::lock_guard lock(mutex);
     ++shellEpoch; shellMailbox.clear(); shellDimension.reset();
     shellDiagnostics={};
@@ -651,7 +638,6 @@ void clear() {
     worldMuzzleShots.clear();
     firstPersonMuzzleShots.clear();
     missingShellSettings.clear(); missingShellLocators.clear();
-    request.reset();
     published.pose.clear();
     published.gun.reset();
     published.puttingAway = false;

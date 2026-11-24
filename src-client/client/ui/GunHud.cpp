@@ -137,7 +137,7 @@ struct Texture {
 };
 auto& images=*new std::map<std::string,Texture>; // explicit release; no native destructor after engine shutdown
 std::mutex cacheMutex,queueMutex;
-uint64_t world=0,serial=0;
+uint64_t world=0,serial=0,boundPackGeneration=0,tooltipPackGeneration=0;
 constexpr unsigned TooltipUploadsPerFrame=24,TextureUploadLogLimit=16;
 unsigned loggedTextureUploads=0,tooltipUploadsRemaining=0; // cacheMutex
 std::optional<std::chrono::nanoseconds> tooltipUploadFrame;
@@ -516,16 +516,24 @@ bool bindImages(IClientInstance& client,ScreenContext& screen,std::shared_ptr<mc
     auto const key=makeRenderResourceKey(client,screen,group.get(),generation);
     if (!enabled || generation!=shooter::worldToken()) return false;
     if (!key.ready()) { releaseTextures(); return false; }
-    if (!resourceKey || *resourceKey!=key) {
+    auto packGeneration=TaczMod::getInstance().gunPacks().generation();
+    if (!resourceKey || *resourceKey!=key || boundPackGeneration!=packGeneration) {
         releaseTextures();
+        if (boundPackGeneration && boundPackGeneration!=packGeneration) {
+            tooltipIcons.clear();
+            attachmentTooltips.clear();
+            tooltipImage.reset();
+            slotIdentities.clear();
+        }
         if (world!=generation) {
             marker={};
             loggedTextureUploads=0;
             tooltipUploadFrame.reset();
         }
         world=generation; clientOwner=key.client; resourceKey=key; textureOwner=group;
+        boundPackGeneration=packGeneration;
         countAt=-1; ammoGun.clear(); warned=false;
-        logger().info("[hud] bind world={} client={} textureGroup={} lighting={}",world,clientOwner,key.textures,key.lighting);
+        logger().info("[hud] bind world={} client={} textureGroup={} lighting={} packGen={}",world,clientOwner,key.textures,key.lighting,boundPackGeneration);
     }
     return true;
 }
@@ -1458,12 +1466,26 @@ void enable() {
         catch (std::exception const& e) { if (!warned.exchange(true)) logger().warn("[hud] draw failed: {}",e.what()); }
     });
 }
+void onPackReload() {
+    {
+        std::lock_guard lock(tooltipDiagMutex);
+        tooltipStyleItems.clear();
+    }
+    std::lock_guard lock(cacheMutex);
+    guiIconBatches.clear();
+    releaseTextures();
+    boundPackGeneration=0;
+    tooltipPackGeneration=0;
+    countAt=-1; ammoGun.clear();
+    tooltipIcons.clear(); attachmentTooltips.clear(); tooltipWorld=0; tooltipImage.reset();
+    slotIdentities.clear();
+}
 void releaseWorld(IClientInstance const* client) {
     std::lock_guard lock(cacheMutex);
     if (tooltipBackground && tooltipBackground->key.client==reinterpret_cast<uintptr_t>(client)) tooltipBackground.reset();
     if (clientOwner && clientOwner!=reinterpret_cast<uintptr_t>(client)) return;
     guiIconBatches.clear();
-    releaseTextures(); world=0; clientOwner=0; countAt=-1; ammoGun.clear(); marker={};
+    releaseTextures(); world=0; clientOwner=0; boundPackGeneration=0; tooltipPackGeneration=0; countAt=-1; ammoGun.clear(); marker={};
     heatScale=.25f;
     tooltipIcons.clear(); attachmentTooltips.clear(); tooltipWorld=0; tooltipImage.reset();
     slotIdentities.clear();
@@ -1473,9 +1495,10 @@ void releaseWorld(IClientInstance const* client) {
 }
 void rememberTooltip(std::string text,std::string icon) {
     auto generation=shooter::worldToken(); if (!enabled || !generation) return;
+    auto packGeneration=TaczMod::getInstance().gunPacks().generation();
     std::lock_guard lock(cacheMutex);
-    if (tooltipWorld!=generation) { tooltipIcons.clear(); attachmentTooltips.clear(); }
-    tooltipWorld=generation;
+    if (tooltipWorld!=generation || tooltipPackGeneration!=packGeneration) { tooltipIcons.clear(); attachmentTooltips.clear(); }
+    tooltipWorld=generation; tooltipPackGeneration=packGeneration;
     if (tooltipIcons.size()>=16) tooltipIcons.clear();
     tooltipIcons[std::move(text)]=std::move(icon);
 }
@@ -1484,9 +1507,10 @@ void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants) {
 }
 void rememberAttachmentTooltip(pack::AttachmentTooltipVariants variants,pack::AttachmentRichTooltip attachment) {
     auto generation=shooter::worldToken(); if (!enabled || !generation) return;
+    auto packGeneration=TaczMod::getInstance().gunPacks().generation();
     std::lock_guard lock(cacheMutex);
-    if (tooltipWorld!=generation) { tooltipIcons.clear(); attachmentTooltips.clear(); }
-    tooltipWorld=generation;
+    if (tooltipWorld!=generation || tooltipPackGeneration!=packGeneration) { tooltipIcons.clear(); attachmentTooltips.clear(); }
+    tooltipWorld=generation; tooltipPackGeneration=packGeneration;
     auto collapsed=attachmentTooltips.find(variants.collapsed);
     auto expanded=attachmentTooltips.find(variants.expanded);
     if (collapsed!=attachmentTooltips.end() && expanded!=attachmentTooltips.end() && collapsed->second==expanded->second) {

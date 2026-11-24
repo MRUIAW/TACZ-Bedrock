@@ -58,11 +58,25 @@ void ensureScope(SoundEngine& engine, uint64_t world, LocalPlayer& player) {
 // one shared immutable Ogg buffer per logical id alive for the process lifetime.
 // A null entry marks a missing file so it is reported only once per cache load.
 auto& cache = *new std::map<pack::ResourceId, std::shared_ptr<std::string const>>;
+uint64_t cachePackGeneration = 0;
+
+void retireCacheLocked() {
+    // Stopping a handle does not prove that native code has released its buffer.
+    static auto& retired = *new std::vector<std::shared_ptr<std::string const>>;
+    for (auto& [id, data] : cache) if (data) retired.push_back(std::move(data));
+    cache.clear();
+}
 
 std::shared_ptr<std::string const> load(pack::ResourceId const& id) {
+    auto const& packs = TaczMod::getInstance().gunPacks();
+    auto const generation = packs.generation();
     std::lock_guard lock(mutex);
+    if (cachePackGeneration != generation) {
+        retireCacheLocked();
+        cachePackGeneration = generation;
+    }
     if (auto it = cache.find(id); it != cache.end()) return it->second;
-    auto bytes = TaczMod::getInstance().gunPacks().readFile(pack::assetPath(id, "tacz_sounds", ".ogg"), pack::ResourceLookup::Listed);
+    auto bytes = packs.readFile(pack::assetPath(id, "tacz_sounds", ".ogg"), pack::ResourceLookup::Listed);
     if (!bytes) logger().info("Sound {} is not in any gun pack; skipped", id.toString());
     auto data = bytes ? std::make_shared<std::string const>(std::move(*bytes)) : nullptr;
     cache.emplace(id, data);
@@ -162,10 +176,8 @@ void stopAllTracked() { std::lock_guard lock(mutex); stopAllLocked(); }
 void clear() {
     std::lock_guard lock(mutex);
     stopAllLocked();
-    // Stopping a handle does not prove that native code has released its buffer.
-    static auto& retired = *new std::vector<std::shared_ptr<std::string const>>;
-    for (auto& [id, data] : cache) if (data) retired.push_back(std::move(data));
-    cache.clear();
+    retireCacheLocked();
+    cachePackGeneration = 0;
 }
 
 void enable() {

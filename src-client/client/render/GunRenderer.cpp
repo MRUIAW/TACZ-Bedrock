@@ -90,7 +90,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "debug/RenderDebug.h"
-#include "client/render/WorldFovDiagnostics.h"
 #include "client/animation/GunAnimation.h"
 #include "client/animation/ViewTurnInertia.h"
 #include "client/render/HandTurnCapture.h"
@@ -2219,7 +2218,6 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     } else {
         visual->modelFovAt.reset(); // invalid native projection is left untouched by correction
     }
-    if (sameAimGun && nativeFov>0) fovdiag::modelFov(aiming,fov);
     visual->lastAimGun=sameAimGun;
     visual->aimResetSerial=sameAimGun ? aiming.resetSerial : 0;
     // RenderDragon may already have captured the projection for this pass. A temporary
@@ -3438,6 +3436,13 @@ void releaseWorld(IClientInstance const* client) {
     clearSkinTextureSource();
     scopePerformance.set(0);
     if (resourceKey && resourceKey->client == reinterpret_cast<uintptr_t>(client)) releaseResources("world exit");
+}
+
+void onPackReload() {
+    std::lock_guard lock(cacheMutex);
+    releaseRuntimeParticles();
+    boundPackGeneration = 0;
+    releaseResources("pack reload");
 }
 
 std::optional<model::muzzle::Offset> muzzleOffset() {

@@ -1,6 +1,4 @@
 #include "server/HitInput.h"
-#include "server/HitDiagnostic.h"
-#include "server/RecoilSync.h"
 #include "server/CrawlProbe.h"
 #include "server/CrawlIntent.h"
 
@@ -63,16 +61,12 @@ LL_TYPE_INSTANCE_HOOK(ReceivedAuthInput, ll::memory::HookPriority::Normal, Serve
         int dimension = player->getDimensionId();
         auto key = player->getOrCreateUniqueID().rawID;
         bool handledTeleport = packet.mInputData->contains(PlayerAuthInputPacketPayload::InputData::HandledTeleport);
-        std::optional<gun::TeleportEvent> transition;
         {
             std::lock_guard lock(mutex);
             auto& record = records[key];
             record.bind(reinterpret_cast<uintptr_t>(level), reinterpret_cast<uintptr_t>(player), dimension);
-            transition = record.receive(value, handledTeleport); // receipt order, not clientTick sorting
+            (void)record.receive(value, handledTeleport); // receipt order, not clientTick sorting
         }
-        if (transition) hitdiag::teleportEvent(level, key, *transition);
-        hitdiag::receivedInput(*player); // no input/shooter lock held
-        recoilsync::received(*player,packet.mClientTick->mValue);
     }
     origin(source, packet);
 }
@@ -104,26 +98,20 @@ LL_TYPE_INSTANCE_HOOK(AuthInputTeleport, ll::memory::HookPriority::Normal, Playe
     auto key = getOrCreateUniqueID().rawID;
     auto tick = level->getCurrentTick().tickID;
     int dimension = getDimensionId();
-    gun::TeleportEvent transition;
     {
         std::lock_guard lock(mutex);
         auto& record = records[key];
         record.bind(reinterpret_cast<uintptr_t>(level), reinterpret_cast<uintptr_t>(this), dimension);
-        transition = record.markTeleport(tick, target);
+        (void)record.markTeleport(tick, target);
     }
-    hitdiag::teleportEvent(level, key, transition); // input lock released; no shooter mutex acquired
 }
 
 void expireTeleports(Level& level) {
     auto tick = level.getCurrentTick().tickID;
-    std::vector<std::pair<int64_t, gun::TeleportEvent>> expired;
-    {
-        std::lock_guard lock(mutex);
-        for (auto& [key, record] : records) if (record.boundToWorld(reinterpret_cast<uintptr_t>(&level))) {
-            if (auto event = record.expireTeleport(tick)) expired.emplace_back(key, *event);
-        }
+    std::lock_guard lock(mutex);
+    for (auto& [key, record] : records) if (record.boundToWorld(reinterpret_cast<uintptr_t>(&level))) {
+        (void)record.expireTeleport(tick);
     }
-    for (auto const& [key, event] : expired) hitdiag::teleportEvent(&level, key, event);
 }
 }
 
@@ -134,22 +122,19 @@ gun::AuthInputRing snapshot(Player& player) {
     auto key = player.getOrCreateUniqueID().rawID;
     auto tick = level->getCurrentTick().tickID;
     gun::AuthInputRing result;
-    std::optional<gun::TeleportEvent> transition;
     {
         std::lock_guard lock(mutex);
         auto found = records.find(key);
         if (found == records.end()) return {};
         found->second.bind(reinterpret_cast<uintptr_t>(level), reinterpret_cast<uintptr_t>(&player), dimension);
-        transition = found->second.expireTeleport(tick);
+        (void)found->second.expireTeleport(tick);
         result = found->second; // owned copy; pending records have no usable samples
     }
-    if (transition) hitdiag::teleportEvent(level, key, *transition);
     return result;
 }
 
 void enable() {
     crawlintent::enable();
-    hitdiag::enableThreadEvidence();
     receiving = ReceivedAuthInput::hook() == 0;
     crawlprobe::installed(receiving);
     dimensionHooked = AuthInputDimension::hook() == 0;

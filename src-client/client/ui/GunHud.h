@@ -11,6 +11,7 @@ namespace tacz::client::hud {
 void load();
 void enable();
 void disable();
+void onPackReload();
 void releaseWorld(IClientInstance const* client); // only cached owners, no service lookup
 void rememberTooltip(std::string text,std::string icon);
 void traceTooltipGeneration(std::string const& id,bool shift);

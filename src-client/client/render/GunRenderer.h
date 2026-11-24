@@ -10,6 +10,7 @@ namespace tacz::client::render {
 
 void enable();
 void disable();
+void onPackReload();
 void releaseWorld(IClientInstance const* client); // identity only; never dereferenced
 void diagnoseFrame(); // low-rate heartbeat independent of the first-person render hook
 // A value copy for later tracer presentation only; no gameplay consumers or native pointers.

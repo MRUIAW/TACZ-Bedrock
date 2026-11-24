@@ -11,4 +11,5 @@ bool giveGun(Player& player,pack::ResourceId const& id);
 bool giveAttachment(Player& player,pack::ResourceId const& id);
 void enablePackItems();
 void disablePackItems();
+void onPackReload();
 }

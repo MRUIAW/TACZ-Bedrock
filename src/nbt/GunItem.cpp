@@ -178,6 +178,24 @@ bool editMainHandGun(Actor& target, admin::Field field, std::int64_t value) {
     return true;
 }
 
+bool setMainHandAttachmentLock(Actor& target, bool locked) {
+    if (!target.isAlive() || (!target.isPlayer() && !target.hasCategory(ActorCategory::Mob))) return false;
+    auto* player = target.isPlayer() ? static_cast<Player*>(&target) : nullptr;
+    ItemStack item(player ? player->getSelectedItem() : target.getCarriedItem());
+    if (item.isNull() || !readGun(item)) return false;
+    auto tag = item.mUserData->clone();
+    admin::applyAttachmentLock(*tag, locked, [](CompoundTag& data, std::string_view key, std::int8_t value) {
+        data[std::string(key)] = ByteTag{value};
+    });
+    item.setUserData(std::move(tag));
+    if (player) commitSelectedGunItem(*player, item, "admin-attachment-lock");
+    else {
+        target.setCarriedItem(item);
+        static_cast<Mob&>(target).sendInventory(false);
+    }
+    return true;
+}
+
 GunItemState freshGun(pack::ResourceId const& gunId, pack::GunData const& data) {
     GunItemState state{gunId};
     state.fireMode = data.fireModes.empty() ? std::nullopt : data.fireModes.front();

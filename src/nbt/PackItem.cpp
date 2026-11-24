@@ -2,6 +2,7 @@
 #include "debug/InventoryWatch.h"
 #include "nbt/AmmoItem.h"
 #include "nbt/InventorySync.h"
+#include "nbt/StackLimitProbe.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/world/item/ItemStack.h"
 #include "mc/world/actor/player/Player.h"
@@ -228,5 +229,11 @@ void disablePackItems() {
     if (tooltipHook) PackTooltip::unhook();
 #endif
     nameHook=plainNameHook=redactedHoverHook=redactedNameHook=tooltipHook=false;
+}
+void onPackReload() {
+    clearStackLimitBridge();
+    auto& mod = TaczMod::getInstance();
+    for (auto const& [id, ammo] : mod.gunPacks().ammos()) if (ammo.index.stackSize > 64)
+        mod.getSelf().getLogger().warn("[pack-items] {} stack_size={} exceeds Bedrock1..64; using64", id.toString(), ammo.index.stackSize);
 }
 }

@@ -17,6 +17,7 @@ namespace tacz::server::shooter {
 
 void enable();
 void disable();
+void onPackReload();
 void diagnosticShot(int64_t shooterKey);
 
 } // namespace tacz::server::shooter

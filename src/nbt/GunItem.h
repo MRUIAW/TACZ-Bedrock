@@ -55,6 +55,10 @@ bool writeSelectedGun(Player& player, GunItemState const& state, char const* rea
 // other mobs use their native carried-item setter and equipment synchronization.
 bool editMainHandGun(Actor& target, admin::Field field, std::int64_t value);
 
+// Admin command: writes ByteTag "AttachmentLock" (1/0) on a living target's main-hand gun,
+// preserving all unrelated tags and using the same player/mob synchronization path.
+bool setMainHandAttachmentLock(Actor& target, bool locked);
+
 // Mutates only the two heat tags of a detached stack; native slot setters own
 // transaction balancing and synchronization, exactly as writeSelectedGun does.
 void writeGunHeat(ItemStack& item, gun::HeatState const& heat);

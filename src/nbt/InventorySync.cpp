@@ -4,7 +4,6 @@
 #include <vector>
 #include "debug/AmmoSyncDebug.h"
 #include "debug/RecoilSync.h"
-#include "server/RecoilSync.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/service/Bedrock.h"
 #include "mc/world/item/ItemStack.h"
@@ -75,7 +74,6 @@ PendingGroups pendingGroups(InventoryTransactionManager const& manager) {
 using SendPacket=void (ServerPlayer::*)(Packet&) const;
 static_assert(std::is_same_v<decltype(&ServerPlayer::$sendNetworkPacket),SendPacket>);
 LL_TYPE_INSTANCE_HOOK(AmmoSyncSend,ll::memory::HookPriority::Normal,ServerPlayer,&ServerPlayer::$sendNetworkPacket,void,Packet& packet) {
-    if (debug::recoilsync::enabled.load(std::memory_order_relaxed)) server::recoilsync::sent(*this,packet);
     if (debug::ammoSync && ll::service::getLevel() && !isClientSide()) {
         if (packet.getId()==MinecraftPacketIds::InventorySlot) {
             auto const& p=static_cast<InventorySlotPacket const&>(packet);
@@ -288,9 +286,7 @@ bool setAmmoSyncDiagnostics(bool enabled) {
     if (!retainSend(true,enabled)) return false;
     debug::setAmmoSync(enabled); return true;
 }
-bool retainRecoilSyncSend(bool enabled) { return retainSend(false,enabled); }
 void disableInventorySyncDiagnostics() {
-    server::recoilsync::setEnabled(false);
     setAmmoSyncDiagnostics(false);
     if (slotHook) AmmoSyncSlotChanged::unhook(); slotHook=false;
     if (pickupHook) AmmoSyncPickup::unhook(); pickupHook=false;

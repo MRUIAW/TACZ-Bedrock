@@ -30,6 +30,16 @@ TaczMod& TaczMod::getInstance() {
     return instance;
 }
 
+TaczMod::TaczMod()
+    : mSelf(*ll::mod::NativeMod::current()),
+      mGunPacks(std::make_shared<pack::GunPackRegistry>()),
+      mGunPacksRaw(mGunPacks.get()) {}
+
+std::shared_ptr<pack::GunPackRegistry const> TaczMod::gunPacksSnapshot() const {
+    std::lock_guard lock(mGunPacksMutex);
+    return mGunPacks;
+}
+
 bool TaczMod::load() {
     gun::modifierScriptEval() = &lua::evalModifierScript;
     lua::setModifierScriptLog([this](std::string const& message) { getSelf().getLogger().warn("[modifier] {}", message); });
@@ -49,14 +59,25 @@ bool TaczMod::load() {
 }
 
 void TaczMod::reloadGunPacks() {
-    // Invalidate captured melee source values before mutating registry storage.
-    gun::melee::packEpoch.fetch_add(1);
+    std::lock_guard reloadLock(mReloadMutex);
     auto& logger = getSelf().getLogger();
-    mGunPacks.loadFolder(
+    // Build the fresh immutable registry completely off the reader/swap lock.
+    auto next = std::make_shared<pack::GunPackRegistry>();
+    next->loadFolder(
         gunPackDir(),
         [&](std::string const& msg) { logger.info("{}", msg); },
         [&](std::string const& msg) { logger.warn("{}", msg); }
     );
+    {
+        std::lock_guard lock(mGunPacksMutex);
+        if (mGunPacks && mGunPacks->generation() > 0) {
+            mRetiredPacks.push_back(std::move(mGunPacks));
+        }
+        mGunPacks = std::move(next);
+        mGunPacksRaw.store(mGunPacks.get(), std::memory_order_release);
+        // Invalidate captured melee source values atomically with the new registry.
+        gun::melee::packEpoch.fetch_add(1, std::memory_order_acq_rel);
+    }
 }
 
 bool TaczMod::enable() {

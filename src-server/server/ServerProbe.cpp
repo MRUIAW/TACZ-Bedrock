@@ -1,9 +1,11 @@
 #include "server/ServerProbe.h"
 
 #include <algorithm>
-#include <memory>
+#include <atomic>
+#include <chrono>
 #include <string>
-#include <set>
+
+#include <fmt/format.h>
 
 #include "ll/api/command/CommandHandle.h"
 #include "ll/api/command/CommandRegistrar.h"
@@ -11,33 +13,28 @@
 #include "ll/api/event/ListenerBase.h"
 #include "ll/api/event/command/ServerCommandRegisterEvent.h"
 #include "ll/api/io/Logger.h"
-#include "ll/api/network/packet/Packet.h"
 #include "ll/api/service/Bedrock.h"
 
-#include "mc/deps/nbt/CompoundTag.h"
-#include "mc/network/ServerNetworkHandler.h"
-#include "mc/server/ServerPlayer.h"
 #include "mc/server/commands/CommandOrigin.h"
 #include "mc/server/commands/CommandOutput.h"
 #include "mc/server/commands/CommandPermissionLevel.h"
 #include "mc/server/commands/CommandRawText.h"
 #include "mc/server/commands/CommandSelector.h"
 #include "mc/world/actor/player/Player.h"
-#include "mc/world/item/ItemStack.h"
+#include "mc/world/level/Level.h"
 
-#include "debug/ScriptTaskDiagnostic.h"
-#include "gun/ShootRules.h"
 #include "mod/TaczMod.h"
-#include "pack/GiveAmmoArguments.h"
-#include "pack/GiveAttachmentArguments.h"
 #include "nbt/AmmoItem.h"
 #include "nbt/GunItem.h"
 #include "nbt/PackItem.h"
-#include "nbt/AttachmentItem.h"
-#include "gun/AttachmentCommand.h"
-#include "net/DebugPackets.h"
+#include "net/ReloadGunPacksPacket.h"
+#include "pack/GiveAmmoArguments.h"
+#include "pack/GiveAttachmentArguments.h"
 #include "server/InventoryWatch.h"
-#include "nbt/InventorySync.h"
+#include "server/Shooter.h"
+#ifdef TACZ_CLIENT
+#include "client/ClientReload.h"
+#endif
 
 namespace tacz::server::probe {
 namespace {
@@ -49,22 +46,18 @@ Player* originPlayer(CommandOrigin const& origin) {
     return entity && entity->isPlayer() ? static_cast<Player*>(entity) : nullptr;
 }
 
+std::atomic<uint64_t> reloadSequence{0};
+
 } // namespace
 
 // Command parameter structs need external linkage for LL's reflection (boost::pfr).
-struct SetGunParams {
+struct GiveGunParams {
     std::string gunId;
-};
-struct GunListParams { std::string namespaceName; };
-
-struct AmmoParams {
-    int count;
 };
 struct GiveAmmoParams { CommandRawText ammoIdAndCount; };
 struct GiveAttachmentParams { CommandRawText attachmentId; };
-struct AttachParams { int slot; };
-struct DetachParams { std::string type; };
 struct AdminGunParams { CommandSelector<Actor> target; int value; };
+struct AttachmentLockParams { CommandSelector<Actor> target; bool locked; };
 
 namespace {
 
@@ -76,74 +69,11 @@ void registerCommands(CommandRegistry const* target = nullptr) {
     registeredRegistry = registry;
     auto& command = ll::command::CommandRegistrar::getServerInstance().getOrCreateCommand(
         "tacz",
-        "TACZ items and diagnostics",
+        "TACZ commands",
         CommandPermissionLevel::GameDirectors
     );
-    command.overload<AttachParams>().text("attach").required("slot").execute(
-        [](CommandOrigin const& origin,CommandOutput& output,AttachParams const& args) {
-            auto* player=originPlayer(origin); if (!player) return output.error("Player only");
-            auto error=nbt::attachInventoryItem(*player,args.slot);
-            if (!error.empty()) { player->sendMessage("[TACZ] "+error); return output.error(error); }
-            auto message="[TACZ] Attachment installed from inventory slot "+std::to_string(args.slot);
-            player->sendMessage(message); output.success(message);
-        });
-    command.overload<DetachParams>().text("detach").required("type").execute(
-        [](CommandOrigin const& origin,CommandOutput& output,DetachParams const& args) {
-            auto* player=originPlayer(origin); if (!player) return output.error("Player only");
-            auto type=gun::attachmentCommandType(args.type);
-            auto error=type ? nbt::detachInventoryItem(*player,*type)
-                : "Unknown attachment type; use SCOPE/MUZZLE/STOCK/GRIP/LASER/EXTENDED_MAG";
-            if (!error.empty()) { player->sendMessage("[TACZ] "+error); return output.error(error); }
-            auto message="[TACZ] Attachment detached: "+*type;
-            player->sendMessage(message); output.success(message);
-        });
-    // /tacz packs : summary of loaded gun packs
-    command.overload().text("packs").execute([](CommandOrigin const& origin, CommandOutput& output) {
-        auto const& packs = TaczMod::getInstance().gunPacks();
-        std::string msg   = "[TACZ] " + std::to_string(packs.packs().size()) + " pack(s), "
-                        + std::to_string(packs.guns().size()) + " gun(s), " + std::to_string(packs.ammos().size())
-                        + " ammo type(s)";
-        if (auto* player = originPlayer(origin)) player->sendMessage(msg);
-        output.success(msg);
-        for (auto const& source:packs.packs()) {
-            size_t count=0,missing=0;
-            std::set<std::string> namespaces;
-            for (auto const& [id,entry]:packs.guns()) if (entry.packName==source.name) {
-                ++count; namespaces.insert(id.ns); missing+=packs.assetIssues().contains(id);
-            }
-            std::string ns;
-            for (auto const& name:namespaces) ns+=(ns.empty() ? "" : ",")+name;
-            auto line="[TACZ pack] "+source.name+" namespace="+(ns.empty() ? source.meta.ns : ns)
-                +" guns="+std::to_string(count)+" missingAssets="+std::to_string(missing);
-            logger().info("{}",line);
-            if (auto* player=originPlayer(origin)) player->sendMessage(line);
-            else output.success(line);
-        }
-    });
-    auto listGuns=[](CommandOrigin const& origin,CommandOutput& output,std::string const& ns) {
-        auto const& packs=TaczMod::getInstance().gunPacks();
-        std::vector<std::string> chunks;
-        std::string chunk;
-        size_t count=0;
-        for (auto const& [id,entry]:packs.guns()) if (ns.empty() || id.ns==ns) {
-            auto name=id.toString();
-            if (!chunk.empty() && chunk.size()+name.size()+2>180) { chunks.push_back(std::move(chunk)); chunk.clear(); }
-            chunk+=(chunk.empty() ? "" : ", ")+name;
-            ++count;
-        }
-        if (!chunk.empty()) chunks.push_back(std::move(chunk));
-        auto send=[&](std::string const& line) {
-            logger().info("{}",line);
-            if (auto* player=originPlayer(origin)) player->sendMessage(line);
-            output.success(line);
-        };
-        send("[TACZ guns] namespace="+(ns.empty() ? std::string("all") : ns)+" count="+std::to_string(count));
-        for (size_t i=0;i<chunks.size();++i) send("["+std::to_string(i+1)+"/"+std::to_string(chunks.size())+"] "+chunks[i]);
-    };
-    command.overload().text("guns").execute([listGuns](CommandOrigin const& origin,CommandOutput& output) { listGuns(origin,output,{}); });
-    command.overload<GunListParams>().text("guns").required("namespaceName")
-        .execute([listGuns](CommandOrigin const& origin,CommandOutput& output,GunListParams const& params) { listGuns(origin,output,params.namespaceName); });
-    // Java RootCommand requires OP level 2; share /tacz give's GameDirectors root.
+
+    // --- Java official /tacz subcommands (OP level 2 / GameDirectors) ---
     for (auto field:{nbt::admin::Field::DummyAmmo,nbt::admin::Field::HideFlags}) {
         bool dummy=field==nbt::admin::Field::DummyAmmo;
         command.overload<AdminGunParams>().text(dummy ? "dummy" : "hide_tooltip_part")
@@ -162,52 +92,60 @@ void registerCommands(CommandRegistry const* target = nullptr) {
                 output.mSuccessCount=modified; // Java returns the affected entity count.
             });
     }
-    command.overload<GiveAttachmentParams>().text("give").text("attachment").required("attachmentId")
-        .execute([](CommandOrigin const& origin,CommandOutput& output,GiveAttachmentParams const& params) {
-            auto* player=originPlayer(origin); if (!player) return output.error("Player only");
-            auto args=pack::parseGiveAttachmentArguments(params.attachmentId.mText);
-            if (args.error!=pack::GiveAmmoError::None) return output.error("Usage: /tacz give attachment <attachmentId>");
-            if (!args.id || !TaczMod::getInstance().gunPacks().attachment(*args.id))
-                return output.error("Unknown attachment id: "+params.attachmentId.mText);
-            if (!nbt::giveAttachment(*player,*args.id)) return output.error("Inventory full or tacz item BP unavailable");
-            player->sendMessage("[TACZ] Gave 1 x "+args.id->toString());
-            output.success("Gave attachment: "+args.id->toString());
+
+    command.overload<AttachmentLockParams>().text("attachment_lock")
+        .required("target").required("locked")
+        .execute([](CommandOrigin const& origin, CommandOutput& output, AttachmentLockParams const& params) {
+            int modified = 0;
+            for (auto* target : params.target.results(origin))
+                if (target && nbt::setMainHandAttachmentLock(*target, params.locked)) ++modified;
+            auto message = "[TACZ] Set attachment_lock=" + std::string(params.locked ? "true" : "false")
+                + " on " + std::to_string(modified) + " living target(s)' main-hand gun(s)";
+            if (modified == 0) message += "; no living target holding a gun matched";
+            if (auto* player = originPlayer(origin)) player->sendMessage(message);
+            if (modified == 0) output.error(message);
+            else output.success(message);
+            output.mSuccessCount = modified; // Java returns the affected entity count.
         });
-    auto giveAmmo=[](Player& player,pack::ResourceId const& id,int count,CommandOutput& output) {
-        int left=std::clamp(count,1,64*36),given=0;
-        given=nbt::giveAmmo(player,id,left); left-=given;
-        player.sendMessage("[TACZ] Gave "+std::to_string(given)+" x "+id.toString()+(left ? " (item registration or overflow drop failed)" : ""));
-        if (given == 0) return output.error("Inventory full or tacz item BP unavailable");
-        output.success("Gave " + std::to_string(given) + " x " + id.toString());
-    };
-    command.overload<GiveAmmoParams>().text("give").text("ammo").required("ammoIdAndCount")
-        .execute([giveAmmo](CommandOrigin const& origin,CommandOutput& output,GiveAmmoParams const& params) {
-            auto* player=originPlayer(origin); if (!player) return output.error("Player only");
-            auto args=pack::parseGiveAmmoArguments(params.ammoIdAndCount.mText);
-            if (args.error==pack::GiveAmmoError::MissingId || args.error==pack::GiveAmmoError::InvalidQuotes
-                || args.error==pack::GiveAmmoError::ExtraArguments)
-                return output.error("Usage: /tacz give ammo <ammoId> [count]");
-            if (!args.id || !TaczMod::getInstance().gunPacks().ammo(*args.id)) return output.error("Unknown ammo id");
-            if (args.error==pack::GiveAmmoError::InvalidCount) return output.error("count: 1..2304");
-            giveAmmo(*player,*args.id,args.count,output);
-        });
-    // /tacz ammo <count> : real TACZ ammo for the held gun, including legacy guns.
-    command.overload<AmmoParams>()
-        .text("ammo")
-        .required("count")
-        .execute([giveAmmo](CommandOrigin const& origin, CommandOutput& output, AmmoParams const& params) {
-            auto* player = originPlayer(origin);
-            if (!player) return output.error("Player only");
-            auto gun   = nbt::readGun(player->getSelectedItem());
-            auto entry = gun ? TaczMod::getInstance().gunPacks().gun(gun->gunId) : nullptr;
-            if (!entry || !entry->data.ammoId) {
-                player->sendMessage("[TACZ] Hold a gun first");
-                return output.error("Hold a gun first");
+
+    command.overload().text("reload")
+        .execute([](CommandOrigin const& origin, CommandOutput& output) {
+            auto const start = std::chrono::steady_clock::now();
+            TaczMod::getInstance().reloadGunPacks();
+            nbt::onPackReload();
+            shooter::onPackReload();
+            auto const seq = reloadSequence.fetch_add(1, std::memory_order_relaxed) + 1;
+#ifdef TACZ_CLIENT
+            client::reload::markLocalSequence(seq);
+            client::reload::onPackReload();
+#endif
+            if (auto level = ll::service::getLevel()) {
+                level->forEachPlayer([seq](Player& target) {
+                    net::ReloadGunPacksPacket{seq}.sendTo(target);
+                    return true;
+                });
             }
-            if (params.count<1 || params.count>64*36) return output.error("count: 1..2304");
-            giveAmmo(*player,*entry->data.ammoId,params.count,output);
+            auto const elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - start
+            ).count();
+            auto packs = TaczMod::getInstance().gunPacksSnapshot();
+            auto message = fmt::format(
+                "[TACZ] Reloaded gun packs in {:.2f} ms ({} packs, {} guns, {} ammo, {} attachments)",
+                static_cast<double>(elapsedUs) / 1000.0,
+                packs->packs().size(),
+                packs->guns().size(),
+                packs->ammos().size(),
+                packs->attachments().size()
+            );
+            logger().info("{}", message);
+            if (auto* player = originPlayer(origin)) player->sendMessage(message);
+            output.success(message);
+            output.mSuccessCount = 1;
         });
-    auto giveGun=[](CommandOrigin const& origin, CommandOutput& output, SetGunParams const& params) {
+
+    // --- Temporary Bedrock item-grant subcommands (kept until Creative Inventory & Gun Smith Table land) ---
+    command.overload<GiveGunParams>().text("give").text("gun").required("gunId")
+        .execute([](CommandOrigin const& origin, CommandOutput& output, GiveGunParams const& params) {
             auto* player = originPlayer(origin);
             if (!player) return output.error("Player only");
             auto id  = pack::ResourceId::parse(params.gunId);
@@ -216,35 +154,43 @@ void registerCommands(CommandRegistry const* target = nullptr) {
                 player->sendMessage("[TACZ] Unknown gun id: " + params.gunId);
                 return output.error("Unknown gun id");
             }
-            if (!nbt::giveGun(*player,gun->id)) return output.error("Inventory full or tacz item BP unavailable");
-            player->sendMessage("[TACZ] Gave "+gun->id.toString()+" (creative-tab initial NBT)");
+            if (!nbt::giveGun(*player, gun->id)) return output.error("Inventory full or tacz item BP unavailable");
+            player->sendMessage("[TACZ] Gave " + gun->id.toString() + " (creative-tab initial NBT)");
             output.success("Gave gun: " + gun->id.toString());
-    };
-    command.overload<SetGunParams>().text("give").text("gun").required("gunId").execute(giveGun);
-    // Compatibility command alias; old vanilla stacks with GunId still work.
-    command.overload<SetGunParams>().text("setgun").required("gunId").execute(giveGun);
+        });
+
+    command.overload<GiveAmmoParams>().text("give").text("ammo").required("ammoIdAndCount")
+        .execute([](CommandOrigin const& origin, CommandOutput& output, GiveAmmoParams const& params) {
+            auto* player = originPlayer(origin);
+            if (!player) return output.error("Player only");
+            auto args = pack::parseGiveAmmoArguments(params.ammoIdAndCount.mText);
+            if (args.error == pack::GiveAmmoError::MissingId || args.error == pack::GiveAmmoError::InvalidQuotes
+                || args.error == pack::GiveAmmoError::ExtraArguments)
+                return output.error("Usage: /tacz give ammo <ammoId> [count]");
+            if (!args.id || !TaczMod::getInstance().gunPacks().ammo(*args.id)) return output.error("Unknown ammo id");
+            if (args.error == pack::GiveAmmoError::InvalidCount) return output.error("count: 1..2304");
+            int left = std::clamp(args.count, 1, 64 * 36);
+            int given = nbt::giveAmmo(*player, *args.id, left);
+            left -= given;
+            player->sendMessage("[TACZ] Gave " + std::to_string(given) + " x " + args.id->toString()
+                + (left ? " (item registration or overflow drop failed)" : ""));
+            if (given == 0) return output.error("Inventory full or tacz item BP unavailable");
+            output.success("Gave " + std::to_string(given) + " x " + args.id->toString());
+        });
+
+    command.overload<GiveAttachmentParams>().text("give").text("attachment").required("attachmentId")
+        .execute([](CommandOrigin const& origin, CommandOutput& output, GiveAttachmentParams const& params) {
+            auto* player = originPlayer(origin);
+            if (!player) return output.error("Player only");
+            auto args = pack::parseGiveAttachmentArguments(params.attachmentId.mText);
+            if (args.error != pack::GiveAmmoError::None) return output.error("Usage: /tacz give attachment <attachmentId>");
+            if (!args.id || !TaczMod::getInstance().gunPacks().attachment(*args.id))
+                return output.error("Unknown attachment id: " + params.attachmentId.mText);
+            if (!nbt::giveAttachment(*player, *args.id)) return output.error("Inventory full or tacz item BP unavailable");
+            player->sendMessage("[TACZ] Gave 1 x " + args.id->toString());
+            output.success("Gave attachment: " + args.id->toString());
+        });
 }
-
-// Client -> server ping used by the probe HUD (R key). Replies with what the server sees.
-class ActionHandler final : public ll::network::PacketHandlerBase<ActionHandler, net::DebugActionPacket> {
-public:
-    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::DebugActionPacket const& packet) const {
-        auto handler = ll::service::getServerNetworkHandler();
-        if (!handler) return;
-        auto* player = handler->_getServerPlayer(netId, packet.mSenderSubId);
-        if (!player) return;
-
-        auto        gun  = nbt::readGun(player->getSelectedItem());
-        auto const* entry=gun ? TaczMod::getInstance().gunPacks().gun(gun->gunId) : nullptr;
-        bool chambered=entry && gun::hasChamberedRound(entry->data.bolt,gun->barrel);
-        std::string info = packet.action + " #" + std::to_string(packet.seq) + " from " + player->getRealName() + " gun="
-                          + (gun ? gun->gunId.toString() + " " + nbt::fireModeName(gun->fireMode) + " ammo="
-                                       + std::to_string(gun->ammo) + (chambered ? "+1" : "")
-                                : std::string{"-"});
-        logger().info("[probe] {}", info);
-        net::DebugAckPacket{packet.seq, std::move(info)}.sendTo(*player);
-    }
-};
 
 ll::event::ListenerPtr commandListener;
 

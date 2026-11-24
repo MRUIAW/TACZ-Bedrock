@@ -855,6 +855,19 @@ void enable() {
     });
 }
 
+void onPackReload() {
+    std::lock_guard lock(mutex);
+    cache = {};
+    buttons::reset();
+    if (scene && client && !closing) {
+        closing = true;
+        model::refitview::controller().setOpen(false);
+        autoReason = "pack-reload";
+        pendingClick.reset();
+        if (ownsTop()) sceneStack(*client)->schedulePopScreen(1);
+    }
+}
+
 void disable() {
     auto& bus = ll::event::EventBus::getInstance();
     for (auto& listener : listeners) {

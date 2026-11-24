@@ -5,19 +5,6 @@
 #include "mc/deps/core/utility/ReadOnlyBinaryStream.h"
 
 namespace tacz::net {
-class HoleDiagnosticPacket final:public ll::network::PacketBase<HoleDiagnosticPacket> {
-public:
-    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
-    static constexpr bool Optional{true};
-    unsigned count=0;
-    HoleDiagnosticPacket()=default;
-    explicit HoleDiagnosticPacket(unsigned n):count(n) {}
-    void write(BinaryStream& s) const override { s.writeUnsignedVarInt(count,nullptr,nullptr); }
-    Bedrock::Result<void> read(ReadOnlyBinaryStream& s) override {
-        auto n=s.getUnsignedVarInt(); if (!n) return nonstd::make_unexpected(n.error());
-        count=*n<=64 ? *n : 0; return {};
-    }
-};
 class BulletHolePacket final:public ll::network::PacketBase<BulletHolePacket> {
 public:
     static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};

@@ -47,10 +47,9 @@
 #include "mc/locale/I18n.h"
 #include "mc/locale/Localization.h"
 
+#include "client/ClientReload.h"
 #include "client/sound/GunSound.h"
-#include "client/HitDiagnostic.h"
 #include "client/HitInput.h"
-#include "client/RecoilSync.h"
 #include "client/CrawlProbe.h"
 #include "client/CrawlTrial.h"
 #include "client/animation/GunAnimation.h"
@@ -77,7 +76,6 @@
 #include "gun/UnloadActions.h"
 #include "gun/UnloadKey.h"
 #include "gun/UnloadProtocol.h"
-#include "debug/RecoilPushDebug.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoItem.h"
 #include "nbt/InventoryAmmo.h"
@@ -423,7 +421,6 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     lastShot           = shotAt;
     acquireStateLock(gun::LockCondition::Shoot); // once per packet, not burst presentation round
     auto inputTick = hitinput::lastSentTick();
-    hitdiag::shot(shotAt, inputTick);
     auto chargeSequence = data.chargeDataFor(mode) ? localSyncedState().chargeSequence() : 0;
     net::ShootPacket{shotAt, inputTick, chargeSequence}.sendToServer();
     if (chargeSequence) consumedChargeSequence = chargeSequence;
@@ -677,29 +674,6 @@ void frame() {
     }
     gun::SprintIntentScope life{reinterpret_cast<uintptr_t>(player), static_cast<int>(player->getDimensionId()),
         player->isAlive() && !player->isDead() && !player->isSpectator()};
-    // Read-only sampling in the existing frame callback; never adds client motion.
-    // Remote BDS commands cannot toggle a separate client process without a packet.
-    struct MotionTrace {
-        uint64_t world = 0, revision = 0;
-        gun::SprintIntentScope life{};
-        glm::dvec3 position{0};
-    };
-    static MotionTrace motionTrace;
-    recoilsync::frame(*player,worldSession.current(),clientTickCount.load());
-    if (debug::recoilPush && life.usable) {
-        auto p = player->getPosition();
-        glm::dvec3 position{p.x,p.y,p.z};
-        auto revision = debug::recoilPushRevision.load();
-        if (motionTrace.world == worldSession.current() && motionTrace.life == life && motionTrace.revision == revision) {
-            auto delta = position-motionTrace.position;
-            if (glm::length(delta)>0) {
-                auto v = player->getPosDelta();
-                logger().info("[recoil-push-client] tick={} pos=({:.6f},{:.6f},{:.6f}) displacement=({:.6f},{:.6f},{:.6f}) posDelta=({:.6f},{:.6f},{:.6f})",
-                    clientTickCount.load(),p.x,p.y,p.z,delta.x,delta.y,delta.z,v.x,v.y,v.z);
-            }
-        }
-        motionTrace = {worldSession.current(),revision,life,position};
-    } else motionTrace = {};
     bool alive = player->isAlive() && !player->isDead();
     crawltrial::refresh();
     crawlintent::refresh();
@@ -977,11 +951,10 @@ void endWorld(IClientInstance const* client) {
     // Do not look up the primary client here: it can already have been detached from the
     // global service when exit callbacks arrive. Request-leave runs before that teardown.
     sound::stopAllTracked(); // SoundPlayManager:315-322, before world token closes
-    hitdiag::clear();
+    reload::resetLocalSequence();
     bullet::clear();
     holes::clear();
     hitinput::clear();
-    recoilsync::clear();
     crawlprobe::clear();
     crawltrial::clear();
     crawlintent::clear();
@@ -1094,7 +1067,6 @@ void adjustShootInterval(int64_t delta) {
 
 void enable() {
     inputhandoff::enable();
-    recoilsync::enable();
     crawlprobe::enable();
     auto& bus = ll::event::EventBus::getInstance();
 
@@ -1194,7 +1166,6 @@ void enable() {
     });
     listeners[3] = bus.emplaceListener<ll::event::ClientLevelTickEvent>([](ll::event::ClientLevelTickEvent& event) {
         holes::tick();
-        hitdiag::tick();
         aim::tick();
         tickStateLock(); // LocalPlayerMixin.java:109-113; real client tick, never frame cadence
         if (worldSession.current()) clientTickCount.fetch_add(1, std::memory_order_release);
@@ -1236,7 +1207,6 @@ void enable() {
 
 void disable() {
     inputhandoff::disable();
-    recoilsync::disable();
     crawlprobe::disable();
     aim::disable();
     if (hooked) ShooterFrameHook::unhook();
@@ -1254,7 +1224,7 @@ void disable() {
     leftSwallowed = false;
     physicalLeft = false;
     sound::stopAllTracked(); // disable is full sound teardown, not tmpSoundInstance cancellation
-    hitdiag::clear();
+    reload::resetLocalSequence();
     hitinput::clear();
     worldSession.close();
     clearSyncedData();

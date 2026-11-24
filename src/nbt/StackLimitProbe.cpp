@@ -231,6 +231,10 @@ LL_TYPE_INSTANCE_HOOK(ProbeDescriptorAssign,ll::memory::HookPriority::Normal,Ite
 }
 }
 void releaseStackLimitProbe() { try { close(); } catch (...) { active=0; ++errors; } }
+void clearStackLimitBridge() {
+    std::lock_guard lock(mutex);
+    bridge.clear();
+}
 void enableStackLimitProbe() {
     getHook=ProbeDescriptor::hook()==0; itemHook=ProbeItemLimit::hook()==0;
     auto itemAddress=ll::memory::resolveIdentifier(&Item::$getMaxStackSize);

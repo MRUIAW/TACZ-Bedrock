@@ -3,11 +3,11 @@
 #include "net/AmmoVisualPacket.h"
 #include "net/BulletHolePacket.h"
 #include "net/BulletPacket.h"
-#include "net/DebugPackets.h"
 #include "net/GunPackets.h"
 #include "net/ChargeInputPacket.h"
 #include "net/CrawlIntentPacket.h"
 #include "net/HitFeedbackPacket.h"
+#include "net/ReloadGunPacksPacket.h"
 #include "net/UnloadPackets.h"
 #include "net/MeleePackets.h"
 #include "net/RefitPackets.h"
@@ -32,11 +32,7 @@ static_assert(BulletPlacementPacket::Side == PacketSide::Client && !BulletPlacem
 static_assert(BulletHolePacket::Side == PacketSide::Client && !BulletHolePacket::Optional);
 static_assert(AmmoVisualPacket::Side == PacketSide::Client && !AmmoVisualPacket::Optional);
 static_assert(HitFeedbackPacket::Side == PacketSide::Client && !HitFeedbackPacket::Optional);
-static_assert(DebugActionPacket::Side == PacketSide::Server && DebugActionPacket::Optional);
-static_assert(HoleDiagnosticPacket::Side == PacketSide::Server && HoleDiagnosticPacket::Optional);
-static_assert(DebugAckPacket::Side == PacketSide::Client && DebugAckPacket::Optional);
-static_assert(HitDiagnosticPacket::Side == PacketSide::Client && HitDiagnosticPacket::Optional);
-static_assert(AnimationDebugPacket::Side == PacketSide::Client && AnimationDebugPacket::Optional);
+static_assert(ReloadGunPacksPacket::Side == PacketSide::Client && ReloadGunPacksPacket::Optional);
 static_assert(UnloadRequestPacket::Side == PacketSide::Server && UnloadRequestPacket::Optional);
 static_assert(UnloadResultPacket::Side == PacketSide::Client && UnloadResultPacket::Optional);
 static_assert(UnloadRequestPacket::PacketVersion == gun::unload::Revision && gun::unload::Revision == 2);

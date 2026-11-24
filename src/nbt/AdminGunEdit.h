@@ -24,4 +24,13 @@ bool applyEdit(Tag& tag, Field field, std::int64_t value, WriteInt writeInt) {
     writeInt(tag, edit->key, edit->value);
     return true;
 }
+
+inline constexpr std::string_view AttachmentLockKey = "AttachmentLock";
+
+// Java AttachmentLockCommand / GunItemDataAccessor.setAttachmentLock:
+// writes ByteTag 1/0 to "AttachmentLock", preserving every unrelated tag.
+template<class Tag, class WriteByte>
+void applyAttachmentLock(Tag& tag, bool locked, WriteByte writeByte) {
+    writeByte(tag, AttachmentLockKey, static_cast<std::int8_t>(locked ? 1 : 0));
+}
 }

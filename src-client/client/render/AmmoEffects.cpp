@@ -1,6 +1,4 @@
 #include "client/render/AmmoEffects.h"
-#include "client/render/ParticleProbe.h"
-#include "client/render/ParticleTickObserver.h"
 #include "client/render/CampfireTrail.h"
 #include "client/render/TrailBreadcrumb.h"
 #include "client/render/GunRenderer.h"
@@ -121,12 +119,10 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
     &E::_emitNewParticle,void,ParticleSystem::ParticleEffect const& effect,
     Vec3 const& offset,Vec3 const& velocity,float scale,float alpha) {
     auto* active=matches(*this) ? request : nullptr;
-    auto probeToken=particleprobe::capture(*this);
     auto trail=campfiretrail::capture(*this);
     auto trailToken=trail.token;
-    auto boundary=particleboundary::Scope::initializer(*this,probeToken);
     TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeBefore.before",trailToken);
-    size_t probeBefore=(probeToken || trailToken) ? mParticles->size() : 0;
+    size_t trailBefore=trailToken ? mParticles->size() : 0;
     TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeBefore.after",trailToken);
     size_t before=active ? mParticles->size() : 0;
     struct Restore {
@@ -140,10 +136,9 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
     TACZ_TRAIL_WRITE(trail.sample,"initializer.origin.before",trailToken);
     origin(effect,offset,velocity,scale,alpha); // always unchanged and first
     TACZ_TRAIL_WRITE(trail.sample,"initializer.origin.after",trailToken);
-    if (probeToken) particleprobe::observed(probeToken,*this,probeBefore);
     if (trailToken) {
         TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeAfter.before",trailToken);
-        bool appended=mParticles->size()>probeBefore;
+        bool appended=mParticles->size()>trailBefore;
         TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeAfter.after",trailToken);
         campfiretrail::observed(trailToken,appended);
     }
@@ -285,7 +280,6 @@ void metadataArrived(a::Message const& m) {
 void clearLocked() {
     for (auto const& [serial,v]:state.visuals) cancelFirstLocked(serial,f::DropReason::Scope);
     state.firstSegments.clear();
-    particleprobe::clear();
     campfiretrail::clear();
     finishDiagnostics("scope-clear");
     release(); state.visuals.clear(); state.inbox.clear(); state.reservations.clear();
@@ -624,8 +618,6 @@ void beginTick(ClientLevel& level) {
     std::lock_guard lock(mutex); if (!state.enabled) return;
     sync(player->getDimensionId()); ++state.tick; state.reservations.retire(state.tick);
     campfiretrail::tick(*client,state.tick); // prepare before inbox/age0 capture, never emit here
-    auto* particleSystem=level.mParticleProvider.get()->mParticleSystemInterface.get();
-    particleprobe::tick(*client,*player,particleSystem,state.world,state.dimension,state.pack);
     if (state.diagnostic.expired(state.tick) || (!diagnosticWindow() && !state.diagnostic.shots.empty())) finishDiagnostics("window-expired");
     for (auto& [world,m]:state.inbox) {
         if (world!=state.world || m.dimension!=state.dimension) continue;
@@ -927,11 +919,9 @@ void enable() {
     campfiretrail::initializeDiagnostics();
     initializedHook=AmmoInitialize::hook()==0;
     state.enabled=initializedHook;
-    if (state.enabled) particleprobe::enable();
     if (!state.enabled) log().error("[ammo-client] particle initialization hook unavailable; ammo effects disabled");
 }
 void disable() {
-    particleprobe::disable();
     if (initializedHook) AmmoInitialize::unhook();
     initializedHook=false;
     std::lock_guard lock(mutex); clearLocked(); state.enabled=false;
