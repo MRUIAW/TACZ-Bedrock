@@ -17,6 +17,7 @@
 #include "mc/deps/core/utility/LinkedAssetValidator.h"
 #include "mc/deps/core/utility/NonOwnerPointer.h"
 #include "mc/deps/nbt/CompoundTag.h"
+#include "mc/deps/shared_types/v1_26_20/block/VanillaBlockData.h"
 #include "mc/resources/PackInstance.h"
 #include "mc/resources/PackLoadContext.h"
 #include "mc/resources/ResourcePackManager.h"
@@ -32,6 +33,7 @@
 #include "mc/world/level/block/actor/VanillaBlockActorFactory.h"
 #include "mc/world/level/block/definition/BlockDefinition.h"
 #include "mc/world/level/block/definition/BlockDefinitionGroup.h"
+#include "mc/world/level/block/definition/BlockDescription.h"
 #include "mc/world/level/block/definition/ServerBlockProperty.h"
 #include "mc/world/level/block/registry/BlockTypeRegistry.h"
 #include "mc/world/phys/AABB.h"
@@ -198,17 +200,31 @@ LL_TYPE_INSTANCE_HOOK(
     origin(resourcePackManager, experiments, validator);
     try {
         if (!this->tryGetBlockDefinition(std::string{WorkbenchBlockId})) {
-            bool injected = false;
+            bool injected        = false;
+            int  assignedBlockId = -1;
             resourcePackManager.iteratePacks([&](PackInstance const& pack) {
                 if (injected) return;
                 PackLoadContext ctx(pack, experiments, validator);
                 Core::PathBuffer<std::string> resPath{"blocks/gun_smith_table.json"};
                 if (auto def = this->loadResource(std::string{WorkbenchBlockDefinitionJson}, resPath, "tacz", ctx)) {
-                    this->registerBlockFromDefinition(*def, false);
+                    int& blockId = def->mDescription->mVanillaBlockData->mBlockID;
+                    if (blockId < 0) {
+                        blockId = this->mLastBlockId++;
+                    }
+                    assignedBlockId = blockId;
+                    std::string key = def->mDescription->mIdentifier.get();
+                    if (key.empty()) key = std::string{WorkbenchBlockId};
+                    (*this->mBlockDefinitions)[std::move(key)] = std::move(def);
                     injected = true;
                 }
             });
-            logger().info("[wb-block] BlockDefinitionGroup::loadResources injected={} id={}", injected, WorkbenchBlockId);
+            logger().info(
+                "[wb-block] BlockDefinitionGroup::loadResources injected={} id={} blockId={} defs={}",
+                injected,
+                WorkbenchBlockId,
+                assignedBlockId,
+                this->mBlockDefinitions->size()
+            );
         }
         configureWorkbenchBlockType();
     } catch (std::exception const& e) {
@@ -229,6 +245,19 @@ LL_TYPE_INSTANCE_HOOK(
     origin(blocks);
     try {
         configureWorkbenchBlockType();
+        bool hasWorkbench = false;
+        for (auto const& prop : blocks) {
+            if (prop.mName.get() == WorkbenchBlockId) {
+                hasWorkbench = true;
+                break;
+            }
+        }
+        logger().info(
+            "[wb-block] digestServerBlockProperties blocks={} hasWorkbench={} registered={}",
+            blocks.size(),
+            hasWorkbench,
+            BlockTypeRegistry::get().lookupByName(HashedString{WorkbenchBlockId}) != nullptr
+        );
     } catch (std::exception const& e) {
         logger().error("[wb-block] digestServerBlockProperties hook failed: {}", e.what());
     } catch (...) {
