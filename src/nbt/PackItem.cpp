@@ -1,5 +1,6 @@
 #include "nbt/PackItem.h"
 #include "debug/InventoryWatch.h"
+#include "gun/WorkbenchCraft.h"
 #include "nbt/AmmoItem.h"
 #include "nbt/InventorySync.h"
 #include "nbt/StackLimitProbe.h"
@@ -42,6 +43,25 @@ std::optional<pack::ItemIdentity> readItemIdentity(ItemStackBase const& item) {
             if (auto id=pack::ResourceId::parse(static_cast<std::string const&>((*item.mUserData)[key]))) return pack::ItemIdentity{kind,*id};
     }
     return std::nullopt; // legacy vanilla stacks with TACZ identity stay readable
+}
+std::optional<pack::ResourceId> readBlockId(ItemStackBase const& item) {
+    if (item.isNull() || !item.mUserData) return std::nullopt;
+    if (item.mUserData->contains("BlockId", Tag::String)) {
+        return pack::ResourceId::parse(static_cast<std::string const&>((*item.mUserData)["BlockId"]));
+    }
+    return std::nullopt;
+}
+std::optional<pack::ResourceId> resolvedBlockId(ItemStackBase const& item) {
+    if (item.isNull()) return std::nullopt;
+    auto const& typeName = item.getTypeName();
+    if (!gun::workbench::isWorkbenchBlockName(typeName)) return std::nullopt;
+    if (auto id = readBlockId(item)) return id;
+    return gun::workbench::defaultPackBlockIdForBlockName(typeName);
+}
+void writeBlockId(ItemStack& item, pack::ResourceId const& id) {
+    auto tag          = item.mUserData ? item.mUserData->clone() : std::make_unique<CompoundTag>();
+    (*tag)["BlockId"] = StringTag{id.toString()};
+    item.setUserData(std::move(tag));
 }
 std::optional<pack::ResourceId> readAttachmentId(ItemStackBase const& item) {
     auto identity=readItemIdentity(item);
@@ -110,13 +130,24 @@ std::string realCustomName(ItemStackBase const& stack) {
 }
 std::optional<std::string> resolvedName(ItemStackBase const& stack) {
     if (!client::shooter::worldToken()) return std::nullopt;
-    auto identity=readItemIdentity(stack); if (!identity) return std::nullopt;
-    auto custom=realCustomName(stack); auto locale=currentLanguage();
-    auto name=custom.empty() ? pack::itemName(TaczMod::getInstance().gunPacks(),*identity,locale) : custom;
-    static std::atomic<int> samples=0;
-    if (samples.fetch_add(1)<12) TaczMod::getInstance().getSelf().getLogger().info(
-        "[pack-items] name id={} language={} text={}",identity->id.toString(),locale,name);
-    return name;
+    auto const& packs  = TaczMod::getInstance().gunPacks();
+    auto        custom = realCustomName(stack);
+    auto        locale = currentLanguage();
+    if (auto identity = readItemIdentity(stack)) {
+        auto name = custom.empty() ? pack::itemName(packs, *identity, locale) : custom;
+        static std::atomic<int> samples = 0;
+        if (samples.fetch_add(1) < 12) TaczMod::getInstance().getSelf().getLogger().info(
+            "[pack-items] name id={} language={} text={}", identity->id.toString(), locale, name);
+        return name;
+    }
+    if (auto blockId = resolvedBlockId(stack)) {
+        if (!custom.empty()) return custom;
+        if (auto const* block = packs.block(*blockId); block && !block->index.name.empty()) {
+            return pack::lookupTranslation(packs.languages(), block->index.name, locale);
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
 }
 LL_TYPE_INSTANCE_HOOK(PackHoverName,ll::memory::HookPriority::Normal,ItemStackBase,&ItemStackBase::getHoverName,std::string) {
     auto name=resolvedName(*this); return name ? "§r§f"+pack::stripFormatting(*name) : origin();
@@ -155,7 +186,45 @@ void clearAttachmentMemo() {
 }
 LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase,&ItemStackBase::getFormattedHovertext,Redacted,Level& level,bool category) {
     if (!client::shooter::worldToken()) return origin(level,category);
-    auto identity=readItemIdentity(*this); if (!identity) return origin(level,category);
+    auto identity=readItemIdentity(*this);
+    if (!identity) {
+        auto blockId = resolvedBlockId(*this);
+        if (!blockId) return origin(level,category);
+        try {
+            auto const& packs = TaczMod::getInstance().gunPacks();
+            auto const* block = packs.block(*blockId);
+            if (!block) return origin(level, category);
+            auto const locale     = currentLanguage();
+            auto const customName = realCustomName(*this);
+            auto const lore       = getCustomLore();
+            std::string title     = customName.empty()
+                                      ? pack::stripFormatting(pack::lookupTranslation(packs.languages(), block->index.name, locale))
+                                      : customName;
+            std::string text      = (customName.empty() ? "§r§f" : "§r§o§f") + title + "§r";
+            if (block->index.tooltip) {
+                std::string desc = pack::lookupTranslation(packs.languages(), *block->index.tooltip, locale);
+                size_t      pos  = 0;
+                while (pos <= desc.size()) {
+                    size_t const     nl   = desc.find('\n', pos);
+                    std::string_view line = nl == std::string::npos
+                                              ? std::string_view(desc).substr(pos)
+                                              : std::string_view(desc).substr(pos, nl - pos);
+                    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+                    if (!line.empty()) text += "\n§r§7" + pack::stripFormatting(line) + "§r";
+                    if (nl == std::string::npos) break;
+                    pos = nl + 1;
+                }
+            }
+            for (auto const& line : lore) text += "\n§r§7" + line + "§r";
+            if (auto const* info = packs.packInfo(blockId->ns)) {
+                auto packTitle = pack::stripFormatting(pack::lookupTranslation(packs.languages(), info->name, locale));
+                if (!packTitle.empty()) text += "\n§r§9§o" + packTitle + "§r";
+            }
+            return Redacted(text);
+        } catch (...) {
+            return origin(level, category);
+        }
+    }
     try {
         auto locale=currentLanguage();
         pack::TooltipState state;

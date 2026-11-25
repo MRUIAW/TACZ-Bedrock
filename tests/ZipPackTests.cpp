@@ -450,7 +450,7 @@ TEST_CASE("ZipPackSource rejects corrupt archives, bad CRC, unsupported methods,
     }
 }
 
-TEST_CASE("ZipPackSource holds no persistent file lock and handles deletion gracefully") {
+TEST_CASE("ZipPackSource holds no persistent file lock and reads from in-memory snapshot after deletion") {
     TempDir tmp;
     fs::path const zipPath = tmp.path / "hot_unload.zip";
     writeBinaryFile(zipPath, buildZipBytes({{"gunpack.meta.json", R"({"namespace":"hot"})", 8}}));
@@ -464,8 +464,35 @@ TEST_CASE("ZipPackSource holds no persistent file lock and handles deletion grac
     CHECK_FALSE(ec);
     CHECK_FALSE(fs::exists(zipPath));
 
-    // Subsequent read fails gracefully without crashing.
-    CHECK_FALSE(pack->read("gunpack.meta.json"));
+    // In-memory snapshot continues serving models, textures, and sounds after the zip moves/unlinks.
+    CHECK(pack->contains("gunpack.meta.json"));
+    CHECK(pack->list("") == std::vector<std::string>{"gunpack.meta.json"});
+    CHECK(pack->read("gunpack.meta.json") == R"({"namespace":"hot"})");
+}
+
+TEST_CASE("FolderPack snapshots files into memory and serves reads after folder deletion") {
+    TempDir tmp;
+    fs::path const packDir = tmp.path / "folder_snapshot";
+    fs::create_directories(packDir / "data" / "snap" / "index" / "ammo");
+    {
+        std::ofstream meta(packDir / "gunpack.meta.json", std::ios::binary);
+        meta << R"({"namespace":"snap"})";
+        std::ofstream ammo(packDir / "data" / "snap" / "index" / "ammo" / "9mm.json", std::ios::binary);
+        ammo << R"({"name":"snap.ammo.9mm","stack_size":30})";
+    }
+
+    auto pack = tacz::pack::openFolderPack(packDir);
+    REQUIRE(pack != nullptr);
+
+    std::error_code ec;
+    REQUIRE(fs::remove_all(packDir, ec) > 0);
+    CHECK_FALSE(ec);
+    CHECK_FALSE(fs::exists(packDir));
+
+    CHECK(pack->contains("gunpack.meta.json"));
+    CHECK(pack->contains("data/snap/index/ammo/9mm.json"));
+    CHECK(pack->list("data/snap/") == std::vector<std::string>{"data/snap/index/ammo/9mm.json"});
+    CHECK(pack->read("gunpack.meta.json") == R"({"namespace":"snap"})");
 }
 
 TEST_CASE("GunPackRegistry::loadFolder scans both unpacked folders and .zip archives") {

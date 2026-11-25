@@ -1,5 +1,6 @@
 #include "block/WorkbenchBlock.h"
 
+#include <array>
 #include <atomic>
 #include <exception>
 #include <memory>
@@ -29,6 +30,7 @@
 #include "mc/world/level/block/actor/BlockActor.h"
 #include "mc/world/level/block/actor/BlockActorRendererId.h"
 #include "mc/world/level/block/actor/BlockActorType.h"
+#include "mc/world/level/block/actor/DecoratedPotBlockActor.h"
 #include "mc/world/level/block/actor/VanillaBlockActor.h"
 #include "mc/world/level/block/actor/VanillaBlockActorFactory.h"
 #include "mc/world/level/block/definition/BlockDefinition.h"
@@ -43,21 +45,40 @@
 #include "mc/deps/json/Value.h"
 #endif
 
+#include "gun/WorkbenchCraft.h"
 #include "mod/TaczMod.h"
 
 namespace tacz::block::workbench {
 namespace {
 
-constexpr std::string_view WorkbenchBlockId = "tacz:gun_smith_table";
+struct WorkbenchBlockSpec {
+    std::string_view id;
+    std::string_view resourcePath;
+    bool             hasPart = true;
+};
 
-// Pure-C++ block definition without geometry or material_instances; client renders via BlockActorRendererOnly.
-constexpr std::string_view WorkbenchBlockDefinitionJson = R"json({
+constexpr std::array<WorkbenchBlockSpec, 4> WorkbenchBlocks = {{
+    {"tacz:gun_smith_table", "blocks/gun_smith_table.json", true},
+    {"tacz:workbench_a", "blocks/workbench_a.json", false},
+    {"tacz:workbench_b", "blocks/workbench_b.json", true},
+    {"tacz:workbench_c", "blocks/workbench_c.json", true},
+}};
+
+// Pure-C++ block definitions without geometry or material_instances; client renders via BlockActorRendererOnly.
+std::string workbenchBlockDefinitionJson(WorkbenchBlockSpec const& spec) {
+    std::string const statesJson = spec.hasPart ? R"json(,
+      "states": {
+        "tacz:part": [0, 1]
+      })json"
+                                                : "";
+    return std::string(R"json({
   "format_version": "1.21.80",
   "minecraft:block": {
     "description": {
-      "identifier": "tacz:gun_smith_table",
+      "identifier": ")json")
+         + std::string(spec.id) + R"json(",
       "menu_category": {
-        "category": "construction"
+        "category": "none"
       },
       "traits": {
         "minecraft:placement_direction": {
@@ -66,10 +87,8 @@ constexpr std::string_view WorkbenchBlockDefinitionJson = R"json({
           ],
           "y_rotation_offset": 180.0
         }
-      },
-      "states": {
-        "tacz:part": [0, 1]
-      }
+      })json"
+         + statesJson + R"json(
     },
     "components": {
       "minecraft:collision_box": {
@@ -91,6 +110,7 @@ constexpr std::string_view WorkbenchBlockDefinitionJson = R"json({
     }
   }
 })json";
+}
 
 static_assert(std::is_same_v<
               decltype(&BlockDefinitionGroup::loadResources),
@@ -140,7 +160,7 @@ static_assert(std::is_same_v<
 ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 
 #ifdef TACZ_CLIENT
-BlockGraphics* workbenchBlockGraphics = nullptr;
+std::array<BlockGraphics*, WorkbenchBlocks.size()> workbenchBlockGraphics{};
 #endif
 
 bool loadResourcesHooked       = false;
@@ -153,33 +173,31 @@ bool initBlockGraphicsHooked   = false;
 #endif
 
 void configureWorkbenchBlockType() {
-    auto const* typeConst = BlockTypeRegistry::get().lookupByName(HashedString{WorkbenchBlockId});
-    if (!typeConst) return;
-    auto* blockType             = const_cast<BlockType*>(typeConst);
-    blockType->mBlockEntityType = BlockActorType::DecoratedPot;
-    blockType->mIsOpaqueFullBlock = false;
-    blockType->forEachBlockPermutation([](Block const& permConst) {
-        auto& perm                                = const_cast<Block&>(permConst);
-        perm.mDirectData->mUseNewTessellation     = false;
-        perm.mDirectData->mBlockGeometryComponent = nullptr;
-        perm.mDirectData->mIsOpaqueFullBlock      = false;
+    for (size_t i = 0; i < WorkbenchBlocks.size(); ++i) {
+        auto const* typeConst = BlockTypeRegistry::get().lookupByName(HashedString{WorkbenchBlocks[i].id});
+        if (!typeConst) continue;
+        auto* blockType               = const_cast<BlockType*>(typeConst);
+        blockType->mBlockEntityType   = BlockActorType::DecoratedPot;
+        blockType->mIsOpaqueFullBlock = false;
+        blockType->forEachBlockPermutation([i](Block const& permConst) {
+            auto& perm                                = const_cast<Block&>(permConst);
+            perm.mDirectData->mUseNewTessellation     = false;
+            perm.mDirectData->mBlockGeometryComponent = nullptr;
+            perm.mDirectData->mIsOpaqueFullBlock      = false;
 #ifdef TACZ_CLIENT
-        if (workbenchBlockGraphics) {
-            if (auto* clientData = dynamic_cast<ClientBlockData*>(perm.mClientData.get())) {
-                clientData->mBlockGraphics = workbenchBlockGraphics;
+            if (workbenchBlockGraphics[i]) {
+                if (auto* clientData = dynamic_cast<ClientBlockData*>(perm.mClientData.get())) {
+                    clientData->mBlockGraphics = workbenchBlockGraphics[i];
+                }
             }
-        }
 #endif
-        return true;
-    });
+            return true;
+        });
+    }
 }
 
-std::shared_ptr<VanillaBlockActor> makeWorkbenchBlockActor(BlockType const& block, BlockPos const& pos) {
-    auto actor = std::make_shared<VanillaBlockActor>(
-        block.getBlockEntityType(),
-        pos,
-        BlockActorRendererId::DecoratedPot
-    );
+std::shared_ptr<BlockActor> makeWorkbenchBlockActor(BlockType const&, BlockPos const& pos) {
+    auto actor = std::make_shared<DecoratedPotBlockActor>(pos);
     actor->setAABB(AABB{
         Vec3{static_cast<float>(pos.x - 1), static_cast<float>(pos.y), static_cast<float>(pos.z - 1)},
         Vec3{static_cast<float>(pos.x + 2), static_cast<float>(pos.y + 2), static_cast<float>(pos.z + 2)}
@@ -199,32 +217,35 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     origin(resourcePackManager, experiments, validator);
     try {
-        if (!this->tryGetBlockDefinition(std::string{WorkbenchBlockId})) {
-            bool injected        = false;
-            int  assignedBlockId = -1;
-            resourcePackManager.iteratePacks([&](PackInstance const& pack) {
-                if (injected) return;
-                PackLoadContext ctx(pack, experiments, validator);
-                Core::PathBuffer<std::string> resPath{"blocks/gun_smith_table.json"};
-                if (auto def = this->loadResource(std::string{WorkbenchBlockDefinitionJson}, resPath, "tacz", ctx)) {
-                    int& blockId = def->mDescription->mVanillaBlockData->mBlockID;
-                    if (blockId < 0) {
-                        blockId = this->mLastBlockId++;
+        for (auto const& spec : WorkbenchBlocks) {
+            if (!this->tryGetBlockDefinition(std::string{spec.id})) {
+                bool injected        = false;
+                int  assignedBlockId = -1;
+                std::string const defJson = workbenchBlockDefinitionJson(spec);
+                resourcePackManager.iteratePacks([&](PackInstance const& pack) {
+                    if (injected) return;
+                    PackLoadContext ctx(pack, experiments, validator);
+                    Core::PathBuffer<std::string> resPath{std::string{spec.resourcePath}};
+                    if (auto def = this->loadResource(defJson, resPath, "tacz", ctx)) {
+                        int& blockId = def->mDescription->mVanillaBlockData->mBlockID;
+                        if (blockId < 0) {
+                            blockId = this->mLastBlockId++;
+                        }
+                        assignedBlockId = blockId;
+                        std::string key = def->mDescription->mIdentifier.get();
+                        if (key.empty()) key = std::string{spec.id};
+                        (*this->mBlockDefinitions)[std::move(key)] = std::move(def);
+                        injected = true;
                     }
-                    assignedBlockId = blockId;
-                    std::string key = def->mDescription->mIdentifier.get();
-                    if (key.empty()) key = std::string{WorkbenchBlockId};
-                    (*this->mBlockDefinitions)[std::move(key)] = std::move(def);
-                    injected = true;
-                }
-            });
-            logger().info(
-                "[wb-block] BlockDefinitionGroup::loadResources injected={} id={} blockId={} defs={}",
-                injected,
-                WorkbenchBlockId,
-                assignedBlockId,
-                this->mBlockDefinitions->size()
-            );
+                });
+                logger().info(
+                    "[wb-block] BlockDefinitionGroup::loadResources injected={} id={} blockId={} defs={}",
+                    injected,
+                    spec.id,
+                    assignedBlockId,
+                    this->mBlockDefinitions->size()
+                );
+            }
         }
         configureWorkbenchBlockType();
     } catch (std::exception const& e) {
@@ -245,18 +266,25 @@ LL_TYPE_INSTANCE_HOOK(
     origin(blocks);
     try {
         configureWorkbenchBlockType();
-        bool hasWorkbench = false;
+        size_t presentCount = 0;
         for (auto const& prop : blocks) {
-            if (prop.mName.get() == WorkbenchBlockId) {
-                hasWorkbench = true;
-                break;
+            if (gun::workbench::isWorkbenchBlockName(prop.mName.get())) {
+                ++presentCount;
+            }
+        }
+        size_t registeredCount = 0;
+        for (auto const& spec : WorkbenchBlocks) {
+            if (BlockTypeRegistry::get().lookupByName(HashedString{spec.id}) != nullptr) {
+                ++registeredCount;
             }
         }
         logger().info(
-            "[wb-block] digestServerBlockProperties blocks={} hasWorkbench={} registered={}",
+            "[wb-block] digestServerBlockProperties blocks={} workbenchProps={}/{} registered={}/{}",
             blocks.size(),
-            hasWorkbench,
-            BlockTypeRegistry::get().lookupByName(HashedString{WorkbenchBlockId}) != nullptr
+            presentCount,
+            WorkbenchBlocks.size(),
+            registeredCount,
+            WorkbenchBlocks.size()
         );
     } catch (std::exception const& e) {
         logger().error("[wb-block] digestServerBlockProperties hook failed: {}", e.what());
@@ -277,16 +305,21 @@ LL_TYPE_INSTANCE_HOOK(
         configureWorkbenchBlockType();
         static std::atomic<bool> loggedOnce{false};
         if (!loggedOnce.exchange(true)) {
-            bool const found = BlockTypeRegistry::get().lookupByName(HashedString{WorkbenchBlockId}) != nullptr;
+            size_t registeredCount = 0;
+            for (auto const& spec : WorkbenchBlocks) {
+                if (BlockTypeRegistry::get().lookupByName(HashedString{spec.id}) != nullptr) {
+                    ++registeredCount;
+                }
+            }
 #ifdef TACZ_CLIENT
             logger().info(
-                "[wb-render] cacheBlockComponentData configured id={} registered={} graphics={}",
-                WorkbenchBlockId,
-                found,
-                workbenchBlockGraphics != nullptr
+                "[wb-render] cacheBlockComponentData configured registered={}/{} graphics={}",
+                registeredCount,
+                WorkbenchBlocks.size(),
+                workbenchBlockGraphics[0] != nullptr
             );
 #else
-            logger().info("[wb-block] cacheBlockComponentData configured id={} registered={}", WorkbenchBlockId, found);
+            logger().info("[wb-block] cacheBlockComponentData configured registered={}/{}", registeredCount, WorkbenchBlocks.size());
 #endif
         }
     } catch (std::exception const& e) {
@@ -309,18 +342,20 @@ LL_TYPE_STATIC_HOOK(
     origin(packManager, experiments);
     try {
         BlockGraphics::BlockDataValuesMap emptyDataValues;
-        auto& gfx = BlockGraphics::registerBlockGraphics(
-            emptyDataValues,
-            HashedString{WorkbenchBlockId},
-            BlockShape::BlockActorRendererOnly
-        );
-        gfx.mSoundType = std::string{"wood"};
-        gfx.setTextureItem("planks", "planks", "planks", "planks", "planks", "planks");
-        workbenchBlockGraphics = &gfx;
+        for (size_t i = 0; i < WorkbenchBlocks.size(); ++i) {
+            auto& gfx = BlockGraphics::registerBlockGraphics(
+                emptyDataValues,
+                HashedString{WorkbenchBlocks[i].id},
+                BlockShape::BlockActorRendererOnly
+            );
+            gfx.mSoundType = std::string{"wood"};
+            gfx.setTextureItem("planks", "planks", "planks", "planks", "planks", "planks");
+            workbenchBlockGraphics[i] = &gfx;
+        }
         configureWorkbenchBlockType();
         logger().info(
-            "[wb-render] BlockGraphics::initBlocks registered {} shape=BlockActorRendererOnly sound=wood",
-            WorkbenchBlockId
+            "[wb-render] BlockGraphics::initBlocks registered {} workbenches shape=BlockActorRendererOnly sound=wood",
+            WorkbenchBlocks.size()
         );
     } catch (std::exception const& e) {
         logger().error("[wb-render] BlockGraphics::initBlocks failed: {}", e.what());
@@ -339,14 +374,14 @@ LL_TYPE_STATIC_HOOK(
     BlockPos const&  pos,
     BlockType const& block
 ) {
-    if (block.getTypeName() == WorkbenchBlockId) {
+    if (gun::workbench::isWorkbenchBlockName(block.getTypeName())) {
         try {
             auto actor = makeWorkbenchBlockActor(block, pos);
             static std::atomic<bool> loggedOnce{false};
             if (!loggedOnce.exchange(true)) {
                 logger().info(
                     "[wb-actor] createBlockActor {} type={} at ({},{},{})",
-                    WorkbenchBlockId,
+                    block.getTypeName(),
                     static_cast<int>(block.getBlockEntityType()),
                     pos.x,
                     pos.y,
@@ -375,7 +410,7 @@ LL_TYPE_STATIC_HOOK(
     CompoundTag const& tag,
     DataLoadHelper&    dataLoadHelper
 ) {
-    if (block.getTypeName() == WorkbenchBlockId) {
+    if (gun::workbench::isWorkbenchBlockName(block.getTypeName())) {
         try {
             auto actor = makeWorkbenchBlockActor(block, pos);
             actor->load(level, tag, dataLoadHelper);
@@ -383,7 +418,7 @@ LL_TYPE_STATIC_HOOK(
             if (!loggedOnce.exchange(true)) {
                 logger().info(
                     "[wb-actor] loadStatic {} type={} at ({},{},{})",
-                    WorkbenchBlockId,
+                    block.getTypeName(),
                     static_cast<int>(block.getBlockEntityType()),
                     pos.x,
                     pos.y,
@@ -441,7 +476,7 @@ void disable() {
         InitWorkbenchBlockGraphicsHook::unhook();
         initBlockGraphicsHooked = false;
     }
-    workbenchBlockGraphics = nullptr;
+    workbenchBlockGraphics.fill(nullptr);
 #endif
     if (loadStaticBlockActorHooked) {
         LoadWorkbenchBlockActorHook::unhook();

@@ -10,6 +10,7 @@
 #include "gun/WorkbenchCraft.h"
 #include "model/GeoModel.h"
 #include "model/WorkbenchRender.h"
+#include "pack/CreativeCatalog.h"
 #include "pack/GunPackLoader.h"
 #include "pack/GunPackParser.h"
 #include "pack/WorkbenchData.h"
@@ -304,10 +305,11 @@ TEST_CASE("Workbench: TACZ-1.2.0 default pack loads 199 recipes, filters, blocks
     CHECK(ammoWbTotal == 25);
 
     // 3. By Item In Hand filtering
-    // 3a) Holding AK47 -> shows 7.62x39 ammo and AK47-compatible attachments, NO guns
+    // 3a) Holding AK47 (unfiltered mode) -> shows 7.62x39 ammo and AK47-compatible attachments, NO guns
     wb::WorkbenchFilterOptions handGunOpts;
-    handGunOpts.byHand   = true;
-    handGunOpts.heldItem = pack::ItemIdentity{pack::ItemKind::Gun, {"tacz", "ak47"}};
+    handGunOpts.tableFilterEnabled = false;
+    handGunOpts.byHand             = true;
+    handGunOpts.heldItem           = pack::ItemIdentity{pack::ItemKind::Gun, {"tacz", "ak47"}};
     auto handGunTabs = wb::classifyWorkbenchRecipes(packs, {"tacz", "gun_smith_table"}, handGunOpts);
     bool found762 = false, foundAnyAttachment = false, foundAnyGun = false;
     for (auto const& t : handGunTabs) {
@@ -497,4 +499,88 @@ TEST_CASE("Workbench: face offset, foot pos calculation, block orientation math,
     CHECK(icon.rgba[frontRed + 3] == 255);
     // Corner pixel (0,0) is outside all quads -> transparent
     CHECK(icon.rgba[3] == 0);
+}
+
+TEST_CASE("Workbench: multi-block shapes, OpenMsg filter codec, underline parser, 3D preview, and creative group") {
+    CHECK(wb::isWorkbenchBlockName("tacz:gun_smith_table"));
+    CHECK(wb::isWorkbenchBlockName("tacz:workbench_a"));
+    CHECK(wb::isWorkbenchBlockName("tacz:workbench_b"));
+    CHECK(wb::isWorkbenchBlockName("tacz:workbench_c"));
+    CHECK_FALSE(wb::isWorkbenchBlockName("minecraft:crafting_table"));
+
+    CHECK(wb::workbenchShapeForBlockName("tacz:workbench_a") == wb::WorkbenchShape::OneByOne);
+    CHECK(wb::workbenchShapeForBlockName("tacz:gun_smith_table") == wb::WorkbenchShape::TwoByOneHorizontal);
+    CHECK(wb::workbenchShapeForBlockName("tacz:workbench_b") == wb::WorkbenchShape::TwoByOneHorizontal);
+    CHECK(wb::workbenchShapeForBlockName("tacz:workbench_c") == wb::WorkbenchShape::OneByTwoVertical);
+
+    CHECK(wb::defaultPackBlockIdForBlockName("tacz:workbench_a") == pack::ResourceId{"tacz", "ammo_workbench"});
+    CHECK(wb::defaultPackBlockIdForBlockName("tacz:workbench_c") == pack::ResourceId{"tacz", "attachment_workbench"});
+    CHECK(wb::defaultPackBlockIdForBlockName("tacz:gun_smith_table") == pack::ResourceId{"tacz", "gun_smith_table"});
+
+    wb::wire::OpenMsg openFiltered{"tacz:ammo_workbench", 1, 64, 2, 11, true};
+    wb::wire::OpenMsg openUnfiltered{"tacz:gun_smith_table", 1, 64, 2, 12, false};
+    CHECK(wb::wire::decodeOpen(wb::wire::encodeOpen(openFiltered)) == openFiltered);
+    CHECK(wb::wire::decodeOpen(wb::wire::encodeOpen(openUnfiltered)) == openUnfiltered);
+
+    // Default options filter per table matching Java.
+    wb::WorkbenchFilterOptions defaultOpts;
+    CHECK(defaultOpts.tableFilterEnabled == true);
+
+#ifdef TACZ_PROJECT_DIR
+    auto const& packs = defaultPack120();
+    auto const  gunTableTabs = wb::classifyWorkbenchRecipes(packs, {"tacz", "gun_smith_table"}, defaultOpts);
+    auto const  ammoTableTabs = wb::classifyWorkbenchRecipes(packs, {"tacz", "ammo_workbench"}, defaultOpts);
+    auto const  attTableTabs  = wb::classifyWorkbenchRecipes(packs, {"tacz", "attachment_workbench"}, defaultOpts);
+
+    auto hasTab = [](std::vector<wb::ClassifiedTab> const& tabs, pack::ResourceId const& id) {
+        return std::any_of(tabs.begin(), tabs.end(), [&](auto const& t) { return t.tab.id == id; });
+    };
+    CHECK_FALSE(hasTab(gunTableTabs, {"tacz", "ammo"}));
+    CHECK_FALSE(hasTab(gunTableTabs, {"tacz", "scope"}));
+    CHECK(hasTab(gunTableTabs, {"tacz", "pistol"}));
+    CHECK(hasTab(ammoTableTabs, {"tacz", "ifp_rifle_cartridges"}));
+    CHECK(hasTab(ammoTableTabs, {"tacz", "pd_cartridges"}));
+    CHECK_FALSE(hasTab(ammoTableTabs, {"tacz", "pistol"}));
+    CHECK(hasTab(attTableTabs, {"tacz", "scope"}));
+    CHECK_FALSE(hasTab(attTableTabs, {"tacz", "pistol"}));
+
+    auto const catalog = pack::buildCreativeCatalog(packs);
+    CHECK(catalog.workbenchCount == 3);
+    auto wbIt = std::find_if(catalog.groups.begin(), catalog.groups.end(), [](auto const& g) {
+        return g.name == "itemGroup.name.tacz_workbench";
+    });
+    REQUIRE(wbIt != catalog.groups.end());
+    CHECK(wbIt->items.size() == 3);
+    CHECK(wbIt->items.front().itemName == "tacz:gun_smith_table");
+    CHECK(wbIt->items.front().userData.at("BlockId") == "tacz:gun_smith_table");
+#endif
+
+    // Underline segment parser
+    auto const segs = model::workbench::parseUnderlinedSegments("\xC2\xA7n\xE4\xBD\x9C\xE8\x80\x85\xC2\xA7r\xEF\xBC\x9A\xC2\xA7" "7TACZ");
+    REQUIRE(segs.size() == 2);
+    CHECK(segs[0].text == "\xE4\xBD\x9C\xE8\x80\x85");
+    CHECK(segs[0].underlined == true);
+    CHECK(segs[1].text == "\xEF\xBC\x9ATACZ");
+    CHECK(segs[1].underlined == false);
+
+    // Rotating 3D preview rasterizer produces non-empty output and changes across yaw angles.
+    model::workbench::PreviewLayer layer;
+    layer.texW = 2;
+    layer.texH = 2;
+    layer.rgba = {
+        255, 255, 255, 255,  255, 0, 0, 255,
+        0, 255, 0, 255,      0, 0, 255, 255,
+    };
+    layer.vertices = {
+        {{-0.4f, -0.2f, 0.3f}, {0.1f, 0.1f}, {0.f, 0.f, 1.f}},
+        {{ 0.4f, -0.2f, 0.3f}, {0.9f, 0.1f}, {0.f, 0.f, 1.f}},
+        {{ 0.4f,  0.2f, 0.3f}, {0.9f, 0.9f}, {0.f, 0.f, 1.f}},
+        {{-0.4f,  0.2f, 0.3f}, {0.1f, 0.9f}, {0.f, 0.f, 1.f}},
+    };
+    std::array<model::workbench::PreviewLayer, 1> layers{layer};
+    auto const img0 = model::workbench::rasterizeModelPreview(layers, 64, 48, 40.f, 32.f, 24.f, 15.f, 0.f);
+    auto const img1 = model::workbench::rasterizeModelPreview(layers, 64, 48, 40.f, 32.f, 24.f, 15.f, 90.f);
+    REQUIRE(img0.rgba.size() == 64 * 48 * 4);
+    CHECK(std::any_of(img0.rgba.begin(), img0.rgba.end(), [](uint8_t b) { return b != 0; }));
+    CHECK(img0.rgba != img1.rgba);
 }

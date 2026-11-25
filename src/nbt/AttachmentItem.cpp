@@ -114,10 +114,10 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
         if (decision.action==AttachmentExchangeAction::InstallAndReturnOldToSource) afterItem=old;
     }
     std::vector<AttachmentSlotChange<ItemStack>> changes;
-    int returned=0,capacity=entry->data.ammoAmount,overflow=0;
+    int returned=0,overflow=0;
     if (type=="EXTENDED_MAG") {
         auto installedNow=readInstalledAttachments(allowed,bridge.read);
-        capacity=attachmentCapacity(entry->data,pack::attachmentMagLevel(packs,entry->data,installedNow));
+        int const capacity=attachmentCapacity(entry->data,pack::attachmentMagLevel(packs,entry->data,installedNow));
         auto exchange=exchangeMagazine(state->ammo,capacity,player.isCreative(),entry->data.reload.type,
             state->dummyAmmo,state->maxDummyAmmo);
         (*root)["GunCurrentAmmoCount"]=IntTag{exchange.magazine};
@@ -189,12 +189,7 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
             auto pending=readGun(player.getSelectedItem());
             if (pending) { pending->ammo=overflow-delivered; writeSelectedGun(player,*pending,"attachment-ammo-return"); }
         }
-        if (delivered<overflow) player.sendMessage("[TACZ] Some magazine ammo could not be dropped; remaining rounds retained in gun");
-        returned-=overflow-delivered;
     }
-    if (type=="EXTENDED_MAG") player.sendMessage("[TACZ] Magazine capacity="+std::to_string(capacity)
-        +", returned="+std::to_string(returned)+(player.isCreative() ? "; creative magazine filled, no ammo returned"
-            : "; magazine unloaded, chamber retained"));
     return {};
 }
 }

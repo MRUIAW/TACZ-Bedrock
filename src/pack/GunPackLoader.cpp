@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdint>
 #include <fstream>
+#include <map>
+#include <ranges>
 #include <sstream>
 #include <system_error>
 
@@ -27,38 +30,44 @@ std::string toUtf8(fs::path const& path) {
 
 class FolderPack final : public PackSource {
 public:
-    FolderPack(fs::path root, std::string name) : mRoot(std::move(root)), mName(std::move(name)) {}
+    FolderPack(
+        std::string                                        name,
+        std::map<std::string, std::string, std::less<>>    files,
+        std::vector<std::string>                           sortedPaths
+    )
+        : mName(std::move(name)), mFiles(std::move(files)), mSortedPaths(std::move(sortedPaths)) {}
 
     [[nodiscard]] std::string const& name() const override { return mName; }
 
     [[nodiscard]] std::vector<std::string> list(std::string_view prefix) const override {
+        while (prefix.starts_with("./")) prefix.remove_prefix(2);
+        while (prefix.starts_with('/')) prefix.remove_prefix(1);
         std::vector<std::string> out;
-        std::error_code          ec;
-        fs::path                 start = mRoot / fs::path(std::u8string(prefix.begin(), prefix.end()));
-        if (!fs::is_directory(start, ec)) return out;
-        for (fs::recursive_directory_iterator it(start, ec), end; !ec && it != end; it.increment(ec)) {
-            if (!it->is_regular_file(ec)) continue;
-            out.push_back(toUtf8(fs::relative(it->path(), mRoot, ec)));
+        auto it = std::ranges::lower_bound(mSortedPaths, prefix);
+        for (; it != mSortedPaths.end() && it->starts_with(prefix); ++it) {
+            out.push_back(*it);
         }
-        std::ranges::sort(out);
         return out;
     }
 
     [[nodiscard]] std::optional<std::string> read(std::string_view path) const override {
-        std::ifstream file(mRoot / fs::path(std::u8string(path.begin(), path.end())), std::ios::binary);
-        if (!file) return std::nullopt;
-        std::ostringstream buffer;
-        buffer << file.rdbuf();
-        return std::move(buffer).str();
+        while (path.starts_with("./")) path.remove_prefix(2);
+        while (path.starts_with('/')) path.remove_prefix(1);
+        auto it = mFiles.find(path);
+        if (it == mFiles.end()) return std::nullopt;
+        return it->second;
     }
+
     [[nodiscard]] bool contains(std::string_view path) const override {
-        std::error_code ec;
-        return fs::is_regular_file(mRoot / fs::path(std::u8string(path.begin(),path.end())),ec);
+        while (path.starts_with("./")) path.remove_prefix(2);
+        while (path.starts_with('/')) path.remove_prefix(1);
+        return mFiles.contains(path);
     }
 
 private:
-    fs::path    mRoot;
-    std::string mName;
+    std::string                                     mName;
+    std::map<std::string, std::string, std::less<>> mFiles;
+    std::vector<std::string>                        mSortedPaths;
 };
 
 // Splits "data/<ns>/<dir>/<path>.<ext>" into an id, as FileToIdConverter does.
@@ -117,9 +126,40 @@ std::map<ResourceId, RawFile> collect(
 } // namespace
 
 std::unique_ptr<PackSource> openFolderPack(fs::path const& root) {
+    constexpr uint64_t kMaxFolderFileBytes  = 64ULL * 1024ULL * 1024ULL;
+    constexpr uint64_t kMaxFolderTotalBytes = 1024ULL * 1024ULL * 1024ULL;
+
     std::error_code ec;
     auto            resolved = fs::canonical(root, ec);
-    return std::make_unique<FolderPack>(ec ? root : resolved, toUtf8(root.filename()));
+    fs::path const& baseRoot = ec ? root : resolved;
+
+    std::map<std::string, std::string, std::less<>> files;
+    uint64_t                                        totalBytes = 0;
+
+    if (fs::is_directory(baseRoot, ec)) {
+        for (fs::recursive_directory_iterator it(baseRoot, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            uint64_t const size = it->file_size(ec);
+            if (ec || size > kMaxFolderFileBytes || size > kMaxFolderTotalBytes - totalBytes) continue;
+            std::ifstream in(it->path(), std::ios::binary);
+            if (!in) continue;
+            std::string contents(static_cast<size_t>(size), '\0');
+            if (!contents.empty()) {
+                in.read(contents.data(), static_cast<std::streamsize>(contents.size()));
+                if (!in || static_cast<size_t>(in.gcount()) != contents.size()) continue;
+            }
+            std::string rel = toUtf8(fs::relative(it->path(), baseRoot, ec));
+            if (ec || rel.empty()) continue;
+            totalBytes += contents.size();
+            files.insert_or_assign(std::move(rel), std::move(contents));
+        }
+    }
+
+    std::vector<std::string> sortedPaths;
+    sortedPaths.reserve(files.size());
+    for (auto const& [k, _] : files) sortedPaths.push_back(k);
+
+    return std::make_unique<FolderPack>(toUtf8(root.filename()), std::move(files), std::move(sortedPaths));
 }
 
 std::string validateGun(GunIndexData const& index, GunData& data) {

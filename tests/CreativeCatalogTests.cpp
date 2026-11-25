@@ -366,6 +366,7 @@ TEST_CASE("CreativeCatalog matches real default gunpack groups, hidden filtering
     CHECK(catalog.gunCount == packs.guns().size());
     CHECK(catalog.attachmentCount == visibleAttachments);
     CHECK(catalog.ammoCount == packs.ammos().size());
+    CHECK(catalog.workbenchCount == packs.blocks().size());
     REQUIRE(hiddenAttachmentIds.size() > 0);
 
     std::map<std::string, pack::CreativeCatalogGroup const*> byName;
@@ -373,6 +374,11 @@ TEST_CASE("CreativeCatalog matches real default gunpack groups, hidden filtering
         CHECK_FALSE(group.items.empty());
         byName.emplace(group.name, &group);
         for (auto const& item : group.items) {
+            if (group.isWorkbenchGroup) {
+                REQUIRE(item.userData.contains("BlockId"));
+                CHECK(item.userData.at("BlockId").get<std::string>() == item.identity.id.toString());
+                continue;
+            }
             if (item.identity.kind == pack::ItemKind::Attachment) {
                 CHECK_FALSE(hiddenAttachmentIds.contains(item.identity.id.toString()));
             }

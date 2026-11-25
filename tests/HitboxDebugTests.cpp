@@ -127,4 +127,9 @@ TEST_CASE("Hitbox wireframe and solid quad generators produce expected vertex co
         CHECK(std::abs(v.y) == doctest::Approx(0.04f));
         CHECK(std::abs(v.z) == doctest::Approx(0.04f));
     }
+
+    CHECK(HeadshotWireColor.r == doctest::Approx(1.0f));
+    CHECK(HeadshotWireColor.g == doctest::Approx(1.0f));
+    CHECK(HeadshotWireColor.b == doctest::Approx(0.0f));
+    CHECK(HeadshotWireColor.a == doctest::Approx(1.0f));
 }

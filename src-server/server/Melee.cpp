@@ -69,7 +69,7 @@ void resolve(Level& level,Strike const& s,std::function<bool()> const& current) 
         attacker=level.fetchEntity(ActorUniqueID{s.attacker},false);
         auto* target=level.fetchEntity(ActorUniqueID{id},false);
         if (!attacker || !target || !eligible(*target,s)) continue;
-        auto targetEye=point(target->getHeadPos());
+        auto targetEye=point(target->getEyePos());
         auto targetBox=box(*target);
         auto targetTrace=diagnostic ? trace.nextTarget() : gun::melee::TargetTrace::Silent;
         auto evaluation=gun::melee::evaluate(s.action,attackerBox,eye,pitch,yaw,targetBox,targetEye,[&] {

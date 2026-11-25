@@ -28,6 +28,7 @@
 #include "nbt/GunItem.h"
 #include "nbt/PackItem.h"
 #include "net/ReloadGunPacksPacket.h"
+#include "server/Workbench.h"
 #include "pack/GiveAmmoArguments.h"
 #include "pack/GiveAttachmentArguments.h"
 #include "server/CreativeCatalog.h"
@@ -113,6 +114,7 @@ void registerCommands(CommandRegistry const* target = nullptr) {
         .execute([](CommandOrigin const& origin, CommandOutput& output) {
             auto const start = std::chrono::steady_clock::now();
             TaczMod::getInstance().reloadGunPacks();
+            workbench::reloadConfig();
             if (auto level = ll::service::getLevel()) {
                 creative::onGunPacksReloadedServer(*level);
             }

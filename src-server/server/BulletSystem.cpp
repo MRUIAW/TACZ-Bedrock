@@ -381,7 +381,7 @@ std::vector<EntityHit> findEntityHits(
         };
         auto pos = gun::clip(gun::fixedHitbox(target), from, to);
         if (!pos) continue;
-        double eyeY = candidate->getHeadPos().y;
+        double eyeY = candidate->getEyePos().y;
         hits.push_back({candidate, *pos, glm::length(*pos - from), gun::isHeadshot(pos->y, eyeY)});
     }
     std::ranges::sort(hits, {}, &EntityHit::distance);
@@ -460,7 +460,7 @@ void hitEntity(Bullet& b, Actor&, Actor* shooter, EntityHit const& hit) {
             after,
             killed ? " KILLED" : "",
             hit.pos.y - aabb.min.y,
-            remaining->getHeadPos().y - aabb.min.y
+            remaining->getEyePos().y - aabb.min.y
         )
     );
 }

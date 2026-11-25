@@ -3225,7 +3225,7 @@ LL_TYPE_INSTANCE_HOOK(
     if (!world || renderAlphaLayer) return nativeDraw();
     auto const& name = block.getBlockType().mNameInfo->mFullName->getString();
     auto& context = entityRenderContext;
-    if (gun::workbench::isGunSmithTableBlockName(name)) {
+    if (gun::workbench::isWorkbenchBlockName(name)) {
         if (!context.mImpl || !shooter::ownsClient(&context.mClientInstance)) return nativeDraw();
         try {
             if (auto const* blockActor = renderSource.getBlockEntity(worldPos)) {

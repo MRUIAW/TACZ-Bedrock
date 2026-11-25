@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -21,7 +25,9 @@
 #include "ll/api/network/packet/Packet.h"
 #include "ll/api/service/Bedrock.h"
 
+#include "mc/deps/core/math/Vec3.h"
 #include "mc/deps/core/string/HashedString.h"
+#include "mc/safety/RedactableString.h"
 #include "mc/deps/nbt/ByteTag.h"
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/deps/nbt/CompoundTagVariant.h"
@@ -40,10 +46,15 @@
 #include "mc/world/item/ItemStack.h"
 #include "mc/world/item/ItemTag.h"
 #include "mc/world/item/SaveContext.h"
+#include "mc/world/level/BlockDestroySound.h"
 #include "mc/world/level/BlockPos.h"
 #include "mc/world/level/BlockSource.h"
+#include "mc/world/level/Level.h"
+#include "mc/world/level/Spawner.h"
 #include "mc/world/level/block/Block.h"
 #include "mc/world/level/block/BlockChangeContext.h"
+#include "mc/world/level/block/actor/BlockActor.h"
+#include "mc/world/level/block/actor/VanillaBlockActor.h"
 #include "mc/world/level/material/Material.h"
 
 #include "debug/InventoryWatch.h"
@@ -72,18 +83,82 @@ struct TableBlockState {
 struct Session {
     pack::ResourceId  blockId{"tacz", "gun_smith_table"};
     BlockPos          rootPos{};
-    int               dimension         = 0;
-    uint64_t          openSequence      = 0;
-    uint64_t          lastCraftSequence = 0;
+    int               dimension          = 0;
+    uint64_t          openSequence       = 0;
+    uint64_t          lastCraftSequence  = 0;
+    bool              tableFilterEnabled = true;
     Clock::time_point lastOpenAt{};
 };
 
-std::mutex                              mutex;
-std::unordered_map<int64_t, Session>    sessions;
-uint64_t                                nextOpenSequence = 0;
-std::array<ll::event::ListenerPtr, 5>   listeners;
+struct PendingPlacement {
+    int              dimension = 0;
+    BlockPos         pos{};
+    std::string      blockName;
+    pack::ResourceId packBlockId{"tacz", "gun_smith_table"};
+    Clock::time_point at{};
+};
+
+std::mutex                                    mutex;
+std::unordered_map<int64_t, Session>          sessions;
+std::unordered_map<int64_t, PendingPlacement> pendingPlacements;
+uint64_t                                      nextOpenSequence = 0;
+std::array<ll::event::ListenerPtr, 5>         listeners;
+std::atomic<bool>                             tableFilterConfig{true};
 
 ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
+
+bool readWorkbenchConfigFromDisk() {
+    bool enabled = true;
+    try {
+        auto const cfgDir  = TaczMod::getInstance().getSelf().getModDir() / "config";
+        auto const cfgPath = cfgDir / "workbench.json";
+        std::error_code ec;
+        if (!std::filesystem::exists(cfgPath, ec)) {
+            std::filesystem::create_directories(cfgDir, ec);
+            std::ofstream out(cfgPath);
+            if (out) {
+                out << "{\n  \"enable_table_filter\": true\n}\n";
+            }
+            return true;
+        }
+        std::ifstream in(cfgPath);
+        if (in) {
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            auto parsed = nlohmann::json::parse(ss.str(), nullptr, false);
+            if (!parsed.is_discarded() && parsed.is_object()) {
+                if (auto it = parsed.find("enable_table_filter"); it != parsed.end() && it->is_boolean()) {
+                    enabled = it->get<bool>();
+                }
+            }
+        }
+    } catch (std::exception const& e) {
+        logger().warn("[workbench] failed to load config/workbench.json: {}", e.what());
+    }
+    return enabled;
+}
+
+void writeBlockActorPackId(BlockSource& region, BlockPos const& pos, pack::ResourceId const& packId) {
+    if (auto* vanilla = dynamic_cast<VanillaBlockActor*>(region.getBlockEntity(pos))) {
+        vanilla->setCustomName(Bedrock::Safety::RedactableString{packId.toString()});
+        vanilla->_setCustomNameSaved(true);
+        vanilla->_setCanRenderCustomName(false);
+        vanilla->setChanged();
+        region.fireBlockEntityChanged(*vanilla);
+        vanilla->refresh(region);
+    }
+}
+
+pack::ResourceId readBlockActorPackId(BlockSource const& region, BlockPos const& pos, std::string_view blockName) {
+    if (auto const* vanilla = dynamic_cast<VanillaBlockActor const*>(region.getBlockEntity(pos))) {
+        if (vanilla->hasCustomName()) {
+            if (auto parsed = pack::ResourceId::parse(vanilla->getCustomName().mUnredactedString)) {
+                return *parsed;
+            }
+        }
+    }
+    return wb::defaultPackBlockIdForBlockName(blockName);
+}
 
 bool isServerSidePlayer(Player& player) {
     if (player.isClientSide() || !ll::service::getLevel()) return false;
@@ -121,7 +196,7 @@ optional_ref<Block const> makeTablePartnerBlock(Block const& footBlock, TableBlo
     Block::BlockStatesType states;
     states.emplace_back("minecraft:cardinal_direction", state.cardinal);
     states.emplace_back("tacz:part", targetPart);
-    return Block::tryGetFromRegistry(HashedString{"tacz:gun_smith_table"}, states);
+    return Block::tryGetFromRegistry(HashedString{footBlock.getTypeName()}, states);
 }
 
 bool isReplaceableForPartner(BlockSource const& region, BlockPos const& pos, Block const& block) {
@@ -134,10 +209,26 @@ bool isWithinHeightAndLoaded(BlockSource const& region, BlockPos const& pos) {
     return region.hasChunksAt(pos, 0, false);
 }
 
-BlockPos partnerOf(BlockPos const& pos, TableBlockState const& state) {
-    auto off = wb::footToHeadOffset(state.cardinal);
-    if (state.part == 0) return BlockPos{pos.x + off.dx, pos.y, pos.z + off.dz};
-    return BlockPos{pos.x - off.dx, pos.y, pos.z - off.dz};
+std::optional<BlockPos> partnerOf(std::string_view blockName, BlockPos const& pos, TableBlockState const& state) {
+    switch (wb::workbenchShapeForBlockName(blockName)) {
+    case wb::WorkbenchShape::OneByOne:
+        return std::nullopt;
+    case wb::WorkbenchShape::OneByTwoVertical:
+        return state.part == 0 ? BlockPos{pos.x, pos.y + 1, pos.z} : BlockPos{pos.x, pos.y - 1, pos.z};
+    case wb::WorkbenchShape::TwoByOneHorizontal: {
+        auto const off = wb::footToHeadOffset(state.cardinal);
+        return state.part == 0 ? BlockPos{pos.x + off.dx, pos.y, pos.z + off.dz}
+                               : BlockPos{pos.x - off.dx, pos.y, pos.z - off.dz};
+    }
+    }
+    return std::nullopt;
+}
+
+BlockPos footOf(std::string_view blockName, BlockPos const& pos, TableBlockState const& state) {
+    if (wb::workbenchShapeForBlockName(blockName) == wb::WorkbenchShape::OneByOne || state.part == 0) {
+        return pos;
+    }
+    return partnerOf(blockName, pos, state).value_or(pos);
 }
 
 double distanceSqToTable(Vec3 const& playerPos, BlockPos const& pos) {
@@ -150,12 +241,13 @@ double distanceSqToTable(Vec3 const& playerPos, BlockPos const& pos) {
 bool playerNearTable(Player const& player, BlockSource const& region, BlockPos const& rootPos) {
     if (!isWithinHeightAndLoaded(region, rootPos)) return false;
     auto const& rootBlock = region.getBlock(rootPos);
-    if (!wb::isGunSmithTableBlockName(rootBlock.getTypeName())) return false;
-    auto const state     = readTableState(rootBlock);
-    auto const partner   = partnerOf(rootPos, state);
+    if (!wb::isWorkbenchBlockName(rootBlock.getTypeName())) return false;
+    auto const   state     = readTableState(rootBlock);
+    auto const   partner   = partnerOf(rootBlock.getTypeName(), rootPos, state);
     double const maxDistSq = wb::MaxInteractDistance * wb::MaxInteractDistance;
-    auto const& pPos     = player.getPosition();
-    return distanceSqToTable(pPos, rootPos) <= maxDistSq || distanceSqToTable(pPos, partner) <= maxDistSq;
+    auto const&  pPos      = player.getPosition();
+    if (distanceSqToTable(pPos, rootPos) <= maxDistSq) return true;
+    return partner && distanceSqToTable(pPos, *partner) <= maxDistSq;
 }
 
 std::unique_ptr<Tag> jsonToTag(nlohmann::json const& value) {
@@ -315,6 +407,9 @@ bool deliverCraftedOutput(Player& player, pack::GunPackRegistry const& packs, pa
                 mergeJsonNbt(*tag, *res.nbt);
                 stack.setUserData(std::move(tag));
             }
+            if (wb::isWorkbenchBlockName(resolvedId) && !nbt::readBlockId(stack)) {
+                nbt::writeBlockId(stack, wb::defaultPackBlockIdForBlockName(resolvedId));
+            }
             giveStackWithSync(player, stack, "workbench-craft/custom");
             remaining -= chunk;
         }
@@ -364,7 +459,7 @@ void handleCraftRequest(Player& player, wb::wire::CraftRequestMsg const& req) {
 
     auto packs = TaczMod::getInstance().gunPacksSnapshot();
     auto const* recipe = packs->recipe(*recipeId);
-    if (!recipe || !wb::isRecipeAllowedOnTable(*packs, session.blockId, *recipe, false)) {
+    if (!recipe || !wb::isRecipeAllowedOnTable(*packs, session.blockId, *recipe, session.tableFilterEnabled)) {
         reply(false, "unavailable_recipe");
         return;
     }
@@ -443,14 +538,21 @@ public:
 
 } // namespace
 
+void reloadConfig() {
+    bool const enabled = readWorkbenchConfigFromDisk();
+    tableFilterConfig.store(enabled, std::memory_order_relaxed);
+    logger().info("[workbench] config/workbench.json enable_table_filter={}", enabled);
+}
+
 void enable() {
+    reloadConfig();
     auto& bus = ll::event::EventBus::getInstance();
 
     listeners[0] = bus.emplaceListener<ll::event::PlayerPlacingBlockEvent>([](ll::event::PlayerPlacingBlockEvent& event) {
         auto& player = event.self();
         if (!isServerSidePlayer(player)) return;
         auto const& held = player.getSelectedItem();
-        if (held.isNull() || !wb::isGunSmithTableBlockName(held.getTypeName())) return;
+        if (held.isNull() || !wb::isWorkbenchBlockName(held.getTypeName())) return;
         auto& region = player.getDimensionBlockSource();
         if (!isWithinHeightAndLoaded(region, event.pos())) {
             event.cancel();
@@ -466,65 +568,149 @@ void enable() {
             replacesClicked
         );
         BlockPos const footPos{foot.x, foot.y, foot.z};
-        auto const     dir = wb::cardinalFromYaw(player.getRotation().y);
-        auto const     off = wb::footToHeadOffset(dir);
-        BlockPos const partner{footPos.x + off.dx, footPos.y, footPos.z + off.dz};
-        if (!isWithinHeightAndLoaded(region, footPos) || !isReplaceableForPartner(region, footPos, region.getBlock(footPos))
-            || !isWithinHeightAndLoaded(region, partner) || !isReplaceableForPartner(region, partner, region.getBlock(partner))) {
+        if (!isWithinHeightAndLoaded(region, footPos) || !isReplaceableForPartner(region, footPos, region.getBlock(footPos))) {
             event.cancel();
+            return;
         }
+
+        auto const shape = wb::workbenchShapeForBlockName(held.getTypeName());
+        if (shape == wb::WorkbenchShape::TwoByOneHorizontal) {
+            auto const     dir = wb::cardinalFromYaw(player.getRotation().y);
+            auto const     off = wb::footToHeadOffset(dir);
+            BlockPos const partner{footPos.x + off.dx, footPos.y, footPos.z + off.dz};
+            if (!isWithinHeightAndLoaded(region, partner)
+                || !isReplaceableForPartner(region, partner, region.getBlock(partner))) {
+                event.cancel();
+                return;
+            }
+        } else if (shape == wb::WorkbenchShape::OneByTwoVertical) {
+            BlockPos const partner{footPos.x, footPos.y + 1, footPos.z};
+            if (!isWithinHeightAndLoaded(region, partner)
+                || !isReplaceableForPartner(region, partner, region.getBlock(partner))) {
+                event.cancel();
+                return;
+            }
+        }
+
+        auto const packId = nbt::resolvedBlockId(held).value_or(wb::defaultPackBlockIdForBlockName(held.getTypeName()));
+        std::lock_guard lock(mutex);
+        pendingPlacements[player.getOrCreateUniqueID().rawID] = PendingPlacement{
+            static_cast<int>(player.getDimensionId()),
+            footPos,
+            held.getTypeName(),
+            packId,
+            Clock::now(),
+        };
     });
 
     listeners[1] = bus.emplaceListener<ll::event::PlayerPlacedBlockEvent>([](ll::event::PlayerPlacedBlockEvent& event) {
         auto& player = event.self();
         if (!isServerSidePlayer(player)) return;
         auto const& placed = event.placedBlock();
-        if (!wb::isGunSmithTableBlockName(placed.getTypeName())) return;
+        if (!wb::isWorkbenchBlockName(placed.getTypeName())) return;
         auto const state = readTableState(placed);
         if (state.part != 0) return;
-        auto& region     = player.getDimensionBlockSource();
-        BlockPos const partner = partnerOf(event.pos(), state);
-        if (!isWithinHeightAndLoaded(region, partner) || !isReplaceableForPartner(region, partner, region.getBlock(partner))) {
-            return;
+
+        pack::ResourceId packBlockId = wb::defaultPackBlockIdForBlockName(placed.getTypeName());
+        {
+            std::lock_guard lock(mutex);
+            int64_t const uid = player.getOrCreateUniqueID().rawID;
+            if (auto it = pendingPlacements.find(uid); it != pendingPlacements.end()) {
+                if (it->second.dimension == static_cast<int>(player.getDimensionId()) && it->second.pos == event.pos()
+                    && it->second.blockName == placed.getTypeName()
+                    && Clock::now() - it->second.at <= std::chrono::seconds(2)) {
+                    packBlockId = it->second.packBlockId;
+                }
+                pendingPlacements.erase(it);
+            } else if (auto heldId = nbt::resolvedBlockId(player.getSelectedItem());
+                       heldId && player.getSelectedItem().getTypeName() == placed.getTypeName()) {
+                packBlockId = *heldId;
+            }
         }
-        if (auto headBlock = makeTablePartnerBlock(placed, state, 1)) {
-            region.setBlock(partner, *headBlock, 3, nullptr, BlockChangeContext{});
-        } else {
-            logger().warn("[workbench] could not resolve partner block permutation dir={}", state.cardinal);
+
+        auto& region = player.getDimensionBlockSource();
+        writeBlockActorPackId(region, event.pos(), packBlockId);
+
+        if (auto partner = partnerOf(placed.getTypeName(), event.pos(), state)) {
+            if (!isWithinHeightAndLoaded(region, *partner)
+                || !isReplaceableForPartner(region, *partner, region.getBlock(*partner))) {
+                return;
+            }
+            if (auto headBlock = makeTablePartnerBlock(placed, state, 1)) {
+                region.setBlock(*partner, *headBlock, 3, nullptr, BlockChangeContext{});
+                writeBlockActorPackId(region, *partner, packBlockId);
+            } else {
+                logger().warn("[workbench] could not resolve partner block permutation dir={}", state.cardinal);
+            }
         }
     });
 
     listeners[2] = bus.emplaceListener<ll::event::PlayerDestroyBlockEvent>([](ll::event::PlayerDestroyBlockEvent& event) {
         auto& player = event.self();
         if (!isServerSidePlayer(player)) return;
-        auto& region = player.getDimensionBlockSource();
-        auto const& block = region.getBlock(event.pos());
-        if (!wb::isGunSmithTableBlockName(block.getTypeName())) return;
-        auto const state       = readTableState(block);
-        BlockPos const partner = partnerOf(event.pos(), state);
-        if (!isWithinHeightAndLoaded(region, partner)) return;
-        auto const& partnerBlock = region.getBlock(partner);
-        if (!wb::isGunSmithTableBlockName(partnerBlock.getTypeName())) return;
-        auto const partnerState = readTableState(partnerBlock);
-        if (partnerState.part != state.part && partnerState.cardinal == state.cardinal) {
-            if (auto air = Block::tryGetFromRegistry(HashedString{"minecraft:air"})) {
-                // Removing partner via setBlock(air) suppresses a duplicate second drop in survival.
-                region.setBlock(partner, *air, 3, nullptr, BlockChangeContext{});
-            }
+        auto&       region = player.getDimensionBlockSource();
+        auto const& block  = region.getBlock(event.pos());
+        if (!wb::isWorkbenchBlockName(block.getTypeName())) return;
+        std::string const blockName = block.getTypeName();
+        auto const        state     = readTableState(block);
+        BlockPos const    rootPos   = footOf(blockName, event.pos(), state);
+        auto const        partner   = partnerOf(blockName, event.pos(), state);
+
+        pack::ResourceId packBlockId = readBlockActorPackId(region, rootPos, blockName);
+        if (rootPos != event.pos() && packBlockId == wb::defaultPackBlockIdForBlockName(blockName)) {
+            packBlockId = readBlockActorPackId(region, event.pos(), blockName);
         }
+
+        auto removePartner = [&] {
+            if (!partner || !isWithinHeightAndLoaded(region, *partner)) return;
+            auto const& partnerBlock = region.getBlock(*partner);
+            if (partnerBlock.getTypeName() != blockName) return;
+            auto const partnerState = readTableState(partnerBlock);
+            if (partnerState.part != state.part) {
+                if (auto air = Block::tryGetFromRegistry(HashedString{"minecraft:air"})) {
+                    region.setBlock(*partner, *air, 3, nullptr, BlockChangeContext{});
+                }
+            }
+        };
+
+        if (!player.isCreative()) {
+            event.cancel();
+            region.getLevel().destroyBlock(region, event.pos(), false, BlockChangeContext{}, BlockDestroySound::Play);
+            removePartner();
+            ItemStack dropStack;
+            dropStack.reinit(blockName, 1, 0);
+            if (!dropStack.isNull()) {
+                nbt::writeBlockId(dropStack, packBlockId);
+                Vec3 center{
+                    static_cast<float>(event.pos().x) + 0.5f,
+                    static_cast<float>(event.pos().y) + 0.5f,
+                    static_cast<float>(event.pos().z) + 0.5f
+                };
+                region.getLevel().getSpawner().spawnItem(region, dropStack, nullptr, center, 10);
+            }
+            return;
+        }
+
+        removePartner();
     });
 
     listeners[3] = bus.emplaceListener<ll::event::PlayerInteractBlockEvent>([](ll::event::PlayerInteractBlockEvent& event) {
         auto& player = event.self();
         if (!isServerSidePlayer(player)) return;
         if (player.isSneaking() || !player.isAlive() || player.isDead() || player.isSpectator()) return;
-        auto& region = player.getDimensionBlockSource();
-        Block const& block = event.block() ? *event.block() : region.getBlock(event.blockPos());
-        if (!wb::isGunSmithTableBlockName(block.getTypeName())) return;
+        auto&        region = player.getDimensionBlockSource();
+        Block const& block  = event.block() ? *event.block() : region.getBlock(event.blockPos());
+        if (!wb::isWorkbenchBlockName(block.getTypeName())) return;
 
         event.cancel();
-        auto const state   = readTableState(block);
-        BlockPos const rootPos = (state.part == 1) ? partnerOf(event.blockPos(), state) : event.blockPos();
+        auto const       state   = readTableState(block);
+        BlockPos const   rootPos = footOf(block.getTypeName(), event.blockPos(), state);
+        pack::ResourceId blockId = readBlockActorPackId(region, rootPos, block.getTypeName());
+        auto const       packs   = TaczMod::getInstance().gunPacksSnapshot();
+        if (!packs->block(blockId)) {
+            blockId = wb::defaultPackBlockIdForBlockName(block.getTypeName());
+        }
+        bool const filterEnabled = tableFilterConfig.load(std::memory_order_relaxed);
 
         int64_t const uid = player.getOrCreateUniqueID().rawID;
         auto const    now = Clock::now();
@@ -535,19 +721,24 @@ void enable() {
             if (sess.openSequence != 0 && sess.rootPos == rootPos && now - sess.lastOpenAt < OpenDebounce) {
                 return;
             }
-            seq             = ++nextOpenSequence;
-            sess.blockId    = pack::ResourceId{"tacz", "gun_smith_table"};
-            sess.rootPos    = rootPos;
-            sess.dimension  = static_cast<int>(player.getDimensionId());
-            sess.openSequence = seq;
-            sess.lastOpenAt = now;
+            seq                     = ++nextOpenSequence;
+            sess.blockId            = blockId;
+            sess.rootPos            = rootPos;
+            sess.dimension          = static_cast<int>(player.getDimensionId());
+            sess.openSequence       = seq;
+            sess.tableFilterEnabled = filterEnabled;
+            sess.lastOpenAt         = now;
         }
-        net::WorkbenchOpenPacket{wb::wire::OpenMsg{"tacz:gun_smith_table", rootPos.x, rootPos.y, rootPos.z, seq}}.sendTo(player);
+        net::WorkbenchOpenPacket{
+            wb::wire::OpenMsg{blockId.toString(), rootPos.x, rootPos.y, rootPos.z, seq, filterEnabled}
+        }.sendTo(player);
     });
 
     listeners[4] = bus.emplaceListener<ll::event::PlayerDisconnectEvent>([](ll::event::PlayerDisconnectEvent& event) {
         std::lock_guard lock(mutex);
-        sessions.erase(event.self().getOrCreateUniqueID().rawID);
+        auto const      uid = event.self().getOrCreateUniqueID().rawID;
+        sessions.erase(uid);
+        pendingPlacements.erase(uid);
     });
 }
 
@@ -559,6 +750,7 @@ void disable() {
     }
     std::lock_guard lock(mutex);
     sessions.clear();
+    pendingPlacements.clear();
 }
 
 } // namespace tacz::server::workbench

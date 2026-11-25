@@ -36,8 +36,46 @@ inline constexpr double   MaxInteractDistance   = 8.5;
 // Block identity & 2-block-wide orientation helpers
 // ---------------------------------------------------------------------------
 
+enum class WorkbenchShape {
+    TwoByOneHorizontal,
+    OneByOne,
+    OneByTwoVertical,
+};
+
+inline constexpr std::array<std::string_view, 4> WorkbenchBlockNames = {
+    "tacz:gun_smith_table",
+    "tacz:workbench_a",
+    "tacz:workbench_b",
+    "tacz:workbench_c",
+};
+
+constexpr bool isWorkbenchBlockName(std::string_view name) {
+    return name == "tacz:gun_smith_table" || name == "tacz:workbench_a" || name == "tacz:workbench_b"
+        || name == "tacz:workbench_c";
+}
+
 constexpr bool isGunSmithTableBlockName(std::string_view name) {
-    return name == "tacz:gun_smith_table";
+    return isWorkbenchBlockName(name);
+}
+
+constexpr WorkbenchShape workbenchShapeForBlockName(std::string_view name) {
+    if (name == "tacz:workbench_a") return WorkbenchShape::OneByOne;
+    if (name == "tacz:workbench_c") return WorkbenchShape::OneByTwoVertical;
+    return WorkbenchShape::TwoByOneHorizontal;
+}
+
+inline pack::ResourceId defaultPackBlockIdForBlockName(std::string_view name) {
+    if (name == "tacz:workbench_a") return pack::ResourceId{"tacz", "ammo_workbench"};
+    if (name == "tacz:workbench_c") return pack::ResourceId{"tacz", "attachment_workbench"};
+    return pack::ResourceId{"tacz", "gun_smith_table"};
+}
+
+inline std::string_view baseBlockNameForPackBlock(pack::BlockEntry const& entry) {
+    std::string const id = entry.index.id.toString();
+    if (id == "tacz:workbench_a") return "tacz:workbench_a";
+    if (id == "tacz:workbench_b") return "tacz:workbench_b";
+    if (id == "tacz:workbench_c") return "tacz:workbench_c";
+    return "tacz:gun_smith_table";
 }
 
 struct GridOffset {
@@ -604,7 +642,7 @@ inline bool recipeSortLess(RecipeSortKey const& a, RecipeSortKey const& b) {
 }
 
 struct WorkbenchFilterOptions {
-    bool                                     tableFilterEnabled = false; // MVP default on tacz:gun_smith_table
+    bool                                     tableFilterEnabled = true;  // matches Java per-table filter/tabs by default
     std::optional<std::set<std::string>>     allowedNamespaces;          // nullopt = all packs
     std::string                              searchText;
     bool                                     byHand = false;
@@ -853,6 +891,7 @@ struct OpenMsg {
     std::string blockId;
     int32_t     x = 0, y = 0, z = 0;
     uint64_t    sequence = 0;
+    bool        tableFilterEnabled = true;
     bool operator==(OpenMsg const&) const = default;
 };
 
@@ -876,6 +915,7 @@ inline std::string encodeOpen(OpenMsg const& m) {
     pushI32(out, m.y);
     pushI32(out, m.z);
     pushU64(out, m.sequence);
+    pushU8(out, m.tableFilterEnabled ? 1 : 0);
     return out;
 }
 
@@ -884,6 +924,11 @@ inline std::optional<OpenMsg> decodeOpen(std::string_view bytes) {
     OpenMsg m;
     if (!r.readStr(m.blockId) || !r.readI32(m.x) || !r.readI32(m.y) || !r.readI32(m.z) || !r.readU64(m.sequence)) {
         return std::nullopt;
+    }
+    if (r.pos < bytes.size()) {
+        uint8_t flag = 1;
+        if (!r.readU8(flag)) return std::nullopt;
+        m.tableFilterEnabled = flag != 0;
     }
     return m;
 }

@@ -16,15 +16,18 @@ namespace tacz::pack {
 struct CreativeCatalogItem {
     ItemIdentity   identity;
     nlohmann::json userData;
-    int            sort = 0;
+    int            sort     = 0;
+    std::string    itemName;
+    bool           isBlock  = false;
 };
 
 struct CreativeCatalogGroup {
     std::string                      name;     // Bedrock itemGroup.name.* identifier
-    ItemKind                         kind;     // Gun / Attachment / Ammo
-    std::string                      category; // Gun/attachment type key, "other", or "ammo"
+    ItemKind                         kind;     // Gun / Attachment / Ammo (or Gun fallback for workbench block group)
+    std::string                      category; // Gun/attachment type key, "other", "ammo", or "workbench"
     CreativeCatalogItem              icon;     // Preferred representative item, or items.front()
     std::vector<CreativeCatalogItem> items;    // Sorted, always non-empty
+    bool                             isWorkbenchGroup = false;
 };
 
 struct CreativeCatalog {
@@ -32,6 +35,7 @@ struct CreativeCatalog {
     size_t                            gunCount        = 0;
     size_t                            attachmentCount = 0;
     size_t                            ammoCount       = 0;
+    size_t                            workbenchCount  = 0;
 };
 
 struct CreativeGroupSpec {
@@ -73,6 +77,10 @@ inline constexpr CreativeGroupSpec CreativeAmmoGroup{
     "ammo", "itemGroup.name.tacz_ammo", "tacz", "762x39"
 };
 
+inline constexpr CreativeGroupSpec CreativeWorkbenchGroup{
+    "workbench", "itemGroup.name.tacz_workbench", "tacz", "gun_smith_table"
+};
+
 namespace detail {
 
 inline std::string creativeAsciiLower(std::string_view text) {
@@ -97,7 +105,8 @@ inline void finalizeCreativeGroup(
     CreativeCatalog&                 catalog,
     CreativeGroupSpec const&         spec,
     ItemKind                         kind,
-    std::vector<CreativeCatalogItem> items
+    std::vector<CreativeCatalogItem> items,
+    bool                             isWorkbenchGroup = false
 ) {
     if (items.empty()) return;
     std::sort(items.begin(), items.end(), creativeItemLess);
@@ -112,7 +121,8 @@ inline void finalizeCreativeGroup(
         }
     }
 
-    if (kind == ItemKind::Gun) catalog.gunCount += items.size();
+    if (isWorkbenchGroup) catalog.workbenchCount += items.size();
+    else if (kind == ItemKind::Gun) catalog.gunCount += items.size();
     else if (kind == ItemKind::Attachment) catalog.attachmentCount += items.size();
     else catalog.ammoCount += items.size();
 
@@ -122,7 +132,16 @@ inline void finalizeCreativeGroup(
         std::string(spec.typeKey),
         std::move(icon),
         std::move(items),
+        isWorkbenchGroup,
     });
+}
+
+inline std::string workbenchCreativeBaseBlockName(BlockEntry const& entry) {
+    std::string const id = entry.index.id.toString();
+    if (id == "tacz:workbench_a" || id == "tacz:workbench_b" || id == "tacz:workbench_c") {
+        return id;
+    }
+    return "tacz:gun_smith_table";
 }
 
 } // namespace detail
@@ -192,6 +211,26 @@ inline CreativeCatalog buildCreativeCatalog(GunPackRegistry const& packs) {
         ammoItems.push_back(CreativeCatalogItem{identity, itemUserData(identity), entry.index.sort});
     }
     detail::finalizeCreativeGroup(catalog, CreativeAmmoGroup, ItemKind::Ammo, std::move(ammoItems));
+
+    std::vector<CreativeCatalogItem> workbenchItems;
+    workbenchItems.reserve(packs.blocks().size());
+    for (auto const& [id, entry] : packs.blocks()) {
+        ItemIdentity const identity{ItemKind::Gun, id};
+        workbenchItems.push_back(CreativeCatalogItem{
+            identity,
+            nlohmann::json{{"BlockId", id.toString()}},
+            entry.index.sort,
+            detail::workbenchCreativeBaseBlockName(entry),
+            true,
+        });
+    }
+    detail::finalizeCreativeGroup(
+        catalog,
+        CreativeWorkbenchGroup,
+        ItemKind::Gun,
+        std::move(workbenchItems),
+        true
+    );
 
     return catalog;
 }

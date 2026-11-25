@@ -97,7 +97,7 @@ void explodeAmmo(Level& level,AmmoExplosion const& request,gun::DisplacementHist
                 });
             } else {
                 distance=glm::length(point(target->getFeetPos())-center);
-                auto p=target->getTypeName()=="minecraft:tnt" ? target->getFeetPos() : target->getHeadPos();
+                auto p=target->getTypeName()=="minecraft:tnt" ? target->getFeetPos() : target->getEyePos();
                 direction=point(p)-center;
             }
             float amount=gun::explosion::damage(power,distance,radius);

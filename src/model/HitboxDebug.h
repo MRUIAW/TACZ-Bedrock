@@ -22,7 +22,7 @@ inline constexpr int64_t HitMarkerLifetimeMs = 3000;
 inline constexpr int64_t HitMarkerFadeMs = 500;
 inline constexpr size_t HitMarkerCapacity = 256;
 
-inline constexpr glm::vec4 HeadshotWireColor{1.0f, 0.85f, 0.10f, 1.0f};
+inline constexpr glm::vec4 HeadshotWireColor{1.0f, 1.0f, 0.0f, 1.0f};
 inline constexpr glm::vec4 HitCubeFillColor{1.0f, 0.15f, 0.90f, 0.45f};
 inline constexpr glm::vec4 HitCubeWireColor{1.0f, 0.35f, 1.00f, 1.0f};
 

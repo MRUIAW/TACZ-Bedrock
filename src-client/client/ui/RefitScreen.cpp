@@ -302,10 +302,10 @@ std::optional<View> readView(Player& player, std::string const& locale) {
 
 // One request in flight; `make` builds it from the next sequence number. True when the request was sent.
 template <class Make>
-bool dispatch(LocalPlayer& player, Make make, std::string const& locale) {
+bool dispatch(LocalPlayer& player, Make make, std::string const&) {
     if (pending.busy()) return false;
-    if (!net::RefitRequestPacket::canSendToServer()) { setMessage(tr("gui.tacz.refit.unsupported", locale)); return false; }
-    if (player.mSentSelectedSlot != player.getSelectedItemSlot()) { setMessage(tr("gui.tacz.refit.stale", locale)); return false; }
+    if (!net::RefitRequestPacket::canSendToServer()) return false;
+    if (player.mSentSelectedSlot != player.getSelectedItemSlot()) return false;
     proto::Request request = make(sequence + 1);
     if (!pending.expect(request)) return false;
     sequence = request.sequence;
@@ -357,15 +357,14 @@ void consumeResults(LocalPlayer& player, std::string const& locale) {
             ui::showActionBar(player, text);
             break;
         }
-        case proto::Status::Refused: setMessage(tr("gui.tacz.refit.refused", locale)); break;
-        case proto::Status::Stale: setMessage(tr("gui.tacz.refit.stale", locale)); break;
-        case proto::Status::Error: setMessage(tr("gui.tacz.refit.error", locale)); break;
+        case proto::Status::Refused:
+        case proto::Status::Stale:
+        case proto::Status::Error: break;
         }
     }
     if (pending.busy() && Clock::now() - pendingAt > PendingTimeout) {
         pending.reset();
         ++stats.timeouts;
-        setMessage(tr("gui.tacz.refit.no_response", locale));
     }
 }
 
@@ -512,7 +511,7 @@ void render(ll::event::UIRenderEvent& event) {
     auto measure = [&](std::string const& value) { return static_cast<float>(context.getLineLength(font, value, 1, false)); };
     auto fit = [&](std::string value, float width) { return mdl::fitText(std::move(value), width, measure); };
 
-    mce::Color const White{1.f, 1.f, 1.f, 1.f}, Yellow{1.f, .85f, .3f, 1.f}, Red{1.f, .45f, .45f, 1.f};
+    mce::Color const White{1.f, 1.f, 1.f, 1.f}, Yellow{1.f, .85f, .3f, 1.f};
     mce::Color const Black{0.f, 0.f, 0.f, 1.f};
     float const k = layout.scale;
     float const dim = enabled ? 1.f : .5f;
@@ -586,8 +585,7 @@ void render(ll::event::UIRenderEvent& event) {
         auto anchor = mdl::labelAnchor(layout, hoverSlot, loaded);
         put(anchor.x, anchor.y, slotLabel(hoverSlot, locale), White, Align::Center, size.x - 8, false); // Java: plain shadowed text, no backing
     }
-    if (!canSend) put(layout.message.x + layout.message.w / 2, layout.message.y, tr("gui.tacz.refit.unsupported", locale), Red, Align::Center, size.x - 8);
-    else if (!message.empty() && Clock::now() < messageUntil) put(layout.message.x + layout.message.w / 2, layout.message.y, message, Yellow, Align::Center, size.x - 8);
+    if (!message.empty() && Clock::now() < messageUntil) put(layout.message.x + layout.message.w / 2, layout.message.y, message, Yellow, Align::Center, size.x - 8);
 
     for (auto const& op : texts)
         if (op.strip) fill(context, {op.x - 2, op.y - 1, measure(op.value) + 4, TextHeight + 2}, Black, .5f);
@@ -686,7 +684,6 @@ void open(IClientInstance& current) {
     inputs.charging = inputs.gun && shooter::animationTiming().charging;
     if (auto refusal = mdl::openRefusal(inputs); refusal != mdl::OpenRefusal::None) {
         logger().info("[refit] open refused: reason={} screen={}", mdl::openRefusalName(refusal), current.getScreenName());
-        if (refusal == mdl::OpenRefusal::NoGun) ui::showActionBar(*player, tr("gui.tacz.refit.no_gun", currentLocale()));
         return;
     }
     client = &current;

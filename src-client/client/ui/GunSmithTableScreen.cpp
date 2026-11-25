@@ -6,15 +6,22 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <fmt/format.h>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <stb_image.h>
 
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/ListenerBase.h"
@@ -40,11 +47,26 @@
 #include "mc/client/gui/screens/UIScene.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/client/renderer/TextureGroup.h"
 #include "mc/client/renderer/actor/ItemRenderer.h"
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
+#include "mc/deps/core/container/Blob.h"
+#include "mc/deps/core/file/PathView.h"
+#include "mc/deps/core/image/Image.h"
+#include "mc/deps/core/image/ImageFormat.h"
+#include "mc/deps/core/image/ImageUsage.h"
+#include "mc/deps/core/math/AlphaUsage.h"
+#include "mc/deps/core/resource/ResourceFileSystem.h"
+#include "mc/deps/core/resource/ResourceLocation.h"
 #include "mc/deps/core/string/HashedString.h"
+#include "mc/deps/core_graphics/ImageBuffer.h"
+#include "mc/deps/core_graphics/TextureSetLayerType.h"
 #include "mc/deps/input/MouseAction.h"
 #include "mc/deps/input/RectangleArea.h"
+#include "mc/deps/minecraft_renderer/renderer/BedrockTexture.h"
+#include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
+#include "mc/deps/minecraft_renderer/renderer/IsMissingTexture.h"
+#include "mc/deps/minecraft_renderer/renderer/TexturePtr.h"
 #include "mc/locale/I18n.h"
 #include "mc/locale/Localization.h"
 #include "mc/world/actor/player/Inventory.h"
@@ -60,12 +82,23 @@
 #include "client/ui/ModalScene.h"
 #include "client/ui/RefitSounds.h"
 #include "client/ui/UiImages.h"
+#include "gun/AttachmentRules.h"
 #include "gun/SlotAdapters.h"
 #include "gun/WorkbenchCraft.h"
 #include "mod/TaczMod.h"
+#include "model/AttachmentPlacement.h"
+#include "model/AttachmentRenderState.h"
+#include "model/GeoModel.h"
+#include "model/GunModelRules.h"
+#include "model/ItemFrameTransform.h"
+#include "model/WorkbenchRender.h"
 #include "nbt/GunItem.h"
+#include "nbt/GunNbt.h"
 #include "nbt/PackItem.h"
 #include "net/WorkbenchPackets.h"
+#include "pack/AttachmentAssets.h"
+#include "pack/GunDisplay.h"
+#include "pack/GunPackParser.h"
 #include "pack/ItemTooltip.h"
 #include "pack/PackItems.h"
 
@@ -90,6 +123,8 @@ constexpr float   GuiHeight   = 186.f;
 constexpr int     TabsPerPage = 7;
 constexpr int     RowsPerPage = 6;
 constexpr int     PackRowsMax = 9;
+constexpr uint32_t PreviewTexW = 256;
+constexpr uint32_t PreviewTexH = 198;
 constexpr auto    CraftTimeout = std::chrono::seconds(3);
 
 struct Rect {
@@ -113,6 +148,7 @@ LocalPlayer*                   openedPlayer = nullptr;
 std::shared_ptr<AbstractScene> scene;
 pack::ResourceId               openedBlockId{"tacz", "gun_smith_table"};
 int32_t                        openedX = 0, openedY = 0, openedZ = 0;
+bool                           openedTableFilterEnabled = true;
 float                          inverseScale = 0.f;
 bool                           closing      = false;
 
@@ -154,6 +190,38 @@ std::vector<MaterialCandidates>     materialCandidates;
 std::map<std::string, ItemStack>    customIconStacks; // keyed by Bedrock item id
 std::map<std::string, glm::vec2>    pngDimensions;    // pack/builtin icon path -> (w, h)
 
+// Cached 3D model layers & dynamic preview texture state
+struct PreviewModelCache {
+    std::optional<pack::ResourceId>              recipeId;
+    uint64_t                                     generation = 0;
+    bool                                         has3dModel = false;
+    std::vector<model::workbench::PreviewLayer>  layers;
+};
+PreviewModelCache                 previewModelCache;
+std::weak_ptr<mce::TextureGroup>  previewTexOwner;
+std::unique_ptr<ResourceLocation> previewTexLoc;
+std::optional<mce::TexturePtr>    previewTexPtr;
+uint64_t                          previewWorldToken     = 0;
+uint64_t                          previewTexSerial      = 0;
+std::optional<pack::ResourceId>   previewTexRecipeId;
+uint64_t                          previewTexGen         = 0;
+int                               previewTexScale       = -1;
+int                               previewTexAngleBucket = -1;
+
+void clearPreviewTexture() {
+    if (auto owner = previewTexOwner.lock()) {
+        if (previewTexLoc) owner->unloadTexture(*previewTexLoc, false);
+    }
+    previewTexPtr.reset();
+    previewTexLoc.reset();
+    previewTexOwner.reset();
+    previewWorldToken     = 0;
+    previewTexRecipeId.reset();
+    previewTexGen         = 0;
+    previewTexScale       = -1;
+    previewTexAngleBucket = -1;
+}
+
 // Craft protocol state
 uint64_t          craftSequence = 0;
 bool              craftPending  = false;
@@ -178,6 +246,8 @@ void clearItemCaches() {
     candidatesRecipeId.reset();
     candidatesGen = 0;
     customIconStacks.clear();
+    previewModelCache = {};
+    clearPreviewTexture();
 }
 
 void clearResultInbox() {
@@ -189,8 +259,9 @@ void clearState() {
     accepting = false;
     scene.reset();
     client       = nullptr;
-    openedPlayer = nullptr;
-    closing      = false;
+    openedPlayer             = nullptr;
+    openedTableFilterEnabled = true;
+    closing                  = false;
     pendingClick.reset();
     pendingWheel.reset();
     typePage      = 0;
@@ -417,7 +488,7 @@ void initNamespacesIfNeeded(pack::GunPackRegistry const& packs) {
     if (namespacesInit && classifiedGen == packs.generation()) return;
     std::set<std::string> nsSet;
     for (auto const& [id, recipe] : packs.recipes()) {
-        if (wb::isRecipeAllowedOnTable(packs, openedBlockId, recipe, false)) {
+        if (wb::isRecipeAllowedOnTable(packs, openedBlockId, recipe, openedTableFilterEnabled)) {
             nsSet.insert(id.ns);
         }
     }
@@ -454,7 +525,7 @@ void reclassify(pack::GunPackRegistry const& packs, LocalPlayer& player, std::st
     initNamespacesIfNeeded(packs);
 
     wb::WorkbenchFilterOptions opts;
-    opts.tableFilterEnabled = false; // MVP default: all 16 default tabs open on tacz:gun_smith_table
+    opts.tableFilterEnabled = openedTableFilterEnabled;
     opts.allowedNamespaces  = selectedNamespaces;
     opts.searchText         = searchText;
     opts.byHand             = byHandFilter;
@@ -650,7 +721,7 @@ void drawTextScaled(
     CaretMeasureData const caret{-1, false};
     context.drawText(
         font,
-        RectangleArea{x, x + 512.f, y, y + 16.f * fontScale + 4.f},
+        RectangleArea{x, x + 512.f, y, y + 10.f * fontScale},
         std::move(value),
         color,
         color.a,
@@ -660,7 +731,296 @@ void drawTextScaled(
     );
 }
 
-void consumeCraftResults(LocalPlayer& player) {
+bool decodeMemoryPng(std::string const& bytes, std::vector<uint8_t>& outRgba, int& outW, int& outH) {
+    if (bytes.empty() || bytes.size() > static_cast<size_t>(std::numeric_limits<int>::max())) return false;
+    int ch = 0;
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+        stbi_load_from_memory(
+            reinterpret_cast<stbi_uc const*>(bytes.data()),
+            static_cast<int>(bytes.size()),
+            &outW,
+            &outH,
+            &ch,
+            4
+        ),
+        stbi_image_free
+    );
+    if (!pixels || outW <= 0 || outH <= 0) return false;
+    outRgba.assign(pixels.get(), pixels.get() + static_cast<size_t>(outW) * static_cast<size_t>(outH) * 4);
+    return true;
+}
+
+bool decodePackPng(
+    pack::GunPackRegistry const& packs,
+    std::string const&           assetPath,
+    std::vector<uint8_t>&        outRgba,
+    int&                         outW,
+    int&                         outH
+) {
+    auto pngBytes = packs.readFile(assetPath, pack::ResourceLookup::Direct);
+    return pngBytes && decodeMemoryPng(*pngBytes, outRgba, outW, outH);
+}
+
+glm::mat4 boneWorldTransform(model::GeoModel const& geo, int bone) {
+    glm::mat4 m(1.f);
+    for (int idx : geo.path(bone)) {
+        m *= model::partTransform(geo.bones[static_cast<size_t>(idx)]);
+    }
+    return m;
+}
+
+void ensurePreviewModel(pack::GunPackRegistry const& packs, pack::WorkbenchRecipe const* recipe) {
+    if (!recipe) {
+        previewModelCache = {};
+        return;
+    }
+    if (previewModelCache.recipeId && *previewModelCache.recipeId == recipe->id
+        && previewModelCache.generation == packs.generation()) {
+        return;
+    }
+
+    previewModelCache            = {};
+    previewModelCache.recipeId   = recipe->id;
+    previewModelCache.generation = packs.generation();
+
+    auto const& res = recipe->result;
+    try {
+        switch (res.kind) {
+        case pack::RecipeResultKind::Gun: {
+            auto const* gun     = packs.gun(res.id);
+            auto const* display = (gun && gun->index.display) ? packs.gunDisplay(*gun->index.display) : nullptr;
+            if (!display || !display->model || !display->texture) break;
+            auto geoBytes = packs.readFile(pack::assetPath(*display->model, "geo_models", ".json"), pack::ResourceLookup::Direct);
+            if (!geoBytes) break;
+            auto                 geo = model::parseGeoModel(pack::parseJsonText(*geoBytes));
+            std::vector<uint8_t> rgba;
+            int                  tw = 0, th = 0;
+            if (!decodePackPng(packs, pack::assetPath(*display->texture, "textures", ".png"), rgba, tw, th)) break;
+
+            gun::InstalledAttachments installed{};
+            for (auto const& [slotConst, attId] : res.attachments) {
+                for (size_t i = 0; i < gun::AttachmentTypes.size(); ++i) {
+                    if (gun::AttachmentTypes[i].constant == slotConst) {
+                        installed[i] = attId.toString();
+                        break;
+                    }
+                }
+            }
+            auto const renderAtts = pack::resolveRenderAttachments(packs, installed);
+            model::GunRenderState state;
+            state.ammoCount      = res.ammoCount;
+            state.bulletInBarrel = res.ammoCount > 0;
+            model::applyAttachmentRenderState(state, packs, renderAtts);
+
+            auto gunVerts = model::bake(geo, [&](model::Bone const& bone, model::Bone const* parent) {
+                return model::gunVisibility(bone, parent, state);
+            });
+            if (gunVerts.empty()) break;
+
+            glm::mat4 const fixedMat = model::fixedPlacement(geo, display->transformScale.fixed);
+            previewModelCache.layers.push_back(model::workbench::PreviewLayer{
+                std::move(gunVerts), std::move(rgba), tw, th, fixedMat
+            });
+
+            gun::NbtReader emptyRead = [](auto const&, auto const&, int) -> std::optional<std::string> {
+                return std::nullopt;
+            };
+            auto const gunIdStr = res.id.toString();
+            for (size_t slot = 0; slot < renderAtts.size(); ++slot) {
+                if (!renderAtts[slot]) continue;
+                int const bone = geo.find(std::string(gun::AttachmentTypes[slot].serialized) + "_pos");
+                if (bone < 0) continue;
+                glm::mat4 const locator = fixedMat * boneWorldTransform(geo, bone);
+                std::optional<std::array<float, 3>> mountOffset;
+
+                auto const effective = gun::adapter::effective(
+                    gunIdStr,
+                    gun::AttachmentTypes[slot].constant,
+                    renderAtts[slot]->toString(),
+                    emptyRead,
+                    packs.ruleTags(),
+                    packs.adapterRules()
+                );
+                if (auto adapterId = effective ? pack::ResourceId::parse(*effective) : std::nullopt;
+                    adapterId && packs.slotAdapter(*adapterId)) {
+                    try {
+                        auto adapter = pack::loadSlotAdapterAssets(packs, *adapterId);
+                        mountOffset  = adapter.mountOffset;
+                        std::vector<uint8_t> aRgba;
+                        int                  aw = 0, ah = 0;
+                        auto aVerts = model::bake(adapter.model, model::attachmentVisibility);
+                        if (!aVerts.empty() && decodeMemoryPng(adapter.png, aRgba, aw, ah)) {
+                            previewModelCache.layers.push_back(model::workbench::PreviewLayer{
+                                std::move(aVerts), std::move(aRgba), aw, ah, model::attachmentPlacement(locator)
+                            });
+                        }
+                    } catch (...) {
+                    }
+                }
+                try {
+                    auto att = pack::loadAttachmentAssets(packs, *renderAtts[slot]);
+                    std::vector<uint8_t> attRgba;
+                    int                  attW = 0, attH = 0;
+                    auto attVerts = model::bake(att.model, model::attachmentVisibility);
+                    if (!attVerts.empty() && decodeMemoryPng(att.png, attRgba, attW, attH)) {
+                        previewModelCache.layers.push_back(model::workbench::PreviewLayer{
+                            std::move(attVerts),
+                            std::move(attRgba),
+                            attW,
+                            attH,
+                            model::attachmentPlacement(locator, mountOffset),
+                        });
+                    }
+                } catch (...) {
+                }
+            }
+            previewModelCache.has3dModel = !previewModelCache.layers.empty();
+            break;
+        }
+        case pack::RecipeResultKind::Attachment: {
+            auto att = pack::loadAttachmentAssets(packs, res.id);
+            std::vector<uint8_t> rgba;
+            int                  w = 0, h = 0;
+            auto verts = model::bake(att.model, model::attachmentVisibility);
+            if (!verts.empty() && decodeMemoryPng(att.png, rgba, w, h)) {
+                previewModelCache.layers.push_back(model::workbench::PreviewLayer{
+                    std::move(verts), std::move(rgba), w, h, model::fixedAttachmentPlacement()
+                });
+                previewModelCache.has3dModel = true;
+            }
+            break;
+        }
+        case pack::RecipeResultKind::Ammo: {
+            auto ammo = pack::loadAmmoModelAssets(packs, res.id);
+            if (!ammo) break;
+            std::vector<uint8_t> rgba;
+            int                  w = 0, h = 0;
+            auto verts = model::bake(ammo->model, [](auto const&, auto const*) { return model::Visit::Draw; });
+            if (!verts.empty() && decodeMemoryPng(ammo->png, rgba, w, h)) {
+                previewModelCache.layers.push_back(model::workbench::PreviewLayer{
+                    std::move(verts), std::move(rgba), w, h, model::fixedPlacement(ammo->model, ammo->fixedScale)
+                });
+                previewModelCache.has3dModel = true;
+            }
+            break;
+        }
+        case pack::RecipeResultKind::Custom: {
+            std::string const bedrockId = wb::mapJavaItemToBedrock(res.id.toString());
+            if (!wb::isWorkbenchBlockName(bedrockId)) break;
+            std::optional<pack::ResourceId> blockId;
+            if (res.nbt && res.nbt->is_object()) {
+                if (auto it = res.nbt->find("BlockId"); it != res.nbt->end() && it->is_string()) {
+                    blockId = pack::ResourceId::parse(it->get<std::string>());
+                }
+            }
+            if (!blockId) blockId = wb::defaultPackBlockIdForBlockName(bedrockId);
+            auto const* block   = packs.block(*blockId);
+            auto const* display = (block && block->index.display) ? packs.blockDisplay(*block->index.display) : nullptr;
+            if (!display) break;
+            auto geoBytes = packs.readFile(pack::assetPath(display->model, "geo_models", ".json"), pack::ResourceLookup::Direct);
+            if (!geoBytes) break;
+            auto geo   = model::parseGeoModel(pack::parseJsonText(*geoBytes));
+            auto verts = model::bake(geo, [](auto const&, auto const*) { return model::Visit::Draw; });
+            std::vector<uint8_t> rgba;
+            int                  w = 0, h = 0;
+            if (!verts.empty() && decodePackPng(packs, pack::assetPath(display->texture, "textures", ".png"), rgba, w, h)) {
+                auto const fixedTr = model::workbench::resolveDisplayTransform(*display, "fixed");
+                previewModelCache.layers.push_back(model::workbench::PreviewLayer{
+                    std::move(verts), std::move(rgba), w, h, model::workbench::itemDisplayTransform(fixedTr)
+                });
+                previewModelCache.has3dModel = true;
+            }
+            break;
+        }
+        }
+    } catch (...) {
+        previewModelCache.layers.clear();
+        previewModelCache.has3dModel = false;
+    }
+}
+
+bool draw3dPreview(
+    MinecraftUIRenderContext& context,
+    Rect                      clipRect,
+    int64_t                   nowMs
+) {
+    if (!previewModelCache.has3dModel || previewModelCache.layers.empty() || !context.mTextureGroup) return false;
+    auto const world = shooter::worldToken();
+    if (!world) return false;
+
+    auto& group = *context.mTextureGroup;
+    if (previewWorldToken != world || previewTexOwner.lock().get() != &group) {
+        clearPreviewTexture();
+        previewWorldToken = world;
+        previewTexOwner   = context.mTextureGroup;
+    }
+
+    int const bucket = static_cast<int>((nowMs % 8000) / 33);
+    bool const needRedraw = !previewTexPtr
+                         || previewTexRecipeId != previewModelCache.recipeId
+                         || previewTexGen != previewModelCache.generation
+                         || previewTexScale != previewScale
+                         || previewTexAngleBucket != bucket;
+
+    if (needRedraw) {
+        float const rotDeg = static_cast<float>(nowMs % 8000) * (360.f / 8000.f);
+        auto        bitmap = model::workbench::rasterizeModelPreview(
+            previewModelCache.layers,
+            static_cast<int>(PreviewTexW),
+            static_cast<int>(PreviewTexH),
+            static_cast<float>(previewScale) * 2.0f,
+            130.f,
+            84.f,
+            15.f,
+            rotDeg
+        );
+        if (bitmap.rgba.empty()) return false;
+
+        auto makeImage = [&] {
+            mce::Image img(PreviewTexW, PreviewTexH, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
+            img.mAlphaUsage = mce::AlphaUsage::Transparent;
+            img.setRawImage(mce::Blob(bitmap.rgba.data(), bitmap.rgba.size()));
+            return img;
+        };
+
+        bool updated = false;
+        if (previewTexPtr && previewTexLoc) {
+            updated = group.updateTextureInPlace(*previewTexLoc, cg::ImageBuffer(makeImage()));
+            if (!updated) {
+                group.unloadTexture(*previewTexLoc, false);
+                previewTexPtr.reset();
+                previewTexLoc.reset();
+            }
+        }
+        if (!updated) {
+            auto texName  = fmt::format("tacz/workbench-preview/{}/{}", world, ++previewTexSerial);
+            previewTexLoc = std::make_unique<ResourceLocation>(Core::PathView(texName), ResourceFileSystem::Raw);
+            auto& uploaded = group.uploadTexture(*previewTexLoc, cg::ImageBuffer(makeImage()));
+            previewTexPtr.emplace(uploaded, *previewTexLoc, cg::TextureSetLayerType::Color);
+        }
+        previewTexRecipeId    = previewModelCache.recipeId;
+        previewTexGen         = previewModelCache.generation;
+        previewTexScale       = previewScale;
+        previewTexAngleBucket = bucket;
+    }
+
+    if (!previewTexPtr) return false;
+    auto const* data = previewTexPtr->mClientTexture.get();
+    if (!data || !data->mClientTexture.get() || data->mIsMissingTexture == IsMissingTexture::Yes) return false;
+
+    context.drawImage(
+        *data->mClientTexture,
+        {clipRect.x, clipRect.y},
+        {clipRect.w, clipRect.h},
+        {0.f, 0.f},
+        {1.f, 1.f},
+        false
+    );
+    context.flushImages(mce::Color{1.f, 1.f, 1.f, 1.f}, 1.f, HashedString{"ui_textured_and_glcolor"});
+    return true;
+}
+
+void consumeCraftResults() {
     std::vector<wb::wire::CraftResultMsg> replies;
     {
         std::lock_guard lock(resultInboxMutex);
@@ -673,7 +1033,7 @@ void consumeCraftResults(LocalPlayer& player) {
             if (r.success) {
                 refit::sounds::click();
             } else if (!r.message.empty()) {
-                ui::showActionBar(player, r.message);
+                logger().warn("[workbench] craft rejected: {}", r.message);
             }
         }
     }
@@ -711,7 +1071,7 @@ void render(ll::event::UIRenderEvent& event) {
 
     auto packs  = TaczMod::getInstance().gunPacksSnapshot();
     auto locale = currentLocale();
-    consumeCraftResults(*player);
+    consumeCraftResults();
 
     if (needsReclassify || classifiedGen != packs->generation() || classifiedLocale != locale) {
         reclassify(*packs, *player, locale);
@@ -720,6 +1080,7 @@ void render(ll::event::UIRenderEvent& event) {
     pack::WorkbenchRecipe const* selectedRecipe = findSelectedRecipe();
     ensureMaterialCandidates(*packs, selectedRecipe);
     refreshMaterialCounts(*player, selectedRecipe);
+    ensurePreviewModel(*packs, selectedRecipe);
 
     auto fontRepo = context.mClient.getMinecraftGame_DEPRECATED().getFontRepository();
     auto fontPtr  = bitmapFont(*fontRepo);
@@ -754,6 +1115,7 @@ void render(ll::event::UIRenderEvent& event) {
     Rect const scalePlusRect   = S(5, 5, 10, 10);
     Rect const scaleMinusRect  = S(17, 5, 10, 10);
     Rect const scaleResetRect  = S(29, 5, 10, 10);
+    Rect const urlBtnRect      = S(112, 164, 18, 18);
 
     Rect const tabPrevRect     = S(136, 4, 18, 20);
     Rect const tabNextRect     = S(327, 4, 18, 20);
@@ -864,6 +1226,9 @@ void render(ll::event::UIRenderEvent& event) {
                 refit::sounds::click();
                 previewScale = 70;
                 handled      = true;
+            } else if (urlBtnRect.contains(click->x, click->y)) {
+                refit::sounds::click();
+                handled = true;
             }
         }
 
@@ -956,6 +1321,7 @@ void render(ll::event::UIRenderEvent& event) {
         selectedRecipe = findSelectedRecipe();
         ensureMaterialCandidates(*packs, selectedRecipe);
         refreshMaterialCounts(*player, selectedRecipe);
+        ensurePreviewModel(*packs, selectedRecipe);
     }
 
     // Recompute emptyByHand after any click-triggered reclassify
@@ -1000,6 +1366,7 @@ void render(ll::event::UIRenderEvent& event) {
         drawSprite(context, MainTexture, scalePlusRect, 188, scalePlusRect.contains(pointer.x, pointer.y) ? 183.f : 173.f, 10, 10);
         drawSprite(context, MainTexture, scaleMinusRect, 200, scaleMinusRect.contains(pointer.x, pointer.y) ? 183.f : 173.f, 10, 10);
         drawSprite(context, MainTexture, scaleResetRect, 212, scaleResetRect.contains(pointer.x, pointer.y) ? 183.f : 173.f, 10, 10);
+        drawSprite(context, MainTexture, urlBtnRect, 149, urlBtnRect.contains(pointer.x, pointer.y) ? 229.f : 211.f, 18, 18);
     }
 
     // 5. Right panel chrome: tabs, page arrows, recipe rows, craft button
@@ -1075,7 +1442,8 @@ void render(ll::event::UIRenderEvent& event) {
         context.flushImages(White, 1.f, HashedString{"ui_fillColor"});
     }
 
-    // 6. Clipped 2D preview icon on left panel (when !filterEnabled)
+    // 6. Clipped rotating 3D preview on left panel (when !filterEnabled), falling back to 2D icon when no 3D model exists
+    auto const nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
     if (!filterEnabled && selectedRecipe) {
         context.saveCurrentClippingRectangle();
         context.setClippingRectangle(RectangleArea{
@@ -1084,27 +1452,29 @@ void render(ll::event::UIRenderEvent& event) {
             previewClipRect.y,
             previewClipRect.y + previewClipRect.h,
         });
-        float const zoomFactor = static_cast<float>(previewScale) / 70.f;
-        float const baseW      = 106.f * k * zoomFactor;
-        float const baseH      = 78.f * k * zoomFactor;
-        Rect const  drawBox    = {
-            previewClipRect.x + (previewClipRect.w - baseW) * 0.5f,
-            previewClipRect.y + (previewClipRect.h - baseH) * 0.5f,
-            baseW,
-            baseH,
-        };
-        if (auto path = wb::recipeResultIcon(*packs, selectedRecipe->result)) {
-            drawPackIconFitted(context, *packs, *path, drawBox);
-        } else if (auto const* st = resolveCustomIconStack(selectedRecipe->result.id.toString())) {
-            float const maxScale  = std::min(previewClipRect.w, previewClipRect.h) / 16.f;
-            float const itemScale = std::clamp(3.f * k * zoomFactor, 0.5f, maxScale);
-            float const itemSz    = 16.f * itemScale;
-            guiItems.push_back({
-                st,
-                previewClipRect.x + (previewClipRect.w - itemSz) * 0.5f,
-                previewClipRect.y + (previewClipRect.h - itemSz) * 0.5f,
-                itemScale,
-            });
+        if (!draw3dPreview(context, previewClipRect, nowMs)) {
+            float const zoomFactor = static_cast<float>(previewScale) / 70.f;
+            float const baseW      = 106.f * k * zoomFactor;
+            float const baseH      = 78.f * k * zoomFactor;
+            Rect const  drawBox    = {
+                previewClipRect.x + (previewClipRect.w - baseW) * 0.5f,
+                previewClipRect.y + (previewClipRect.h - baseH) * 0.5f,
+                baseW,
+                baseH,
+            };
+            if (auto path = wb::recipeResultIcon(*packs, selectedRecipe->result)) {
+                drawPackIconFitted(context, *packs, *path, drawBox);
+            } else if (auto const* st = resolveCustomIconStack(selectedRecipe->result.id.toString())) {
+                float const maxScale  = std::min(previewClipRect.w, previewClipRect.h) / 16.f;
+                float const itemScale = std::clamp(3.f * k * zoomFactor, 0.5f, maxScale);
+                float const itemSz    = 16.f * itemScale;
+                guiItems.push_back({
+                    st,
+                    previewClipRect.x + (previewClipRect.w - itemSz) * 0.5f,
+                    previewClipRect.y + (previewClipRect.h - itemSz) * 0.5f,
+                    itemScale,
+                });
+            }
         }
         context.restoreSavedClippingRectangle();
     }
@@ -1135,7 +1505,6 @@ void render(ll::event::UIRenderEvent& event) {
     }
 
     // 8. 6x2 Material Grid item collection & hover detection
-    auto const nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
     std::vector<std::string> hoverMaterialTip;
     if (!showEmptyByHand && selectedRecipe) {
         size_t const matCount = std::min<size_t>(selectedRecipe->materials.size(), 12);
@@ -1185,35 +1554,41 @@ void render(ll::event::UIRenderEvent& event) {
     // "F" label
     {
         float const fw = static_cast<float>(context.getLineLength(font, "F", k, false));
-        drawTextScaled(context, font, filterBtnRect.x + (filterBtnRect.w - fw) * 0.5f, filterBtnRect.y + 1.f * k, "F", colorHex(0xF3EFE0), k, false);
+        drawTextScaled(context, font, filterBtnRect.x + (filterBtnRect.w - fw) * 0.5f, filterBtnRect.y + 0.5f * k, "F", colorHex(0xF3EFE0), k, false);
     }
 
+    std::vector<Rect> underlineRects;
     if (!filterEnabled) {
         std::string previewLabel = tr(*packs, "gui.tacz.gun_smith_table.preview", locale);
         float const pw = static_cast<float>(context.getLineLength(font, previewLabel, k, false));
         drawTextScaled(context, font, leftPos + 108.f * k - pw * 0.5f, topPos + 5.f * k, std::move(previewLabel), DarkGray, k, false);
 
         if (selectedRecipe) {
-            // PackInfo metadata on lower-left panel
+            // PackInfo metadata on lower-left panel (strictly DarkGray with drawn underline bars)
             std::string const ns = selectedRecipe->result.id.ns.empty() ? selectedRecipe->id.ns : selectedRecipe->result.id.ns;
             if (auto const* info = packs->packInfo(ns)) {
                 float const nameScale = 0.75f * k;
                 float const subScale  = 0.5f * k;
-                std::string packName  = tr(*packs, info->name, locale);
+                std::string packName  = pack::stripFormatting(tr(*packs, info->name, locale));
                 float const nameW     = static_cast<float>(context.getLineLength(font, packName, nameScale, false));
                 drawTextScaled(context, font, leftPos + 6.f * k, topPos + 122.f * k, packName, DarkGray, nameScale, false);
 
                 if (!info->version.empty()) {
-                    drawTextScaled(context, font, leftPos + 6.f * k + nameW + 3.f * k, topPos + 123.f * k, "v" + info->version, DarkGray, subScale, false);
+                    std::string const verText = "v" + pack::stripFormatting(info->version);
+                    float const       verX    = leftPos + 6.f * k + nameW + 3.f * k;
+                    float const       verY    = topPos + 123.f * k;
+                    float const       verW    = static_cast<float>(context.getLineLength(font, verText, subScale, false));
+                    drawTextScaled(context, font, verX, verY, verText, DarkGray, subScale, false);
+                    underlineRects.push_back({verX, verY + 8.5f * subScale, verW, std::max(1.f, 0.5f * k)});
                 }
 
-                float curY = topPos + 130.f * k;
+                float curY           = topPos + 130.f * k;
                 float const maxInfoY = topPos + 181.f * k;
-                auto measureSub = [&](std::string const& s) {
+                auto measureSub      = [&](std::string const& s) {
                     return static_cast<float>(context.getLineLength(font, s, subScale, false));
                 };
                 if (!info->desc.empty()) {
-                    auto descLines = wrapLines(tr(*packs, info->desc, locale), 122.f * k, measureSub);
+                    auto descLines = wrapLines(pack::stripFormatting(tr(*packs, info->desc, locale)), 122.f * k, measureSub);
                     for (auto& line : descLines) {
                         if (curY > maxInfoY - 18.f * k) break;
                         drawTextScaled(context, font, leftPos + 6.f * k, curY, std::move(line), DarkGray, subScale, false);
@@ -1221,13 +1596,35 @@ void render(ll::event::UIRenderEvent& event) {
                     }
                     curY += 2.f * k;
                 }
-                auto putMetaLine = [&](std::string const& line) {
+                auto putSegmentedMetaLine = [&](std::string const& prefixRaw, std::string const& valueRaw) {
                     if (curY > maxInfoY) return;
-                    drawTextScaled(context, font, leftPos + 6.f * k, curY, fitTextWidth(line, 122.f * k, measureSub), DarkGray, subScale, false);
+                    auto segs        = model::workbench::parseUnderlinedSegments(prefixRaw);
+                    auto const clean = pack::stripFormatting(valueRaw);
+                    if (!clean.empty()) {
+                        if (!segs.empty() && !segs.back().underlined) segs.back().text += clean;
+                        else segs.push_back({clean, false});
+                    }
+                    float const startX = leftPos + 6.f * k;
+                    float const maxX   = startX + 122.f * k;
+                    float       x      = startX;
+                    for (auto const& seg : segs) {
+                        float const avail = maxX - x;
+                        if (avail <= 0.f) break;
+                        std::string const fitted = fitTextWidth(seg.text, avail, measureSub);
+                        if (!fitted.empty()) {
+                            float const sw = measureSub(fitted);
+                            drawTextScaled(context, font, x, curY, fitted, DarkGray, subScale, false);
+                            if (seg.underlined) {
+                                underlineRects.push_back({x, curY + 8.5f * subScale, sw, std::max(1.f, 0.5f * k)});
+                            }
+                            x += sw;
+                        }
+                        if (fitted.size() < seg.text.size()) break;
+                    }
                     curY += 6.f * k;
                 };
                 if (!info->license.empty()) {
-                    putMetaLine(tr(*packs, "gui.tacz.gun_smith_table.license", locale) + info->license);
+                    putSegmentedMetaLine(tr(*packs, "gui.tacz.gun_smith_table.license", locale), info->license);
                 }
                 if (!info->authors.empty()) {
                     std::string joined;
@@ -1235,10 +1632,10 @@ void render(ll::event::UIRenderEvent& event) {
                         if (a) joined += ", ";
                         joined += info->authors[a];
                     }
-                    putMetaLine(tr(*packs, "gui.tacz.gun_smith_table.authors", locale) + joined);
+                    putSegmentedMetaLine(tr(*packs, "gui.tacz.gun_smith_table.authors", locale), joined);
                 }
                 if (!info->date.empty()) {
-                    putMetaLine(tr(*packs, "gui.tacz.gun_smith_table.date", locale) + info->date);
+                    putSegmentedMetaLine(tr(*packs, "gui.tacz.gun_smith_table.date", locale), info->date);
                 }
             }
         }
@@ -1292,7 +1689,8 @@ void render(ll::event::UIRenderEvent& event) {
                 Rect const  rowR = S(144.f, 66.f + 17.f * i, 94.f, 16.f);
                 std::string name = wb::recipeResultDisplayName(*packs, rec->result, locale);
                 name             = fitTextWidth(std::move(name), 72.f * k, measureNorm);
-                drawTextScaled(context, font, rowR.x + 20.f * k, rowR.y + 4.f * k, std::move(name), White, k, true);
+                float const nw   = measureNorm(name);
+                drawTextScaled(context, font, rowR.x + 20.f * k + std::max(0.f, (72.f * k - nw) * 0.5f), rowR.y + 4.f * k, std::move(name), White, k, true);
             }
         }
 
@@ -1300,7 +1698,7 @@ void render(ll::event::UIRenderEvent& event) {
 
         std::string craftLabel = tr(*packs, "gui.tacz.gun_smith_table.craft", locale);
         float const clw        = static_cast<float>(context.getLineLength(font, craftLabel, k, false));
-        drawTextScaled(context, font, leftPos + 313.f * k - clw * 0.5f, topPos + 167.f * k, std::move(craftLabel),
+        drawTextScaled(context, font, leftPos + 312.f * k - clw * 0.5f, topPos + 167.f * k, std::move(craftLabel),
             selectedRecipe ? White : Muted, k, false);
 
         if (selectedRecipe) {
@@ -1328,12 +1726,22 @@ void render(ll::event::UIRenderEvent& event) {
         }
     }
 
+    if (!underlineRects.empty()) {
+        for (auto const& r : underlineRects) fillRect(context, r, DarkGray, 1.f);
+        context.flushImages(White, 1.f, HashedString{"ui_fillColor"});
+    }
     context.flushText(0, std::nullopt);
 
     // 11. Hover tooltips (drawn last, on top of everything)
     if (filterBtnRect.contains(pointer.x, pointer.y)) {
         std::vector<std::string> tip{tr(*packs, "gui.tacz.gun_smith_table.filter", locale)};
         hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
+    } else if (!filterEnabled && selectedRecipe && urlBtnRect.contains(pointer.x, pointer.y)) {
+        std::string const ns = selectedRecipe->result.id.ns.empty() ? selectedRecipe->id.ns : selectedRecipe->result.id.ns;
+        if (auto const* info = packs->packInfo(ns); info && !info->url.empty()) {
+            std::vector<std::string> tip{info->url};
+            hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
+        }
     } else if (hoverTabTip) {
         std::vector<std::string> tip{*hoverTabTip};
         hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
@@ -1394,10 +1802,11 @@ void openScreen(wb::wire::OpenMsg const& msg) {
     client        = &*ci;
     openedPlayer  = player;
     openedBlockId = pack::ResourceId::parse(msg.blockId).value_or(pack::ResourceId{"tacz", "gun_smith_table"});
-    openedX       = msg.x;
-    openedY       = msg.y;
-    openedZ       = msg.z;
-    accepting     = true;
+    openedX                  = msg.x;
+    openedY                  = msg.y;
+    openedZ                  = msg.z;
+    openedTableFilterEnabled = msg.tableFilterEnabled;
+    accepting                = true;
     needsReclassify = true;
 
     scene = modal::open(*ci, {onModalPopped});
@@ -1556,6 +1965,7 @@ void enable() {
     listeners[3] = bus.emplaceListener<ll::event::ClientExitLevelEvent>([](auto&) {
         std::lock_guard lock(mutex);
         modal::clear(scene.get());
+        clearPreviewTexture();
         clearState();
         pngDimensions.clear();
     });

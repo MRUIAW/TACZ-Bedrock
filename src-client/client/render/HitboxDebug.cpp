@@ -23,6 +23,7 @@
 #include "ll/api/network/packet/Packet.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/gui/screens/ScreenContext.h"
+#include "mc/client/options/IOptionRegistry.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/renderer/BaseActorRenderContext.h"
 #include "mc/client/renderer/RenderMaterialGroup.h"
@@ -180,7 +181,7 @@ void ensureMaterialsLocked(model::RenderResourceKey const& key) {
         state.solidMaterial.reset();
     }
     if (!state.lineMaterial) {
-        mce::MaterialPtr candidate(mce::RenderMaterialGroup::common(), HashedString{"selection_box"});
+        mce::MaterialPtr candidate(mce::RenderMaterialGroup::common(), HashedString{"debug"});
         if (validMaterial(candidate)) {
             state.lineMaterial.emplace(std::move(candidate));
         }
@@ -193,6 +194,36 @@ void ensureMaterialsLocked(model::RenderResourceKey const& key) {
         if (validMaterial(candidate)) {
             state.solidMaterial.emplace(std::move(candidate));
         }
+    }
+}
+
+void drawColorBatch(
+    ScreenContext&                screen,
+    mce::MaterialPtr const&       material,
+    mce::PrimitiveMode            mode,
+    std::vector<glm::vec3> const& vertices,
+    glm::vec4 const&              color,
+    char const*                   label
+) {
+    if (vertices.empty()) return;
+    TextureVariant const emptyTexture{std::monostate{}};
+    Tessellator          batch(screen.tessellator.mBufferResourceService);
+    batch.begin({}, mode, static_cast<int>(vertices.size()), false);
+    for (auto const& v : vertices) {
+        batch.color(color.r, color.g, color.b, color.a);
+        batch.vertex(v.x, v.y, v.z);
+    }
+    auto mesh = batch.end(Tessellator::UploadMode::Buffered, label, SupplementaryFieldAutoGenerationMode{});
+    if (mesh.isValid()) {
+        mesh.renderMesh(
+            screen,
+            material,
+            emptyTexture,
+            0,
+            static_cast<uint>(vertices.size()),
+            OffscreenCaptureDescription{},
+            nullptr
+        );
     }
 }
 
@@ -336,8 +367,9 @@ void draw(LevelRendererPlayer&, BaseActorRenderContext& context) {
     }
     if (!active) return;
 
-    int const        localDim = local->getDimensionId();
-    Vec3 const       camRaw   = context.mImpl->mCameraPosition.get();
+    int const        localDim      = local->getDimensionId();
+    bool const       isFirstPerson = client.getOptions().getPlayerViewPerspective() == 0;
+    Vec3 const       camRaw        = context.mImpl->mCameraPosition.get();
     glm::dvec3 const camPos{camRaw.x, camRaw.y, camRaw.z};
     float const      frameAlpha = context.mFrameAlpha;
     double const     maxDistSq  = maxDist * maxDist;
@@ -365,6 +397,7 @@ void draw(LevelRendererPlayer&, BaseActorRenderContext& context) {
 
     for (Actor* actor : candidates) {
         if (!actor || actor->mRemoved || actor->getDimensionId() != localDim) continue;
+        if (isFirstPerson && actor == local) continue;
         if (!actor->isAlive() || actor->isDead() || actor->isSpectator()) continue;
         bool const isPlayer = actor->isPlayer();
         if (!isPlayer && !actor->hasCategory(ActorCategory::Mob)) continue;
@@ -380,24 +413,15 @@ void draw(LevelRendererPlayer&, BaseActorRenderContext& context) {
         glm::dvec3 const camDelta = worldActorPos - camPos;
         if (glm::dot(camDelta, camDelta) > maxDistSq) continue;
 
-        Vec3 const       headRaw = actor->getHeadPos();
-        glm::dvec3 const headPos{
-            double(headRaw.x) + interpDelta.x,
-            double(headRaw.y) + interpDelta.y,
-            double(headRaw.z) + interpDelta.z
-        };
-        if (actor == local) {
-            glm::dvec3 const headToCam = headPos - camPos;
-            if (glm::dot(headToCam, headToCam) < 0.6 * 0.6) continue;
-        }
-
         AABB const& aabb       = actor->getAABB();
+        Vec3 const  eyeRaw     = actor->getEyePos();
         bool const  isSneaking = actor->isSneaking();
         bool const  isCrawling = isPlayer && (aabb.max.y - aabb.min.y) < 1.0f;
-        // Translate into camera-relative space in double precision before constructing float vertices.
-        glm::dvec3 const relMin  = glm::dvec3{aabb.min.x, aabb.min.y, aabb.min.z} + interpDelta - camPos;
-        glm::dvec3 const relMax  = glm::dvec3{aabb.max.x, aabb.max.y, aabb.max.z} + interpDelta - camPos;
-        double const     relEyeY = headPos.y - camPos.y;
+        // Anchor eye height to the interpolated AABB bottom so rapid vertical velocity cannot compress the box.
+        double const     eyeHeight = double(eyeRaw.y) - double(aabb.min.y);
+        glm::dvec3 const relMin    = glm::dvec3{aabb.min.x, aabb.min.y, aabb.min.z} + interpDelta - camPos;
+        glm::dvec3 const relMax    = glm::dvec3{aabb.max.x, aabb.max.y, aabb.max.z} + interpDelta - camPos;
+        double const     relEyeY   = relMin.y + eyeHeight;
 
         auto const box = model::hitboxdebug::computeHeadshotBox(
             relMin,
@@ -409,7 +433,7 @@ void draw(LevelRendererPlayer&, BaseActorRenderContext& context) {
         );
         if (!box) continue;
 
-        glm::vec3 const inflate{0.002f, 0.0f, 0.002f};
+        glm::vec3 const inflate{0.01f, 0.0f, 0.01f};
         auto const      verts = model::hitboxdebug::boxWireframeVertices(box->min - inflate, box->max + inflate);
         headshotLines.insert(headshotLines.end(), verts.begin(), verts.end());
     }
@@ -499,38 +523,29 @@ void draw(LevelRendererPlayer&, BaseActorRenderContext& context) {
         }
     }
 
-    // Draw wireframes with selection_box (Position + currentShaderColor).
+    // Draw wireframes with debug (Position + Color, compatible with Arke & vanilla).
     if (hasLineMat) {
+        screen.currentShaderColor.color = mce::Color{1.0f, 1.0f, 1.0f, 1.0f};
+        screen.currentShaderColor.dirty = true;
+
         if (!headshotLines.empty()) {
-            screen.currentShaderColor.color = mce::Color{
-                model::hitboxdebug::HeadshotWireColor.r,
-                model::hitboxdebug::HeadshotWireColor.g,
-                model::hitboxdebug::HeadshotWireColor.b,
-                model::hitboxdebug::HeadshotWireColor.a
-            };
-            screen.currentShaderColor.dirty = true;
-            drawPositionBatch(
+            drawColorBatch(
                 screen,
                 *lineMat,
                 mce::PrimitiveMode::LineList,
                 headshotLines,
+                model::hitboxdebug::HeadshotWireColor,
                 "tacz hitbox debug headshots"
             );
         }
 
         if (!fullHitLines.empty()) {
-            screen.currentShaderColor.color = mce::Color{
-                model::hitboxdebug::HitCubeWireColor.r,
-                model::hitboxdebug::HitCubeWireColor.g,
-                model::hitboxdebug::HitCubeWireColor.b,
-                1.0f
-            };
-            screen.currentShaderColor.dirty = true;
-            drawPositionBatch(
+            drawColorBatch(
                 screen,
                 *lineMat,
                 mce::PrimitiveMode::LineList,
                 fullHitLines,
+                model::hitboxdebug::HitCubeWireColor,
                 "tacz hitbox debug hit lines"
             );
         }
@@ -542,19 +557,18 @@ void draw(LevelRendererPlayer&, BaseActorRenderContext& context) {
             auto const wire =
                 model::hitboxdebug::boxWireframeVertices(fm.center - halfWire, fm.center + halfWire);
             scratchLines.assign(wire.begin(), wire.end());
-            float const s                   = 0.35f + 0.65f * fm.fade;
-            screen.currentShaderColor.color = mce::Color{
-                model::hitboxdebug::HitCubeWireColor.r * s,
-                model::hitboxdebug::HitCubeWireColor.g * s,
-                model::hitboxdebug::HitCubeWireColor.b * s,
-                1.0f
-            };
-            screen.currentShaderColor.dirty = true;
-            drawPositionBatch(
+            float const s = 0.35f + 0.65f * fm.fade;
+            drawColorBatch(
                 screen,
                 *lineMat,
                 mce::PrimitiveMode::LineList,
                 scratchLines,
+                glm::vec4{
+                    model::hitboxdebug::HitCubeWireColor.r * s,
+                    model::hitboxdebug::HitCubeWireColor.g * s,
+                    model::hitboxdebug::HitCubeWireColor.b * s,
+                    1.0f
+                },
                 "tacz hitbox debug hit lines fading"
             );
         }

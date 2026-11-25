@@ -80,6 +80,7 @@
 #include "mc/world/level/block/BrightnessPair.h"
 #include "mc/world/level/block/actor/BlockActor.h"
 #include "mc/world/level/block/actor/BlockActorRendererId.h"
+#include "mc/world/level/block/actor/VanillaBlockActor.h"
 
 #include "client/gameplay/ClientShooter.h"
 #include "debug/RenderDebug.h"
@@ -331,13 +332,30 @@ std::shared_ptr<BedrockTextureData> uploadPbrCompanion(
 
 std::optional<pack::ResourceId> resolveWorkbenchBlockId(ItemStackBase const& item) {
     if (item.isNull()) return std::nullopt;
-    if (!gun::workbench::isGunSmithTableBlockName(item.getTypeName())) return std::nullopt;
+    auto const& typeName = item.getTypeName();
+    if (!gun::workbench::isWorkbenchBlockName(typeName)) return std::nullopt;
     if (item.mUserData && item.mUserData->contains("BlockId", Tag::String)) {
         if (auto id = pack::ResourceId::parse(static_cast<std::string const&>((*item.mUserData)["BlockId"]))) {
             return id;
         }
     }
-    return pack::ResourceId{"tacz", "gun_smith_table"};
+    return gun::workbench::defaultPackBlockIdForBlockName(typeName);
+}
+
+pack::ResourceId resolveWorldWorkbenchBlockId(
+    BlockActor const&            actor,
+    Block const&                 block,
+    pack::GunPackRegistry const& packs
+) {
+    auto const fallback = gun::workbench::defaultPackBlockIdForBlockName(block.getTypeName());
+    if (auto const* vanilla = dynamic_cast<VanillaBlockActor const*>(&actor)) {
+        if (vanilla->hasCustomName()) {
+            if (auto parsed = pack::ResourceId::parse(vanilla->getCustomName().mUnredactedString)) {
+                if (packs.block(*parsed)) return *parsed;
+            }
+        }
+    }
+    return fallback;
 }
 
 WorkbenchVisual* ensureVisualLocked(
@@ -584,11 +602,11 @@ bool renderWorldBlockActor(BaseActorRenderContext& context, BlockActor& actor, B
 
     BlockPos const pos   = actor.getPosition();
     Block const&   block = region.getBlock(pos);
-    if (!gun::workbench::isGunSmithTableBlockName(block.getTypeName())) return false;
+    if (!gun::workbench::isWorkbenchBlockName(block.getTypeName())) return false;
 
     auto const state = readTableState(block);
     if (state.part != 0) {
-        return true; // Head part is covered by the foot part's 2-block-wide GeoModel.
+        return true; // Head/upper part is covered by the root part's GeoModel.
     }
 
     auto& screen   = context.mScreenContext;
@@ -604,7 +622,8 @@ bool renderWorldBlockActor(BaseActorRenderContext& context, BlockActor& actor, B
     auto const      packs = TaczMod::getInstance().gunPacksSnapshot();
     if (!ensureScopeLocked(key, *packs)) return false;
 
-    auto* visual = ensureVisualLocked(client, screen, *textures, *packs, pack::ResourceId{"tacz", "gun_smith_table"}, true);
+    auto const blockId = resolveWorldWorkbenchBlockId(actor, block, *packs);
+    auto*      visual  = ensureVisualLocked(client, screen, *textures, *packs, blockId, true);
     if (!visual || !visual->mesh || visual->vertexCount == 0) return false;
 
     auto const* material = workbenchMaterialLocked(context.mItemInHandRenderer, client);
