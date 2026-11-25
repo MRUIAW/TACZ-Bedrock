@@ -1,6 +1,7 @@
 // Compile-time regression checks against the actual packet types in both mod targets.
 // Keep SDK-dependent headers out of the game-independent tacz-tests executable.
 #include "net/AmmoVisualPacket.h"
+#include "net/BulletDebugHitPacket.h"
 #include "net/BulletHolePacket.h"
 #include "net/BulletPacket.h"
 #include "net/GunPackets.h"
@@ -34,6 +35,7 @@ static_assert(BulletPacket::Side == PacketSide::Client && !BulletPacket::Optiona
 static_assert(BulletPlacementPacket::Side == PacketSide::Client && !BulletPlacementPacket::Optional);
 static_assert(BulletHolePacket::Side == PacketSide::Client && !BulletHolePacket::Optional);
 static_assert(AmmoVisualPacket::Side == PacketSide::Client && !AmmoVisualPacket::Optional);
+static_assert(BulletDebugHitPacket::Side == PacketSide::Client && BulletDebugHitPacket::Optional);
 static_assert(HitFeedbackPacket::Side == PacketSide::Client && !HitFeedbackPacket::Optional);
 static_assert(ReloadGunPacksPacket::Side == PacketSide::Client && ReloadGunPacksPacket::Optional);
 static_assert(UnloadRequestPacket::Side == PacketSide::Server && UnloadRequestPacket::Optional);

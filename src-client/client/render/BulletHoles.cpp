@@ -44,6 +44,7 @@
 #include "mc/world/level/block/BrightnessPair.h"
 #include "mc/world/level/block/actor/BlockActorRendererId.h"
 #include "client/gameplay/ClientShooter.h"
+#include "client/render/HitboxDebug.h"
 #include "model/RenderResourceKey.h"
 #include "native/BulletHole.h"
 #include "net/BulletHolePacket.h"
@@ -307,6 +308,7 @@ LL_TYPE_INSTANCE_HOOK(HoleEffects,ll::memory::HookPriority::Normal,LevelRenderer
     origin(context);
     if (!shooter::worldToken() || !shooter::ownsClient(&context.mClientInstance)) return;
     ammo::draw(*this,context);
+    hitboxdebug::draw(*this,context);
     std::lock_guard lock(mutex);
     if (!state.enabled) return;
     try { draw(context); }
@@ -331,8 +333,9 @@ LL_TYPE_INSTANCE_HOOK(HolePacksChanged,ll::memory::HookPriority::Normal,ClientIn
     origin(definitions);
 }
 } // namespace
-void clear() { ammo::clear(); std::lock_guard lock(mutex); clearLocked("world/resource reload"); }
+void clear() { ammo::clear(); hitboxdebug::clear(); std::lock_guard lock(mutex); clearLocked("world/resource reload"); }
 void tick() {
+    hitboxdebug::tick();
     if (!shooter::worldToken()) return;
     auto client=ll::service::getClientInstance();
     if (!client || !shooter::ownsClient(&*client)) return;
@@ -351,6 +354,7 @@ void tick() {
 }
 void enable() {
     configure(); state.enabled=true;
+    hitboxdebug::enable();
     effectsHook=HoleEffects::hook()==0; packsHook=HolePacksChanged::hook()==0;
     if (!effectsHook || !packsHook) {
         state.enabled=false;
@@ -361,5 +365,6 @@ void disable() {
     if (effectsHook) HoleEffects::unhook(); if (packsHook) HolePacksChanged::unhook();
     effectsHook=packsHook=false;
     std::lock_guard lock(mutex); clearLocked("disable"); state.enabled=false;
+    hitboxdebug::disable();
 }
 } // namespace tacz::client::holes

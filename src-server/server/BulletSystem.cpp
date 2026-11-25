@@ -62,6 +62,7 @@
 #include "mc/legacy/ActorRuntimeID.h"
 #include "server/AmmoHitBlockEvent.h"
 #include "native/BulletHole.h"
+#include "net/BulletDebugHitPacket.h"
 #include "net/BulletHolePacket.h"
 #include "nbt/GunItem.h"
 #include "ll/api/event/EventBus.h"
@@ -177,6 +178,22 @@ void sendRemoval(Level& level, Bullet const& b,bool moved) {
     for (auto id : b.viewers) if (auto* viewer = level.fetchEntity(id, false); viewer && viewer->isPlayer())
         net::BulletPacket{m}.sendTo(*static_cast<Player*>(viewer));
 }
+
+void sendDebugHit(Level& level, int dimension, glm::dvec3 pos, bool entityHit, bool headshot) {
+    if (level.isClientSide()) return;
+    net::BulletDebugHitPacket const packet(
+        model::hitboxdebug::HitMessage{dimension, pos, entityHit, headshot}
+    );
+    level.forEachPlayer([&](Player& player) {
+        if (player.getDimensionId() != dimension) return true;
+        auto const playerPos = player.getPosition();
+        glm::dvec3 const delta{playerPos.x - pos.x, playerPos.y - pos.y, playerPos.z - pos.z};
+        if (glm::dot(delta, delta) <= 128.0 * 128.0) {
+            packet.sendTo(player);
+        }
+        return true;
+    });
+}
 void experimentSummary(Bullet& b, char const* reason) {
     if (!b.experimentDiagnostic) return;
     logger().info("[bullet-exp-server-summary] serial={} ticks={} placements={} endpoint=({:.6f},{:.6f},{:.6f}) reason={}",
@@ -290,6 +307,7 @@ void dispatchBlockHits(
         auto* actor = level.fetchEntity(b.entity, false);
         if (!actor || actor->mRemoved || actor->getDimensionId() != b.dimension) continue;
         placeBullet(*actor, b, true);
+        sendDebugHit(level, b.dimension, hit.hole.hit, false, false);
         auto& region = actor->getDimensionBlockSource();
         bool wasTarget = false;
         if (region.hasChunksAt(hit.blockPos, 0, false)) {
@@ -494,6 +512,7 @@ bool tick(
     auto end      = hitBlock ? toGlm(blockHit.mPos) : to;
 
     for (auto const& hit : findEntityHits(region, *actor, shooter, from, end, b)) {
+        sendDebugHit(actor->getLevel(), b.dimension, hit.pos, true, hit.headshot);
         if (b.explosive) {
             queueExplosion(b,hit.pos,pending,hit.actor->getOrCreateUniqueID(),hit.headshot);
             reason="explosion entity";
