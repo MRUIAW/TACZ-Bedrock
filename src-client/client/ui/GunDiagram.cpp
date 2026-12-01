@@ -12,6 +12,7 @@
 #include "mc/deps/core/string/HashedString.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/ui/RefitSounds.h"
+#include "config/RuntimeConfig.h"
 #include "mod/TaczMod.h"
 #include "model/GunDiagram.h"
 #include "pack/GunDiagramInputs.h"
@@ -67,14 +68,29 @@ std::string tr(std::string const& key, std::string const& locale) {
 
 void rebuild(Held const& held, std::string const& locale) {
     auto const& packs = TaczMod::getInstance().gunPacks();
+    auto const  srvCfg = config::activeServerConfig();
     auto mode = shooter::displayedFireMode(held.state.gunId, held.slot, held.state.fireMode);
     std::string signature = held.state.gunId.toString() + "|" + locale + "|" + std::to_string(packs.generation())
-        + "|" + std::to_string(mode ? static_cast<int>(*mode) : -1) + "|" + (held.state.barrel ? "B" : "-");
+        + "|" + std::to_string(mode ? static_cast<int>(*mode) : -1) + "|" + (held.state.barrel ? "B" : "-")
+        + "|" + std::to_string(srvCfg.globalBulletSpeedModifier)
+        + "|" + std::to_string(srvCfg.damageBaseMultiplier)
+        + "|" + std::to_string(srvCfg.armorIgnoreBaseMultiplier)
+        + "|" + std::to_string(srvCfg.headShotBaseMultiplier);
     for (auto const& id : held.state.attachments) signature += "|" + id;
     if (signature == cached.signature) return;
     cached = {};
     cached.signature = std::move(signature);
-    cached.panel = gd::panel(pack::gunDiagramInputs(packs, held.entry.data, held.state.attachments, mode, held.state.barrel));
+    cached.panel = gd::panel(pack::gunDiagramInputs(
+        packs,
+        held.entry.data,
+        held.state.attachments,
+        mode,
+        held.state.barrel,
+        static_cast<float>(srvCfg.globalBulletSpeedModifier),
+        static_cast<float>(srvCfg.damageBaseMultiplier),
+        static_cast<float>(srvCfg.armorIgnoreBaseMultiplier),
+        static_cast<float>(srvCfg.headShotBaseMultiplier)
+    ));
     cached.fireTitle = tr(cached.panel.fireTitleKey, locale);
     cached.fireMode = tr(cached.panel.fireModeKey, locale);
     for (auto const& row : cached.panel.rows) cached.titles.push_back(tr(row.titleKey, locale));

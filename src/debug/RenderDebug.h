@@ -32,4 +32,7 @@ inline std::atomic<int> bulletMoveMode{0};
 // Multiplies bullet speed, gravity and life stay as in the pack; < 1 gives slow motion.
 inline std::atomic<float> bulletSpeedScale{1.0f};
 
+// Global /tacz debug mode toggle (melee range particles, synced from server).
+inline std::atomic<bool> debugMode{false};
+
 } // namespace tacz::debug

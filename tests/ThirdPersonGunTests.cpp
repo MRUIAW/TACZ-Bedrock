@@ -22,6 +22,7 @@
 #include "model/ItemFrameTransform.h"
 #include "model/PackItemTransforms.h"
 #include "model/RigidGunModel.h"
+#include "model/TaczBlocks.h"
 #include "model/ThirdPersonPose.h"
 #include "model/ThirdPersonTransform.h"
 #include "pack/AttachmentAssets.h"
@@ -1176,4 +1177,52 @@ TEST_CASE("SlungBodyPose crawling and swimming match Bedrock prone transform in 
     auto const hudCrawling = hudRoot * model::layerGunShowInModelSpace(crawlPose, hk416dOffhand.pos, hk416dOffhand.rotate, hk416dOffhand.scale);
     checkFinitePlacement(hudCrawling);
     CHECK(hudCrawling[3].y < hudUpright[3].y);
+}
+
+TEST_CASE("2D attachment and ammo icon placements center at slot and hand anchors without Y offset") {
+    auto xformPoint = [](glm::mat4 const& m, glm::vec3 p) {
+        glm::vec4 const v = m * glm::vec4{p, 1.f};
+        return glm::vec3{v.x, v.y, v.z};
+    };
+    auto checkNear = [](glm::vec3 a, glm::vec3 b, float eps = 1e-5f) {
+        CHECK(std::abs(a.x - b.x) < eps);
+        CHECK(std::abs(a.y - b.y) < eps);
+        CHECK(std::abs(a.z - b.z) < eps);
+    };
+
+    // buildItemIconGeoModel centers at (0, 1.0, 0); 3D item bases center at (0, 1.5, 0).
+    checkNear(xformPoint(model::slotIconBasis(), {0.f, 1.f, 0.f}), {0.f, 0.f, 0.f});
+    checkNear(xformPoint(model::thirdPersonHandBasis(), {0.f, 1.5f, 0.f}), {0.f, 0.f, 0.f});
+
+    // Display slot fixed icon alignment eliminates the +0.25 block (+1 slot) vertical offset.
+    auto const slotWorld =
+        model::blocks::displaySlotWorldMatrix("north", model::blocks::PegboardShape::Straight, 0, 0);
+    glm::vec3 const iconSlotPos = xformPoint(slotWorld * model::fixedSlotIconPlacement(), {0.f, 1.f, 0.f});
+    glm::vec3 const meshSlotPos = xformPoint(slotWorld * model::fixedAttachmentPlacement(), {0.f, 1.5f, 0.f});
+    checkNear(iconSlotPos, meshSlotPos);
+    glm::vec3 const buggyIconPos = xformPoint(slotWorld * model::fixedAttachmentPlacement(), {0.f, 1.f, 0.f});
+    CHECK(buggyIconPos.y - iconSlotPos.y == doctest::Approx(0.25f).epsilon(1e-5f));
+
+    // First-person, third-person, and ground icon placements match 3D anchor centers.
+    checkNear(
+        xformPoint(model::firstPersonAttachmentIconPlacement(), {0.f, 1.f, 0.f}),
+        xformPoint(model::firstPersonAttachmentPlacement(), {0.f, 1.5f, 0.f})
+    );
+    checkNear(
+        xformPoint(model::firstPersonAmmoIconPlacement(), {0.f, 1.f, 0.f}),
+        xformPoint(model::firstPersonAmmoPlacement(), {0.f, 1.5f, 0.f})
+    );
+    auto const align = model::defaultThirdPersonHandAlignment();
+    checkNear(
+        xformPoint(model::thirdPersonAttachmentIconPlacement(align), {0.f, 1.f, 0.f}),
+        xformPoint(model::thirdPersonAttachmentPlacement(align), {0.f, 1.5f, 0.f})
+    );
+    checkNear(
+        xformPoint(model::groundAttachmentIconPlacement(), {0.f, 1.f, 0.f}),
+        xformPoint(model::groundAttachmentPlacement(), {0.f, 1.5f, 0.f})
+    );
+    std::optional<std::array<float, 3>> const ammoTpScale{{0.55f, 0.55f, 0.55f}};
+    std::optional<std::array<float, 3>> const ammoGroundScale{{0.5f, 0.5f, 0.5f}};
+    checkFinitePlacement(model::thirdPersonAmmoIconPlacement(ammoTpScale, align));
+    checkFinitePlacement(model::groundAmmoIconPlacement(ammoGroundScale));
 }

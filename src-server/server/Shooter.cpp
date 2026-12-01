@@ -1,18 +1,25 @@
 #include "server/Shooter.h"
+#include "config/RuntimeConfig.h"
 #include "server/InventoryWatch.h"
+#include "mc/server/commands/CommandPermissionLevel.h"
 #include "server/Melee.h"
 #include "net/MeleePackets.h"
 #include "events/GunMeleeEvent.h"
 #include "debug/InventoryWatch.h"
+#include "debug/RenderDebug.h"
 #include "server/HitInput.h"
 #include "server/CrawlProbe.h"
 
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 #include <type_traits>
@@ -42,13 +49,18 @@
 #include "mc/entity/components/PlayerChangeDimensionRequestComponent.h"
 #include "mc/server/ServerPlayer.h"
 #include "mc/world/actor/Actor.h"
+#include "mc/world/actor/ActorCategory.h"
 #include "mc/world/actor/Mob.h"
 #include "mc/world/actor/player/Player.h"
+#include "mc/world/level/BlockSource.h"
+#include "mc/world/phys/AABB.h"
 #include "mc/world/actor/player/Inventory.h"
 #include "mc/entity/components/ActorEquipmentComponent.h"
 #include "mc/world/SimpleContainer.h"
 #include "mc/world/level/Level.h"
 #include "mc/deps/nbt/CompoundTag.h"
+#include "mc/deps/nbt/ListTag.h"
+#include "mc/deps/nbt/StringTag.h"
 #include "mc/world/attribute/AttributeInstance.h"
 #include "mc/world/attribute/AttributeModifier.h"
 #include "mc/world/attribute/MutableAttributeWithContext.h"
@@ -90,6 +102,19 @@ uint64_t meleeWorld=1, nextMeleeAction=0;
 gun::melee::ActionClock meleeClock;
 uint64_t meleeAcceptTick=UINT64_MAX;
 unsigned meleeAccepts=0;
+std::atomic<bool> shootNetworkCheckEnabled{true};
+std::atomic<bool> shootCooldownCheckEnabled{true};
+size_t shooterServerConfigListenerId{0};
+
+void applyServerChecksConfig(model::config::ServerGameplayConfig const& cfg) {
+    shootNetworkCheckEnabled.store(cfg.serverShootNetworkCheck, std::memory_order_release);
+    shootCooldownCheckEnabled.store(cfg.serverShootCooldownCheck, std::memory_order_release);
+    debug::debugMode.store(cfg.debugMode, std::memory_order_release);
+}
+
+void loadServerConfigFromDisk() {
+    applyServerChecksConfig(config::serverConfig());
+}
 
 ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 
@@ -289,7 +314,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     api.fireMode       = item.fireMode;
     api.attachmentRpm  = rpmOf(item, entry.data);
     api.needCheckAmmo  = !player.isCreative();
-    api.consumesAmmo   = true; // TACZ GunConfig.CREATIVE_PLAYER_CONSUME_AMMO default
+    api.consumesAmmo   = !player.isCreative() || config::serverConfig().creativePlayerConsumeAmmo;
     api.reloadState    = s.reloadState;
     api.nowMs          = serverNowMs();
     api.reloadTimeMs   = s.reloadStartedMs < 0 ? 0 : api.nowMs - s.reloadStartedMs;
@@ -361,7 +386,10 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         a.dummyAmmo = context->item.dummyAmmo;
         a.fireMode = context->item.fireMode;
         a.attachmentRpm = rpmOf(context->item, *a.data);
-        if (p) a.needCheckAmmo = !p->isCreative();
+        if (p) {
+            a.needCheckAmmo = !p->isCreative();
+            a.consumesAmmo  = !p->isCreative() || config::serverConfig().creativePlayerConsumeAmmo;
+        }
         if (auto found = states.find(key); found != states.end()) {
             auto const& state = found->second;
             a.reloadState = state.reloadState;
@@ -393,22 +421,29 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         if (!p) return {};
         // ModernKineticGunScriptAPI:128-151: select before creating the cycle,
         // retain its result through burst callbacks; a later shootOnce prepares again.
+        bool const airborneHip = config::serverConfig().useHipFireInaccuracyWhileAirborne && !p->isOnGround();
         auto inaccuracy = gun::authInputInaccuracy(hitinput::snapshot(*p), *a.data, a.fireMode,
-            model::fullyAimed(a.aimingProgress), p->isSneaking(), a.heat.amount,
-            gun::nativeCrawl(p->isCrawling(), p->isSwimming()),[&](auto type,float base) {
-                return pack::attachmentInaccuracy(TaczMod::getInstance().gunPacks(),*a.data,context->item.attachments,type,base);
+            airborneHip ? false : model::fullyAimed(a.aimingProgress),
+            airborneHip ? false : p->isSneaking(),
+            a.heat.amount,
+            airborneHip ? false : gun::nativeCrawl(p->isCrawling(), p->isSwimming()),
+            [&](auto type, float base) {
+                return pack::attachmentInaccuracy(TaczMod::getInstance().gunPacks(), *a.data, context->item.attachments, type, base);
             });
         // HeldContext owns a refcounted GunPackRegistry snapshot, and onPackReload()
         // resets logic and bumps selectionGeneration so retired data stays valid.
         auto const* data = a.data;
-        return [key, context, data, mode = a.fireMode, inaccuracy, consume] {
-            return fireRound(key, context, *data, mode, inaccuracy, consume);
+        bool const effectiveConsume = consume && (!p->isCreative() || config::serverConfig().creativePlayerConsumeAmmo);
+        return [key, context, data, mode = a.fireMode, inaccuracy, effectiveConsume] {
+            return fireRound(key, context, *data, mode, inaccuracy, effectiveConsume);
         };
     };
     return api;
 }
 
 void stopReload(Player& player, ShooterState& s, char const* why);
+void applyMovement(Player& player, std::optional<float> amount);
+void applyWeight(Player& player, std::optional<float> weight);
 
 void applySprintPolicy(Player& player, ShooterState& s) {
     bool valid = player.isAlive() && !player.isDead() && !player.isSpectator()
@@ -434,11 +469,30 @@ void observeSelection(Player& player, ShooterState& s) {
     // used by actions, but publication always waits for the next shooter tick.
     if (s.observedDimension && *s.observedDimension != dimension) {
         bullet::resetTracer(player);
-        // Retire delayed cycles as well as charge/input on a dimension change.
+        // Retire delayed cycles, ongoing reload/bolt/aim, sprint/melee timers, and script tasks on dimension change.
         ++s.selectionGeneration;
-        if (logic) logic->cancelShots(keyOf(player));
+        stopReload(player, s, "dimension");
+        s.isBolting       = false;
+        s.boltTimestamp   = -1;
+        s.isAiming        = false;
+        s.aimingProgress  = 0.0f;
+        s.aimingTimestamp = serverNowMs();
+        s.lastShot.reset();
+        s.previousShot = -1;
+        s.sprintTimeS  = 0.0f;
+        s.sprintTimestamp.reset();
+        s.shootSprintIntent = {};
+        s.melee             = {};
+        if (logic) {
+            logic->cancelShots(keyOf(player));
+            logic->clearTasks(keyOf(player));
+            logic->clearScriptData(keyOf(player));
+        }
         s.charge.clear();
         s.chargeActive = false;
+        applyMovement(player, {});
+        applyWeight(player, {});
+        applySprintPolicy(player, s);
         // Scope bind discards old-dimension input, but preserves any fresh input
         // already captured in the new dimension before this observation.
         (void)hitinput::snapshot(player);
@@ -713,13 +767,21 @@ bool recoilSameDimension(Player& player, int dimension) {
         && !player.getEntityContext().tryGetComponent<PlayerChangeDimensionRequestComponent>();
 }
 
-void applyRecoilPush(Player& player, pack::GunData const& data, gun::RoundAim const& aim) {
-    if (!data.recoilPush) return;
+void applyRecoilPush(
+    Player&                          player,
+    pack::GunData const&             data,
+    gun::InstalledAttachments const& installed,
+    gun::RoundAim const&             aim
+) {
+    auto const& packs      = TaczMod::getInstance().gunPacks();
+    auto const  recoilPush = pack::attachmentRecoilPush(packs, data, installed);
+    if (!recoilPush) return;
+    int const bulletAmount = pack::attachmentBulletAmount(packs, data, installed);
     auto before = player.getPosDelta();
     bool passenger = player.getVehicle() != nullptr;
-    auto push = gun::recoilPushMotion(data.recoilPush,
+    auto push = gun::recoilPushMotion(recoilPush,
         {player.isPlayer(), passenger, player.isOnGround(), player.isSneaking(), player.isCrawling(), player.isSwimming()},
-        data.bullet.bulletAmount, aim.direction, {before.x, before.y, before.z});
+        bulletAmount, aim.direction, {before.x, before.y, before.z});
     if (!push) return;
     auto const& after = push->velocity;
     auto dimension = static_cast<int>(player.getDimensionId());
@@ -788,16 +850,18 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
         context->item = *refreshed;
     }
     auto round = bullet::roundAim(player); // exactly one unspread aim/input snapshot per cycle
-    applyRecoilPush(player, data, round.aim);
+    applyRecoilPush(player, data, context->item.attachments, round.aim);
     // Synchronous same-VM calls; only numeric offsets cross into BulletSystem.
     // Capture cycle rotation once above and retain preparation-time inaccuracy.
     gun::CycleSpread spread;
+    auto entry = gunEntry(item->gunId);
+    if (!entry) return false;
     if (data.script) {
         auto found = states.find(key);
         if (found == states.end()) return false;
-        auto api = scriptApi(player, context->item, *gunEntry(item->gunId), found->second);
+        auto api = scriptApi(player, context->item, *entry, found->second);
         gun::SpreadBudget budget;
-        int pellets = std::max(data.bullet.bulletAmount, 1);
+        int pellets = pack::attachmentBulletAmount(TaczMod::getInstance().gunPacks(), data, context->item.attachments);
         for (int i = 0; i < pellets; ++i) {
             auto result = gunLogic().calcSpread(api, i, inaccuracy.value, budget);
             if (result.status == gun::SpreadStatus::Error) { spread.failed = true; break; }
@@ -807,6 +871,111 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
         if (!player.isAlive() || player.isDead() || !sameHold(key, *context)) return false;
     }
     bullet::fire(player, item->gunId, data, mode, inaccuracy, round, data.script ? &spread : nullptr);
+    if (!spread.failed) {
+        auto const& packs = TaczMod::getInstance().gunPacks();
+        auto const& serverCfg = config::serverConfig();
+        bool const silenced = pack::attachmentUseSilenceSound(packs, data, context->item.attachments);
+        int const soundDist = pack::attachmentBroadcastSoundDistance(
+            packs, data, context->item.attachments, serverCfg.defaultGunFireSoundDistance);
+        if (soundDist > 0 && !player.isSilent()) {
+            auto const pos = player.getHeadPos();
+            auto const dim = player.getDimensionId();
+            double const maxSq = static_cast<double>(soundDist) * static_cast<double>(soundDist);
+            auto const displayId = context->item.displayId
+                ? *context->item.displayId
+                : entry->index.display.value_or(pack::ResourceId{"tacz", "default"});
+            thread_local std::mt19937 soundRng{std::random_device{}()};
+            float const pitch = 0.9f + std::uniform_real_distribution<float>(0.0f, 0.125f)(soundRng);
+            char const* const soundName = gun::shootSoundKey(silenced, true);
+            std::string const gunIdStr = item->gunId.toString();
+            std::string const displayIdStr = displayId.toString();
+            uint64_t const shooterRid = player.getRuntimeID().rawID;
+            player.getLevel().forEachPlayer([&](Player& other) {
+                if (&other == &player || other.getDimensionId() != dim) return true;
+                auto const op = other.getPosition();
+                double const dx = op.x - pos.x;
+                double const dy = op.y - pos.y;
+                double const dz = op.z - pos.z;
+                if (dx * dx + dy * dy + dz * dz < maxSq) {
+                    net::ServerSoundPacket{
+                        shooterRid, gunIdStr, displayIdStr, soundName, 0.8f, pitch, soundDist, pos.x, pos.y, pos.z
+                    }.sendTo(other);
+                }
+                return true;
+            });
+            if (serverCfg.enableGunSoundAnger && !silenced && !player.isCreative() && !player.isSpectator()) {
+                float const fireMult = std::max(0.0f, data.fireSound.fireMultiplier);
+                int const   neutralR = std::clamp(
+                    gun::roundToInt(static_cast<double>(serverCfg.defaultGunSoundNeutralMobAngerDistance) * fireMult),
+                    0,
+                    64
+                );
+                int const   hostileR = std::clamp(
+                    gun::roundToInt(static_cast<double>(serverCfg.defaultGunSoundHostileMobAngerDistance) * fireMult),
+                    0,
+                    64
+                );
+                float const r = static_cast<float>(std::max(neutralR, hostileR));
+                if (r > 0.0f) {
+                    AABB const angerBox{
+                        Vec3{pos.x - r, pos.y - r, pos.z - r},
+                        Vec3{pos.x + r, pos.y + r, pos.z + r},
+                    };
+                    double const neutralMaxSq = static_cast<double>(neutralR) * static_cast<double>(neutralR);
+                    double const hostileMaxSq = static_cast<double>(hostileR) * static_cast<double>(hostileR);
+                    auto isNeutralMob = [](Actor const& actor) {
+                        if (actor.isTame() || actor.getOwnerId() != ActorUniqueID::INVALID_ID()) return false;
+                        std::string const& t = actor.getTypeName();
+                        return t == "minecraft:wolf" || t == "minecraft:iron_golem" || t == "minecraft:bee"
+                            || t == "minecraft:polar_bear" || t == "minecraft:panda" || t == "minecraft:llama"
+                            || t == "minecraft:trader_llama" || t == "minecraft:piglin" || t == "minecraft:zombie_pigman"
+                            || t == "minecraft:enderman" || t == "minecraft:spider" || t == "minecraft:cave_spider"
+                            || t == "minecraft:dolphin" || t == "minecraft:goat";
+                    };
+                    auto isPlayerCreatedIronGolem = [](Actor const& actor) {
+                        if (actor.getTypeName() != "minecraft:iron_golem") return false;
+                        CompoundTag tag;
+                        if (!actor.save(tag) || !tag.contains("definitions", Tag::List)) return false;
+                        auto const& list          = tag["definitions"].get<ListTag>();
+                        bool        playerCreated = false;
+                        for (auto const& elem : list) {
+                            if (!elem || elem->getId() != Tag::String) continue;
+                            std::string const& def = static_cast<StringTag const&>(*elem);
+                            if (def == "+minecraft:player_created") {
+                                playerCreated = true;
+                            } else if (def == "-minecraft:player_created" || def == "+minecraft:village_created") {
+                                playerCreated = false;
+                            }
+                        }
+                        return playerCreated;
+                    };
+                    int angered = 0;
+                    for (Actor* candidate : player.getDimensionBlockSource().fetchEntities(&player, angerBox, false, false)) {
+                        if (!candidate || candidate->mRemoved || candidate->isDead() || !candidate->isAlive()) continue;
+                        if (!candidate->hasCategory(ActorCategory::Mob)) continue;
+                        if (candidate->hasCategory(ActorCategory::NonTargetable)) continue;
+                        if (candidate->mTargetId.get() != ActorUniqueID::INVALID_ID()) continue;
+                        if (!candidate->canAttack(player) || static_cast<Mob*>(candidate)->isAlliedTo(&player)) continue;
+                        if (isPlayerCreatedIronGolem(*candidate)) continue;
+                        bool const neutral = isNeutralMob(*candidate);
+                        bool const hostile = !neutral && candidate->hasCategory(ActorCategory::Monster);
+                        if (!neutral && !hostile) continue;
+                        double const limitSq = neutral ? neutralMaxSq : hostileMaxSq;
+                        if (limitSq <= 0.0) continue;
+                        auto const   mp = candidate->getPosition();
+                        double const dx = mp.x - pos.x;
+                        double const dy = mp.y - pos.y;
+                        double const dz = mp.z - pos.z;
+                        if (dx * dx + dy * dy + dz * dz <= limitSq) {
+                            if (neutral) candidate->setLastHurtByPlayer(&player);
+                            static_cast<Mob*>(candidate)->setTarget(&player);
+                            if (++angered >= 64) break;
+                        }
+                    }
+                }
+            }
+        }
+    }
     return !spread.failed;
 }
 
@@ -826,14 +995,15 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
     if (chargeData && !s.charge.accepts(chargeSequence)) return "NOT_CHARGED";
     if (drawing(s, *entry)) return "IS_DRAWING";
     if (gunLogic().pendingShots(keyOf(player))) return "COOL_DOWN";
-    if (gun::serverCooldownMs(data, item->fireMode, timestamp, s.lastShot, item->heat.value_or(gun::HeatState{}).amount, rpmOf(*item, data)) > 0) return "COOL_DOWN";
+    if (shootCooldownCheckEnabled.load(std::memory_order_relaxed)
+        && gun::serverCooldownMs(data, item->fireMode, timestamp, s.lastShot, item->heat.value_or(gun::HeatState{}).amount, rpmOf(*item, data)) > 0) return "COOL_DOWN";
 
     // TACZ SERVER_SHOOT_NETWORK_V: the client clock must stay within -300 / +300 ms + 2 ticks of
     // the server's. A jump re-syncs the offset and drops this pull.
     int64_t now = serverNowMs();
     if (!s.clockOffset) s.clockOffset = now - timestamp;
     int64_t alpha = now - *s.clockOffset - timestamp;
-    if (alpha < -300 || alpha > 300 + 100) {
+    if (shootNetworkCheckEnabled.load(std::memory_order_relaxed) && (alpha < -300 || alpha > 300 + 100)) {
         s.clockOffset = now - timestamp;
         return "NETWORK_FAIL";
     }
@@ -841,25 +1011,29 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
     if (gun::boltBlocksAction(s.isBolting)) return "IS_BOLTING";
     if (gun::sprintBlocksShot(s.sprintTimeS)) return "IS_SPRINTING";
 
+    bool const creativeConsume = config::serverConfig().creativePlayerConsumeAmmo;
+    bool const shouldConsumeAmmo = !player.isCreative() || creativeConsume;
     gun::GunAmmo ammo{item->ammo, item->barrel};
     if (data.heat && item->heat && item->heat->locked && gun::availableRounds(*data.bolt, ammo) > 0) return "OVERHEATED";
-    auto dummyBefore = item->dummyAmmo;
-    auto check = data.reload.type == pack::FeedType::Inventory
-        ? gun::prepareInventoryShot(*data.bolt, ammo, nbt::gunReserve(player, *item, data, !player.isCreative()) > 0,
-            [&](int n) { return nbt::extractGunReserve(player, *item, data, n, !player.isCreative()); })
-        : gun::prepareShot(*data.bolt, ammo);
-    switch (check) {
-    case gun::ShotCheck::NoAmmo:
-        return "NO_AMMO";
-    case gun::ShotCheck::NeedBolt:
-        return "NEED_BOLT";
-    case gun::ShotCheck::Ok:
-        break;
-    }
-    if (ammo.magazine != item->ammo || ammo.barrel != item->barrel || dummyBefore != item->dummyAmmo) {
-        item->ammo   = ammo.magazine;
-        item->barrel = ammo.barrel;
-        nbt::writeSelectedGun(player, *item);
+    if (shouldConsumeAmmo) {
+        auto dummyBefore = item->dummyAmmo;
+        auto check = data.reload.type == pack::FeedType::Inventory
+            ? gun::prepareInventoryShot(*data.bolt, ammo, nbt::gunReserve(player, *item, data, !player.isCreative()) > 0,
+                [&](int n) { return nbt::extractGunReserve(player, *item, data, n, !player.isCreative()); })
+            : gun::prepareShot(*data.bolt, ammo);
+        switch (check) {
+        case gun::ShotCheck::NoAmmo:
+            return "NO_AMMO";
+        case gun::ShotCheck::NeedBolt:
+            return "NEED_BOLT";
+        case gun::ShotCheck::Ok:
+            break;
+        }
+        if (ammo.magazine != item->ammo || ammo.barrel != item->barrel || dummyBefore != item->dummyAmmo) {
+            item->ammo   = ammo.magazine;
+            item->barrel = ammo.barrel;
+            nbt::writeSelectedGun(player, *item);
+        }
     }
 
     s.previousShot = s.lastShot.value_or(-1);
@@ -931,6 +1105,7 @@ char const* handleReload(Player& player) {
         return "SCRIPT_REFUSED";
     }
     s.charge.clear(); // LocalPlayerReload clears charge only after reload actually starts
+    if (data.forceAimExitOnReload) s.isAiming = false;
     // Error is not success, but Java's exception skips the reset above: keep
     // the initialized state/timestamp so tick_reload can run on following ticks.
     logger().info(
@@ -1042,6 +1217,7 @@ char const* handleBolt(Player& player) {
         logger().info("[bolt] {} start_bolt returned false", player.getRealName());
         return nullptr;
     }
+    if (entry->data.forceAimExitOnBolt) s.isAiming = false;
     logger().info("[bolt] {} started {}", player.getRealName(), item->gunId.toString());
     return nullptr;
 }
@@ -1156,7 +1332,8 @@ void applyMovement(Player& player, std::optional<float> amount) {
 // LivingEntitySpeedModifier: the held gun's weight slows the holder by -0.015 * weight of the base speed.
 void applyWeight(Player& player, std::optional<float> weight) {
     std::optional<float> amount;
-    if (weight) amount = *weight * static_cast<float>(-gun::WeightSpeedMultiplier);
+    double const factor = config::serverConfig().weightSpeedMultiplier;
+    if (weight && factor > 0.0) amount = *weight * static_cast<float>(-factor);
     setSpeedModifier(player, weightModifierId(), "TACZ gun weight", amount, AttributeModifierOperation::OperationMultiplyBase);
 }
 void tickAim(Player& player, ShooterState& s) {
@@ -1190,13 +1367,8 @@ void tickSprint(Player& player, ShooterState& s) {
         entry ? std::optional{entry->data.sprintTime} : std::nullopt, player.isSprinting(), player.isSneaking());
 }
 
-void publishShooterData(Player& player, ShooterState& s) {
+gun::sync::Snapshot buildSnapshot(Player& player, ShooterState& s) {
     observeUnloadScope(player, s);
-    auto runtimeId = player.getRuntimeID().rawID;
-    if (s.publishedRuntimeId != runtimeId) {
-        s.syncBaseline = {};
-        s.publishedRuntimeId = runtimeId;
-    }
     gun::sync::Snapshot snapshot;
     auto item = nbt::readGun(player.getSelectedItem());
     auto entry = item ? gunEntry(item->gunId) : nullptr;
@@ -1227,6 +1399,16 @@ void publishShooterData(Player& player, ShooterState& s) {
     snapshot.set({gun::sync::Key::UnloadIdentity, item && data
         ? gun::heatIdentity(item->gunId, player.getSelectedItemSlot()) : int64_t{0}});
     snapshot.set({gun::sync::Key::UnloadScope, static_cast<int64_t>(s.unloadScope)});
+    return snapshot;
+}
+
+void publishShooterData(Player& player, ShooterState& s) {
+    auto runtimeId = player.getRuntimeID().rawID;
+    if (s.publishedRuntimeId != runtimeId) {
+        s.syncBaseline = {};
+        s.publishedRuntimeId = runtimeId;
+    }
+    auto snapshot = buildSnapshot(player, s);
     char const* fullReason = nullptr;
     {
         std::lock_guard lock(syncQueueMutex);
@@ -1235,11 +1417,20 @@ void publishShooterData(Player& player, ShooterState& s) {
             pendingFullSync.erase(found);
         }
     }
-    // SyncedEntityDataEvent.java:54-65: full self sync is independent of dirty
-    // publication. StartTracking initialization is explicitly deferred to stage 8.
     if (fullReason) {
         auto full = gun::sync::full(runtimeId, snapshot);
         net::SyncedShooterDataPacket{full}.sendTo(player);
+        net::SyncedShooterDataPacket{full}.sendTo(static_cast<Actor const&>(player), player);
+        std::string_view const reasonView(fullReason);
+        if (reasonView == "join" || reasonView == "respawn") {
+            auto const dim = player.getDimensionId();
+            player.getLevel().forEachPlayer([&](Player& other) {
+                if (&other == &player || other.getDimensionId() != dim) return true;
+                auto otherFull = gun::sync::full(other.getRuntimeID().rawID, buildSnapshot(other, stateOf(other)));
+                net::SyncedShooterDataPacket{otherFull}.sendTo(player);
+                return true;
+            });
+        }
     }
     // Java tick END (SyncedEntityDataEvent.java:89-126). Deliberate phase
     // difference: our existing ServerLevelTickEvent runs BEFORE native subTick.
@@ -1328,7 +1519,11 @@ public:
         auto& s = stateOf(*player);
         observeSelection(*player, s);
         auto item = nbt::readGun(player->getSelectedItem());
-        s.isAiming = packet.aiming && player->isAlive() && !player->isSpectator() && item && gunEntry(item->gunId);
+        auto entry = item ? gunEntry(item->gunId) : nullptr;
+        bool const blockedByAction = entry
+            && ((entry->data.forceAimExitOnReload && gun::isReloading(s.reloadState))
+                || (entry->data.forceAimExitOnBolt && s.isBolting));
+        s.isAiming = packet.aiming && !blockedByAction && player->isAlive() && !player->isSpectator() && item && entry;
         applySprintPolicy(*player, s); // an ADS release must not remove held-fire suppression
         logger().info("[ads-server] {} aiming={} progress={:.3f}", player->getRealName(), s.isAiming, s.aimingProgress);
     }
@@ -1460,11 +1655,57 @@ public:
     }
 };
 
+class ZoomHandler final : public ll::network::PacketHandlerBase<ZoomHandler, net::ZoomPacket> {
+public:
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::ZoomPacket const& packet) const {
+        auto* player = senderOf(netId, packet.mSenderSubId);
+        if (!player || !player->isAlive() || player->isDead() || player->isSpectator()) return;
+        int zoomNumber = 0;
+        if (nbt::cycleSelectedScopeZoom(*player, zoomNumber)) {
+            logger().info("[zoom] {} cycled scope ZoomNumber={}", player->getRealName(), zoomNumber);
+        }
+    }
+};
+
+class RequestShooterSyncHandler final : public ll::network::PacketHandlerBase<RequestShooterSyncHandler, net::RequestShooterSyncPacket> {
+public:
+    void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::RequestShooterSyncPacket const& packet) const {
+        auto* requester = senderOf(netId, packet.mSenderSubId);
+        if (!requester || !packet.targetRuntimeId) return;
+        Actor* actor = requester->getLevel().getRuntimeEntity(ActorRuntimeID{packet.targetRuntimeId}, false);
+        if (!actor || !actor->isPlayer() || actor == requester || actor->getDimensionId() != requester->getDimensionId()) return;
+        auto& target = *static_cast<Player*>(actor);
+        std::lock_guard lock(mutex);
+        auto full = gun::sync::full(packet.targetRuntimeId, buildSnapshot(target, stateOf(target)));
+        net::SyncedShooterDataPacket{full}.sendTo(*requester);
+    }
+};
+
 } // namespace
+
+void setShootNetworkCheck(bool enabled, bool persist) {
+    if (persist) {
+        auto cfg = config::serverConfig();
+        cfg.serverShootNetworkCheck = enabled;
+        config::setServerConfig(cfg, true);
+    }
+    shootNetworkCheckEnabled.store(enabled, std::memory_order_release);
+}
+bool shootNetworkCheck() { return shootNetworkCheckEnabled.load(std::memory_order_acquire); }
+void setShootCooldownCheck(bool enabled, bool persist) {
+    if (persist) {
+        auto cfg = config::serverConfig();
+        cfg.serverShootCooldownCheck = enabled;
+        config::setServerConfig(cfg, true);
+    }
+    shootCooldownCheckEnabled.store(enabled, std::memory_order_release);
+}
+bool shootCooldownCheck() { return shootCooldownCheckEnabled.load(std::memory_order_acquire); }
 
 void diagnosticShot(int64_t key) { if (logic) logic->diagnosticShot(key); }
 
 void onPackReload() {
+    loadServerConfigFromDisk();
     std::lock_guard lock(mutex);
     logic.reset();
     logicPacks.reset();
@@ -1488,6 +1729,8 @@ void onPackReload() {
 }
 
 void enable() {
+    loadServerConfigFromDisk();
+    if (!shooterServerConfigListenerId) shooterServerConfigListenerId = config::addServerListener(applyServerChecksConfig);
     invwatch::enable();
     sprintHooked=ServerAimSprint::hook()==0;
     logger().info("[ads-sprint-server] native sprint-state hook={}",sprintHooked);
@@ -1528,15 +1771,63 @@ void enable() {
     listeners[5] = bus.emplaceListener<ll::event::PlayerJoinEvent>([](ll::event::PlayerJoinEvent& event) {
         bullet::resetTracer(event.self());
         queueFullSync(event.self(), "join");
+        auto cfg = config::serverConfig();
+        bool const dbg = debug::debugMode.load(std::memory_order_acquire);
+        cfg.debugMode = dbg;
+        bool const isOp = event.self().getCommandPermissionLevel() >= CommandPermissionLevel::GameDirectors;
+        net::ServerConfigSyncPacket{dbg, isOp, model::config::encodeJson(cfg)}.sendTo(event.self());
     });
     listeners[4] = bus.emplaceListener<ll::event::PlayerRespawnEvent>([](ll::event::PlayerRespawnEvent& event) {
         crawlprobe::erase(event.self());
         queueShootSprintReset(event.self());
+        if (config::serverConfig().autoReloadWhenRespawn) {
+            auto&      player = event.self();
+            bool const freeReload = player.isCreative();
+            auto tryRespawnReload = [&](nbt::GunItemState& gun, pack::GunData const& data) -> bool {
+                if (data.reload.type == pack::FeedType::Inventory) return false;
+                int const maxCap = nbt::maxAmmoCount(gun, data);
+                int const need   = maxCap - gun.ammo;
+                if (need <= 0) return false;
+                if (freeReload || data.reload.infinite) {
+                    gun.ammo = maxCap;
+                    return true;
+                }
+                bool const isFuel   = (data.reload.type == pack::FeedType::Fuel);
+                int const  consumed = nbt::extractGunReserve(player, gun, data, isFuel ? 1 : need, true);
+                if (consumed <= 0) return false;
+                gun.ammo = std::min(maxCap, gun.ammo + (isFuel ? need : consumed));
+                return true;
+            };
+            auto&     inv  = player.getInventory();
+            int const size = inv.getContainerSize();
+            for (int slot = 0; slot < size; ++slot) {
+                auto const& stack = inv.getItem(slot);
+                if (stack.isNull()) continue;
+                auto        gun   = nbt::readGun(stack);
+                auto const* entry = gun ? gunEntry(gun->gunId) : nullptr;
+                if (!gun || !entry) continue;
+                if (tryRespawnReload(*gun, entry->data)) {
+                    nbt::writeInventoryGun(player, slot, *gun, "respawn-auto-reload");
+                }
+            }
+            auto const& offhand = player.getOffhandSlot();
+            if (!offhand.isNull()) {
+                auto gun   = nbt::readGun(offhand);
+                auto entry = gun ? gunEntry(gun->gunId) : nullptr;
+                if (gun && entry && tryRespawnReload(*gun, entry->data)) {
+                    nbt::writeOffhandGun(player, *gun, "respawn-auto-reload-offhand");
+                }
+            }
+        }
         queueFullSync(event.self(), "respawn");
     });
 }
 
 void disable() {
+    if (shooterServerConfigListenerId) {
+        config::removeServerListener(shooterServerConfigListenerId);
+        shooterServerConfigListenerId = 0;
+    }
     crawlprobe::setEnabled(false);
     invwatch::disable();
     if (sprintHooked) ServerAimSprint::unhook();

@@ -31,6 +31,7 @@ struct GunItemState {
     std::optional<int>             maxDummyAmmo;
     gun::InstalledAttachments      attachments{};
     int                           attachmentRevision=0;
+    int                           scopeZoomNumber=0;
 };
 
 // "AUTO" / "SEMI" / "BURST" / "UNKNOWN".
@@ -49,6 +50,8 @@ nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& p
 // Writes the state into the player's selected slot and syncs the inventory to the client.
 // Returns false if the slot is empty.
 bool writeSelectedGun(Player& player, GunItemState const& state, char const* reason = "selected-commit");
+bool writeInventoryGun(Player& player, int slot, GunItemState const& state, char const* reason = "inventory-commit");
+bool writeOffhandGun(Player& player, GunItemState const& state, char const* reason = "offhand-commit");
 
 // Admin commands: edit only the named IntTag on a living target's main hand.
 // Player writes reuse writeSelectedGun's balanced slot/packet/baseline path;
@@ -58,6 +61,10 @@ bool editMainHandGun(Actor& target, admin::Field field, std::int64_t value);
 // Admin command: writes ByteTag "AttachmentLock" (1/0) on a living target's main-hand gun,
 // preserving all unrelated tags and using the same player/mob synchronization path.
 bool setMainHandAttachmentLock(Actor& target, bool locked);
+
+// Scope V-key multi-zoom toggle: increments AttachmentSCOPE/tag/ZoomNumber (or root fallback
+// for built-in multi-zoom scopes) and commits/syncs the selected gun stack.
+bool cycleSelectedScopeZoom(Player& player, int& outZoomNumber);
 
 // Mutates only the two heat tags of a detached stack; native slot setters own
 // transaction balancing and synchronization, exactly as writeSelectedGun does.

@@ -69,7 +69,9 @@ TEST_CASE("Registered categories have no vanilla use, durability or weapon behav
         auto const& item=definition.at("minecraft:item");
         CHECK(item.at("description").at("identifier")==std::string("tacz:")+name);
         auto const& components=item.at("components");
-        CHECK(components.size()==4);
+        bool const isGun=std::string_view(name)=="modern_kinetic_gun";
+        CHECK(components.size()==(isGun ? 5 : 4));
+        if (isGun) CHECK(components.at("minecraft:can_destroy_in_creative")==false);
         CHECK(components.at("minecraft:allow_off_hand")==true);
         CHECK(components.at("minecraft:max_stack_size")== (std::string_view(name)=="ammo" ? 64 : 1));
     }

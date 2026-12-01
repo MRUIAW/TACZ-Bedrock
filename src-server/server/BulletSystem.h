@@ -20,6 +20,7 @@ namespace tacz::server::bullet {
 
 void enable();
 void disable();
+void reloadHeadshotConfig();
 std::string experimentStatus();
 void armDiagnostic(Player& player, unsigned bullets);
 // initialData/draw and entity lifecycle reset this entity's tracer sequence.

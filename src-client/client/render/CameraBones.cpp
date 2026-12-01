@@ -16,6 +16,7 @@
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/options/IOptionRegistry.h"
 #include "mc/options/option_types/Option.h"
+#include "mc/options/option_types/OptionID.h"
 #include "mc/client/gui/controls/renderers/HudCursorRenderer.h"
 #include "mc/client/gui/screens/InGamePlayScreen.h"
 #include "mc/client/player/LocalPlayer.h"
@@ -192,9 +193,8 @@ LL_TYPE_INSTANCE_HOOK(GunCrosshair,ll::memory::HookPriority::Normal,HudCursorRen
 }
 bool cameraBonesEnabled(IClientInstance& client) {
     if (!shooter::worldToken()) return false; // no option/client/world lookup on the main menu
-    // SDK OptionID is an empty enum. 1.26.51.01's video.camera_shake and
-    // accessibility.camera_shake both bind 0x23A; validate native save tag too.
-    auto option=client.getOptions().getIfValid(static_cast<OptionID>(0x23a));
+    // Use typed OptionID::CameraShake (570) and still validate native save tag.
+    auto option=client.getOptions().getIfValid(OptionID::CameraShake);
     int state=-1;
     if (option && *option && (*option)->mImpl && (*option)->mImpl->mSaveTag.get()=="camera_shake") {
         // Public virtual serialization into a local vector, NOT disk I/O. No
@@ -208,7 +208,8 @@ bool cameraBonesEnabled(IClientInstance& client) {
     }
     static std::atomic<int> last{-2};
     if (last.exchange(state)!=state) TaczMod::getInstance().getSelf().getLogger().info(
-        "[camera-option] id=570 saveTag=camera_shake value={} (-1=unavailable: disabled) live=true",state);
+        "[camera-option] id={} saveTag=camera_shake value={} (-1=unavailable: disabled) live=true",
+        static_cast<int>(OptionID::CameraShake), state);
     return state==1;
 }
 void enableCameraBones() {

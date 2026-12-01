@@ -1,11 +1,14 @@
 #include "nbt/PackItem.h"
 #include "debug/InventoryWatch.h"
 #include "gun/WorkbenchCraft.h"
+#include "nbt/AmmoBoxItem.h"
 #include "nbt/AmmoItem.h"
+#include "nbt/GunItem.h"
 #include "nbt/InventorySync.h"
 #include "nbt/StackLimitProbe.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/world/item/ItemStack.h"
+#include "mc/world/item/SaveContext.h"
 #include "mc/world/actor/player/Player.h"
 #include "mc/world/actor/player/Inventory.h"
 #include "mc/deps/nbt/CompoundTag.h"
@@ -20,11 +23,13 @@
 #include "mod/TaczMod.h"
 #ifdef TACZ_CLIENT
 #include "client/gameplay/ClientShooter.h"
+#include "client/render/HitboxDebug.h"
 #include "mc/locale/I18n.h"
 #include "mc/locale/Localization.h"
 #include "mc/safety/RedactableString.h"
 #include "pack/ItemTooltip.h"
 #include "client/ui/GunHud.h"
+#include "config/RuntimeConfig.h"
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -36,8 +41,11 @@
 #include <type_traits>
 namespace tacz::nbt {
 std::optional<pack::ItemIdentity> readItemIdentity(ItemStackBase const& item) {
-    if (item.isNull() || !item.mUserData) return std::nullopt;
+    if (item.isNull() || !item.mUserData || isAmmoBoxItem(item)) return std::nullopt;
+    std::string const typeName   = item.getTypeName();
+    bool const        isTaczItem = typeName.starts_with("tacz:");
     for (auto kind:{pack::ItemKind::Gun,pack::ItemKind::Ammo,pack::ItemKind::Attachment}) {
+        if (isTaczItem && typeName != pack::itemType(kind)) continue;
         auto key=pack::identityKey(kind);
         if (item.mUserData->contains(key,Tag::String))
             if (auto id=pack::ResourceId::parse(static_cast<std::string const&>((*item.mUserData)[key]))) return pack::ItemIdentity{kind,*id};
@@ -71,6 +79,28 @@ void writeAttachmentId(ItemStack& item,pack::ResourceId const& id) {
     auto tag=item.mUserData ? item.mUserData->clone() : std::make_unique<CompoundTag>();
     (*tag)["AttachmentId"]=StringTag{id.toString()}; item.setUserData(std::move(tag));
 }
+void applyDefaultBuiltInAttachments(CompoundTag& root, pack::GunPackRegistry const& packs, pack::GunData const& gun) {
+    for (size_t i = 0; i < gun.builtInAttachments.size(); ++i) {
+        auto const& spec = gun.builtInAttachments[i];
+        if (!spec || !spec->defaultAttachment) continue;
+        std::string const key = "Attachment" + std::string(gun::AttachmentTypes[i].constant);
+        if (root.contains(key, Tag::Compound)) continue;
+        if (!packs.attachment(*spec->defaultAttachment)) continue;
+
+        ItemStack attStack;
+        attStack.reinit(std::string(pack::itemType(pack::ItemKind::Attachment)), 1, 0);
+        if (attStack.isNull()) continue;
+        auto attTag = std::make_unique<CompoundTag>();
+        (*attTag)["AttachmentId"]         = StringTag{spec->defaultAttachment->toString()};
+        (*attTag)["VirtualOemAttachment"] = ByteTag{1};
+        attStack.setUserData(std::move(attTag));
+        if (auto saved = attStack.save(SaveContext{})) {
+            (*saved)["id"]    = StringTag{std::string(pack::itemType(pack::ItemKind::Attachment))};
+            (*saved)["Count"] = ByteTag{1};
+            root[key]         = *saved;
+        }
+    }
+}
 bool giveGun(Player& player,pack::ResourceId const& id) {
     auto const& packs=TaczMod::getInstance().gunPacks();
     auto gun=packs.gun(id); if (!gun) return false;
@@ -85,6 +115,7 @@ bool giveGun(Player& player,pack::ResourceId const& id) {
         else if (it->is_number_float()) (*tag)[it.key()]=FloatTag{it->get<float>()};
         else (*tag)[it.key()]=StringTag{it->get<std::string>()};
     }
+    applyDefaultBuiltInAttachments(*tag,packs,gun->data);
     // No language-fixed display.Name: clients resolve the pack name at hover time.
     stack.setUserData(std::move(tag));
     auto& inventory=player.getInventory();
@@ -128,7 +159,23 @@ std::string realCustomName(ItemStackBase const& stack) {
         && name==static_cast<std::string const&>((*stack.mUserData)["TaczAutoName"])) return {};
     return name;
 }
-std::optional<std::string> resolvedName(ItemStackBase const& stack) {
+std::optional<std::string> customBloodStrikeKey(ItemStackBase const& stack, pack::GunPackRegistry const& packs, std::string const& custom) {
+    if (!stack.mUserData || !stack.mUserData->contains("EntityTag", Tag::Compound)) return std::nullopt;
+    auto const& entityTag = (*stack.mUserData)["EntityTag"].get<CompoundTag>();
+    if (!entityTag.contains("variant", Tag::String)) return std::nullopt;
+    std::string const& variant = static_cast<std::string const&>(entityTag["variant"]);
+    if (variant != "tacz:blood_strike_1") return std::nullopt;
+    std::string const key = "item.tacz.painting.blood_strike_1";
+    if (!custom.empty() && custom != packs.localize(key, "en_us") && custom != packs.localize(key, "zh_cn")) {
+        return std::nullopt; // Preserve manual anvil renames.
+    }
+    return key;
+}
+struct ResolvedName {
+    std::string text;
+    bool        preserveFormatting = false;
+};
+std::optional<ResolvedName> resolvedName(ItemStackBase const& stack) {
     if (!client::shooter::worldToken()) return std::nullopt;
     auto const& packs  = TaczMod::getInstance().gunPacks();
     auto        custom = realCustomName(stack);
@@ -138,19 +185,60 @@ std::optional<std::string> resolvedName(ItemStackBase const& stack) {
         static std::atomic<int> samples = 0;
         if (samples.fetch_add(1) < 12) TaczMod::getInstance().getSelf().getLogger().info(
             "[pack-items] name id={} language={} text={}", identity->id.toString(), locale, name);
-        return name;
+        return ResolvedName{std::move(name), false};
     }
     if (auto blockId = resolvedBlockId(stack)) {
-        if (!custom.empty()) return custom;
+        if (!custom.empty()) return ResolvedName{std::move(custom), true};
         if (auto const* block = packs.block(*blockId); block && !block->index.name.empty()) {
-            return pack::lookupTranslation(packs.languages(), block->index.name, locale);
+            return ResolvedName{pack::lookupTranslation(packs.languages(), block->index.name, locale), true};
         }
         return std::nullopt;
     }
+    if (auto key = customBloodStrikeKey(stack, packs, custom)) {
+        return ResolvedName{pack::lookupTranslation(packs.languages(), *key, locale), true};
+    }
+    if (auto box = readAmmoBox(stack)) {
+        std::string_view color   = "§f";
+        std::string_view nameKey = "item.tacz.ammo_box.iron";
+        if (box->allTypeCreative) {
+            color   = "§5";
+            nameKey = "item.tacz.ammo_box.all_type_creative";
+        } else if (box->creative) {
+            color   = "§5";
+            nameKey = "item.tacz.ammo_box.creative";
+        } else if (box->level == model::ammobox::GoldLevel) {
+            color   = "§e";
+            nameKey = "item.tacz.ammo_box.gold";
+        } else if (box->level == model::ammobox::DiamondLevel) {
+            color   = "§b";
+            nameKey = "item.tacz.ammo_box.diamond";
+        }
+        std::string title = custom.empty() ? pack::lookupTranslation(packs.languages(), std::string(nameKey), locale)
+                                           : std::move(custom);
+        return ResolvedName{std::string(color) + std::move(title), true};
+    }
+    std::string const typeName = stack.getTypeName();
+    if (typeName == "tacz:target_minecart") {
+        if (!custom.empty()) return ResolvedName{std::move(custom), true};
+        return ResolvedName{pack::lookupTranslation(packs.languages(), "item.tacz.target_minecart", locale), true};
+    }
+    if (auto prefix = pack::customBlockTitlePrefix(typeName)) {
+        if (!custom.empty()) return ResolvedName{std::string(*prefix) + std::move(custom), true};
+        if (auto key = pack::customBlockNameKey(typeName)) {
+            return ResolvedName{std::string(*prefix) + pack::lookupTranslation(packs.languages(), std::string(*key), locale), true};
+        }
+    }
     return std::nullopt;
 }
+std::string formatResolvedName(ResolvedName const& resolved) {
+    if (resolved.preserveFormatting) {
+        if (resolved.text.starts_with("§")) return "§r" + resolved.text + "§r";
+        return "§r§f" + resolved.text + "§r";
+    }
+    return "§r§f" + pack::stripFormatting(resolved.text);
+}
 LL_TYPE_INSTANCE_HOOK(PackHoverName,ll::memory::HookPriority::Normal,ItemStackBase,&ItemStackBase::getHoverName,std::string) {
-    auto name=resolvedName(*this); return name ? "§r§f"+pack::stripFormatting(*name) : origin();
+    auto name=resolvedName(*this); return name ? formatResolvedName(*name) : origin();
 }
 using Redacted=Bedrock::Safety::RedactableString;
 static_assert(std::is_convertible_v<IntTag,int> && !std::is_convertible_v<IntTag,double>);
@@ -161,13 +249,13 @@ static_assert(std::is_same_v<decltype(&ItemStackBase::getRedactedName),Redacted 
 static_assert(std::is_same_v<decltype(&ItemStackBase::getFormattedHovertext),Redacted (ItemStackBase::*)(Level&,bool) const>);
 static_assert(std::is_same_v<decltype(&Localization::getFullLanguageCode),std::string (Localization::*)() const>);
 LL_TYPE_INSTANCE_HOOK(PackName,ll::memory::HookPriority::Normal,ItemStackBase,&ItemStackBase::getName,std::string) {
-    auto name=resolvedName(*this); return name ? "§r§f"+pack::stripFormatting(*name) : origin();
+    auto name=resolvedName(*this); return name ? formatResolvedName(*name) : origin();
 }
 LL_TYPE_INSTANCE_HOOK(PackRedactedHover,ll::memory::HookPriority::Normal,ItemStackBase,&ItemStackBase::getRedactedHoverName,Redacted) {
-    auto name=resolvedName(*this); return name ? Redacted("§r§f"+pack::stripFormatting(*name)) : origin();
+    auto name=resolvedName(*this); return name ? Redacted(formatResolvedName(*name)) : origin();
 }
 LL_TYPE_INSTANCE_HOOK(PackRedactedName,ll::memory::HookPriority::Normal,ItemStackBase,&ItemStackBase::getRedactedName,Redacted) {
-    auto name=resolvedName(*this); return name ? Redacted("§r§f"+pack::stripFormatting(*name)) : origin();
+    auto name=resolvedName(*this); return name ? Redacted(formatResolvedName(*name)) : origin();
 }
 struct MemoizedAttachmentTooltip {
     pack::AttachmentRichTooltip attachment;
@@ -189,7 +277,69 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
     auto identity=readItemIdentity(*this);
     if (!identity) {
         auto blockId = resolvedBlockId(*this);
-        if (!blockId) return origin(level,category);
+        if (!blockId) {
+            auto const& packs = TaczMod::getInstance().gunPacks();
+            if (auto key = customBloodStrikeKey(*this, packs, realCustomName(*this))) {
+                auto const customLore = getCustomLore();
+                std::string text = "§r" + pack::lookupTranslation(packs.languages(), *key, currentLanguage()) + "§r";
+                pack::RichTooltip rich;
+                rich.lines.push_back(pack::TooltipLine{text, 0.f, 0.f});
+                for (size_t i = 0; i < customLore.size(); ++i) {
+                    std::string loreLine = "§r§7" + customLore[i] + "§r";
+                    text += "\n" + loreLine;
+                    rich.lines.push_back(pack::TooltipLine{std::move(loreLine), i == 0 ? 2.f : 0.f, 0.f});
+                }
+                if (!customLore.empty()) {
+                    client::hud::rememberRichTooltip(text, std::move(rich));
+                }
+                return Redacted(text);
+            }
+            if (auto box = readAmmoBox(*this)) {
+                auto const                lore = getCustomLore();
+                pack::AmmoBoxTooltipInput input;
+                input.level                = box->level;
+                input.creative             = box->creative;
+                input.allTypeCreative      = box->allTypeCreative;
+                if (!model::ammobox::isEmptyAmmoId(box->ammoId)) {
+                    input.ammoId = pack::ResourceId::parse(box->ammoId);
+                }
+                input.ammoCount            = box->ammoCount;
+                input.color                = box->color;
+                input.customName           = realCustomName(*this);
+                input.lore                 = lore;
+                input.showAdvancedColorHex = client::hitboxdebug::lamiumItemDetailsEnabled();
+                auto res                   = pack::buildAmmoBoxTooltip(packs, currentLanguage(), input);
+                if (res.ammoIcon) {
+                    client::hud::rememberTooltip(res.text, *res.ammoIcon);
+                }
+                client::hud::rememberRichTooltip(res.text, std::move(res.rich));
+                return Redacted(res.text);
+            }
+            std::string const typeName = getTypeName();
+            if (pack::customBlockTitlePrefix(typeName)) {
+                auto const lore = getCustomLore();
+                pack::CustomBlockTooltipInput input;
+                input.customName           = realCustomName(*this);
+                input.lore                 = lore;
+                input.showAdvancedColorHex = client::hitboxdebug::lamiumItemDetailsEnabled();
+                if (mUserData) {
+                    if (mUserData->contains("TaczPegboardColor", Tag::Int)) {
+                        input.pegboardColor = pack::tooltipTagInteger((*mUserData)["TaczPegboardColor"].get<IntTag>());
+                    }
+                    if (mUserData->contains("TaczAmmoStorage", Tag::String)) {
+                        input.ammoStorageJson = static_cast<std::string const&>((*mUserData)["TaczAmmoStorage"]);
+                    }
+                }
+                if (auto res = pack::buildCustomBlockTooltip(packs, typeName, currentLanguage(), input)) {
+                    if (!res->ammoIcons.empty()) {
+                        client::hud::rememberTooltipIcons(res->text, std::move(res->ammoIcons));
+                    }
+                    client::hud::rememberRichTooltip(res->text, std::move(res->rich));
+                    return Redacted(res->text);
+                }
+            }
+            return origin(level,category);
+        }
         try {
             auto const& packs = TaczMod::getInstance().gunPacks();
             auto const* block = packs.block(*blockId);
@@ -197,29 +347,9 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
             auto const locale     = currentLanguage();
             auto const customName = realCustomName(*this);
             auto const lore       = getCustomLore();
-            std::string title     = customName.empty()
-                                      ? pack::stripFormatting(pack::lookupTranslation(packs.languages(), block->index.name, locale))
-                                      : customName;
-            std::string text      = (customName.empty() ? "§r§f" : "§r§o§f") + title + "§r";
-            if (block->index.tooltip) {
-                std::string desc = pack::lookupTranslation(packs.languages(), *block->index.tooltip, locale);
-                size_t      pos  = 0;
-                while (pos <= desc.size()) {
-                    size_t const     nl   = desc.find('\n', pos);
-                    std::string_view line = nl == std::string::npos
-                                              ? std::string_view(desc).substr(pos)
-                                              : std::string_view(desc).substr(pos, nl - pos);
-                    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-                    if (!line.empty()) text += "\n§r§7" + pack::stripFormatting(line) + "§r";
-                    if (nl == std::string::npos) break;
-                    pos = nl + 1;
-                }
-            }
-            for (auto const& line : lore) text += "\n§r§7" + line + "§r";
-            if (auto const* info = packs.packInfo(blockId->ns)) {
-                auto packTitle = pack::stripFormatting(pack::lookupTranslation(packs.languages(), info->name, locale));
-                if (!packTitle.empty()) text += "\n§r§9§o" + packTitle + "§r";
-            }
+            auto rich             = pack::buildPackBlockRichTooltip(packs, *blockId, locale, customName, lore);
+            std::string text      = pack::packBlockTooltipText(rich);
+            client::hud::rememberRichTooltip(text, std::move(rich));
             return Redacted(text);
         } catch (...) {
             return origin(level, category);
@@ -229,6 +359,15 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
         auto locale=currentLanguage();
         pack::TooltipState state;
         state.attachmentShift=client::shooter::tooltipShiftHeld();
+        {
+            auto const srvCfg = config::activeServerConfig();
+            auto const cliCfg = config::clientConfig();
+            state.damageMultiplier      = srvCfg.damageBaseMultiplier;
+            state.armorIgnoreMultiplier = srvCfg.armorIgnoreBaseMultiplier;
+            state.headShotMultiplier    = srvCfg.headShotBaseMultiplier;
+            state.weightSpeedMultiplier = srvCfg.weightSpeedMultiplier;
+            state.refitKey              = cliCfg.refitKey;
+        }
         client::hud::traceTooltipGeneration(identity->id.toString(),state.attachmentShift);
         if (mUserData) {
             auto number=[&](std::string_view key,int fallback=0) {
@@ -256,6 +395,13 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
             }
         }
         auto const& packs=TaczMod::getInstance().gunPacks();
+        if (identity->kind == pack::ItemKind::Gun) {
+            if (auto gunState = nbt::readGun(*this)) {
+                if (auto const* gunEntry = packs.gun(identity->id)) {
+                    state.capacity = nbt::maxAmmoCount(*gunState, gunEntry->data);
+                }
+            }
+        }
         auto const customName=realCustomName(*this);
         auto const lore=getCustomLore();
         std::string text;
@@ -295,14 +441,30 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
                         MemoizedAttachmentTooltip{attachment,variants,collapsed.lines.size(),expanded.lines.size()});
                 }
             }
+            if (config::clientConfig().enableTaczIdInTooltip && client::hitboxdebug::lamiumItemDetailsEnabled()) {
+                std::string const idLine = "§r§8" + identity->id.toString() + "§r";
+                attachment.lowerLines.push_back(idLine);
+                variants.collapsed += "\n" + idLine;
+                variants.expanded += "\n" + idLine;
+            }
             text=variants.select(state.attachmentShift);
             client::hud::rememberAttachmentTooltip(std::move(variants),std::move(attachment));
         } else {
             auto tooltip=pack::buildItemTooltip(packs,*identity,locale,state,customName);
-            for (auto const& line:lore) tooltip.lines.push_back("§r§7"+line+"§r");
+            for (size_t i=0;i<lore.size();++i) {
+                std::string loreLine="§r§7"+lore[i]+"§r";
+                tooltip.lines.push_back(loreLine);
+                tooltip.rich.lines.push_back(pack::TooltipLine{std::move(loreLine), i==0 ? 4.f : 0.f, 0.f});
+            }
+            if (config::clientConfig().enableTaczIdInTooltip && client::hitboxdebug::lamiumItemDetailsEnabled()) {
+                std::string idLine = "§r§8" + identity->id.toString() + "§r";
+                tooltip.lines.push_back(idLine);
+                tooltip.rich.lines.push_back(pack::TooltipLine{std::move(idLine), 2.f, 0.f});
+            }
             text=tooltip.text();
             lineCount=tooltip.lines.size();
             if (tooltip.ammoIcon) client::hud::rememberTooltip(text,*tooltip.ammoIcon);
+            client::hud::rememberRichTooltip(text,std::move(tooltip.rich));
         }
         client::hud::rememberTooltipStyleItem(text,identity->kind);
         static std::atomic<int> samples=0;

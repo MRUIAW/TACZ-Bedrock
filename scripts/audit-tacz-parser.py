@@ -28,6 +28,22 @@ def main():
         ('lang_zh_cn', 'lang/zh_cn.json')]:
         text = (ROOT / 'resources/tacz' / path).read_text(encoding='utf-8-sig')
         header.append(f'inline constexpr char {name}[] = R"tacz_asset({text})tacz_asset";')
+    header.append('struct LangAsset { char const* code; char const* path; char const* text; };')
+    header.append('inline constexpr LangAsset langs[] = {')
+    header.append('{"en_us","assets/tacz/lang/en_us.json",lang_en_us},')
+    header.append('{"zh_cn","assets/tacz/lang/zh_cn.json",lang_zh_cn},')
+    header.append('};')
+    recipe_root = ROOT / 'resources/tacz/data/recipes'
+    recipe_files = sorted(recipe_root.rglob('*.json'))
+    for i, path in enumerate(recipe_files):
+        text = path.read_text(encoding='utf-8-sig')
+        header.append(f'inline constexpr char recipe_{i}[] = R"tacz_asset({text})tacz_asset";')
+    header.append('struct RecipeAsset { char const* ns; char const* idPath; char const* path; char const* text; };')
+    header.append('inline constexpr RecipeAsset recipes[] = {')
+    for i, path in enumerate(recipe_files):
+        rel = path.relative_to(recipe_root).as_posix()[:-5]
+        header.append(f'{{"tacz","{rel}","data/tacz/recipes/{rel}.json",recipe_{i}}},')
+    header.append('};')
     images = sorted((ROOT / 'resources/tacz/textures').rglob('*.png'))
     for i, path in enumerate(images):
         header.append(f'inline constexpr unsigned char image_{i}[] = {{{",".join(map(str, path.read_bytes()))}}};')

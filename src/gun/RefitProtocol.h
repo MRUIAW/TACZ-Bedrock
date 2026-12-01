@@ -22,7 +22,7 @@
 // with an Error result (Kind::Unknown when the kind byte itself is unknown) instead of being dropped.
 namespace tacz::gun::refit {
 
-inline constexpr uint32_t Revision = 2;
+inline constexpr uint32_t Revision = 3;
 inline constexpr size_t MaxIdBytes = unload::MaxIdBytes;
 inline constexpr size_t HeaderBytes = 4 + 1 + 8; // revision, kind, sequence
 inline constexpr size_t MaxRequestBytes = HeaderBytes + 1 + 2 + MaxIdBytes + 1 + 2 + MaxIdBytes + 4;
@@ -32,8 +32,8 @@ inline constexpr int MaxInventorySlot = 35;
 inline constexpr size_t TypeSlots = 6; // SCOPE..EXTENDED_MAG, the first six AttachmentTypes entries
 inline constexpr int LaserGunTarget = 6; // SetLaserColor arg: the gun's own colour (AttachmentType.NONE in Java)
 
-enum class Kind : uint8_t { Install, Unload, SetVariant, SetAdapter, SetLaserColor, Unknown = 255 };
-inline constexpr Kind LastRequestKind = Kind::SetLaserColor;
+enum class Kind : uint8_t { Install, Unload, SetVariant, SetAdapter, SetLaserColor, InstallVirtual, Unknown = 255 };
+inline constexpr Kind LastRequestKind = Kind::InstallVirtual;
 enum class Status : uint8_t { Success, Refused, NoSpace, Stale, Error };
 
 // Install: arg = inventory slot of the attachment.        Unload: arg = index into AttachmentTypes.
@@ -85,6 +85,7 @@ inline bool valid(Request const& r) {
     case Kind::Unload: return typeOf(r.arg).has_value() && r.id.empty() && r.value == 0;
     case Kind::SetVariant:
     case Kind::SetAdapter: return typeOf(r.arg).has_value() && r.value == 0 && (r.id.empty() || unload::validId(r.id));
+    case Kind::InstallVirtual: return typeOf(r.arg).has_value() && r.value == 0 && unload::validId(r.id);
     case Kind::SetLaserColor: return (typeOf(r.arg).has_value() || r.arg == LaserGunTarget) && r.id.empty();
     default: return false;
     }
@@ -168,6 +169,9 @@ inline std::optional<Result> decodeResult(std::string_view bytes) {
 }
 
 // Request builders for the screen. They only fill the struct; Pending::expect validates it.
+inline Request installVirtualRequest(uint64_t sequence, int gunSlot, std::string gunId, int typeIndexValue, std::string attachmentId) {
+    return {Kind::InstallVirtual, sequence, gunSlot, std::move(gunId), typeIndexValue, std::move(attachmentId), 0};
+}
 inline Request setVariantRequest(uint64_t sequence, int gunSlot, std::string gunId, int typeIndexValue, std::string variantId) {
     return {Kind::SetVariant, sequence, gunSlot, std::move(gunId), typeIndexValue, std::move(variantId), 0};
 }

@@ -1,5 +1,6 @@
 #include "server/CreativeCatalog.h"
 
+#include <atomic>
 #include <exception>
 #include <map>
 #include <memory>
@@ -33,7 +34,11 @@
 #include "mc/client/game/IClientInstance.h"
 #endif
 
+#include "gun/WorkbenchCraft.h"
 #include "mod/TaczMod.h"
+#include "model/AmmoBox.h"
+#include "model/TaczBlocks.h"
+#include "nbt/AmmoBoxItem.h"
 #include "nbt/PackItem.h"
 #include "pack/CreativeCatalog.h"
 
@@ -53,8 +58,44 @@ namespace {
 static_assert(std::is_same_v<
               decltype(&CreativeItemInitializer::initializeFromCraftingItemCatalog),
               void (CreativeItemInitializer::*)(CraftingItemCatalogMergeResult const&)>);
+static_assert(std::is_same_v<
+              decltype(&CreativeItemInitializer::_addLooseCreativeItem),
+              void (CreativeItemInitializer::*)(ItemInstance const&)>);
 
-bool hooked = false;
+bool               hooked     = false;
+bool               looseHooked = false;
+std::atomic<size_t> suppressedLooseCount{0};
+
+bool isSuppressedLooseCreativeItem(std::string_view typeName) {
+    return gun::workbench::isWorkbenchBlockName(typeName)
+        || model::blocks::isTaczDecorationBlockName(typeName)
+        || typeName == "tacz:gun_pegboard"
+        || typeName == "tacz:glow_gun_pegboard"
+        || typeName == "tacz:gun_display_case"
+        || typeName == "tacz:ammo_storage"
+        || typeName == "tacz:ammo_storage_gold"
+        || typeName == "tacz:ammo_storage_diamond"
+        || typeName == "tacz:ammo_box"
+        || typeName == "tacz:target_minecart"
+        || typeName == pack::itemType(pack::ItemKind::Gun)
+        || typeName == pack::itemType(pack::ItemKind::Attachment)
+        || typeName == pack::itemType(pack::ItemKind::Ammo);
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    SuppressLooseTaczItemsHook,
+    ll::memory::HookPriority::Normal,
+    CreativeItemInitializer,
+    &CreativeItemInitializer::_addLooseCreativeItem,
+    void,
+    ItemInstance const& itemInstance
+) {
+    if (!itemInstance.isNull() && isSuppressedLooseCreativeItem(itemInstance.getTypeName())) {
+        suppressedLooseCount.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    origin(itemInstance);
+}
 
 std::unique_ptr<CompoundTag> buildUserData(nlohmann::json const& values) {
     auto tag = std::make_unique<CompoundTag>();
@@ -75,14 +116,17 @@ std::unique_ptr<CompoundTag> buildUserData(nlohmann::json const& values) {
 bool fillCreativeStack(ItemStack& out, Item const& baseItem, nlohmann::json const& userData) {
     out.reinit(baseItem, 1, 0);
     if (out.isNull()) return false;
-    out.setUserData(buildUserData(userData));
+    if (userData.is_object() && !userData.empty()) {
+        out.setUserData(buildUserData(userData));
+    }
     return true;
 }
 
 struct PreparedGroup {
     std::string            name;
     pack::ItemKind         kind;
-    bool                   isWorkbenchGroup = false;
+    bool                   isWorkbenchGroup    = false;
+    bool                   isConstructionGroup = false;
     ItemStack              icon;
     std::vector<ItemStack> items;
 };
@@ -112,21 +156,62 @@ LL_TYPE_INSTANCE_HOOK(
 
     // Never construct or destroy CraftingItemCatalogMergeResult (~CraftingItemCatalogMergeResult
     // is MCNAPI). Borrow the mutable view and roll back every appended Group before returning.
-    auto&        catalog         = const_cast<CraftingItemCatalogMergeResult&>(craftingItemCatalogMergeResult);
-    auto&        equipmentGroups = catalog.mEquipmentCategory->mGroups.get();
-    size_t const originalSize    = equipmentGroups.size();
+    auto&        catalog            = const_cast<CraftingItemCatalogMergeResult&>(craftingItemCatalogMergeResult);
+    auto&        constructionGroups = catalog.mConstructionCategory->mGroups.get();
+    auto&        equipmentGroups    = catalog.mEquipmentCategory->mGroups.get();
+    size_t const origConstruction   = constructionGroups.size();
+    size_t const origEquipment      = equipmentGroups.size();
 
-    GroupsRollbackGuard guard{equipmentGroups, originalSize};
+    GroupsRollbackGuard constructionGuard{constructionGroups, origConstruction};
+    GroupsRollbackGuard equipmentGuard{equipmentGroups, origEquipment};
 
     size_t injectedGroups      = 0;
     size_t injectedGuns        = 0;
     size_t injectedAttachments = 0;
     size_t injectedAmmo        = 0;
     size_t injectedWorkbenches = 0;
+    size_t injectedBlocks      = 0;
 
     try {
-        auto const packs = TaczMod::getInstance().gunPacksSnapshot();
-        auto const plan  = pack::buildCreativeCatalog(*packs);
+        auto packs   = TaczMod::getInstance().gunPacksSnapshot();
+        auto plan    = pack::buildCreativeCatalog(*packs);
+        {
+            auto boxes = pack::builtinAmmoBoxCreativeItems();
+            if (!boxes.empty()) {
+                auto ammoIt = std::find_if(plan.groups.begin(), plan.groups.end(), [](auto const& g) {
+                    return g.name == pack::CreativeAmmoGroup.groupName;
+                });
+                if (ammoIt != plan.groups.end()) {
+                    ammoIt->items.insert(
+                        ammoIt->items.begin(),
+                        std::make_move_iterator(boxes.begin()),
+                        std::make_move_iterator(boxes.end())
+                    );
+                } else {
+                    plan.groups.push_back(pack::CreativeCatalogGroup{
+                        std::string(pack::CreativeAmmoGroup.groupName),
+                        pack::ItemKind::Ammo,
+                        std::string(pack::CreativeAmmoGroup.typeKey),
+                        boxes.front(),
+                        std::move(boxes),
+                        false,
+                    });
+                }
+            }
+        }
+        {
+            auto deco = pack::builtinDecorationCreativeItems();
+            if (!deco.empty()) {
+                plan.groups.push_back(pack::CreativeCatalogGroup{
+                    std::string(pack::CreativeBlocksGroup.groupName),
+                    pack::ItemKind::Gun,
+                    std::string(pack::CreativeBlocksGroup.typeKey),
+                    deco.front(),
+                    std::move(deco),
+                    false,
+                });
+            }
+        }
 
         auto resolveBase = [&](std::string_view itemName) -> WeakPtr<Item> {
             return this->mItemRegistry->getItem(HashedString{itemName});
@@ -168,10 +253,11 @@ LL_TYPE_INSTANCE_HOOK(
         prepared.reserve(plan.groups.size());
 
         for (auto const& group : plan.groups) {
-            auto& out            = prepared.emplace_back();
-            out.name             = group.name;
-            out.kind             = group.kind;
-            out.isWorkbenchGroup = group.isWorkbenchGroup;
+            auto& out               = prepared.emplace_back();
+            out.name                = group.name;
+            out.kind                = group.kind;
+            out.isWorkbenchGroup    = group.isWorkbenchGroup;
+            out.isConstructionGroup = group.isWorkbenchGroup || group.name == pack::CreativeBlocksGroup.groupName;
             out.items.reserve(group.items.size());
 
             for (auto const& entry : group.items) {
@@ -180,6 +266,14 @@ LL_TYPE_INSTANCE_HOOK(
                 auto& stack = out.items.emplace_back();
                 if (!fillCreativeStack(stack, *base, entry.userData)) {
                     out.items.pop_back();
+                    continue;
+                }
+                if (!entry.isBlock && entry.identity.kind == pack::ItemKind::Gun) {
+                    if (auto const* gun = packs->gun(entry.identity.id)) {
+                        auto tag = stack.mUserData ? stack.mUserData->clone() : std::make_unique<CompoundTag>();
+                        nbt::applyDefaultBuiltInAttachments(*tag, *packs, gun->data);
+                        stack.setUserData(std::move(tag));
+                    }
                 }
             }
             if (out.items.empty()) {
@@ -193,9 +287,17 @@ LL_TYPE_INSTANCE_HOOK(
         }
 
         if (!prepared.empty()) {
-            equipmentGroups.reserve(originalSize + prepared.size());
+            size_t extraConstruction = 0;
+            size_t extraEquipment    = 0;
             for (auto const& src : prepared) {
-                auto& dst = equipmentGroups.emplace_back();
+                if (src.isConstructionGroup) ++extraConstruction;
+                else ++extraEquipment;
+            }
+            constructionGroups.reserve(origConstruction + extraConstruction);
+            equipmentGroups.reserve(origEquipment + extraEquipment);
+            for (auto const& src : prepared) {
+                auto& targetGroups = src.isConstructionGroup ? constructionGroups : equipmentGroups;
+                auto& dst          = targetGroups.emplace_back();
                 dst.mIdentifier->emplace(
                     CraftingItemCatalogMergeResult::Identifier{
                         src.name,
@@ -210,37 +312,45 @@ LL_TYPE_INSTANCE_HOOK(
 
                 ++injectedGroups;
                 if (src.isWorkbenchGroup) injectedWorkbenches += src.items.size();
+                else if (src.isConstructionGroup) injectedBlocks += src.items.size();
                 else if (src.kind == pack::ItemKind::Gun) injectedGuns += src.items.size();
                 else if (src.kind == pack::ItemKind::Attachment) injectedAttachments += src.items.size();
                 else injectedAmmo += src.items.size();
             }
         }
     } catch (std::exception const& e) {
-        guard.rollback();
-        injectedGroups = injectedGuns = injectedAttachments = injectedAmmo = injectedWorkbenches = 0;
+        constructionGuard.rollback();
+        equipmentGuard.rollback();
+        injectedGroups = injectedGuns = injectedAttachments = injectedAmmo = injectedWorkbenches = injectedBlocks = 0;
         logger.warn("[creative] injection setup failed, falling back to vanilla: {}", e.what());
     } catch (...) {
-        guard.rollback();
-        injectedGroups = injectedGuns = injectedAttachments = injectedAmmo = injectedWorkbenches = 0;
+        constructionGuard.rollback();
+        equipmentGuard.rollback();
+        injectedGroups = injectedGuns = injectedAttachments = injectedAmmo = injectedWorkbenches = injectedBlocks = 0;
         logger.warn("[creative] injection setup failed with unknown exception, falling back to vanilla");
     }
 
     try {
+        suppressedLooseCount.store(0, std::memory_order_relaxed);
         origin(craftingItemCatalogMergeResult);
         logger.info(
-            "[creative] injected groups={} guns={} attachments={} ammo={} workbenches={}",
+            "[creative] injected groups={} guns={} attachments={} ammo={} workbenches={} blocks={} suppressedLoose={}",
             injectedGroups,
             injectedGuns,
             injectedAttachments,
             injectedAmmo,
-            injectedWorkbenches
+            injectedWorkbenches,
+            injectedBlocks,
+            suppressedLooseCount.load(std::memory_order_relaxed)
         );
     } catch (std::exception const& e) {
-        guard.rollback();
+        constructionGuard.rollback();
+        equipmentGuard.rollback();
         logger.warn("[creative] initializeFromCraftingItemCatalog threw: {}", e.what());
         throw;
     } catch (...) {
-        guard.rollback();
+        constructionGuard.rollback();
+        equipmentGuard.rollback();
         logger.warn("[creative] initializeFromCraftingItemCatalog threw unknown exception");
         throw;
     }
@@ -257,81 +367,95 @@ static_assert(std::is_same_v<uint, uint32_t>);
 void pruneCreativeRegistry(CreativeItemRegistry* reg, char const* side) {
     if (!reg) return;
 
-    auto& categories = reg->mCreativeGroupCategories.get();
-    auto  catIt      = categories.find(SharedTypes::CreativeItemCategory::Equipment);
-    if (catIt == categories.end()) return;
-
-    auto const                 packs         = TaczMod::getInstance().gunPacksSnapshot();
-    CreativeItemGroupCategory& equipCat      = catIt->second;
-    auto&                      groups        = reg->mCreativeGroups.get();
-    auto const&                creativeItems = reg->mCreativeItems.get();
-    auto&                      groupIndexes  = equipCat.mGroupIndexes.get();
+    auto const packs         = TaczMod::getInstance().gunPacksSnapshot();
+    auto&      categories    = reg->mCreativeGroupCategories.get();
+    auto&      groups        = reg->mCreativeGroups.get();
+    auto const& creativeItems = reg->mCreativeItems.get();
 
     std::unordered_set<uint> removedNetRawIds;
-    std::unordered_set<uint> removedGroupIndexes;
     size_t                   removedItems    = 0;
     size_t                   remainingGroups = 0;
 
-    for (uint const groupIdx : groupIndexes) {
-        if (groupIdx >= groups.size()) continue;
-        CreativeGroupInfo& group = groups[groupIdx];
-        if (!isTaczCreativeGroupName(group.mName.get().getString())) continue;
+    for (auto const categoryId :
+         {SharedTypes::CreativeItemCategory::Equipment, SharedTypes::CreativeItemCategory::Construction}) {
+        auto catIt = categories.find(categoryId);
+        if (catIt == categories.end()) continue;
 
-        auto isStackAlive = [&](ItemStackBase const& stack) -> bool {
-            if (auto id = nbt::readItemIdentity(stack)) {
-                return isCreativeIdentityAlive(*packs, id);
+        CreativeItemGroupCategory& category    = catIt->second;
+        auto&                      groupIndexes = category.mGroupIndexes.get();
+        std::unordered_set<uint>   removedGroupIndexes;
+
+        for (uint const groupIdx : groupIndexes) {
+            if (groupIdx >= groups.size()) continue;
+            CreativeGroupInfo& group = groups[groupIdx];
+            std::string_view const groupName = group.mName.get().getString();
+            if (!isTaczCreativeGroupName(groupName)) continue;
+            if (groupName == pack::CreativeBlocksGroup.groupName) {
+                ++remainingGroups;
+                continue;
             }
-            if (auto blockId = nbt::readBlockId(stack)) {
-                return packs->block(*blockId) != nullptr;
-            }
-            return false;
-        };
 
-        auto&      itemIndexes = group.mItemIndexes.get();
-        bool const iconAlive   = isStackAlive(group.mIcon.get());
-        auto       plan        = planCreativeGroupPrune(
-            itemIndexes,
-            [&](uint32_t entryIdx) {
-                if (entryIdx >= creativeItems.size()) return false;
-                return isStackAlive(creativeItems[entryIdx].mItemInstance.get());
-            },
-            iconAlive
-        );
-
-        if (!plan.removedItemIndexes.empty()) {
-            for (uint32_t const removedIdx : plan.removedItemIndexes) {
-                if (removedIdx < creativeItems.size()) {
-                    removedNetRawIds.insert(creativeItems[removedIdx].mCreativeNetId.get().mRawId);
+            auto isStackAlive = [&](ItemStackBase const& stack) -> bool {
+                if (auto id = nbt::readItemIdentity(stack)) {
+                    return isCreativeIdentityAlive(*packs, id);
                 }
-            }
-            removedItems += plan.removedItemIndexes.size();
-            itemIndexes = std::move(plan.keptItemIndexes);
-        }
-
-        if (plan.shouldRemoveGroup) {
-            removedGroupIndexes.insert(groupIdx);
-            removedGroupIndexes.insert(group.mIndex);
-        } else {
-            ++remainingGroups;
-            if (plan.replacementIconItemIndex) {
-                uint32_t const iconIdx = *plan.replacementIconItemIndex;
-                if (iconIdx < creativeItems.size()) {
-                    ItemInstance& icon = group.mIcon.get();
-                    icon.~ItemInstance();
-                    new (&icon) ItemInstance(static_cast<ItemStackBase const&>(creativeItems[iconIdx].mItemInstance.get()));
+                if (auto blockId = nbt::readBlockId(stack)) {
+                    return packs->block(*blockId) != nullptr;
                 }
-            }
-        }
-    }
+                if (nbt::isAmmoBoxItem(stack)) {
+                    return true;
+                }
+                return false;
+            };
 
-    if (!removedGroupIndexes.empty()) {
-        std::erase_if(groupIndexes, [&](uint idx) { return removedGroupIndexes.contains(idx); });
-        auto& namedGroups = equipCat.mNamedGroupIndex.get();
-        for (auto it = namedGroups.begin(); it != namedGroups.end();) {
-            if (removedGroupIndexes.contains(it->second)) {
-                it = namedGroups.erase(it);
+            auto&      itemIndexes = group.mItemIndexes.get();
+            bool const iconAlive   = isStackAlive(group.mIcon.get());
+            auto       plan        = planCreativeGroupPrune(
+                itemIndexes,
+                [&](uint32_t entryIdx) {
+                    if (entryIdx >= creativeItems.size()) return false;
+                    return isStackAlive(creativeItems[entryIdx].mItemInstance.get());
+                },
+                iconAlive
+            );
+
+            if (!plan.removedItemIndexes.empty()) {
+                for (uint32_t const removedIdx : plan.removedItemIndexes) {
+                    if (removedIdx < creativeItems.size()) {
+                        removedNetRawIds.insert(creativeItems[removedIdx].mCreativeNetId.get().mRawId);
+                    }
+                }
+                removedItems += plan.removedItemIndexes.size();
+                itemIndexes = std::move(plan.keptItemIndexes);
+            }
+
+            if (plan.shouldRemoveGroup) {
+                removedGroupIndexes.insert(groupIdx);
+                removedGroupIndexes.insert(group.mIndex);
             } else {
-                ++it;
+                ++remainingGroups;
+                if (plan.replacementIconItemIndex) {
+                    uint32_t const iconIdx = *plan.replacementIconItemIndex;
+                    if (iconIdx < creativeItems.size()) {
+                        ItemInstance& icon = group.mIcon.get();
+                        icon.~ItemInstance();
+                        new (&icon) ItemInstance(
+                            static_cast<ItemStackBase const&>(creativeItems[iconIdx].mItemInstance.get())
+                        );
+                    }
+                }
+            }
+        }
+
+        if (!removedGroupIndexes.empty()) {
+            std::erase_if(groupIndexes, [&](uint idx) { return removedGroupIndexes.contains(idx); });
+            auto& namedGroups = category.mNamedGroupIndex.get();
+            for (auto it = namedGroups.begin(); it != namedGroups.end();) {
+                if (removedGroupIndexes.contains(it->second)) {
+                    it = namedGroups.erase(it);
+                } else {
+                    ++it;
+                }
             }
         }
     }
@@ -382,15 +506,20 @@ void pruneCreativeRegistry(CreativeItemRegistry* reg, char const* side) {
 } // namespace
 
 void load() {
-    if (hooked) return;
-    hooked = CreativeCatalogHook::hook() == 0;
+    if (!hooked) hooked = CreativeCatalogHook::hook() == 0;
+    if (!looseHooked) looseHooked = SuppressLooseTaczItemsHook::hook() == 0;
     TaczMod::getInstance().getSelf().getLogger().info(
-        "[creative] CreativeItemInitializer::initializeFromCraftingItemCatalog hook={}",
-        hooked
+        "[creative] CreativeItemInitializer::initializeFromCraftingItemCatalog hook={} looseHook={}",
+        hooked,
+        looseHooked
     );
 }
 
 void disable() {
+    if (looseHooked) {
+        SuppressLooseTaczItemsHook::unhook();
+        looseHooked = false;
+    }
     if (hooked) {
         CreativeCatalogHook::unhook();
         hooked = false;

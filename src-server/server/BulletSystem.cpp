@@ -4,40 +4,61 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <fmt/format.h>
 #include <glm/glm.hpp>
+#include <nlohmann/json.hpp>
 
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/ListenerBase.h"
+#include "ll/api/event/player/PlayerJoinEvent.h"
 #include "ll/api/event/server/ServerStoppingEvent.h"
 #include "ll/api/event/world/ServerLevelTickEvent.h"
 #include "ll/api/io/Logger.h"
+#include "ll/api/service/Bedrock.h"
 
 #include "mc/deps/core/math/Vec2.h"
 #include "mc/deps/core/math/Vec3.h"
+#include "mc/deps/core/string/HashedString.h"
 #include "mc/deps/ecs/gamerefs_entity/GameRefsEntity.h"
 #include "mc/deps/shared_types/legacy/actor/ActorDamageCause.h"
+#include "mc/deps/vanilla_components/ActorDataDirtyFlagsComponent.h"
+#include "mc/deps/vanilla_components/SubBBsComponent.h"
+#include "mc/entity/components/SynchedActorDataComponent.h"
 #include "mc/legacy/ActorUniqueID.h"
 #include "mc/server/commands/CommandUtils.h"
 #include "mc/world/actor/Actor.h"
 #include "mc/world/actor/ActorCategory.h"
+#include "mc/world/actor/ActorType.h"
+#include "mc/world/actor/monster/EnderDragon.h"
 #include "mc/world/actor/ActorDamageByChildActorSource.h"
 #include "mc/world/actor/ActorDamageSource.h"
+#include "mc/world/actor/ActorDataIDs.h"
 #include "mc/world/actor/ActorDefinitionIdentifier.h"
+#include "mc/world/actor/ActorEvent.h"
 #include "mc/world/actor/ActorHurtResult.h"
+#include "mc/world/actor/DataItem.h"
 #include "mc/world/actor/HurtParameters.h"
+#include "mc/world/actor/SynchedActorDataEntityWrapper.h"
 #include "mc/world/actor/player/Player.h"
+#include "mc/world/item/ItemStack.h"
+#include "mc/world/level/BlockDestroySound.h"
 #include "mc/world/level/BlockPos.h"
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/Level.h"
 #include "mc/world/level/ShapeType.h"
 #include "mc/world/level/block/Block.h"
+#include "mc/world/level/block/BlockChangeContext.h"
+#include "mc/world/level/block/FireBlock.h"
 #include "mc/world/level/block/TargetBlock.h"
 #include "mc/world/phys/AABB.h"
 #include "mc/world/phys/HitResult.h"
@@ -47,22 +68,29 @@
 #include "gun/BulletBlockHit.h"
 #include "gun/BulletHit.h"
 #include "gun/BulletPhysics.h"
+#include "gun/ConfigListMatcher.h"
 #include "gun/TracerCounter.h"
 #include "gun/GunStats.h"
 #include "gun/ShootRules.h"
 #include "pack/AttachmentEffects.h"
+#include "config/RuntimeConfig.h"
 #include "mod/TaczMod.h"
 #include "net/HitFeedbackPacket.h"
 #include "server/HitInput.h"
 #include "gun/BulletExperiment.h"
 #include "native/BulletWater.h"
+#include "model/TaczBlocks.h"
 #include "net/BulletPacket.h"
+#include "server/TaczBlocks.h"
 #include "gun/HitCandidates.h"
 #include "net/AmmoVisualPacket.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "server/AmmoHitBlockEvent.h"
 #include "native/BulletHole.h"
+#include "model/HitboxDebug.h"
 #include "net/BulletDebugHitPacket.h"
+#include "net/HeadshotConfigPacket.h"
+#include "net/HudToastPacket.h"
 #include "net/BulletHolePacket.h"
 #include "nbt/GunItem.h"
 #include "ll/api/event/EventBus.h"
@@ -90,6 +118,7 @@ struct Bullet {
     int               pierce = 1;
     float             knockback = 0;
     bool              igniteEntity = false;
+    bool              igniteBlock  = false;
     int               igniteSeconds = 0;
     int               serial = 0;
     pack::ResourceId  gunId;
@@ -113,7 +142,72 @@ int                 nextSerial = 1;
 gun::DisplacementHistory targetHistory;
 Level const* historyLevel = nullptr;
 
-std::array<ll::event::ListenerPtr, 2> listeners;
+std::array<ll::event::ListenerPtr, 3> listeners;
+std::mutex                            headshotMutex;
+std::vector<std::string>              headshotEntries;
+model::hitboxdebug::HeadshotBoxMap    headshotCustomBoxes;
+
+bool isDestroyableBlock(Block const& block, model::config::ServerGameplayConfig const& cfg) {
+    return gun::configlist::matchesBlockList(
+        block.getTypeName(),
+        [&](std::string_view tag) { return block.hasTag(HashedString{tag}); },
+        cfg.destroyBlocks
+    );
+}
+
+bool isBulletDamageIgnored(Actor const& actor, model::config::ServerGameplayConfig const& cfg) {
+    if (!cfg.enableBulletDamageIgnoreList) return false;
+    return gun::configlist::matchesEntityList(
+        actor.getTypeName(),
+        [&](std::string_view tag) {
+            return actor.hasFamily(HashedString{tag}) || actor.hasTag(std::string(tag));
+        },
+        cfg.bulletDamageIgnoreList
+    );
+}
+
+BlockPos adjacentFacePos(BlockPos const& pos, uint8_t face) {
+    switch (face) {
+    case 0: return {pos.x, pos.y - 1, pos.z};
+    case 1: return {pos.x, pos.y + 1, pos.z};
+    case 2: return {pos.x, pos.y, pos.z - 1};
+    case 3: return {pos.x, pos.y, pos.z + 1};
+    case 4: return {pos.x - 1, pos.y, pos.z};
+    case 5: return {pos.x + 1, pos.y, pos.z};
+    default: return pos;
+    }
+}
+
+std::vector<std::string> loadHeadshotConfigLocked() {
+    headshotEntries.clear();
+    headshotCustomBoxes.clear();
+    try {
+        auto const path = TaczMod::getInstance().getSelf().getModDir() / "config" / "headshot_aabb.json";
+        if (std::ifstream in{path, std::ios::binary}; in) {
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            headshotEntries     = model::hitboxdebug::parseHeadshotConfigJson(ss.str());
+            headshotCustomBoxes = model::hitboxdebug::parseHeadshotAabbEntries(headshotEntries);
+        } else {
+            std::filesystem::create_directories(path.parent_path());
+            std::ofstream out{path, std::ios::binary};
+            out << nlohmann::json{{"headShotAABB", nlohmann::json::array()}}.dump(2) << '\n';
+        }
+    } catch (std::exception const& e) {
+        logger().warn("[headshot-config] failed to load config/headshot_aabb.json: {}", e.what());
+    }
+    return headshotEntries;
+}
+
+model::hitboxdebug::HeadshotBoxMap snapshotHeadshotBoxes() {
+    std::lock_guard lock(headshotMutex);
+    return headshotCustomBoxes;
+}
+
+std::vector<std::string> snapshotHeadshotEntries() {
+    std::lock_guard lock(headshotMutex);
+    return headshotEntries;
+}
 uint64_t experimentTick = 0;
 struct DiagnosticArm { gun::bullet::DiagnosticBudget budget; };
 std::unordered_map<int64_t, DiagnosticArm> experimentArms;
@@ -235,9 +329,17 @@ Cause piercingCause() {
     return *chosen;
 }
 
-// TACZ BlockRayTrace: blocks tagged tacz:bullet_ignore (iron bars, fences, fence gates, leaves)
-// let bullets through. Bedrock has no block tags, so the tag is matched by name.
-bool bulletPassesThrough(Block const& block) {
+// TACZ BlockRayTrace: PassThroughBlocks config + blocks tagged tacz:bullet_ignore
+// (iron bars, fences, fence gates, leaves) let bullets through.
+bool bulletPassesThrough(Block const& block, model::config::ServerGameplayConfig const& cfg) {
+    if (!cfg.passThroughBlocks.empty()
+        && gun::configlist::matchesBlockList(
+            block.getTypeName(),
+            [&](std::string_view tag) { return block.hasTag(HashedString{tag}); },
+            cfg.passThroughBlocks
+        )) {
+        return true;
+    }
     std::string_view name = block.getTypeName();
     if (auto colon = name.find(':'); colon != std::string_view::npos) name.remove_prefix(colon + 1);
     return name == "iron_bars" || name.ends_with("fence") || name.ends_with("fence_gate")
@@ -259,13 +361,22 @@ bool applyDamage(Actor& target, Actor const& bulletActor, Actor const* shooter, 
     return static_cast<bool>(target.hurt(source, amount, params));
 }
 
-// TACZ EntityUtil PROJECTILE_TARGETS plus the owner / same-vehicle exclusions. Bedrock has no
-// isPickable, so only mobs and players are targets for now.
+// TACZ EntityUtil PROJECTILE_TARGETS plus the owner / same-vehicle exclusions.
 bool isTarget(Actor& candidate, Actor const& bulletActor, Actor const* shooter) {
     if (&candidate == &bulletActor || &candidate == shooter) return false;
-    if (candidate.getTypeName() == "tacz:bullet") return false;
-    if (!candidate.hasCategory(ActorCategory::Mob)) return false;
-    if (candidate.isDead() || !candidate.isAlive() || candidate.isSpectator()) return false;
+    std::string const& typeName = candidate.getTypeName();
+    if (typeName == "tacz:bullet") return false;
+    if (candidate.hasCategory(ActorCategory::Item)) return false;
+    bool const shootableNonMob = (typeName == "tacz:target_minecart")
+        || candidate.hasCategory(ActorCategory::Boat)
+        || candidate.hasCategory(ActorCategory::Minecart)
+        || candidate.isType(ActorType::EnderCrystal)
+        || candidate.isType(ActorType::Painting)
+        || candidate.isType(ActorType::LeashKnot)
+        || candidate.isType(ActorType::ShulkerBullet)
+        || candidate.isType(ActorType::LargeFireball);
+    if (!shootableNonMob && !candidate.hasCategory(ActorCategory::Mob)) return false;
+    if (candidate.mRemoved || candidate.isDead() || !candidate.isAlive() || candidate.isSpectator()) return false;
     if (shooter) {
         Actor* vehicle = shooter->getVehicle();
         if (vehicle && (&candidate == vehicle || candidate.getVehicle() == vehicle)) return false;
@@ -278,6 +389,7 @@ struct EntityHit {
     glm::dvec3 pos;
     double     distance; // from the segment start, for ordering
     bool       headshot;
+    AABB*      hitPart = nullptr;
 };
 
 struct PendingExplosion {
@@ -314,16 +426,57 @@ void dispatchBlockHits(
             auto const& struck = region.getBlock(hit.blockPos);
             bool const air = struck.isAir();
             wasTarget = !air && native::holeTarget(struck);
-            switch (gun::blockhit::selectCallback(air, wasTarget, region.getLevel().isClientSide())) {
-            case gun::blockhit::CallbackKind::TargetBlock:
-                static_cast<TargetBlock const&>(struck.getBlockType())
-                    ._processHitByProjectileAtPos(toVec3(hit.hitPos), region, hit.blockPos, *actor);
-                break;
-            case gun::blockhit::CallbackKind::VanillaProjectileHit:
-                struck.getBlockType().onProjectileHit(region, hit.blockPos, *actor);
-                break;
-            case gun::blockhit::CallbackKind::None:
-                break;
+            if (!air && model::blocks::isTargetBlockName(struck.getTypeName())) {
+                float const totalDamage = b.damage.atDistance(glm::length(hit.hitPos - b.origin));
+                blocks::onTargetBulletHit(
+                    level,
+                    region,
+                    hit.blockPos,
+                    struck,
+                    hit.hole.face,
+                    hit.hitPos,
+                    totalDamage,
+                    level.fetchEntity(b.shooter, false)
+                );
+            } else {
+                switch (gun::blockhit::selectCallback(air, wasTarget, region.getLevel().isClientSide())) {
+                case gun::blockhit::CallbackKind::TargetBlock:
+                    static_cast<TargetBlock const&>(struck.getBlockType())
+                        ._processHitByProjectileAtPos(toVec3(hit.hitPos), region, hit.blockPos, *actor);
+                    break;
+                case gun::blockhit::CallbackKind::VanillaProjectileHit:
+                    struck.getBlockType().onProjectileHit(region, hit.blockPos, *actor);
+                    break;
+                case gun::blockhit::CallbackKind::None:
+                    break;
+                }
+            }
+            auto const serverCfg = config::serverConfig();
+            if (!b.explosive && !air && !wasTarget && serverCfg.destroyGlass && isDestroyableBlock(struck, serverCfg)) {
+                float const hardness = struck.getDestroySpeed(ItemStack::EMPTY_ITEM());
+                if (hardness >= 0.0f && static_cast<double>(hardness) <= serverCfg.destroyBlockHardnessThreshold) {
+                    level.destroyBlock(region, hit.blockPos, false, BlockChangeContext{}, BlockDestroySound::Play);
+                }
+            }
+            if (!b.explosive && b.igniteBlock && hit.hole.face <= 5) {
+                level.spawnParticleEffect("minecraft:lava_particle", toVec3(hit.hitPos), &actor->getDimension());
+                BlockPos const offsetPos = adjacentFacePos(hit.blockPos, hit.hole.face);
+                if (region.hasChunksAt(offsetPos, 0, false) && region.getBlock(offsetPos).isAir()
+                    && FireBlock::isValidFireLocation(region, offsetPos)) {
+                    if (auto fire = Block::tryGetFromRegistry(HashedString{"minecraft:fire"})) {
+                        region.setBlock(offsetPos, *fire, 3, nullptr, BlockChangeContext{});
+                        thread_local std::mt19937 lavaRng{std::random_device{}()};
+                        std::uniform_real_distribution<double> offsetDist(-1.0, 1.0);
+                        for (int p = 0; p < 4; ++p) {
+                            Vec3 const pPos{
+                                static_cast<float>(hit.hitPos.x + offsetDist(lavaRng)),
+                                static_cast<float>(hit.hitPos.y),
+                                static_cast<float>(hit.hitPos.z + offsetDist(lavaRng))
+                            };
+                            level.spawnParticleEffect("minecraft:lava_particle", pPos, &actor->getDimension());
+                        }
+                    }
+                }
             }
         }
         if (b.explosive) {
@@ -334,8 +487,10 @@ void dispatchBlockHits(
             if (gun::blockhit::shouldSendHole(
                     b.explosive, airAfter, wasTarget, !airAfter && native::holeTarget(after), hit.hole.face
                 )) {
+                double const sendDist = static_cast<double>(config::serverConfig().bulletHitBlockEffectSendDistance);
                 level.forEachPlayer([&](Player& viewer) {
-                    if (model::hole::recipient(viewer.getDimensionId(), toGlm(viewer.getFeetPos()), hit.hole)) {
+                    if (viewer.getOrCreateUniqueID() == b.shooter
+                        || model::hole::recipient(viewer.getDimensionId(), toGlm(viewer.getFeetPos()), hit.hole, sendDist)) {
                         net::BulletHolePacket{hit.hole}.sendTo(viewer);
                     }
                     return true;
@@ -360,7 +515,7 @@ std::vector<EntityHit> findEntityHits(
     auto bounds=gun::bulletScanBox(from,bullet.motion.vel);
     AABB scan{toVec3(bounds.min), toVec3(bounds.max)};
     std::vector<Actor*> candidates;
-    for (Actor* candidate : region.getEntities(scan, 1.0f)) gun::appendHitCandidate(candidates, candidate);
+    for (Actor* candidate : region.getEntities(scan, 2.5f)) gun::appendHitCandidate(candidates, candidate);
     // LL getEntities scans chunk entities, not players. Stay in the bullet's
     // dimension/scan box and merge before the unchanged target/hitbox checks.
     // tickAll already owns mutex; this synchronous callback acquires no locks.
@@ -369,20 +524,115 @@ std::vector<EntityHit> findEntityHits(
             gun::appendHitCandidate<Actor>(candidates, &player);
         return true;
     });
+    auto const customBoxes = snapshotHeadshotBoxes();
+    auto const serverCfg = config::serverConfig();
     for (Actor* candidate : candidates) {
         if (!candidate || !isTarget(*candidate, bulletActor, shooter)) continue;
-        AABB const&       aabb = candidate->getAABB();
-        gun::HitboxTarget target{
-            {toGlm(aabb.min), toGlm(aabb.max)},
-            targetHistory.velocity(candidate->getOrCreateUniqueID().rawID, toGlm(candidate->getPosition()), candidate->getDimensionId()),
-            candidate->isPlayer(),
-            candidate->isSneaking(),
-            candidate->getVehicle() != nullptr,
+        if (isBulletDamageIgnored(*candidate, serverCfg)) continue;
+
+        auto const vel = targetHistory.velocity(
+            candidate->getOrCreateUniqueID().rawID, toGlm(candidate->getPosition()), candidate->getDimensionId()
+        );
+        auto clipBox = [&](AABB const& rawAabb, bool& outHeadshot) -> std::optional<glm::dvec3> {
+            glm::dvec3 boxMin{toGlm(rawAabb.min)};
+            glm::dvec3 boxMax{toGlm(rawAabb.max)};
+            if (candidate->getTypeName() == "tacz:target_minecart") {
+                double const cx = (boxMin.x + boxMax.x) * 0.5;
+                double const cz = (boxMin.z + boxMax.z) * 0.5;
+                boxMin          = {cx - 0.375, boxMin.y, cz - 0.375};
+                boxMax          = {cx + 0.375, boxMin.y + 2.4, cz + 0.375};
+            }
+            gun::HitboxTarget target{
+                {boxMin, boxMax}, vel, candidate->isPlayer(), candidate->isSneaking(), candidate->getVehicle() != nullptr
+            };
+            auto const fixed = gun::fixedHitbox(target, serverCfg.serverHitboxOffset);
+            auto       pos   = gun::clip(fixed, from, to);
+            if (!pos) return std::nullopt;
+            glm::dvec3 const shift    = fixed.min - toGlm(rawAabb.min);
+            glm::dvec3 const localHit = *pos - shift;
+            glm::dvec3 const feetPos{
+                (double(rawAabb.min.x) + double(rawAabb.max.x)) * 0.5,
+                double(rawAabb.min.y),
+                (double(rawAabb.min.z) + double(rawAabb.max.z)) * 0.5
+            };
+            outHeadshot = candidate->hasCategory(ActorCategory::Mob)
+                       && candidate->getTypeName() != "tacz:target_minecart"
+                       && model::hitboxdebug::isHeadshotHit(
+                              candidate->getTypeName(),
+                              customBoxes,
+                              localHit,
+                              feetPos,
+                              candidate->getEyePos().y
+                          );
+            return pos;
         };
-        auto pos = gun::clip(gun::fixedHitbox(target), from, to);
-        if (!pos) continue;
-        double eyeY = candidate->getEyePos().y;
-        hits.push_back({candidate, *pos, glm::length(*pos - from), gun::isHeadshot(pos->y, eyeY)});
+
+        std::optional<glm::dvec3> bestPos;
+        double                    bestDist = std::numeric_limits<double>::max();
+        bool                      bestHead = false;
+        AABB*                     bestPart = nullptr;
+
+        if (candidate->isType(ActorType::Dragon)) {
+            auto& dragon = static_cast<EnderDragon&>(*candidate);
+            std::array<AABB*, 8> const parts{
+                static_cast<AABB*>(dragon.mHead),
+                static_cast<AABB*>(dragon.mNeck),
+                static_cast<AABB*>(dragon.mBody),
+                static_cast<AABB*>(dragon.mTail1),
+                static_cast<AABB*>(dragon.mTail2),
+                static_cast<AABB*>(dragon.mTail3),
+                static_cast<AABB*>(dragon.mWing1),
+                static_cast<AABB*>(dragon.mWing2)
+            };
+            bool anyPart = false;
+            for (AABB* part : parts) {
+                if (!part) continue;
+                anyPart = true;
+                bool ignoredHead = false;
+                if (auto p = clipBox(*part, ignoredHead)) {
+                    double const d = glm::length(*p - from);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        bestPos  = p;
+                        bestHead = (part == static_cast<AABB*>(dragon.mHead));
+                        bestPart = part;
+                    }
+                }
+            }
+            if (!anyPart) {
+                bool head = false;
+                if (auto p = clipBox(candidate->getAABB(), head)) {
+                    bestPos  = p;
+                    bestDist = glm::length(*p - from);
+                    bestHead = head;
+                }
+            }
+        } else if (auto subBBs = candidate->getEntityContext().tryGetComponent<SubBBsComponent>();
+                   subBBs && !subBBs->mSubBBs->empty()) {
+            for (AABB& part : *subBBs->mSubBBs) {
+                bool head = false;
+                if (auto p = clipBox(part, head)) {
+                    double const d = glm::length(*p - from);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        bestPos  = p;
+                        bestHead = head;
+                        bestPart = &part;
+                    }
+                }
+            }
+        } else {
+            bool head = false;
+            if (auto p = clipBox(candidate->getAABB(), head)) {
+                bestPos  = p;
+                bestDist = glm::length(*p - from);
+                bestHead = head;
+            }
+        }
+
+        if (bestPos) {
+            hits.push_back({candidate, *bestPos, bestDist, bestHead, bestPart});
+        }
     }
     std::ranges::sort(hits, {}, &EntityHit::distance);
     return hits;
@@ -392,24 +642,79 @@ void reportHit(Actor const*, std::string const& info) {
     logger().info("{}", info);
 }
 
+void setSynchedActorInt(Actor& actor, ActorDataIDs id, int value) {
+    auto const key   = static_cast<ushort>(id);
+    auto&      items = *actor.mEntityData->mData->mData->mItemsArray;
+    for (auto const& item : items) {
+        if (item && item->getId() == key && item->setData(int{value})) {
+            if (key < 142) {
+                actor.mEntityData->mData->mData->mDirtyFlags->set(key);
+                actor.mEntityData->mDirtyFlags->mDirtyFlags->set(key);
+            }
+            break;
+        }
+    }
+}
+
 void hitEntity(Bullet& b, Actor&, Actor* shooter, EntityHit const& hit) {
     Actor& target = *hit.actor;
     double fromMuzzle = glm::length(hit.pos - b.origin);
+    if (target.getTypeName() == "tacz:target_minecart") {
+        float const totalDamage = b.damage.atDistance(fromMuzzle);
+        auto&       level       = target.getLevel();
+        setSynchedActorInt(target, ActorDataIDs::Hurt, 10);
+        setSynchedActorInt(target, ActorDataIDs::HurtDir, -1);
+        setSynchedActorInt(target, ActorDataIDs::StructuralIntegrity, 30);
+        blocks::trackTargetMinecartHurt(target, 30);
+        target._sendDirtyActorData();
+        level.broadcastActorEvent(target, ActorEvent::Hurt, 0, std::nullopt);
+
+        blocks::broadcastTargetHitSound(level, b.dimension, BlockPos{target.getPosition()});
+
+        shooter = level.fetchEntity(b.shooter, false);
+        if (shooter && shooter->isPlayer()) {
+            auto&        sp   = static_cast<Player&>(*shooter);
+            auto const   sPos = sp.getPosition();
+            double const dist = glm::length(toGlm(target.getPosition()) - glm::dvec3{sPos.x, sPos.y, sPos.z});
+            net::HitFeedbackPacket{b.gunId.toString(), b.displayId, false, false}.sendTo(sp);
+            net::HudToastPacket{
+                "message.tacz.target_minecart.hit",
+                {fmt::format("{:.1f}", totalDamage), fmt::format("{:.2f}", dist)}
+            }
+                .sendTo(sp);
+        }
+        reportHit(
+            shooter,
+            fmt::format("[bullet #{}] hit tacz:target_minecart at {:.1f} m: {:.2f}", b.serial, fromMuzzle, totalDamage)
+        );
+        return;
+    }
     auto   split      = b.damage.onHit(fromMuzzle, hit.headshot);
-    int    before     = target.getHealth();
+    bool const isMob  = target.hasCategory(ActorCategory::Mob);
+    int    before     = isMob ? target.getHealth() : 0;
     bool modern=gun::bulletknockback::enabled.load(std::memory_order_relaxed);
     auto targetId=target.getOrCreateUniqueID();
     auto& level=target.getLevel();
+    // Apply ignite before damage so one-shot kills die burning (cooked drops) + spawn Java LAVA particle.
+    if (b.igniteEntity && b.igniteSeconds > 0) {
+        target.setOnFire(b.igniteSeconds, true);
+        level.spawnParticleEffect("minecraft:lava_particle", target.getEyePos(), &target.getDimension());
+    }
+    bool const useMagicDamage = target.isType(ActorType::EnderMan);
+    Cause const normalCause   = useMagicDamage ? Cause::Magic : Cause::Projectile;
+    Cause const pierceCause   = useMagicDamage ? Cause::Magic : piercingCause();
     auto damagePart=[&](float amount,Cause cause,bool legacyKnockback,char const* part) {
         auto* victim=level.fetchEntity(targetId,false);
         auto* projectile=level.fetchEntity(b.entity,false);
         auto* attacker=level.fetchEntity(b.shooter,false);
         if (!victim || !projectile || victim->getDimensionId()!=b.dimension) return false;
+        if (hit.hitPart) victim->mLastHitBB = hit.hitPart;
         auto before=toGlm(victim->getPosDelta());
         auto direction=attacker ? toGlm(attacker->getPosition())-toGlm(victim->getPosition()) : glm::dvec3{0};
         bool applied=applyDamage(*victim,*projectile,attacker,amount,cause,!modern && legacyKnockback);
         victim=level.fetchEntity(targetId,false); // native hurt/plugin callbacks may retire it
         if (!victim || victim->getDimensionId()!=b.dimension) return applied;
+        if (!victim->hasCategory(ActorCategory::Mob)) return applied;
         bool grounded=victim->isOnGround();
         double resistance=0;
         auto ratio=gun::bulletknockback::ratio(direction,glm::dvec3{0},glm::dvec2{0});
@@ -431,16 +736,15 @@ void hitEntity(Bullet& b, Actor&, Actor* shooter, EntityHit const& hit) {
         }
         return applied;
     };
-    bool normal=damagePart(split.normal,Cause::Projectile,b.knockback>0,"normal");
-    bool piercing=damagePart(split.armorPiercing,piercingCause(),false,"piercing");
+    bool normal=damagePart(split.normal,normalCause,b.knockback>0,"normal");
+    bool piercing=damagePart(split.armorPiercing,pierceCause,false,"piercing");
     auto* remaining=level.fetchEntity(targetId,false);
     if (!remaining || remaining->getDimensionId()!=b.dimension) return;
-    if (b.igniteEntity && b.igniteSeconds > 0) remaining->setOnFire(b.igniteSeconds, true);
-    int  after  = remaining->getHealth();
+    int  after  = isMob ? remaining->getHealth() : 0;
     bool killed = remaining->isDead() || !remaining->isAlive();
     shooter=level.fetchEntity(b.shooter,false);
-    if ((normal || piercing) && shooter && shooter->isPlayer())
-        net::HitFeedbackPacket{b.gunId.toString(),hit.headshot,killed}.sendTo(*static_cast<Player const*>(shooter));
+    if (isMob && (normal || piercing) && shooter && shooter->isPlayer())
+        net::HitFeedbackPacket{b.gunId.toString(),b.displayId,hit.headshot,killed}.sendTo(*static_cast<Player const*>(shooter));
 
     AABB const& aabb = remaining->getAABB();
     reportHit(
@@ -496,6 +800,7 @@ bool tick(
     // Blocks first (collision shape, fluids ignored: TACZ ClipContext COLLIDER / NONE); entities
     // are then only looked for up to the block hit.
     double distance = glm::length(to - from);
+    auto const serverCfg = config::serverConfig();
     auto   blockHit = region.clip(
         toVec3(from),
         toVec3(to),
@@ -505,7 +810,7 @@ bool tick(
         false,
         false,
         nullptr,
-        [](BlockSource const&, Block const& block, bool) { return !bulletPassesThrough(block); },
+        [&serverCfg](BlockSource const&, Block const& block, bool) { return !bulletPassesThrough(block, serverCfg); },
         false
     );
     bool hitBlock = blockHit.mType == HitResultType::Tile;
@@ -514,6 +819,13 @@ bool tick(
     for (auto const& hit : findEntityHits(region, *actor, shooter, from, end, b)) {
         sendDebugHit(actor->getLevel(), b.dimension, hit.pos, true, hit.headshot);
         if (b.explosive) {
+            if (hit.actor->getTypeName() == "tacz:target_minecart") {
+                hitEntity(b, *actor, shooter, hit);
+                b.motion.pos = hit.pos;
+                reason = "stopped in " + hit.actor->getTypeName();
+                removeActor(*actor, b);
+                return false;
+            }
             queueExplosion(b,hit.pos,pending,hit.actor->getOrCreateUniqueID(),hit.headshot);
             reason="explosion entity";
             return false;
@@ -530,6 +842,7 @@ bool tick(
         model::hole::Message hole;
         hole.dimension=b.dimension; hole.block={blockHit.mBlock.x,blockHit.mBlock.y,blockHit.mBlock.z};
         hole.hit=end; hole.face=static_cast<uint8_t>(blockHit.mFacing);
+        hole.incendiary=b.igniteEntity || b.igniteBlock;
         hole.gun=b.gunId.toString(); hole.ammo=b.ammoId; hole.display=b.displayId;
         AmmoHitBlockEvent event{*actor,region,hole};
         ll::event::EventBus::getInstance().publish(event);
@@ -570,7 +883,8 @@ void tickAll(Level& level) {
     // the PRIOR checkpoint available until all bullets have been tested.
     gun::DisplacementHistory::Samples positions;
     auto sample = [&](Actor& actor) {
-        if (positions.size() < gun::DisplacementHistory::Limit && actor.hasCategory(ActorCategory::Mob)
+        if (positions.size() < gun::DisplacementHistory::Limit
+            && (actor.hasCategory(ActorCategory::Mob) || actor.getTypeName() == "tacz:target_minecart")
             && actor.isAlive() && !actor.isDead())
             positions.emplace(actor.getOrCreateUniqueID().rawID,
                 gun::DisplacementHistory::Position{toGlm(actor.getPosition()), actor.getDimensionId()});
@@ -658,11 +972,22 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
     auto   origin    = round.aim.origin;
     auto   direction = round.aim.direction;
     // The shooter's AttachmentCacheProperty: the installed attachments' modifiers on speed, damage, pierce and knockback.
+    auto const serverCfg = config::serverConfig();
+    gun::DamageConfig const damageCfg{
+        static_cast<float>(serverCfg.damageBaseMultiplier),
+        static_cast<float>(serverCfg.headShotBaseMultiplier),
+        static_cast<float>(serverCfg.armorIgnoreBaseMultiplier)
+    };
     auto held = nbt::readGun(shooter.getSelectedItem());
-    auto shot = pack::attachmentShot(TaczMod::getInstance().gunPacks(), gun, held ? held->attachments : gun::InstalledAttachments{}, mode);
-    double speed     = shot.speedPerTick * debug::bulletSpeedScale.load();
+    auto const& packs = TaczMod::getInstance().gunPacks();
+    auto const installed = held ? held->attachments : gun::InstalledAttachments{};
+    auto shot = pack::attachmentShot(packs, gun, installed, mode, damageCfg);
+    double speed     = shot.speedPerTick * debug::bulletSpeedScale.load()
+                     * (serverCfg.globalBulletSpeedModifier / static_cast<double>(gun::GlobalBulletSpeedModifier));
     auto   damage    = shot.damage;
-    int    pellets   = std::max(gun.bullet.bulletAmount, 1);
+    int    pellets   = pack::attachmentBulletAmount(packs, gun, installed);
+    auto const ignite = pack::attachmentIgnite(packs, gun, installed);
+    auto const attExplosion = pack::attachmentExplosion(packs, gun, installed);
     // Step 1 decision: zero, not the uncalled full-Bedrock-motion adapter above.
     auto inherited = gun::pendingShooterInheritance();
 
@@ -707,16 +1032,19 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         b.damage        = damage;
         b.pierce        = shot.pierce;
         b.knockback     = shot.knockback;
-        b.igniteEntity  = gun.bullet.ignite.entity;
+        b.igniteEntity  = ignite.entity && serverCfg.igniteEntity;
+        b.igniteBlock   = ignite.block && serverCfg.igniteBlock;
         b.igniteSeconds = gun.bullet.igniteEntityTime;
         b.serial        = nextSerial++;
         b.gunId         = gunId;
         b.ammoId=gun.ammoId ? gun.ammoId->toString() : "";
-        if (auto state=nbt::readGun(shooter.getSelectedItem());state && state->displayId)
-            b.displayId=state->displayId->toString();
-        b.explosive=gun.bullet.explosion && gun.bullet.explosion->explode;
+        if (held && held->displayId)
+            b.displayId=held->displayId->toString();
+        b.explosive=attExplosion.has_value();
         if (b.explosive) {
-            b.explosion=*gun.bullet.explosion;
+            b.explosion=*attExplosion;
+            b.explosion.damage = std::max(0.0f, b.explosion.damage * damageCfg.damageBase);
+            b.explosion.radius = std::max(0.0f, b.explosion.radius);
             b.explosionDelay=gun::explosion::delayTicks(b.explosion.delay);
             b.pierce=1;
         }
@@ -753,10 +1081,31 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
     }
 }
 
+void reloadHeadshotConfig() {
+    std::vector<std::string> entries;
+    size_t                   parsedCount = 0;
+    {
+        std::lock_guard lock(headshotMutex);
+        entries     = loadHeadshotConfigLocked();
+        parsedCount = headshotCustomBoxes.size();
+    }
+    logger().info("[headshot-config] loaded {} HeadShotAABB entry/entries ({} valid)", entries.size(), parsedCount);
+    if (auto level = ll::service::getLevel()) {
+        level->forEachPlayer([&entries](Player& player) {
+            if (!player.isClientSide()) {
+                net::HeadshotConfigPacket{entries}.sendTo(player);
+            }
+            return true;
+        });
+    }
+}
+
 void enable() {
+    reloadHeadshotConfig();
     auto& bus    = ll::event::EventBus::getInstance();
     listeners[0] = bus.emplaceListener<ll::event::ServerLevelTickEvent>([](ll::event::ServerLevelTickEvent& event) {
         tickAll(event.level());
+        blocks::tick(event.level());
     });
     // The world is going away: its entities, and with them our handles, are no longer valid.
     listeners[1] = bus.emplaceListener<ll::event::ServerStoppingEvent>([](ll::event::ServerStoppingEvent&) {
@@ -766,6 +1115,11 @@ void enable() {
         { std::lock_guard tracerLock(tracerMutex); tracerCounts.clear(); }
         experimentArms.clear();
         targetHistory.clear(); historyLevel = nullptr;
+    });
+    listeners[2] = bus.emplaceListener<ll::event::PlayerJoinEvent>([](ll::event::PlayerJoinEvent& event) {
+        auto& player = event.self();
+        if (player.isClientSide()) return;
+        net::HeadshotConfigPacket{snapshotHeadshotEntries()}.sendTo(player);
     });
 }
 

@@ -7,7 +7,6 @@ class IClientInstance;
 namespace tacz::pack { struct ResourceId; }
 
 namespace tacz::client::refit {
-void load();
 void enable();
 void disable();
 void onPackReload();

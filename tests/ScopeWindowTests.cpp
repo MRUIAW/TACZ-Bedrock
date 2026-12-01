@@ -11,6 +11,9 @@
 #include "model/GunModelRules.h"
 #include "model/Aiming.h"
 #include "model/PackedUV.h"
+#include "model/TextShow.h"
+#include "gun/AttachmentEffects.h"
+#include "gun/Melee.h"
 #include "pack/AttachmentAssets.h"
 #include "pack/GunPackParser.h"
 
@@ -154,7 +157,9 @@ TEST_CASE("Scope ACOG reference restores ocular0 and classifies body without del
     }
     CHECK(part(geo,geo.find("ocular"))==Part::Ocular);
     CHECK(part(geo,geo.find("ocular_ring"))==Part::Ring);
-    CHECK(part(geo,geo.find("division2"))==Part::Hidden);
+    CHECK(part(geo,geo.find("division2"))==Part::Division);
+    CHECK(part(geo,geo.find("red_illuminated"))==Part::Body);
+    CHECK(isIlluminatedBone(geo, geo.find("division_illuminated")));
 }
 TEST_CASE("Scope scope_pos scope_view inverse matches independent attachment placement") {
     auto g=pack::parseJsonText(R"({"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"root","pivot":[1,2,3],"rotation":[0,20,0]},{"name":"scope_pos","parent":"root","pivot":[2,4,5]}]}]})");
@@ -407,4 +412,209 @@ TEST_CASE("Scope lens window excludes overlapping first-person muzzle flash quad
     auto untouched=subtract(verts,clip,outside);
     CHECK(untouched.clipped.empty());
     CHECK(area(projectQuads(untouched.untouched,clip))==doctest::Approx(fullArea));
+}
+
+TEST_CASE("Scope non-scope OEM sight resolves scope_view bone and centers HK416D sight line") {
+    auto root=std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
+    std::vector<std::unique_ptr<pack::PackSource>> sources; sources.push_back(pack::openFolderPack(root));
+    pack::GunPackRegistry packs; packs.load(std::move(sources),[](auto const&){},[](auto const&){});
+    auto const* gunEntry=packs.gun({"tacz","hk416d"}); REQUIRE(gunEntry); REQUIRE(gunEntry->index.display);
+    auto const* gunDisplay=packs.gunDisplay(*gunEntry->index.display); REQUIRE(gunDisplay); REQUIRE(gunDisplay->model);
+    auto gunText=packs.readFile(pack::assetPath(*gunDisplay->model,"geo_models",".json")); REQUIRE(gunText);
+    auto gun=model::parseGeoModel(pack::parseJsonText(*gunText));
+
+    auto const* attEntry=packs.attachment({"tacz","oem_sight_hk"}); REQUIRE(attEntry); REQUIRE(attEntry->index.display);
+    auto const* attDisplay=packs.attachmentDisplay(*attEntry->index.display); REQUIRE(attDisplay);
+    CHECK_FALSE(attDisplay->scope);
+    CHECK(attDisplay->sight);
+
+    auto att=pack::loadAttachmentAssets(packs,{"tacz","oem_sight_hk"});
+    int const viewBone=scopeViewBone(att.model,attDisplay->views);
+    REQUIRE(viewBone>=0);
+    CHECK(att.model.bones[viewBone].name=="scope_view");
+
+    // Verify full ADS placement T(0,1.5,0)*Rz(180)*T(0,1.5,0)*aimInverse*T(0,-1.5,0) places OEM scope_view at origin (0,0,0)
+    // and places fore_sight_illuminated center directly on the optical axis (x=0, y=0).
+    glm::mat4 scopePos(1.f);
+    for (int i:gun.path(gun.find("scope_pos"))) scopePos*=model::partTransform(gun.bones[i]);
+    glm::mat4 const placement=glm::translate(glm::mat4(1.f),{0,1.5f,0})
+        *glm::rotate(glm::mat4(1.f),glm::radians(180.f),{0,0,1})
+        *glm::translate(glm::mat4(1.f),{0,1.5f,0})
+        *aimInverse(gun,att.model,std::nullopt,attDisplay->views)
+        *glm::translate(glm::mat4(1.f),{0,-1.5f,0});
+    glm::mat4 const attBase=placement*scopePos*glm::translate(glm::mat4(1.f),{0,-1.5f,0});
+
+    glm::mat4 viewMat(1.f);
+    for (int i:att.model.path(viewBone)) viewMat*=model::partTransform(att.model.bones[i]);
+    glm::vec4 const viewOrigin=attBase*viewMat*glm::vec4(0,0,0,1);
+    CHECK(viewOrigin.x==doctest::Approx(0.f).epsilon(1e-4f));
+    CHECK(viewOrigin.y==doctest::Approx(0.f).epsilon(1e-4f));
+    CHECK(viewOrigin.z==doctest::Approx(0.f).epsilon(1e-4f));
+
+    // Also verify views=[2] prefers scope_view_2 when present.
+    auto multi=pack::parseJsonText(R"({"format_version":"1.12.0","minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"scope_view","pivot":[0,1,0]},{"name":"scope_view_2","pivot":[0,2,0]}]}]})");
+    auto multiGeo=model::parseGeoModel(multi);
+    CHECK(scopeViewBone(multiGeo,std::vector<int>{2})==multiGeo.find("scope_view_2"));
+}
+
+TEST_CASE("Scope clipInside keeps area inside convex mask and preserves attributes") {
+    for (auto mask : Window{square(-.5, .5), square(0, 2), square(-2, 2), square(2, 3)}) {
+        auto c = clipInside(quad(), glm::mat4(1), {mask});
+        double const expectedArea = area(intersect(square(-1, 1), mask));
+        CHECK(meshArea(c.clipped) == doctest::Approx(expectedArea));
+        CHECK(c.untouched.empty());
+        for (auto const& p : c.clipped) {
+            CHECK(p.uv.x == doctest::Approx((p.pos.x + 1) * .5));
+            CHECK(p.uv.y == doctest::Approx((p.pos.y + 1) * .5));
+            CHECK(p.normal == glm::vec3(0, 0, 1));
+        }
+    }
+    CHECK(clipInside(quad(), glm::mat4(1), {}).clipped.empty());
+    // Overlapping identical masks must emit interior once, not twice.
+    auto dup = clipInside(quad(), glm::mat4(1), {square(-.5, .5), square(-.5, .5)});
+    CHECK(meshArea(dup.clipped) == doctest::Approx(1.0));
+}
+
+TEST_CASE("Multi-ocular combo scopes, reflex sights, and multi-zoom view tables match Java TACZ") {
+    auto root = std::filesystem::path(TACZ_PROJECT_DIR) / "_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(pack::openFolderPack(root));
+    pack::GunPackRegistry packs;
+    packs.load(std::move(sources), [](auto const&) {}, [](auto const&) {});
+
+    // Combo scope: scope_amg_10 (ocular_sight + ocular_scope_2, division + division_2, 3 zoom steps)
+    auto amg = pack::loadAttachmentAssets(packs, {"tacz", "scope_amg_10"});
+    auto oculars = collectOculars(amg.model);
+    REQUIRE(oculars.size() == 2);
+    CHECK(amg.model.bones[oculars[0].bone].name == "ocular_sight");
+    CHECK_FALSE(oculars[0].isScopeOcular);
+    CHECK(amg.model.bones[oculars[1].bone].name == "ocular_scope_2");
+    CHECK(oculars[1].isScopeOcular);
+    CHECK(divisionSlot(amg.model, amg.model.find("division")) == 0);
+    CHECK(divisionSlot(amg.model, amg.model.find("division_2")) == 1);
+
+    auto const* amgEntry = packs.attachment({"tacz", "scope_amg_10"});
+    REQUIRE(amgEntry);
+    auto const* amgDisp = packs.attachmentDisplay(*amgEntry->index.display);
+    REQUIRE(amgDisp);
+    CHECK(gun::scopeView(amgDisp, 1.2f, 70.f, 0).zoom == doctest::Approx(7.25f));
+    CHECK(gun::scopeView(amgDisp, 1.2f, 70.f, 1).zoom == doctest::Approx(4.25f));
+    CHECK(gun::scopeView(amgDisp, 1.2f, 70.f, 2).zoom == doctest::Approx(1.25f));
+    CHECK(gun::scopeView(amgDisp, 1.2f, 70.f, 3).zoom == doctest::Approx(7.25f)); // wrap-around
+    CHECK(scopeViewBone(amg.model, amgDisp->views, 2) == amg.model.find("scope_view_2"));
+    CHECK(scopeViewBone(amg.model, amgDisp->views, 0) == amg.model.find("scope_view"));
+
+    // Reflex sight: sight_552 (sight=true, scope=false, single ocular + division)
+    auto eotech = pack::loadAttachmentAssets(packs, {"tacz", "sight_552"});
+    auto eotechOculars = collectOculars(eotech.model);
+    REQUIRE(eotechOculars.size() == 1);
+    CHECK_FALSE(eotechOculars[0].isScopeOcular);
+    CHECK(part(eotech.model, eotech.model.find("division")) == Part::Division);
+    CHECK(part(eotech.model, eotech.model.find("division_illuminated")) == Part::Division);
+    CHECK(isIlluminatedBone(eotech.model, eotech.model.find("division_illuminated")));
+}
+
+TEST_CASE("TextShow config parsing, PAPI expansion, rangefinder drop, and sound volume A/B") {
+    auto root = std::filesystem::path(TACZ_PROJECT_DIR) / "_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(pack::openFolderPack(root));
+    pack::GunPackRegistry packs;
+    packs.load(std::move(sources), [](auto const&) {}, [](auto const&) {});
+
+    auto const* xmEntry = packs.attachment({"tacz", "scope_xm157"});
+    REQUIRE(xmEntry);
+    auto const* xmDisp = packs.attachmentDisplay(*xmEntry->index.display);
+    REQUIRE(xmDisp);
+    auto it = xmDisp->textShows.find("rangefinder_text_show_pos");
+    REQUIRE(it != xmDisp->textShows.end());
+    CHECK(it->second.textKey == "%rangefinder% M");
+    CHECK(it->second.align == pack::TextAlign::Right);
+    CHECK(it->second.color == 0xFFFF00u);
+    REQUIRE(it->second.rangefinder.has_value());
+    CHECK(it->second.rangefinder->maxDistance == doctest::Approx(512.f));
+    CHECK(it->second.rangefinder->showImpactPrediction);
+    CHECK(it->second.rangefinder->impactPredictionColor == 0xFFFFFF00u);
+
+    CHECK(model::textshow::formatRangefinderDistance(42.4, 512.0f) == "042");
+    CHECK(model::textshow::formatRangefinderDistance(42.6, 512.0f) == "043");
+    CHECK(model::textshow::resolveTextShowString(packs, "%ammo_count% / %rangefinder%", "en_us", {30, "Steve", "042"}) == "30 / 042");
+
+    double const drop = model::textshow::calculateBallisticDrop(100.0, 0.0, 10.0f, 0.05f, 0.01f);
+    CHECK(drop < 0.0);
+    auto proj = model::textshow::computeImpactProjectionY(100.0, drop, 70.0f);
+    REQUIRE(proj.has_value());
+    CHECK(*proj > 0.0f);
+
+    CHECK(model::textshow::buildFontAtlasRgba().size()
+        == static_cast<size_t>(model::textshow::FontAtlasWidth) * model::textshow::FontAtlasHeight * 4);
+    CHECK(model::textshow::FontAtlasWidth == 256);
+    CHECK(model::textshow::FontAtlasHeight == 96);
+    CHECK(model::textshow::measureTextWidth("042 M") < 22.0f);
+    CHECK(model::textshow::measureTextWidth("§e042 M") == doctest::Approx(model::textshow::measureTextWidth("042 M")));
+    auto verts = model::textshow::buildTextShowVertices("42 M", it->second);
+    CHECK(verts.size() == 3 * 4); // '4','2','M' (space skipped) -> 3 quads
+    for (auto const& gv : verts) CHECK(gv.vertex.normal == glm::vec3{0.0f, 1.0f, 0.0f});
+    auto predQuads = model::textshow::buildImpactPredictionQuads(10.0f, 1.0f);
+    CHECK(predQuads.size() == 16);
+    for (auto const& v : predQuads) CHECK(v.normal == glm::vec3{0.0f, 1.0f, 0.0f});
+
+    CHECK(gun::shootSoundVolume(false) == doctest::Approx(0.64f));
+    CHECK(gun::shootSoundVolume(true) == doctest::Approx(0.36f));
+}
+
+TEST_CASE("3D scope visibility hides division and ocular bones outside first-person ADS while ScopeViewSwitcher tracks Java dynamics") {
+    auto root = std::filesystem::path(TACZ_PROJECT_DIR) / "_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(pack::openFolderPack(root));
+    pack::GunPackRegistry packs;
+    packs.load(std::move(sources), [](auto const&) {}, [](auto const&) {});
+
+    auto lpvo = pack::loadAttachmentAssets(packs, {"tacz", "scope_lpvo_1_6"});
+    auto baked = model::bake(lpvo.model, model::attachmentVisibility);
+    // attachmentVisibility must never bake division/ocular black ring quads into 3P/dropped/attached base meshes.
+    auto full = model::bake(lpvo.model, acogVisibility);
+    CHECK(baked.size() < full.size());
+
+    auto makeBone = [](std::string name) {
+        model::Bone b;
+        b.name = std::move(name);
+        return b;
+    };
+    CHECK(model::attachmentVisibility(makeBone("scope_body"), nullptr) == model::Visit::Draw);
+    CHECK(model::attachmentVisibility(makeBone("ocular_ring"), nullptr) == model::Visit::Draw);
+    CHECK(model::attachmentVisibility(makeBone("ocular"), nullptr) == model::Visit::Hide);
+    CHECK(model::attachmentVisibility(makeBone("ocular_scope"), nullptr) == model::Visit::Hide);
+    CHECK(model::attachmentVisibility(makeBone("ocular_sight_2"), nullptr) == model::Visit::Hide);
+    CHECK(model::attachmentVisibility(makeBone("division"), nullptr) == model::Visit::Hide);
+    CHECK(model::attachmentVisibility(makeBone("division_2"), nullptr) == model::Visit::Hide);
+
+    model::ScopeViewSwitcher switcher;
+    glm::mat4 const m0 = glm::translate(glm::mat4{1}, glm::vec3{0.f, 0.f, 0.f});
+    glm::mat4 const m1 = glm::translate(glm::mat4{1}, glm::vec3{1.f, 2.f, 0.f});
+    CHECK(switcher.activeViewIndex(0) == 0);
+    glm::mat4 init = switcher.update(0, m0, 0.016);
+    CHECK(init[3].x == doctest::Approx(0.f));
+    CHECK(init[3].y == doctest::Approx(0.f));
+
+    // Switch target to view 1; first tick still passes old evaluated matrix (activeViewIndex == 0), then smoothly converges.
+    CHECK(switcher.activeViewIndex(1) == 0);
+    switcher.update(1, m0, 0.016);
+    CHECK(switcher.activeViewIndex(1) == 1);
+    glm::mat4 mid = switcher.update(1, m1, 0.15);
+    CHECK(mid[3].x > 0.0f);
+    CHECK(mid[3].x < 1.0f);
+    glm::mat4 settled = mid;
+    for (int i = 0; i < 60; ++i) settled = switcher.update(1, m1, 0.05);
+    CHECK(settled[3].x == doctest::Approx(1.f).epsilon(0.01));
+    CHECK(settled[3].y == doctest::Approx(2.f).epsilon(0.01));
+
+    switcher.reset();
+    CHECK(switcher.activeViewIndex(0) == 0);
+
+    auto pts = gun::melee::debugRangePoints({0.0, 1.62, 0.0}, 0.0f, 0.0f, 3.0f, 90.0f);
+    CHECK_FALSE(pts.empty());
+    // When distance (2.25) > round(distance) (2), Java GunMeleeDebug omits points along the axis via unclamped acos(NaN).
+    auto awpPts = gun::melee::debugRangePoints({0.0, 1.62, 0.0}, 0.0f, 0.0f, 2.25f, 30.0f);
+    CHECK(awpPts.size() < 5);
+    CHECK(gun::melee::debugRangePoints({0.0, 1.62, 0.0}, 0.0f, 0.0f, 0.0f, 90.0f).empty());
 }

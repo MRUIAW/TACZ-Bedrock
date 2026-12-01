@@ -14,5 +14,6 @@ struct RefitOutcome {
     std::optional<gun::AttachmentRejection> rejection;
 };
 RefitOutcome attachInventoryItemDetailed(Player& player,int sourceSlot);
+RefitOutcome attachVirtualOemDetailed(Player& player,std::string const& type,std::string const& attachmentId);
 RefitOutcome detachInventoryItemDetailed(Player& player,std::string const& type);
 }

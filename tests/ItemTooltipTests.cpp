@@ -6,6 +6,8 @@
 #include "pack/ItemTooltip.h"
 #include "pack/BuiltinAssets.h"
 #include "pack/GunPackParser.h"
+#include "model/AmmoStorage.h"
+#include "model/TooltipStyle.h"
 using namespace tacz;
 namespace {
 pack::GunPackRegistry loadPack() {
@@ -20,59 +22,128 @@ pack::ItemIdentity ak{pack::ItemKind::Gun,{"tacz","ak47"}};
 bool contains(pack::ItemTooltip const& t,std::string_view text) { return t.text().find(text)!=std::string::npos; }
 }
 TEST_CASE("Embedded generic tooltip translations are exact authorized source values") {
-    for (auto locale:{"en_us","zh_cn"}) {
-        auto path=std::string("assets/tacz/lang/")+locale+".json";
-        auto embedded=pack::builtinAsset(path); REQUIRE(embedded);
-        auto selected=pack::parseJsonText(std::string(*embedded));
-        std::ifstream input(std::filesystem::path(TACZ_PROJECT_DIR)/"_reference/TACZ-1.2.0/src/main/resources"/path);
-        REQUIRE(input.good()); auto source=nlohmann::json::parse(input);
-        REQUIRE(selected.size()>=19);
-        size_t tooltipCount=0,refitScreenCount=0;
-        // Refit screen strings Java does not have; the Java-named keys it reuses go through the source check below.
-        std::set<std::string> const refitScreenKeys{"gui.tacz.refit.title","gui.tacz.refit.no_gun","gui.tacz.refit.no_slots",
-            "gui.tacz.refit.no_installable","gui.tacz.refit.no_response","gui.tacz.refit.unsupported","gui.tacz.refit.refused",
-            "gui.tacz.refit.stale","gui.tacz.refit.error","gui.tacz.refit.page_up","gui.tacz.refit.page_down"};
-        for (auto const& [key,value]:selected.items()) {
+    auto const embeddedLangs = pack::builtinLanguages();
+    CHECK(embeddedLangs.size() == 20);
+    pack::GunPackRegistry emptyPacks;
+    emptyPacks.load({}, [](auto const&) {}, [](auto const&) {});
+
+    std::set<std::string> const refitScreenKeys{
+        "gui.tacz.refit.title", "gui.tacz.refit.no_gun", "gui.tacz.refit.no_slots",
+        "gui.tacz.refit.no_installable", "gui.tacz.refit.no_response", "gui.tacz.refit.unsupported",
+        "gui.tacz.refit.refused", "gui.tacz.refit.stale", "gui.tacz.refit.error",
+        "gui.tacz.refit.page_up", "gui.tacz.refit.page_down"
+    };
+
+    for (auto const& langEntry : embeddedLangs) {
+        std::string const locale(langEntry.code);
+        auto path = std::string("assets/tacz/lang/") + locale + ".json";
+        auto embedded = pack::builtinAsset(path);
+        REQUIRE(embedded);
+        auto selected = pack::parseJsonText(std::string(*embedded));
+        std::ifstream input(std::filesystem::path(TACZ_PROJECT_DIR) / "_reference/TACZ-1.2.0/src/main/resources" / path);
+        REQUIRE(input.good());
+        auto source = nlohmann::json::parse(input);
+        REQUIRE(selected.size() >= 450);
+
+        size_t javaCount = 0, refitScreenCount = 0;
+        for (auto const& [key, value] : selected.items()) {
+            CHECK(emptyPacks.localize(key, locale) == value.get<std::string>());
+            if (!registry().languageOrigin(key, locale)) {
+                CHECK(registry().localize(key, locale) == value.get<std::string>());
+            }
             if (refitScreenKeys.count(key)) {
                 ++refitScreenCount;
                 CHECK_FALSE(value.get<std::string>().empty());
-                CHECK(registry().localize(key,locale)==value.get<std::string>());
                 continue;
             }
-            if (key.starts_with("message.tacz.unload.")) {
-                CHECK((key=="message.tacz.unload.no_ammo" || key=="message.tacz.unload.unsupported" || key=="message.tacz.unload.cannot"));
-                CHECK_FALSE(value.get<std::string>().empty());
-                CHECK(registry().localize(key,locale)==value.get<std::string>());
+            if (key == "tooltip.tacz.attachment.more_guns") {
+                CHECK(value == (locale == "en_us" ? "... and %s more guns" : "……另有 %s 把支持枪械"));
                 continue;
             }
-            ++tooltipCount;
-            if (key=="tooltip.tacz.attachment.more_guns") {
-                // Bedrock's bounded name list has no Java icon-grid equivalent.
-                CHECK(value==(std::string(locale)=="en_us" ? "... and %s more guns" : "……另有 %s 把支持枪械"));
-                CHECK(registry().localize(key,locale)==value.get<std::string>());
-                continue;
-            }
-            REQUIRE(source.contains(key)); CHECK(value==source.at(key));
-            CHECK(registry().localize(key,locale)==value.get<std::string>());
+            ++javaCount;
+            REQUIRE(source.contains(key));
+            CHECK(value == source.at(key));
         }
-        CHECK(tooltipCount==selected.size()-3-refitScreenCount);
-        CHECK(refitScreenCount==refitScreenKeys.size());
+        CHECK(javaCount == source.size());
+        if (locale == "en_us" || locale == "zh_cn") {
+            CHECK(refitScreenCount == refitScreenKeys.size());
+        } else {
+            CHECK(refitScreenCount == 0);
+        }
     }
-    CHECK(registry().localize("tooltip.tacz.gun.damage","fr_FR")=="Damage: ");
-    CHECK(registry().packDisplayName(ak.id,"zh_CN")=="TAC Zero 默认枪械包");
-    CHECK(registry().packDisplayName({"missing","x"},"zh_CN").empty());
+
+    CHECK(registry().localize("tooltip.tacz.gun.damage", "fr_FR") == "Dégâts: ");
+    CHECK(registry().localize("tooltip.tacz.gun.damage", "ja_JP") == "ダメージ: ");
+    CHECK(registry().localize("tooltip.tacz.gun.damage", "ru_RU") == "Урон: ");
+    CHECK(registry().localize("tooltip.tacz.gun.damage", "zh_TW") == "傷害數值： ");
+    CHECK(registry().localize("tooltip.tacz.gun.damage", "tr_TR") == "Hasar: ");
+    CHECK(emptyPacks.localize("config.tacz.client.render.enable_tooltip_id", "ja_JP") == "TACZのIDの表示");
+    CHECK(emptyPacks.localize("commands.tacz.reload.overwrite_on", "ja_JP") == "§a§l●§r 上書き設定が有効になったため、§6TACZ デフォルトパックの変更は全て§lリセット§6されました！");
+    CHECK(emptyPacks.localize("commands.tacz.reload.overwrite_on", "ru_RU") == "§a§l●§r Автоматическое обновление стандартного пака включено. Обновления будут проверены при следующем запуске.");
+    CHECK(registry().localize("tooltip.tacz.gun.damage", "xx_XX") == "Damage: ");
+    CHECK(registry().packDisplayName(ak.id, "zh_CN") == "TAC Zero 默认枪械包");
+    CHECK(registry().packDisplayName({"missing", "x"}, "zh_CN").empty());
+
+    auto const rpTextsDir = std::filesystem::path(TACZ_PROJECT_DIR) / "packs/resource_packs/tacz_rp/texts";
+    std::ifstream langListFile(rpTextsDir / "languages.json");
+    REQUIRE(langListFile.good());
+    auto const langList = nlohmann::json::parse(langListFile);
+    REQUIRE(langList.is_array());
+    CHECK(langList.size() == 16);
+
+    auto readLangKeys = [](std::filesystem::path const& file) {
+        std::set<std::string> keys;
+        std::ifstream in(file);
+        REQUIRE(in.good());
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.empty()) continue;
+            auto eq = line.find('=');
+            REQUIRE(eq != std::string::npos);
+            keys.insert(line.substr(0, eq));
+        }
+        return keys;
+    };
+    auto const enRpKeys = readLangKeys(rpTextsDir / "en_US.lang");
+    CHECK(enRpKeys.size() == 56);
+    CHECK(enRpKeys.contains("item.tacz:ammo_box.name"));
+    CHECK(enRpKeys.contains("item.tacz:target_minecart.name"));
+    CHECK_FALSE(enRpKeys.contains("commands.tacz.debug.on"));
+    CHECK_FALSE(enRpKeys.contains("commands.tacz.debug.off"));
+    CHECK(enRpKeys.contains("commands.tacz.debug.pegboard.no_guns"));
+    CHECK(enRpKeys.contains("commands.tacz.debug.pegboard.blocked"));
+    CHECK(enRpKeys.contains("commands.tacz.debug.pegboard.failed"));
+    CHECK(enRpKeys.contains("commands.tacz.debug.pegboard.success"));
+    CHECK(enRpKeys.contains("itemGroup.name.tacz_blocks"));
+    CHECK(enRpKeys.contains("tile.tacz:target.name"));
+    CHECK(enRpKeys.contains("tile.tacz:statue.name"));
+    CHECK(enRpKeys.contains("tile.tacz:gun_pegboard.name"));
+    CHECK(enRpKeys.contains("tile.tacz:glow_gun_pegboard.name"));
+    CHECK(enRpKeys.contains("tile.tacz:gun_display_case.name"));
+    CHECK(enRpKeys.contains("tile.tacz:ammo_storage.name"));
+    CHECK(enRpKeys.contains("tile.tacz:ammo_storage_gold.name"));
+    CHECK(enRpKeys.contains("tile.tacz:ammo_storage_diamond.name"));
+    CHECK(enRpKeys.contains("message.tacz.target_minecart.hit"));
+    CHECK(enRpKeys.contains("gui.tacz.interact_key.text.desc"));
+    CHECK(enRpKeys.contains("gui.tacz.interact_key.text.gun_smith_table_filter"));
+    CHECK(enRpKeys.contains("gui.tacz.interact_key.text.ammo_storage_pickup"));
+    CHECK(enRpKeys.contains("gui.tacz.display_case.locked_hint"));
+    CHECK(enRpKeys.contains("gui.tacz.display_case.unlocked_hint"));
+    for (auto const& code : langList) {
+        CHECK(readLangKeys(rpTextsDir / (code.get<std::string>() + ".lang")) == enRpKeys);
+    }
 }
-TEST_CASE("Release manifests agree on 0.4.156 and category identity stays language neutral") {
+TEST_CASE("Release manifests agree on 0.4.188 and category identity stays language neutral") {
     auto root=std::filesystem::path(TACZ_PROJECT_DIR);
     std::ifstream toothFile(root/"tooth.json"); auto tooth=nlohmann::json::parse(toothFile);
-    CHECK(tooth.at("version")=="0.4.156");
-    CHECK(tooth.at("variants").at(0).at("dependencies").at("github.com/LiteLDev/LeviLamina")=="26.60.9");
-    CHECK(tooth.at("variants").at(1).at("dependencies").at("github.com/LiteLDev/LeviLamina#client")=="26.60.9");
+    CHECK(tooth.at("version")=="0.4.188");
+    CHECK(tooth.at("variants").at(0).at("dependencies").at("github.com/LiteLDev/LeviLamina")=="26.60.12");
+    CHECK(tooth.at("variants").at(1).at("dependencies").at("github.com/LiteLDev/LeviLamina#client")=="26.60.12");
     for (auto const& variant:tooth.at("variants"))
         CHECK(variant.at("assets").at(0).at("placements").at(0).at("dest")=="mods/tacz/");
     for (auto relative:{"packs/behavior_packs/tacz_bp/manifest.json","packs/resource_packs/tacz_rp/manifest.json"}) {
         std::ifstream file(root/relative); auto manifest=nlohmann::json::parse(file);
-        CHECK(manifest.at("header").at("version")==nlohmann::json::array({0,4,156}));
+        CHECK(manifest.at("header").at("version")==nlohmann::json::array({0,4,188}));
         for (auto const& module:manifest.at("modules")) CHECK(module.at("version")==manifest.at("header").at("version"));
         if (manifest.contains("dependencies")) for (auto const& dependency:manifest.at("dependencies"))
             CHECK(dependency.at("version")==manifest.at("header").at("version"));
@@ -91,6 +162,24 @@ TEST_CASE("Gun titles are white, ammo retains translated formatting, and languag
     CHECK(pack::itemName(registry(),ammo,"en_US")=="7.62x39mm Bullet");
     auto custom=pack::buildItemTooltip(registry(),ak,"zh_CN",{},"My AK");
     CHECK(custom.lines.front()=="§r§fMy AK§r");
+
+    pack::TooltipState scaled;
+    scaled.damageMultiplier      = 2.0;
+    scaled.armorIgnoreMultiplier = 1.5;
+    scaled.headShotMultiplier    = 2.0;
+    scaled.weightSpeedMultiplier = 0.03;
+    scaled.refitKey              = "Alt+Z";
+    auto scaledTip               = pack::buildItemTooltip(registry(), ak, "zh_CN", scaled);
+    bool sawRefitAltZ            = false;
+    bool sawScaledWeight         = false;
+    for (auto const& l : scaledTip.lines) {
+        if (l.find("Alt+Z") != std::string::npos) sawRefitAltZ = true;
+        if (l.find("-%") == std::string::npos && l.find('-') != std::string::npos && l.find('%') != std::string::npos) {
+            sawScaledWeight = true;
+        }
+    }
+    CHECK(sawRefitAltZ);
+    CHECK(sawScaledWeight);
 }
 TEST_CASE("AK47 dynamic tooltip order colours and Java default computations") {
     pack::TooltipState state; state.ammo=30; state.chamber=true; state.mode=pack::FireMode::Auto;
@@ -136,9 +225,14 @@ TEST_CASE("Tooltip icon marker locates only the remembered complete ammo panel")
     auto t=pack::buildItemTooltip(registry(),ak,"zh_CN"); auto built=t.text();
     CHECK(pack::tooltipAmmoIconLine(built,built)==2);
     CHECK(pack::tooltipAmmoIconLine("prefix\n"+built,built)==3);
+    CHECK(pack::tooltipAmmoIconLine(built+"changed",built+"other")==2);
     CHECK_FALSE(pack::tooltipAmmoIconLine("Unrelated item",built));
     CHECK_FALSE(pack::tooltipAmmoIconLine(built,"No marker"));
-    CHECK_FALSE(pack::tooltipAmmoIconLine(built+"changed",built+"other"));
+    auto differentAmmo=built;
+    auto pos=differentAmmo.find("7.62x39mm");
+    REQUIRE(pos!=std::string::npos);
+    differentAmmo.replace(pos,9,"9x19mm");
+    CHECK_FALSE(pack::tooltipAmmoIconLine(built,differentAmmo));
 }
 TEST_CASE("Tooltip uses distance-first damage and mode adjustments like Java, not DPS") {
     // Registry entries are treated read-only in production; this isolated registry
@@ -209,4 +303,365 @@ TEST_CASE("Ammo insertion merges first, permits partial pickup, never overwrites
         CHECK(p.additions[2]<=limit);
         CHECK(slots[0].count==before[0].count); // read-only prediction
     }
+}
+TEST_CASE("Dyed pegboard and ammo box tooltips gate hex color behind Lamium itemDetails") {
+    pack::CustomBlockTooltipInput pegIn;
+    pegIn.pegboardColor = 0xFF3366;
+    auto pegZhDefault = pack::buildCustomBlockTooltipText(registry(), "tacz:gun_pegboard", "zh_CN", pegIn);
+    REQUIRE(pegZhDefault.has_value());
+    CHECK(pegZhDefault->find("§r§7§o已染色") != std::string::npos);
+    CHECK_FALSE(pegZhDefault->ends_with("§r"));
+    CHECK(pegZhDefault->find("#FF3366") == std::string::npos);
+
+    auto pegEnDefault = pack::buildCustomBlockTooltipText(registry(), "tacz:gun_pegboard", "en_us", pegIn);
+    REQUIRE(pegEnDefault.has_value());
+    CHECK(pegEnDefault->find("§r§7§oDyed") != std::string::npos);
+    CHECK_FALSE(pegEnDefault->ends_with("§r"));
+    CHECK(pegEnDefault->find("#FF3366") == std::string::npos);
+
+    pegIn.showAdvancedColorHex = true;
+    auto pegAdv = pack::buildCustomBlockTooltipText(registry(), "tacz:gun_pegboard", "zh_CN", pegIn);
+    REQUIRE(pegAdv.has_value());
+    CHECK(pegAdv->find("Color: #FF3366") != std::string::npos);
+
+    pack::AmmoBoxTooltipInput ironBox;
+    ironBox.level     = 0;
+    ironBox.ammoId    = pack::ResourceId{"tacz", "762x39"};
+    ironBox.ammoCount = 120;
+    ironBox.color     = 0x3C44AA;
+    auto const ironRes = pack::buildAmmoBoxTooltip(registry(), "zh_CN", ironBox);
+    REQUIRE(ironRes.ammoIcon.has_value());
+    CHECK(ironRes.ammoIcon->find("ammo/slot/762x39.png") != std::string::npos);
+    auto const& ironZh = ironRes.text;
+    CHECK(ironZh.find("§r§f铁弹药盒§r") != std::string::npos);
+    CHECK(ironZh.find(std::string(pack::AmmoIconMarker) + "     §r§6§e7.62x39mm 步枪弹§r") != std::string::npos);
+    CHECK(ironZh.find("\n     §r§8数量：120§r") != std::string::npos);
+    CHECK(ironZh.find("§r§7§o已染色") != std::string::npos);
+    CHECK_FALSE(ironZh.ends_with("§r"));
+    CHECK(ironZh.find("#3C44AA") == std::string::npos);
+
+    // Ensure word-wrapping on later usage lines does not break AmmoIconMarker detection.
+    std::string const wrappedDrawn = "header\n" + ironZh.substr(0, ironZh.rfind('\n')) + "\nwrapped_line_1\nwrapped_line_2";
+    CHECK(pack::tooltipAmmoIconLines(wrappedDrawn, ironZh) == std::vector<int>{2});
+
+    ironBox.showAdvancedColorHex = true;
+    auto const ironEnAdv = pack::buildAmmoBoxTooltipText(registry(), "en_us", ironBox);
+    CHECK(ironEnAdv.find("§r§fIron Ammo Box§r") != std::string::npos);
+    CHECK(ironEnAdv.find("§r§8Count: 120§r") != std::string::npos);
+    CHECK(ironEnAdv.find("Color: #3C44AA") != std::string::npos);
+
+    pack::AmmoBoxTooltipInput goldBox;
+    goldBox.level = 1;
+    CHECK(pack::buildAmmoBoxTooltipText(registry(), "en_us", goldBox).find("§r§eGold Ammo Box§r") != std::string::npos);
+
+    pack::AmmoBoxTooltipInput diamondBox;
+    diamondBox.level = 2;
+    CHECK(pack::buildAmmoBoxTooltipText(registry(), "en_us", diamondBox).find("§r§bDiamond Ammo Box§r") != std::string::npos);
+
+    pack::AmmoBoxTooltipInput creativeBox;
+    creativeBox.creative = true;
+    creativeBox.ammoId   = pack::ResourceId{"tacz", "762x39"};
+    auto const creatText = pack::buildAmmoBoxTooltipText(registry(), "en_us", creativeBox);
+    CHECK(creatText.find("§r§5Creative Ammo Box§r") != std::string::npos);
+    CHECK(creatText.find("§r§8∞§r") != std::string::npos);
+    CHECK(creatText.find("§r§e") != std::string::npos);
+
+    pack::AmmoBoxTooltipInput allCreativeBox;
+    allCreativeBox.allTypeCreative = true;
+    auto const allCreatText = pack::buildAmmoBoxTooltipText(registry(), "zh_CN", allCreativeBox);
+    CHECK(allCreatText.find("§r§5全类型创造弹药盒§r") != std::string::npos);
+    CHECK(allCreatText.find("§r§6可以直接提供无限量的全类型弹药") != std::string::npos);
+    CHECK_FALSE(allCreatText.ends_with("§r"));
+
+    std::vector<std::string> const loreData{"(+DATA)"};
+    ironBox.lore = loreData;
+    auto const ironLore = pack::buildAmmoBoxTooltipText(registry(), "en_us", ironBox);
+    CHECK(ironLore.find("\n§r§5§o(+DATA)") != std::string::npos);
+    CHECK_FALSE(ironLore.ends_with("§r"));
+}
+TEST_CASE("AmmoStorage multi-icon tooltip and tooltipAmmoIconLines match Java layout and (+DATA) lore") {
+    model::ammostorage::AmmoStorageState state;
+    state.capacityStacks = model::ammostorage::GoldCapacityStacks;
+    int id = 1;
+    for (char const* ammo : {"tacz:762x39", "tacz:9mm", "tacz:556x45", "tacz:12g", "tacz:45acp", "tacz:50bmg", "tacz:308"}) {
+        model::ammostorage::AmmoStorageEntry entry;
+        entry.id         = id;
+        entry.key.ammoId = ammo;
+        entry.count      = id * 64;
+        entry.sort       = id;
+        state.entries.push_back(std::move(entry));
+        ++id;
+    }
+    std::string const encoded = model::ammostorage::encodeJson(state);
+
+    std::vector<std::string> const loreData{"(+DATA)"};
+    pack::CustomBlockTooltipInput in;
+    in.ammoStorageJson = encoded;
+    in.lore            = loreData;
+
+    auto resZh = pack::buildCustomBlockTooltip(registry(), "tacz:ammo_storage_gold", "zh_CN", in);
+    REQUIRE(resZh.has_value());
+    CHECK(resZh->ammoIcons.size() == 5);
+    CHECK(resZh->ammoIcons[0].find("ammo/slot/762x39.png") != std::string::npos);
+    CHECK(resZh->ammoIcons[1].find("ammo/slot/9mm.png") != std::string::npos);
+    CHECK(resZh->text.find(std::string(pack::AmmoIconMarker) + "     §r§6§e7.62x39mm 步枪弹") != std::string::npos);
+    CHECK(resZh->text.find("\n     §r§8数量：64") != std::string::npos);
+    CHECK(resZh->text.find("\n§r§7§o还有 2 个...") != std::string::npos);
+    CHECK(resZh->text.find("\n§r§5§o(+DATA)") != std::string::npos);
+    CHECK_FALSE(resZh->text.ends_with("§r"));
+
+    auto const lines = pack::tooltipAmmoIconLines(resZh->text, resZh->text);
+    CHECK(lines == std::vector<int>{3, 5, 7, 9, 11});
+    CHECK(pack::tooltipAmmoIconLines("header\n" + resZh->text + "\nfooter", resZh->text) == std::vector<int>{4, 6, 8, 10, 12});
+    CHECK(pack::tooltipAmmoIconLines("unrelated", resZh->text).empty());
+
+    auto resEn = pack::buildCustomBlockTooltip(registry(), "tacz:ammo_storage", "en_us", in);
+    REQUIRE(resEn.has_value());
+    CHECK(resEn->ammoIcons.size() == 5);
+    CHECK(resEn->text.find("\n     §r§8Count: 64") != std::string::npos);
+    CHECK(resEn->text.find("\n§r§7§oand 2 more...") != std::string::npos);
+    CHECK(resEn->text.find("\n§r§5§o(+DATA)") != std::string::npos);
+    CHECK_FALSE(resEn->text.ends_with("§r"));
+}
+TEST_CASE("Java-style RichTooltip section gaps and layout metrics") {
+    // 1. Gun tooltip: Title(0), Desc(+4), Ammo(+4, indent=20, icon offsetY=0), Count(0, indent=20), Base(+4,0,0), Extra(+4,0,0), Upgrade(+4), Pack(+4), Footer(+2)
+    pack::TooltipState state;
+    state.ammo    = 30;
+    state.chamber = true;
+    state.mode    = pack::FireMode::Auto;
+    auto gunTip   = pack::buildItemTooltip(registry(), ak, "zh_CN", state);
+    REQUIRE(gunTip.rich.lines.size() == 13);
+    REQUIRE(gunTip.rich.icons.size() == 1);
+    CHECK(gunTip.rich.lines[0].gapBefore == 0.f);
+    CHECK(gunTip.rich.lines[1].gapBefore == 4.f); // GuiGraphics +2 + ClientGunTooltip +2
+    CHECK(gunTip.rich.lines[2].gapBefore == 4.f); // ammo name
+    CHECK(gunTip.rich.lines[2].indentX == 20.f);
+    CHECK(gunTip.rich.lines[2].text.find(pack::AmmoIconMarker) == std::string::npos);
+    CHECK(gunTip.rich.lines[3].gapBefore == 0.f); // ammo count
+    CHECK(gunTip.rich.lines[3].indentX == 20.f);
+    CHECK(gunTip.rich.lines[4].gapBefore == 4.f); // base info start
+    CHECK(gunTip.rich.lines[5].gapBefore == 0.f);
+    CHECK(gunTip.rich.lines[6].gapBefore == 0.f);
+    CHECK(gunTip.rich.lines[7].gapBefore == 4.f); // extra damage start
+    CHECK(gunTip.rich.lines[8].gapBefore == 0.f);
+    CHECK(gunTip.rich.lines[9].gapBefore == 0.f);
+    CHECK(gunTip.rich.lines[10].gapBefore == 4.f); // upgrades tip
+    CHECK(gunTip.rich.lines[11].gapBefore == 4.f); // pack info
+    CHECK(gunTip.rich.lines[12].gapBefore == 2.f); // creative type footer
+    CHECK(gunTip.rich.icons[0].anchorLine == 2);
+    CHECK(gunTip.rich.icons[0].offsetY == 0.f);
+    CHECK(gunTip.rich.icons[0].size == 16.f);
+
+    // 2. AmmoBox tooltip: Title(0), Ammo(+6, indent=20, icon offsetY=1), Count(+1), Usage(+3, 0), Dyed(+4)
+    pack::AmmoBoxTooltipInput boxIn;
+    boxIn.level     = 1;
+    boxIn.ammoId    = pack::ResourceId{"tacz", "762x39"};
+    boxIn.ammoCount = 64;
+    boxIn.color     = 0xFF0000;
+    auto boxTip     = pack::buildAmmoBoxTooltip(registry(), "en_us", boxIn);
+    REQUIRE(boxTip.rich.lines.size() == 6);
+    REQUIRE(boxTip.rich.icons.size() == 1);
+    CHECK(boxTip.rich.lines[0].gapBefore == 0.f);
+    CHECK(boxTip.rich.lines[1].gapBefore == 6.f);
+    CHECK(boxTip.rich.lines[1].indentX == 20.f);
+    CHECK(boxTip.rich.lines[2].gapBefore == 1.f);
+    CHECK(boxTip.rich.lines[3].gapBefore == 3.f);
+    CHECK(boxTip.rich.lines[4].gapBefore == 0.f);
+    CHECK(boxTip.rich.lines[5].gapBefore == 4.f);
+    CHECK(boxTip.rich.icons[0].anchorLine == 1);
+    CHECK(boxTip.rich.icons[0].offsetY == 1.f);
+
+    // 3. AmmoStorage block item: entry0 +4, entryN +7, count +1, icon offsetY=1, and "and N more..." +3
+    model::ammostorage::AmmoStorageState asState;
+    asState.capacityStacks = model::ammostorage::GoldCapacityStacks;
+    for (int idx = 0; idx < 6; ++idx) {
+        model::ammostorage::AmmoStorageEntry e;
+        e.id               = idx + 1;
+        e.key.ammoId       = "tacz:762x39";
+        e.key.userDataJson = "{\"v\":" + std::to_string(idx) + "}";
+        e.count            = 60;
+        e.sort             = idx;
+        asState.entries.push_back(std::move(e));
+    }
+    auto const asJson = model::ammostorage::encodeJson(asState);
+    pack::CustomBlockTooltipInput asIn;
+    asIn.ammoStorageJson = asJson;
+    auto asTip           = pack::buildCustomBlockTooltip(registry(), "tacz:ammo_storage_gold", "en_us", asIn);
+    REQUIRE(asTip.has_value());
+    REQUIRE(asTip->rich.lines.size() == 14); // 1 title + 2 desc + 5*2 entries + 1 "more"
+    REQUIRE(asTip->rich.icons.size() == 5);
+    CHECK(asTip->rich.lines[1].gapBefore == 2.f);
+    CHECK(asTip->rich.lines[3].gapBefore == 4.f);
+    CHECK(asTip->rich.lines[4].gapBefore == 1.f);
+    CHECK(asTip->rich.lines[5].gapBefore == 7.f);
+    CHECK(asTip->rich.lines[6].gapBefore == 1.f);
+    CHECK(asTip->rich.lines[13].gapBefore == 3.f);
+    CHECK(asTip->rich.icons[0].offsetY == 1.f);
+    CHECK(asTip->rich.icons[4].anchorLine == 11);
+
+    // 4. Pack workbench block rich tooltip (+2 title gap, +6 footer gap)
+    auto wbTip = pack::buildPackBlockRichTooltip(registry(), {"tacz", "gun_smith_table"}, "en_us");
+    REQUIRE(wbTip.lines.size() >= 2);
+    CHECK(wbTip.lines[0].gapBefore == 0.f);
+    CHECK(wbTip.lines[1].gapBefore == 2.f);
+    CHECK(wbTip.lines.back().gapBefore == 6.f);
+
+    // 5. TooltipStyle computeRichTooltipMetrics accumulates gaps, indents, and icon extent
+    std::array<tacz::model::tooltip::RichLineSpec, 3> const specs{{
+        {50.f, 0.f, 0.f},
+        {40.f, 4.f, 20.f},
+        {30.f, 0.f, 20.f},
+    }};
+    std::array<tacz::model::tooltip::RichIconSpec, 1> const icons{{
+        {1, 0.f, 2.f, 16.f},
+    }};
+    auto const metrics = tacz::model::tooltip::computeRichTooltipMetrics(specs, icons, 10.f);
+    CHECK(metrics.contentWidth == 60.f);
+    CHECK(metrics.lineY == std::vector<float>{0.f, 14.f, 24.f});
+    CHECK(metrics.contentHeight == 34.f);
+}
+
+TEST_CASE("Scope trait tooltip lines include rangefinder, fire control, thermal, and ammo counter") {
+    auto const root = std::filesystem::path(TACZ_PROJECT_DIR);
+    auto const pack120Dir = root / "_reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun";
+    REQUIRE(std::filesystem::exists(pack120Dir));
+
+    pack::GunPackRegistry packs120;
+    std::vector<std::unique_ptr<pack::PackSource>> sources120;
+    sources120.push_back(pack::openFolderPack(pack120Dir));
+    packs120.load(std::move(sources120), [](auto const&) {}, [](auto const&) {});
+
+    auto const xm157 = pack::buildAttachmentTooltip(packs120, {"tacz", "scope_xm157"}, "zh_cn", {}, {}, {}, false);
+    auto const xm157Joined = pack::ItemTooltip{xm157.textLines(false), std::nullopt}.text();
+    CHECK(xm157Joined.find("§b+ 测距§r") != std::string::npos);
+    CHECK(xm157Joined.find("§b+ 火控§r") != std::string::npos);
+
+    auto const xm157En = pack::buildAttachmentTooltip(packs120, {"tacz", "scope_xm157"}, "en_us", {}, {}, {}, false);
+    auto const xm157EnJoined = pack::ItemTooltip{xm157En.textLines(false), std::nullopt}.text();
+    CHECK(xm157EnJoined.find("§b+ Rangefinder§r") != std::string::npos);
+    CHECK(xm157EnJoined.find("§b+ Fire Control§r") != std::string::npos);
+
+    struct InMemPack final : pack::PackSource {
+        std::string                        packName = "mem-scope";
+        std::map<std::string, std::string> files;
+        std::string const&                 name() const override { return packName; }
+        std::vector<std::string>           list(std::string_view prefix) const override {
+            std::vector<std::string> out;
+            for (auto const& [k, _] : files) {
+                if (k.starts_with(prefix)) out.push_back(k);
+            }
+            return out;
+        }
+        std::optional<std::string> read(std::string_view p) const override {
+            if (auto it = files.find(std::string(p)); it != files.end()) return it->second;
+            return std::nullopt;
+        }
+    };
+    auto mem = std::make_unique<InMemPack>();
+    mem->files["gunpack.meta.json"] = R"({"namespace":"tscope","dependencies":{}})";
+    mem->files["data/tscope/index/attachments/thermal_scope.json"] = R"({
+        "name": "Thermal Test",
+        "type": "scope",
+        "display": "tscope:thermal_scope_display",
+        "data": "tscope:thermal_scope_data"
+    })";
+    mem->files["data/tscope/data/attachments/thermal_scope_data.json"] = R"({"weight": 0.5})";
+    mem->files["assets/tscope/display/attachments/thermal_scope_display.json"] = R"({
+        "zoom": [2.0],
+        "scope": true,
+        "scope_lens": { "vision_mode": "thermal_white_hot" },
+        "text_show": {
+            "ammo_node": {
+                "scale": 0.1,
+                "text": "AMMO %ammo_count%"
+            }
+        }
+    })";
+    pack::GunPackRegistry memPacks;
+    std::vector<std::unique_ptr<pack::PackSource>> memSources;
+    memSources.push_back(std::move(mem));
+    memPacks.load(std::move(memSources), [](auto const&) {}, [](auto const&) {});
+
+    auto const tTip = pack::buildAttachmentTooltip(memPacks, {"tscope", "thermal_scope"}, "en_us", {}, {}, {}, false);
+    auto const tJoined = pack::ItemTooltip{tTip.textLines(false), std::nullopt}.text();
+    CHECK(tJoined.find("§b+ White Hot Thermal Imaging§r") != std::string::npos);
+    CHECK(tJoined.find("§b+ Ammo Counter§r") != std::string::npos);
+}
+
+TEST_CASE("matchTooltipPrefix handles normalized resets, trailing Bedrock/Lamium lines, and mismatches") {
+    std::string const cached = "§r§fHK-416A5§r\n§7Desc§r\n§9TAC Zero§r";
+    auto const exact = pack::matchTooltipPrefix(cached, cached);
+    REQUIRE(exact.has_value());
+    CHECK(exact->empty());
+
+    auto const strippedEnd = pack::matchTooltipPrefix("§fHK-416A5§r\n§7Desc§r\n§9TAC Zero", cached);
+    REQUIRE(strippedEnd.has_value());
+    CHECK(strippedEnd->empty());
+
+    auto const withExtra = pack::matchTooltipPrefix(
+        "§fHK-416A5§r\n§7Desc§r\n§9TAC Zero§r\n§8tacz:hk416d§r\n§8NBT: 3 tag(s)",
+        cached
+    );
+    REQUIRE(withExtra.has_value());
+    CHECK(*withExtra == std::vector<std::string>{"§8tacz:hk416d§r", "§8NBT: 3 tag(s)"});
+
+    CHECK_FALSE(pack::matchTooltipPrefix("§fHK-416A5§r\n§7Desc§r\n§9TAC ZeroExtra", cached).has_value());
+    CHECK_FALSE(pack::matchTooltipPrefix("§fOther Gun§r", cached).has_value());
+}
+
+TEST_CASE("Boolean ignite, omitted damage_style default, and non-positive weightSpeedMultiplier tooltips work") {
+    struct LocalPack : pack::PackSource {
+        std::string                        label = "mem";
+        std::map<std::string, std::string> files;
+        std::string const&                 name() const override { return label; }
+        std::vector<std::string>           list(std::string_view prefix) const override {
+            std::vector<std::string> out;
+            for (auto const& [k, _] : files) {
+                if (k.starts_with(prefix)) out.push_back(k);
+            }
+            return out;
+        }
+        std::optional<std::string> read(std::string_view p) const override {
+            if (auto it = files.find(std::string(p)); it != files.end()) return it->second;
+            return std::nullopt;
+        }
+    };
+    auto mem = std::make_unique<LocalPack>();
+    mem->files["gunpack.meta.json"] = R"({"namespace":"tmod","dependencies":{}})";
+    mem->files["data/tmod/index/attachments/incendiary_tip.json"] = R"({
+        "name": "Incendiary",
+        "type": "muzzle",
+        "data": "tmod:incendiary_data"
+    })";
+    mem->files["data/tmod/data/attachments/incendiary_data.json"] = R"({"ignite": true})";
+    mem->files["data/tmod/index/guns/test_shotgun.json"] = R"({
+        "name": "Shotgun",
+        "type": "shotgun",
+        "data": "tmod:test_shotgun_data",
+        "display": "tmod:test_shotgun_display"
+    })";
+    mem->files["data/tmod/data/guns/test_shotgun_data.json"] = R"({
+        "ammo": "tmod:buckshot",
+        "rpm": 120,
+        "bullet": { "damage": 24, "bullet_amount": 6 },
+        "fire_mode": ["semi"],
+        "reload": { "type": "magazine", "feed": {"empty": 1.0, "tactical": 1.0}, "cooldown": {"empty": 1.2, "tactical": 1.2} }
+    })";
+    mem->files["data/tmod/index/ammo/buckshot.json"] = R"({"name":"Buckshot"})";
+    mem->files["assets/tmod/display/guns/test_shotgun_display.json"] = R"({})";
+    pack::GunPackRegistry packs;
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(std::move(mem));
+    packs.load(std::move(sources), [](auto const&) {}, [](auto const&) {});
+
+    auto const att = pack::buildAttachmentTooltip(packs, {"tmod", "incendiary_tip"}, "en_us", {}, {}, {}, false);
+    auto const attJoined = pack::ItemTooltip{att.textLines(false), std::nullopt}.text();
+    CHECK(attJoined.find("Ignite") != std::string::npos);
+
+    pack::TooltipState stZero;
+    stZero.weightSpeedMultiplier = 0.0;
+    auto const gunZero = pack::buildItemTooltip(packs, {pack::ItemKind::Gun, {"tmod", "test_shotgun"}}, "en_us", stZero);
+    auto const gunZeroText = gunZero.text();
+    CHECK(gunZeroText.find("4x6") != std::string::npos);
+    CHECK(gunZeroText.find("Speed:") == std::string::npos);
 }

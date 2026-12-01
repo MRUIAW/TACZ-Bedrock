@@ -103,8 +103,17 @@ TEST_CASE("ammo particles preserve the two Java branches and units") {
     CHECK(a::outsideOwner({{},{}},std::nullopt));
     CHECK(a::bedrockParticle("unknown:example").empty());
     CHECK(a::bedrockParticle("smoke")=="minecraft:basic_smoke_particle");
+    CHECK(a::bedrockParticle("large_smoke")=="minecraft:basic_smoke_particle");
     CHECK(a::bedrockParticle("mycelium")=="minecraft:mycelium_dust_particle");
     CHECK(a::bedrockParticle("campfire_signal_smoke")=="minecraft:campfire_tall_smoke_particle");
+    CHECK(a::bedrockParticle("minecraft:campfire_cosy_smoke")=="minecraft:campfire_smoke_particle");
+    CHECK(a::bedrockParticle("minecraft:end_rod")=="minecraft:endrod");
+    CHECK(a::bedrockParticle("crit")=="minecraft:basic_crit_particle");
+    CHECK(a::bedrockParticle("flame")=="minecraft:basic_flame_particle");
+    CHECK(a::bedrockParticle("lava")=="minecraft:lava_particle");
+    CHECK(a::bedrockParticle("minecraft:cloud")=="minecraft:explosion_manual");
+    CHECK(a::bedrockParticle("portal")=="minecraft:basic_portal_particle");
+    CHECK(a::bedrockParticle("dragon_breath")=="minecraft:dragon_breath_trail");
 }
 TEST_CASE("ammo reservation bounds are explicit and clear on lifecycle") {
     a::Reservations r; CHECK(r.available(1,2)); r.added(1,0,20); r.added(1,0,20);
@@ -207,10 +216,10 @@ TEST_CASE("ammo entity selection is optional and supports shared legacy geometry
 TEST_CASE("ammo gun particle overrides even when unsupported and without suppressing entity") {
     auto m=visualIdentity();
     auto ammo=nlohmann::json{{"entity",entity()},{"particle",{{"name","smoke"},{"count",0}}}};
-    auto packs=ammoAssets(ammo,{{"particle",{{"name","unknown:unsupported"},{"life_time",50}}}});
+    auto packs=ammoAssets(ammo,{{"ammo",{{"particle",{{"name","unknown:unsupported"},{"life_time",50}}}}}});
     auto selected=tacz::pack::ammoVisualAssets(packs,m); REQUIRE(selected.particle); CHECK(selected.model);
     CHECK(selected.particle->name=="unknown:unsupported"); CHECK(a::bedrockParticle(selected.particle->name).empty());
-    auto invalid=ammoAssets(ammo,{{"particle",{{"name",42}}}});
+    auto invalid=ammoAssets(ammo,{{"ammo",{{"particle",{{"name",42}}}}}});
     auto broken=tacz::pack::ammoVisualAssets(invalid,m); CHECK(broken.particleDeclared); CHECK_FALSE(broken.particle); CHECK(broken.model);
     auto fallback=ammoAssets(ammo); auto f=tacz::pack::ammoVisualAssets(fallback,m);
     REQUIRE(f.particle); CHECK(f.particle->count==0); CHECK(f.particle->name=="smoke");

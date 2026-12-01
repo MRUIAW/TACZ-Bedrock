@@ -1,14 +1,42 @@
 #pragma once
+#include "gun/AllowAttachment.h"
 #include "gun/AttachmentEffects.h"
 #include "gun/GunStats.h"
 #include "gun/InstalledAttachments.h"
 #include "gun/Melee.h"
+#include "gun/RecoilPush.h"
 #include "gun/ShootRules.h"
+#include "pack/BuiltInAttachments.h"
 #include "pack/GunPackLoader.h"
 
 namespace tacz::pack {
+inline std::optional<ResourceId> effectiveSlotAttachmentId(
+    GunData const&                   gun,
+    gun::InstalledAttachments const& installed,
+    size_t                           slot
+) {
+    if (slot >= installed.size()) return std::nullopt;
+    if (!installed[slot].empty() && installed[slot] != gun::EmptyAttachment) {
+        return ResourceId::parse(installed[slot]);
+    }
+    if (slot < gun.builtInAttachments.size() && gun.builtInAttachments[slot]
+        && gun.builtInAttachments[slot]->displayAttachment) {
+        return gun.builtInAttachments[slot]->displayAttachment;
+    }
+    return std::nullopt;
+}
 inline AttachmentDisplay const* installedScope(GunPackRegistry const& packs,gun::InstalledAttachments const& installed) {
     auto id=ResourceId::parse(installed[0]);
+    auto entry=id ? packs.attachment(*id) : nullptr;
+    return entry && (entry->index.type=="scope" || entry->index.type=="SCOPE") && entry->index.display
+        ? packs.attachmentDisplay(*entry->index.display) : nullptr;
+}
+inline AttachmentDisplay const* installedScope(
+    GunPackRegistry const&           packs,
+    GunData const&                   gun,
+    gun::InstalledAttachments const& installed
+) {
+    auto id=effectiveSlotAttachmentId(gun,installed,0);
     auto entry=id ? packs.attachment(*id) : nullptr;
     return entry && (entry->index.type=="scope" || entry->index.type=="SCOPE") && entry->index.display
         ? packs.attachmentDisplay(*entry->index.display) : nullptr;
@@ -64,6 +92,133 @@ inline int attachmentRpm(GunPackRegistry const& packs,GunData const& data,gun::I
     std::optional<FireMode> mode) {
     return gun::roundToInt(attachmentProperty(packs,data,installed,gun::roundsPerMinute(data,mode),"rpm"));
 }
+// ModernKineticGunItem.java:345-356: extended mag matching #tacz:intrinsic/slug forces bullet_amount = 1.
+inline int attachmentBulletAmount(
+    GunPackRegistry const&           packs,
+    GunData const&                   data,
+    gun::InstalledAttachments const& installed
+) {
+    if (installed.size() > 5 && !installed[5].empty()
+        && gun::tagContains("tacz:intrinsic/slug", installed[5], packs.ruleTags())) {
+        return 1;
+    }
+    return std::max(data.bullet.bulletAmount, 1);
+}
+
+// IgniteModifier.java:35-54: OR-reduce gun base ignite flags with all installed attachment ignite modifiers.
+inline Ignite attachmentIgnite(
+    GunPackRegistry const&           packs,
+    GunData const&                   data,
+    gun::InstalledAttachments const& installed
+) {
+    Ignite out = data.bullet.ignite;
+    for (size_t i = 0; i < installed.size(); ++i) {
+        if (installed[i].empty()) continue;
+        auto const* raw = attachmentEffectData(packs, data, installed, i);
+        if (!raw) continue;
+        auto const* ig = gun::effectField(*raw, "ignite");
+        if (!ig || ig->is_null()) continue;
+        if (ig->is_boolean()) {
+            bool const v = ig->get<bool>();
+            out.entity = out.entity || v;
+            out.block  = out.block || v;
+        } else if (ig->is_object()) {
+            if (auto const* e = gun::effectField(*ig, "entity"); e && e->is_boolean()) {
+                out.entity = out.entity || e->get<bool>();
+            }
+            if (auto const* b = gun::effectField(*ig, "block"); b && b->is_boolean()) {
+                out.block = out.block || b->get<bool>();
+            }
+        }
+    }
+    return out;
+}
+
+// ExplosionModifier.java:36-79: evaluate explosion modifiers over gun base (or Java default fallback).
+inline std::optional<ExplosionData> attachmentExplosion(
+    GunPackRegistry const&           packs,
+    GunData const&                   data,
+    gun::InstalledAttachments const& installed
+) {
+    ExplosionData base = data.bullet.explosion.value_or(ExplosionData{false, 0.5f, 2.0f, false, false, 30.0f});
+    std::vector<gun::StaticModifier> radiusMods;
+    std::vector<gun::StaticModifier> damageMods;
+    std::vector<gun::StaticModifier> delayMods;
+    bool explode      = base.explode;
+    bool knockback    = base.knockback;
+    bool destroyBlock = base.destroyBlock;
+    bool anyExplode   = false;
+    for (size_t i = 0; i < installed.size(); ++i) {
+        if (installed[i].empty()) continue;
+        auto const* raw = attachmentEffectData(packs, data, installed, i);
+        if (!raw) continue;
+        auto const* exp = gun::effectField(*raw, "explosion");
+        if (!exp || !exp->is_object()) continue;
+        anyExplode = true;
+        if (auto const* f = gun::effectField(*exp, "explode"); f && f->is_boolean()) {
+            explode = explode || f->get<bool>();
+        }
+        if (auto const* f = gun::effectField(*exp, "knockback"); f && f->is_boolean()) {
+            knockback = knockback || f->get<bool>();
+        }
+        if (auto const* f = gun::effectField(*exp, "destroy_block"); f && f->is_boolean()) {
+            destroyBlock = destroyBlock || f->get<bool>();
+        }
+        radiusMods.push_back(gun::propertyModifier(*exp, "radius"));
+        damageMods.push_back(gun::propertyModifier(*exp, "damage"));
+        delayMods.push_back(gun::propertyModifier(*exp, "delay"));
+    }
+    if (!explode) return std::nullopt;
+    if (anyExplode) {
+        base.explode      = true;
+        base.knockback    = knockback;
+        base.destroyBlock = destroyBlock;
+        base.radius       = static_cast<float>(gun::evaluateModifiers(base.radius, radiusMods));
+        base.damage       = static_cast<float>(gun::evaluateModifiers(base.damage, damageMods));
+        base.delay        = static_cast<float>(gun::evaluateModifiers(base.delay, delayMods));
+    }
+    return base;
+}
+
+// RecoilPushModifier.java:36-42: last non-null attachment recoil_push in slot order replaces gun base.
+inline std::optional<GunRecoilPushData> attachmentRecoilPush(
+    GunPackRegistry const&           packs,
+    GunData const&                   data,
+    gun::InstalledAttachments const& installed
+) {
+    std::optional<GunRecoilPushData> out = data.recoilPush;
+    for (size_t i = 0; i < installed.size(); ++i) {
+        if (installed[i].empty()) continue;
+        auto const* raw = attachmentEffectData(packs, data, installed, i);
+        if (!raw) continue;
+        auto const* push = gun::effectField(*raw, "recoil_push");
+        if (!push || !push->is_object()) continue;
+        GunRecoilPushData value;
+        if (auto const* f = gun::effectField(*push, "ground_strength"); f && f->is_number()) {
+            value.groundStrength = f->get<double>();
+        }
+        if (auto const* f = gun::effectField(*push, "air_strength"); f && f->is_number()) {
+            value.airStrength = f->get<double>();
+        }
+        if (auto const* f = gun::effectField(*push, "sneak_strength"); f && f->is_number()) {
+            value.sneakStrength = f->get<double>();
+        }
+        if (auto const* f = gun::effectField(*push, "crawl_strength"); f && f->is_number()) {
+            value.crawlStrength = f->get<double>();
+        }
+        if (auto const* f = gun::effectField(*push, "per_projectile"); f && f->is_boolean()) {
+            value.perProjectile = f->get<bool>();
+        }
+        if (auto const* f = gun::effectField(*push, "projectile_multiplier"); f && f->is_number()) {
+            value.projectileMultiplier = f->get<double>();
+        }
+        if (gun::finiteRecoilPush(value)) {
+            out = value;
+        }
+    }
+    return out;
+}
+
 // What a bullet takes from the gun when it is fired (EntityKineticBullet's constructor reading the
 // AttachmentCacheProperty, and ModernKineticGunScriptAPI.shootOnce for the speed).
 struct AttachmentShot {
@@ -79,6 +234,8 @@ inline AttachmentShot attachmentShot(GunPackRegistry const& packs,GunData const&
     auto const& extra=data.bullet.extraDamage;
     AttachmentShot shot;
     shot.damage=gun::BulletDamage::from(data,mode,config);
+    int const pellets = attachmentBulletAmount(packs, data, installed);
+    shot.damage.pelletModifier = pellets > 1 ? 1.0f / static_cast<float>(pellets) : 1.0f;
     // DamageModifier.eval: every distance/damage pair is evaluated on its own.
     for (auto& pair:shot.damage.table) pair.damage=eval(pair.damage,"damage");
     shot.damage.effectiveRange=eval(gun::effectiveRange(data),"effective_range");
@@ -120,6 +277,24 @@ inline bool attachmentUseSilenceSound(GunPackRegistry const& packs,GunData const
     for (size_t i=0;i<installed.size();++i) if (!installed[i].empty())
         if (gun::useSilenceSound(attachmentEffectData(packs,data,installed,i))) return true;
     return false;
+}
+inline int firstPersonFireSoundDistance(GunData const& data, bool silenced) {
+    double const base = silenced ? gun::DefaultGunSilenceSoundDistance : gun::DefaultGunFireSoundDistance;
+    double const mult = silenced ? data.fireSound.silenceMultiplier : data.fireSound.fireMultiplier;
+    return std::max(1, gun::roundToInt(base * mult));
+}
+inline int attachmentBroadcastSoundDistance(
+    GunPackRegistry const&           packs,
+    GunData const&                   data,
+    gun::InstalledAttachments const& installed,
+    int                              baseDistance = gun::DefaultGunFireSoundDistance
+) {
+    std::vector<gun::StaticModifier> modifiers;
+    for (size_t i = 0; i < installed.size(); ++i) if (!installed[i].empty())
+        if (auto raw = attachmentEffectData(packs, data, installed, i))
+            modifiers.push_back(gun::silenceDistanceModifier(raw));
+    double const distance = gun::evaluateModifiers(static_cast<double>(std::max(0, baseDistance)), modifiers);
+    return std::max(0, gun::roundToInt(distance));
 }
 inline AttachmentMeleeData const* attachmentMeleeData(GunPackRegistry const& packs,gun::InstalledAttachments const& installed,size_t slot) {
     if (slot>=installed.size() || installed[slot].empty()) return nullptr;

@@ -8,7 +8,26 @@ class BlockSource;
 class ItemStackBase;
 class MinecraftUIRenderContext;
 
+namespace mce {
+class MaterialPtr;
+struct ClientTexture;
+} // namespace mce
+
+namespace dragon {
+struct RenderMetadata;
+}
+
+namespace tacz::pack {
+struct ResourceId;
+}
+
 namespace tacz::client::workbenchrender {
+
+struct CrackOverlayParam {
+    mce::MaterialPtr const*   forcedMat      = nullptr;
+    mce::ClientTexture const* forceTex       = nullptr;
+    int                       breakingAmount = -1;
+};
 
 enum class ItemPose {
     FirstPersonRight,
@@ -21,7 +40,13 @@ enum class ItemPose {
 
 bool isWorkbenchItem(ItemStackBase const& item);
 
-bool renderWorldBlockActor(BaseActorRenderContext& context, BlockActor& actor, BlockSource& region);
+bool renderWorldBlockActor(
+    BaseActorRenderContext&       context,
+    BlockActor&                   actor,
+    BlockSource&                  region,
+    CrackOverlayParam const&      crack          = {},
+    dragon::RenderMetadata const* renderMetadata = nullptr
+);
 
 bool renderItem(
     BaseActorRenderContext& context,
@@ -33,6 +58,14 @@ bool renderItem(
 bool drawGuiIcon(
     MinecraftUIRenderContext& context,
     ItemStackBase const&      item,
+    glm::vec2                 pos,
+    glm::vec2                 size,
+    float                     alpha
+);
+
+bool drawGuiIcon(
+    MinecraftUIRenderContext& context,
+    pack::ResourceId const&   blockId,
     glm::vec2                 pos,
     glm::vec2                 size,
     float                     alpha

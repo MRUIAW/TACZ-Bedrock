@@ -13,6 +13,9 @@
 
 #include "mod/TaczMod.h"
 
+class FrameRenderObject;
+class ScreenContext;
+
 namespace tacz::client::modal {
 namespace {
 
@@ -23,11 +26,25 @@ std::shared_ptr<AbstractScene> activeScene;
 std::shared_ptr<AbstractScene> retiredScene;
 Callbacks                      activeCallbacks;
 
-bool              hookBehind   = false;
-bool              hookExit     = false;
-bool              hookEntrance = false;
-int               hookCodes[3] = {-1, -1, -1};
-std::atomic<bool> hooksReady{false};
+bool                   hookBehind   = false;
+bool                   hookExit     = false;
+bool                   hookEntrance = false;
+bool                   hookRender   = false;
+int                    hookCodes[4] = {-1, -1, -1, -1};
+std::atomic<bool>      hooksReady{false};
+thread_local ScreenView* modalRenderView = nullptr;
+
+LL_TYPE_INSTANCE_HOOK(ModalSceneRender, ll::memory::HookPriority::Normal, UIScene, &UIScene::$render, void, ScreenContext& context, FrameRenderObject const& object) {
+    struct RestoreView {
+        ScreenView* previous;
+        ~RestoreView() { modalRenderView = previous; }
+    } restore{modalRenderView};
+    {
+        std::lock_guard lock(mutex);
+        modalRenderView = (activeScene.get() == reinterpret_cast<AbstractScene*>(this)) ? mScreenView.get() : nullptr;
+    }
+    origin(context, object);
+}
 
 LL_TYPE_INSTANCE_HOOK(ModalWorldBehind, ll::memory::HookPriority::Normal, UIScene, &UIScene::$renderGameBehind, bool) {
     std::lock_guard lock(mutex);
@@ -90,7 +107,7 @@ Bedrock::NotNullNonOwnerPtr<ISceneStack> sceneStack(IClientInstance& client) {
 
 void enable() {
     std::lock_guard lock(mutex);
-    if (hookBehind || hookExit || hookEntrance) return;
+    if (hookBehind || hookExit || hookEntrance || hookRender) return;
     int code = -1;
     try { code = ModalWorldBehind::hook(); } catch (...) { code = -1; }
     hookCodes[0] = code;
@@ -106,26 +123,34 @@ void enable() {
     hookCodes[2] = code;
     hookEntrance = code == 0;
 
-    hooksReady = hookBehind && hookExit && hookEntrance;
+    code = -1;
+    try { code = ModalSceneRender::hook(); } catch (...) { code = -1; }
+    hookCodes[3] = code;
+    hookRender   = code == 0;
+
+    hooksReady = hookBehind && hookExit && hookEntrance && hookRender;
     logger().info(
-        "[modal] hooks renderGameBehind={} code={} onScreenExit={} code={} onScreenEntrance={} code={}",
+        "[modal] hooks renderGameBehind={} code={} onScreenExit={} code={} onScreenEntrance={} code={} render={} code={}",
         hookBehind,
         hookCodes[0],
         hookExit,
         hookCodes[1],
         hookEntrance,
-        hookCodes[2]
+        hookCodes[2],
+        hookRender,
+        hookCodes[3]
     );
 }
 
 void disable() {
     std::lock_guard lock(mutex);
+    if (hookRender) ModalSceneRender::unhook();
     if (hookBehind) ModalWorldBehind::unhook();
     if (hookExit) ModalSceneExit::unhook();
     if (hookEntrance) ModalSceneEntrance::unhook();
-    hookBehind = hookExit = hookEntrance = false;
-    hooksReady                           = false;
-    activeCallbacks                      = {};
+    hookBehind = hookExit = hookEntrance = hookRender = false;
+    hooksReady                                        = false;
+    activeCallbacks                                   = {};
     activeScene.reset();
     retiredScene.reset();
 }
@@ -148,6 +173,10 @@ bool isTop(IClientInstance& client, AbstractScene const* scene) {
     std::lock_guard lock(mutex);
     if (activeScene.get() != scene) return false;
     return sceneStack(client)->getTopScene() == scene;
+}
+
+bool isRenderingModalView(ScreenView const& view) {
+    return modalRenderView == &view;
 }
 
 std::shared_ptr<AbstractScene> open(IClientInstance& client, Callbacks callbacks) {

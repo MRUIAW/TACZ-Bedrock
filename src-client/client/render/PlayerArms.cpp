@@ -314,7 +314,8 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
     auto* light = client.getLightTexture();
     if (!light) return 0;
     for (int layer=0;layer<2;++layer) if (!a.materials[layer]) {
-        auto* selected=model::heldMaterial(renderer,lighting,layer!=0,[&](bool blend) -> mce::MaterialPtr const* {
+        bool const useBlend = (lighting == 1) ? false : (layer != 0);
+        auto* selected=model::heldMaterial(renderer,lighting,useBlend,[&](bool blend) -> mce::MaterialPtr const* {
             auto& dispatch=client.getBlockEntityRenderDispatcher();
             auto* moving=static_cast<MovingBlockActorRenderer*>(dispatch.mRenderers.get()[BlockActorRendererId::MovingBlock].get());
             if (!moving) return nullptr;

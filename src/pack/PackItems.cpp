@@ -109,12 +109,23 @@ std::string lookupTranslation(LanguageTable const& languages,std::string const& 
         if (auto l=languages.find(code);l!=languages.end()) if (auto v=l->second.find(key);v!=l->second.end()) return v->second;
     return key;
 }
+namespace {
+std::string itemNameKey(GunPackRegistry const& packs, ItemIdentity const& identity) {
+    if (identity.kind == ItemKind::Gun) {
+        if (auto g = packs.gun(identity.id); g && !g->index.name.empty()) return g->index.name;
+    } else if (identity.kind == ItemKind::Ammo) {
+        if (auto a = packs.ammo(identity.id); a && !a->index.name.empty()) return a->index.name;
+    } else if (identity.kind == ItemKind::Attachment) {
+        if (auto a = packs.attachment(identity.id); a && !a->index.name.empty()) return a->index.name;
+    }
+    return identity.id.toString();
+}
+}
+std::string formattedItemName(GunPackRegistry const& packs,ItemIdentity const& identity,std::string const& locale) {
+    return packs.localize(itemNameKey(packs, identity), locale);
+}
 std::string itemName(GunPackRegistry const& packs,ItemIdentity const& identity,std::string const& locale) {
-    std::string key=identity.id.toString();
-    if (identity.kind==ItemKind::Gun) { if (auto g=packs.gun(identity.id); g && !g->index.name.empty()) key=g->index.name; }
-    else if (identity.kind==ItemKind::Ammo) { if (auto a=packs.ammo(identity.id); a && !a->index.name.empty()) key=a->index.name; }
-    else if (identity.kind==ItemKind::Attachment) { if (auto a=packs.attachment(identity.id); a && !a->index.name.empty()) key=a->index.name; }
-    return stripFormatting(packs.localize(key,locale));
+    return stripFormatting(formattedItemName(packs, identity, locale));
 }
 std::optional<std::string> itemIcon(GunPackRegistry const& packs,ItemIdentity const& identity) {
     std::optional<ResourceId> slot;

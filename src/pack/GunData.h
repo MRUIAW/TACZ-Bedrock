@@ -138,6 +138,14 @@ struct GunRecoilPushData {
     double projectileMultiplier = 1;
 };
 
+// Java BuiltInAttachment POJO: per-slot optional virtual OEM + fallback display attachment.
+struct BuiltInAttachmentSpec {
+    std::vector<ResourceId>   attachments;
+    std::optional<ResourceId> defaultAttachment;
+    std::optional<ResourceId> displayAttachment;
+    bool                      showIcon = true;
+};
+
 // data/<ns>/data/guns/*.json
 struct GunData {
     std::optional<ResourceId>                ammoId;
@@ -146,6 +154,8 @@ struct GunData {
     bool                                     canCrawl = true;
     bool                                     canSlide = true;
     bool                                     allowAmmoUnload = false;
+    bool                                     forceAimExitOnReload = false;
+    bool                                     forceAimExitOnBolt   = false;
     std::optional<Bolt>                      bolt     = Bolt::OpenBolt;
     int                                      rpm      = 300;
     BulletData                               bullet;
@@ -173,9 +183,10 @@ struct GunData {
     // Kept as raw JSON until the systems that use them are ported.
     nlohmann::json                           scriptParam;          // passed to Lua as a table
     std::optional<GunMeleeData>              melee = GunMeleeData{};
-    nlohmann::json                           exclusiveAttachments;
-    nlohmann::json                           builtinAttachments;
-    std::map<FireMode, ChargeData>           charging;
+    nlohmann::json                                    exclusiveAttachments;
+    nlohmann::json                                    builtinAttachments;
+    std::array<std::optional<BuiltInAttachmentSpec>, 6> builtInAttachments;
+    std::map<FireMode, ChargeData>                    charging;
 
     [[nodiscard]] ChargeData const* chargeDataFor(std::optional<FireMode> mode) const {
         if (!mode) return nullptr;

@@ -108,10 +108,23 @@ inline std::optional<ParticleConfig> particleConfig(nlohmann::json const& j) {
     return p;
     } catch (...) { return {}; }
 }
+inline std::string_view normalizeJavaParticleName(std::string_view name) {
+    if (name.starts_with("minecraft:")) name.remove_prefix(10);
+    return name;
+}
 inline std::string_view bedrockParticle(std::string_view name) {
-    if (name=="smoke" || name=="minecraft:smoke") return "minecraft:basic_smoke_particle";
-    if (name=="mycelium" || name=="minecraft:mycelium") return "minecraft:mycelium_dust_particle";
-    if (name=="campfire_signal_smoke" || name=="minecraft:campfire_signal_smoke") return "minecraft:campfire_tall_smoke_particle";
+    name = normalizeJavaParticleName(name);
+    if (name=="smoke" || name=="large_smoke") return "minecraft:basic_smoke_particle";
+    if (name=="mycelium") return "minecraft:mycelium_dust_particle";
+    if (name=="campfire_signal_smoke") return "minecraft:campfire_tall_smoke_particle";
+    if (name=="campfire_cosy_smoke") return "minecraft:campfire_smoke_particle";
+    if (name=="end_rod") return "minecraft:endrod";
+    if (name=="crit") return "minecraft:basic_crit_particle";
+    if (name=="flame") return "minecraft:basic_flame_particle";
+    if (name=="lava") return "minecraft:lava_particle";
+    if (name=="cloud" || name=="poof") return "minecraft:explosion_manual";
+    if (name=="portal") return "minecraft:basic_portal_particle";
+    if (name=="dragon_breath") return "minecraft:dragon_breath_trail";
     return {};
 }
 struct Candidate { glm::dvec3 position{}, velocity{}; };

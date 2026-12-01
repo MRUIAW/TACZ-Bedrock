@@ -62,6 +62,7 @@ pack::GunPackRegistry registry(int level=0,std::string mode="valid") {
         json display={{"model","fixture:part"},{"texture","fixture:part"},{"show_muzzle",true},{"show_mount",false}};
         if (mode=="no-model") display.erase("model");
         if (mode=="no-texture") display.erase("texture");
+        if (mode=="no-model-and-texture") { display.erase("model"); display.erase("texture"); }
         if (mode!="no-display") source->files["assets/fixture/display/attachments/"+name+".json"]=display.dump();
     }
     if (mode!="missing-model") source->files["assets/fixture/geo_models/part.json"]=mode=="bad-model" ? "{}" : geo().dump();
@@ -116,6 +117,10 @@ TEST_CASE("Attachment render resolution uses index display model texture and rej
         CAPTURE(mode); CHECK_THROWS(pack::loadAttachmentAssets(registry(0,mode),{"fixture","scope"}));
     }
     CHECK_THROWS(pack::loadAttachmentAssets(packs,{"fixture","unknown"}));
+    CHECK_FALSE(pack::loadOptionalAttachmentAssets(registry(0,"no-model-and-texture"),{"fixture","scope"}).has_value());
+    for (auto mode:{"no-display","no-model","no-texture","missing-model","missing-texture","bad-model"}) {
+        CAPTURE(mode); CHECK_THROWS(pack::loadOptionalAttachmentAssets(registry(0,mode),{"fixture","scope"}));
+    }
     raw[0]="fixture:unknown"; raw[1]="fixture:scope"; raw[2]="INVALID";
     auto invalid=pack::resolveRenderAttachments(packs,raw);
     CHECK_FALSE(invalid[0]); CHECK_FALSE(invalid[1]); CHECK_FALSE(invalid[2]);
@@ -263,10 +268,13 @@ TEST_CASE("attachment_adapter children render when matching any installed attach
     model::Bone otherAdapter;
     otherAdapter.name="ak_stock_adapter";
 
+    model::Bone unnamedHelper;
     CHECK(model::gunVisibility(arAdapter,&adapterGroup,state)==model::Visit::Draw);
     CHECK(model::gunVisibility(otherAdapter,&adapterGroup,state)==model::Visit::Hide);
+    CHECK(model::gunVisibility(unnamedHelper,&adapterGroup,state)==model::Visit::Draw);
 
     model::GunRenderState emptyState;
     model::applyAttachmentRenderState(emptyState,packs,{});
     CHECK(model::gunVisibility(arAdapter,&adapterGroup,emptyState)==model::Visit::Hide);
+    CHECK(model::gunVisibility(unnamedHelper,&adapterGroup,emptyState)==model::Visit::Draw);
 }

@@ -16,9 +16,20 @@ inline glm::mat4 firstPersonAttachmentPlacement() {
     return glm::scale(placement, glm::vec3(0.68f)) * thirdPersonHandBasis();
 }
 
+inline glm::mat4 firstPersonAttachmentIconPlacement() {
+    auto placement = glm::translate(firstPersonRightHandAnchor(), {1.13f / 16.f, 3.2f / 16.f, 1.13f / 16.f});
+    placement = glm::rotate(placement, glm::radians(-90.f), {0, 1, 0});
+    placement = glm::rotate(placement, glm::radians(25.f), {0, 0, 1});
+    return glm::scale(placement, glm::vec3(0.68f)) * slotIconBasis();
+}
+
 inline glm::mat4 firstPersonAmmoPlacement() {
     // Java ammo.json supplies the full first-person display transform.
     return glm::scale(firstPersonRightHandAnchor(), glm::vec3(0.5f)) * thirdPersonHandBasis();
+}
+
+inline glm::mat4 firstPersonAmmoIconPlacement() {
+    return glm::scale(firstPersonRightHandAnchor(), glm::vec3(0.5f)) * slotIconBasis();
 }
 
 } // namespace tacz::model

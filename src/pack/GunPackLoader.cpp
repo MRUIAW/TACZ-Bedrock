@@ -390,11 +390,12 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
     for (auto const& [id,entry]:mSlotAdapters)
         mAdapterRules.emplace(id.toString(),gun::adapter::Adapter{entry.slot,entry.index.allowedAttachments});
     // Locale filenames are not ResourceIds (the default pack includes tr-TR).
-    for (auto code:{"en_us","zh_cn"}) {
-        auto text=builtinAsset(std::string("assets/tacz/lang/")+code+".json");
-        if (text) {
-            auto lang=parseJsonText(std::string(*text));
-            for (auto const& [key,value]:lang.items()) if (value.is_string()) mLanguages[code][key]=value.get<std::string>();
+    for (auto const& entry : builtinLanguages()) {
+        auto lang = parseJsonText(std::string(entry.text));
+        if (lang.is_object()) {
+            for (auto const& [key, value] : lang.items()) {
+                if (value.is_string()) mLanguages[std::string(entry.code)][key] = value.get<std::string>();
+            }
         }
     }
     struct Translation { std::string text; LanguageOrigin origin; };
@@ -537,11 +538,21 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
         info(message); // a missing install/uninstall sound only stays silent
         mAttachmentAssetIssues.emplace(id,std::move(missing));
     }
-    // Workbench recipes, multi-pack merged recipe filters, and block definitions.
+    // Workbench recipes (mod built-in recipes first so packs can override by ID), merged recipe filters, and blocks.
+    for (auto const& builtinRecipe : builtinRecipes()) {
+        ResourceId rid{std::string(builtinRecipe.ns), std::string(builtinRecipe.idPath)};
+        try {
+            if (auto recipe = parseWorkbenchRecipe(rid, parseJsonText(std::string(builtinRecipe.text)), "<builtin>")) {
+                mRecipes.insert_or_assign(rid, std::move(*recipe));
+            }
+        } catch (std::exception const& e) {
+            warn("Failed to load built-in recipe " + rid.toString() + ": " + e.what());
+        }
+    }
     for (auto& [id, file] : collect(*this, "data/", "recipes", ".json", warn)) {
         try {
             if (auto recipe = parseWorkbenchRecipe(id, parseJsonText(file.text), file.pack)) {
-                mRecipes.emplace(id, std::move(*recipe));
+                mRecipes.insert_or_assign(id, std::move(*recipe));
             }
         } catch (std::exception const& e) {
             warn("Failed to load recipe " + id.toString() + ": " + e.what());

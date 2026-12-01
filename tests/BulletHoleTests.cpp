@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include "model/BulletHole.h"
+#include "model/HitSurfaceParticles.h"
 #include "pack/HoleAssets.h"
 #include "model/PackedUV.h"
 using namespace tacz::model::hole;
@@ -28,10 +29,15 @@ TEST_CASE("hole bounded versioned payload round trips coordinates face and shot-
 TEST_CASE("hole all six faces have Java width lift winding and UV density") {
     for (uint8_t f=0;f<6;++f) {
         auto p=vertices(f); auto n=normals[f];
-        for (auto v:p) CHECK(glm::dot(v,n)==doctest::Approx(.0005));
+        for (auto v:p) CHECK(glm::dot(v,n)==doctest::Approx(0.0));
         CHECK(glm::length(p[1]-p[0])==doctest::Approx(.1));
         CHECK(glm::length(p[2]-p[1])==doctest::Approx(.1));
         CHECK(glm::dot(glm::normalize(glm::cross(p[1]-p[0],p[2]-p[0])),n)>.999f);
+        CHECK(glm::dot(randomOffset(f,0.f),n)==doctest::Approx(0.005));
+        CHECK(glm::dot(randomOffset(f,1.f),n)==doctest::Approx(0.010));
+        CHECK(glm::dot(randomOffset(f,-5.f),n)==doctest::Approx(0.005));
+        CHECK(glm::dot(randomOffset(f,9.f),n)==doctest::Approx(0.010));
+        CHECK(glm::dot(randomOffset(f,std::numeric_limits<float>::quiet_NaN()),n)==doctest::Approx(0.005));
     }
     for (unsigned u=0;u<16;++u) for (unsigned v=0;v<16;++v) {
         auto p=patch({.25,.5,.375,.625},u,v);
@@ -224,4 +230,145 @@ TEST_CASE("hole enable_bullet_hole follows gun display then ammo display then tr
     p=load(R"({})",R"({})");
     CHECK(pack::holeEnabled(p,m));
     m.ammo="missing:ammo"; CHECK(pack::holeEnabled(p,m));
+}
+TEST_CASE("hole incendiary round trips without altering non-incendiary v1 bytes and rejects invalid faces") {
+    Message plain; plain.dimension=1; plain.block={10,20,30}; plain.hit={10.5,20.0,30.5}; plain.face=4;
+    plain.ammo="a:b"; plain.gun="c:d"; plain.display="e:f";
+    auto const plainBytes=encode(plain);
+    REQUIRE(!plainBytes.empty());
+    CHECK(uint8_t(plainBytes[5])==4);
+
+    Message inc=plain; inc.incendiary=true;
+    auto incBytes=encode(inc);
+    REQUIRE(incBytes.size()==plainBytes.size());
+    CHECK(uint8_t(incBytes[5])==(4u|0x80u));
+    auto decodedInc=decode(incBytes);
+    REQUIRE(decodedInc);
+    CHECK(decodedInc->face==4);
+    CHECK(decodedInc->incendiary);
+
+    incBytes[5]=char(6u|0x80u);
+    CHECK_FALSE(decode(incBytes));
+    plain.face=7;
+    CHECK(encode(plain).empty());
+}
+TEST_CASE("hit surface particles parse clamp count precedence color classification and cone math") {
+    using namespace tacz::model::hitparticle;
+    auto parsed=parseEntry(nlohmann::json::parse(R"({
+        "name": "  minecraft:DUST ",
+        "count": 50,
+        "count_min": 4,
+        "count_max": 2,
+        "count_range": [3, 99],
+        "life_time": 500,
+        "color": " 0x112233 ",
+        "scale": 1.5,
+        "surface_offset": 2.0,
+        "random_offset": -1.0,
+        "normal_speed": 9.0,
+        "random_speed": 0.05,
+        "spread_angle": 120.0
+    })"));
+    REQUIRE(parsed);
+    CHECK(parsed->clampedCount()==MaxCount);
+    CHECK(parsed->clampedCountMin()==3);
+    CHECK(parsed->clampedCountMax()==MaxCount);
+    CHECK(parsed->clampedLifeTime()==MaxLifeTime);
+    CHECK(parsed->clampedSurfaceOffset()==doctest::Approx(MaxOffset));
+    CHECK(parsed->clampedRandomOffset()==doctest::Approx(0.0));
+    CHECK(parsed->clampedNormalSpeed()==doctest::Approx(MaxSpeed));
+    CHECK(parsed->clampedRandomSpeed()==doctest::Approx(0.05));
+    CHECK(parsed->clampedSpreadAngle()==doctest::Approx(MaxSpreadAngle));
+
+    HitSurfaceParticle swapped;
+    swapped.name="smoke";
+    swapped.countMin=9;
+    swapped.countMax=3;
+    CHECK(randomCount(swapped,[](int bound){ CHECK(bound==7); return 2; })==5);
+
+    auto colHash=parseColorHex("#FF8000");
+    auto col0x=parseColorHex("0x112233");
+    REQUIRE(colHash);
+    REQUIRE(col0x);
+    CHECK(colHash->x==doctest::Approx(1.0));
+    CHECK(colHash->y==doctest::Approx(128.0/255.0));
+    CHECK(col0x->z==doctest::Approx(0x33/255.0));
+    CHECK_FALSE(parseColorHex("nothex"));
+
+    CHECK(classifyParticle("block").kind==Kind::Block);
+    CHECK(classifyParticle("minecraft:falling_dust").kind==Kind::FallingDust);
+    CHECK(classifyParticle("dust").kind==Kind::Dust);
+    CHECK(classifyParticle("dust_color_transition").kind==Kind::DustColorTransition);
+    CHECK(usesScaleInParticleOptions("minecraft:dust"));
+    CHECK_FALSE(usesScaleInParticleOptions("minecraft:smoke"));
+    CHECK(classifyParticle("minecraft:item").kind==Kind::Unsupported);
+    CHECK(classifyParticle("crit").standard==StandardId::Crit);
+    CHECK(classifyParticle("minecraft:campfire_cosy_smoke").standard==StandardId::CampfireSmoke);
+
+    auto posZero=randomPosition({1.0,2.0,3.0},1,0.03f,0.0f,{5.0,6.0,7.0});
+    CHECK(posZero.x==doctest::Approx(1.0));
+    CHECK(posZero.y==doctest::Approx(2.03));
+    CHECK(posZero.z==doctest::Approx(3.0));
+    auto posRand=randomPosition({1.0,2.0,3.0},5,0.03f,0.1f,{1.0,-2.0,0.5});
+    CHECK(posRand.x==doctest::Approx(1.13));
+    CHECK(posRand.y==doctest::Approx(1.8));
+    CHECK(posRand.z==doctest::Approx(3.05));
+
+    for (uint8_t f=0;f<6;++f) {
+        auto v=randomVelocity(f,0.5f,0.0f,30.0f,0.0,0.0,{0.0,0.0,0.0});
+        glm::dvec3 expected=glm::dvec3(normals[f])*0.5;
+        CHECK(v.x==doctest::Approx(expected.x));
+        CHECK(v.y==doctest::Approx(expected.y));
+        CHECK(v.z==doctest::Approx(expected.z));
+    }
+    auto spreadV=randomVelocity(1,0.5f,0.0f,45.0f,0.2,-0.1,{0.0,0.0,0.0});
+    CHECK(glm::length(spreadV)==doctest::Approx(0.5));
+    CHECK(spreadV.y>0.0);
+
+    CHECK(isCloseEnough({1000.0,0.0,0.0},{0.0,0.0,0.0},0));
+    CHECK(isCloseEnough({64.0,0.0,0.0},{0.0,0.0,0.0},64));
+    CHECK_FALSE(isCloseEnough({64.01,0.0,0.0},{0.0,0.0,0.0},64));
+}
+TEST_CASE("hole block particle count and hit_surface_particles follow gun display then ammo override") {
+    using namespace tacz;
+    auto load=[](std::string gunDisplay,std::string ammoDisplay) {
+        pack::GunPackRegistry p; std::vector<std::unique_ptr<pack::PackSource>> sources;
+        sources.push_back(std::make_unique<HoleSource>(std::move(gunDisplay),std::move(ammoDisplay)));
+        p.load(std::move(sources),[](auto const&){},[](auto const&){}); return p;
+    };
+    Message m; m.gun="synthetic:rifle"; m.ammo="synthetic:round"; m.display="synthetic:alternate";
+
+    {
+        auto p=load(R"({})",R"({"hit_block_particle_count":12,"hit_surface_particles":[{"name":"smoke","count":2}]})");
+        CHECK(pack::holeBlockParticleCount(p,m)==12);
+        auto list=pack::holeSurfaceParticles(p,m);
+        REQUIRE(list);
+        REQUIRE(list->size()==1);
+        CHECK(list->front().name=="smoke");
+        CHECK(list->front().count==2);
+    }
+    {
+        auto p=load(R"({"ammo":{"hit_surface_particles":[]}})",
+                    R"({"hit_block_particle_count":-5,"hit_surface_particles":[{"name":"flame","count":3}]})");
+        CHECK(pack::holeBlockParticleCount(p,m)==0);
+        auto list=pack::holeSurfaceParticles(p,m);
+        REQUIRE(list);
+        CHECK(list->empty()); // gun display empty array intentionally overrides ammo display
+    }
+    {
+        auto p=load(R"({"ammo":{"hit_surface_particles":[{"name":"crit"}]}})",
+                    R"({"hit_surface_particles":[{"name":"lava"}]})");
+        m.display="tacz:default";
+        auto list=pack::holeSurfaceParticles(p,m);
+        REQUIRE(list);
+        REQUIRE(list->size()==1);
+        CHECK(list->front().name=="lava");
+    }
+}
+TEST_CASE("bullet hole maxDistance <= 0 broadcasts within the same dimension at any distance") {
+    Message m; m.dimension=0; m.hit={0.0,64.0,0.0};
+    CHECK(recipient(0,{5000,64,5000},m,0.0));
+    CHECK(recipient(0,{-9999,64,9999},m,-5.0));
+    CHECK_FALSE(recipient(1,{0,64,0},m,0.0));
+    CHECK_FALSE(recipient(0,{5000,64,5000},m,128.0));
 }

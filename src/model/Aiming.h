@@ -50,6 +50,20 @@ private:
 
 // Rigid translation interpolation + relative-quaternion slerp, not matrix element lerp.
 glm::mat4 blendAimViews(glm::mat4 const& idleInverse, glm::mat4 const& ironInverse, float progress);
+
+// Java FirstPersonRenderGunEvent.SWITCH_VIEW_DYNAMICS (0.35, 1.2, 0.3) scope view switcher.
+class ScopeViewSwitcher {
+public:
+    void reset();
+    int activeViewIndex(int targetViewIndex) const { return initialized ? currentViewIndex : targetViewIndex; }
+    glm::mat4 update(int targetViewIndex, glm::mat4 const& currentTargetMatrix, double elapsedSeconds);
+private:
+    AimDynamics dynamics{0.35f, 1.2f, 0.3f};
+    bool initialized = false;
+    int currentViewIndex = -1;
+    float oldViewIndex = 0.f;
+    glm::mat4 oldAimingViewMatrix{1};
+};
 glm::mat4 firstPersonAimTransform(glm::mat4 const& idleInverse, glm::mat4 const& ironInverse, float progress);
 glm::mat4 firstPersonAimTransform(glm::mat4 const& idleInverse, glm::mat4 const& ironInverse, float progress,
     std::optional<pack::AdsPath> const& path);

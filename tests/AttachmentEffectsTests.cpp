@@ -115,8 +115,8 @@ TEST_CASE("silence sound switches key and volume across attachments and exclusiv
     CHECK(std::string_view(gun::shootSoundKey(true))=="silence");
     CHECK(std::string_view(gun::shootSoundKey(false,true))=="shoot_3p");
     CHECK(std::string_view(gun::shootSoundKey(true,true))=="silence_3p");
-    CHECK(gun::shootSoundVolume(false)==doctest::Approx(0.8f));
-    CHECK(gun::shootSoundVolume(true)==doctest::Approx(0.6f));
+    CHECK(gun::shootSoundVolume(false)==doctest::Approx(0.64f));
+    CHECK(gun::shootSoundVolume(true)==doctest::Approx(0.36f));
     CHECK_FALSE(gun::useSilenceSound(nullptr));
     auto pack=std::make_unique<EffectsPack>();
     pack->files["data/test/index/attachments/silencer.json"]=R"({"type":"muzzle","data":"test:silencer"})";
@@ -217,4 +217,93 @@ TEST_CASE("installed modifiers aggregate across slots and run each modifier's fu
     // Only the grip's modifier remains: (0.2 + 99) * 1 * 1 = 99.2, then its function doubles it.
     installed[5].clear(); CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==doctest::Approx(198.4));
     installed={}; CHECK(pack::attachmentProperty(packs,data,installed,.2,"ads")==.2);
+}
+
+TEST_CASE("sound distances match Java defaults, multipliers, and silence distance modifiers") {
+    pack::GunData data;
+    CHECK(pack::firstPersonFireSoundDistance(data, false) == 64);
+    CHECK(pack::firstPersonFireSoundDistance(data, true) == 16);
+    data.fireSound.fireMultiplier = 1.5f;
+    data.fireSound.silenceMultiplier = 0.5f;
+    CHECK(pack::firstPersonFireSoundDistance(data, false) == 96);
+    CHECK(pack::firstPersonFireSoundDistance(data, true) == 8);
+
+    auto pack = std::make_unique<EffectsPack>();
+    pack->files["data/test/index/attachments/mod_sil.json"] = R"({"type":"muzzle","data":"test:mod_sil"})";
+    pack->files["data/test/data/attachments/mod_sil.json"] = R"({"silence":{"distance":{"addend":-32,"multiplier":0.5},"use_silence_sound":true}})";
+    pack->files["data/test/index/attachments/legacy_sil.json"] = R"({"type":"muzzle","data":"test:legacy_sil"})";
+    pack->files["data/test/data/attachments/legacy_sil.json"] = R"({"silence":{"distance_addend":-48,"use_silence_sound":true}})";
+    pack::GunPackRegistry packs;
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(std::move(pack));
+    packs.load(std::move(sources), [](auto const&) {}, [](auto const&) {});
+
+    gun::InstalledAttachments installed{};
+    CHECK(pack::attachmentBroadcastSoundDistance(packs, data, installed) == 64);
+    installed[1] = "test:mod_sil";
+    CHECK(pack::attachmentBroadcastSoundDistance(packs, data, installed) == 16);
+    installed[1] = "test:legacy_sil";
+    CHECK(pack::attachmentBroadcastSoundDistance(packs, data, installed) == 16);
+}
+
+TEST_CASE("P1 attachment modifiers resolve bullet amount slug, ignite, explosion fallback, and recoil push") {
+    auto pack = std::make_unique<EffectsPack>();
+    pack->files["data/tacz/tacz_tags/attachments/intrinsic/slug.json"] = R"(["test:slug_mag"])";
+    pack->files["data/test/index/attachments/slug_mag.json"] = R"({"type":"extended_mag","data":"test:mag"})";
+    pack->files["data/test/index/attachments/inc.json"] = R"({"type":"muzzle","data":"test:inc"})";
+    pack->files["data/test/data/attachments/inc.json"] = R"({"ignite":true,"explosion":{"explode":true,"radius":{"addend":1.5},"damage":{"multiplier":2.0},"knockback":true}})";
+    pack->files["data/test/index/attachments/push.json"] = R"({"type":"stock","data":"test:push"})";
+    pack->files["data/test/data/attachments/push.json"] = R"({"recoil_push":{"ground_strength":0.8,"air_strength":1.2,"sneak_strength":0.5,"crawl_strength":0.3,"per_projectile":true}})";
+
+    pack::GunPackRegistry packs;
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(std::move(pack));
+    packs.load(std::move(sources), [](auto const&) {}, [](auto const&) {});
+
+    pack::GunData data;
+    data.bullet.bulletAmount = 8;
+    data.bullet.damage       = 24.0f;
+    data.fireModes           = {pack::FireMode::Semi};
+    data.recoilPush          = pack::GunRecoilPushData{0.2, 0.4, 0.1, 0.05, false};
+
+    gun::InstalledAttachments installed{};
+    CHECK(pack::attachmentBulletAmount(packs, data, installed) == 8);
+    auto baseShot = pack::attachmentShot(packs, data, installed, pack::FireMode::Semi, {});
+    CHECK(baseShot.damage.pelletModifier == doctest::Approx(1.0f / 8.0f));
+
+    installed[5] = "test:slug_mag";
+    CHECK(pack::attachmentBulletAmount(packs, data, installed) == 1);
+    auto slugShot = pack::attachmentShot(packs, data, installed, pack::FireMode::Semi, {});
+    CHECK(slugShot.damage.pelletModifier == doctest::Approx(1.0f));
+
+    auto const baseIgnite = pack::attachmentIgnite(packs, data, {});
+    CHECK_FALSE(baseIgnite.entity);
+    CHECK_FALSE(baseIgnite.block);
+    CHECK_FALSE(pack::attachmentExplosion(packs, data, {}).has_value());
+
+    installed[1] = "test:inc";
+    auto const attIgnite = pack::attachmentIgnite(packs, data, installed);
+    CHECK(attIgnite.entity);
+    CHECK(attIgnite.block);
+
+    auto const attExp = pack::attachmentExplosion(packs, data, installed);
+    REQUIRE(attExp.has_value());
+    CHECK(attExp->explode);
+    CHECK(attExp->radius == doctest::Approx(2.0f));   // default base 0.5 + 1.5
+    CHECK(attExp->damage == doctest::Approx(4.0f));   // default base 2.0 * 2.0
+    CHECK(attExp->knockback);
+    CHECK_FALSE(attExp->destroyBlock);
+
+    auto const basePush = pack::attachmentRecoilPush(packs, data, {});
+    REQUIRE(basePush.has_value());
+    CHECK(basePush->groundStrength == doctest::Approx(0.2));
+
+    installed[2] = "test:push";
+    auto const attPush = pack::attachmentRecoilPush(packs, data, installed);
+    REQUIRE(attPush.has_value());
+    CHECK(attPush->groundStrength == doctest::Approx(0.8));
+    CHECK(attPush->airStrength == doctest::Approx(1.2));
+    CHECK(attPush->sneakStrength == doctest::Approx(0.5));
+    CHECK(attPush->crawlStrength == doctest::Approx(0.3));
+    CHECK(attPush->perProjectile);
 }

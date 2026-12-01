@@ -93,3 +93,14 @@ TEST_CASE("Unusable flying arguments select native fallback, including zOrder bi
     CHECK_FALSE(model::flyingIconSize(inf,0,1));
     CHECK_FALSE(model::flyingIconSize(0,-inf,1));
 }
+TEST_CASE("Split drag retains held group cursor identity when cursor slot item is empty") {
+    pack::ItemIdentity ammo{pack::ItemKind::Ammo,{"tacz","762x39"}};
+    pack::CursorIconSource held{856,3,ammo};
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,856,3,held,std::nullopt,false));
+    CHECK(pack::cursorIconIdentity(true,true,856,3,held,std::nullopt,true)==ammo);
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,856,2,held,std::nullopt,true));
+    CHECK_FALSE(pack::cursorIconIdentity(false,true,856,3,held,std::nullopt,true));
+    CHECK_FALSE(pack::cursorIconIdentity(true,false,856,3,held,std::nullopt,true));
+    pack::CursorIconSource noNbt{856,3,std::nullopt};
+    CHECK_FALSE(pack::cursorIconIdentity(true,true,856,3,noNbt,std::nullopt,true));
+}

@@ -220,6 +220,7 @@ TEST_CASE("Language provenance follows the chosen locale before English, includi
     auto packs=load(std::move(sources));
     CHECK(packs.localize(key,"zh_cn")==zh.at(key).get<std::string>());
     CHECK_FALSE(packs.languageOrigin(key,"zh_cn"));
-    REQUIRE(packs.languageOrigin(key,"fr_fr"));
-    CHECK(packs.languageOrigin(key,"fr_fr")->pack=="external");
+    CHECK_FALSE(packs.languageOrigin(key,"fr_fr"));
+    REQUIRE(packs.languageOrigin(key,"xx_xx"));
+    CHECK(packs.languageOrigin(key,"xx_xx")->pack=="external");
 }

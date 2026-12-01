@@ -31,18 +31,22 @@ ll::event::ListenerPtr commandAuditListener;
 
 void enable() {
     auto& bus = ll::event::EventBus::getInstance();
-    commandAuditListener = bus.emplaceListener<ll::event::ClientCommandRegisterEvent>([](ll::event::ClientCommandRegisterEvent& event) {
-        auto const& registry = event.commandRegistry();
-        TaczMod::getInstance().getSelf().getLogger().info(
-            "[cmd-audit] sigs={} rules={} tables={} cliversion={} time={} tacz={}",
-            registry.mSignatures.size(),
-            registry.mRules.size(),
-            registry.mParseTables.size(),
-            signatureSummary(registry, "cliversion"),
-            signatureSummary(registry, "time"),
-            signatureSummary(registry, "tacz")
-        );
-    });
+    commandAuditListener = bus.emplaceListener<ll::event::ClientCommandRegisterEvent>(
+        [](ll::event::ClientCommandRegisterEvent& event) {
+            auto const& registry = event.commandRegistry();
+            TaczMod::getInstance().getSelf().getLogger().info(
+                "[cmd-audit] sigs={} rules={} tables={} cliversion={} time={} tacz={} taczprobe={}",
+                registry.mSignatures.size(),
+                registry.mRules.size(),
+                registry.mParseTables.size(),
+                signatureSummary(registry, "cliversion"),
+                signatureSummary(registry, "time"),
+                signatureSummary(registry, "tacz"),
+                signatureSummary(registry, "taczprobe")
+            );
+        },
+        ll::event::EventPriority::Lowest
+    );
 }
 
 void disable() {

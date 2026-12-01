@@ -2,6 +2,7 @@
 #include "debug/InventoryWatch.h"
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -16,6 +17,7 @@
 #include "mc/world/actor/player/Player.h"
 #include "mc/world/item/ItemStack.h"
 
+#include "nbt/AmmoBoxItem.h"
 #include "nbt/GunNbt.h"
 #include "gun/InventoryAmmoRules.h"
 #include "nbt/InventorySync.h"
@@ -119,7 +121,7 @@ void disableAmmoInventory() {
 }
 
 std::optional<pack::ResourceId> readAmmoId(ItemStackBase const& item) {
-    if (item.isNull()) return std::nullopt;
+    if (item.isNull() || isAmmoBoxItem(item)) return std::nullopt;
     auto const& tag = item.mUserData;
     if (!tag || !tag->contains(AmmoId, Tag::String)) return std::nullopt;
     return pack::ResourceId::parse(static_cast<std::string const&>((*tag)[AmmoId]));
@@ -129,7 +131,21 @@ int countAmmo(Player const& player, pack::ResourceId const& ammoId) {
     auto& inventory = player.getInventory();
     return gun::countInventoryAmmo(inventory.getContainerSize(), [&](int slot) {
         auto const& item = inventory.getItem(slot);
-        return readAmmoId(item) == ammoId ? int(item.mCount) : 0;
+        if (readAmmoId(item) == ammoId) {
+            return int(item.mCount);
+        }
+        if (auto box = readAmmoBox(item)) {
+            if (box->allTypeCreative) {
+                return std::numeric_limits<int>::max();
+            }
+            if (pack::ResourceId::parse(box->ammoId) == ammoId) {
+                if (box->creative) {
+                    return std::numeric_limits<int>::max();
+                }
+                return std::max(0, box->ammoCount);
+            }
+        }
+        return 0;
     });
 }
 
@@ -140,19 +156,44 @@ int extractAmmo(Player& player, pack::ResourceId const& ammoId, int needed, std:
     for (int slot=0;slot<inventory.getContainerSize() && taken<needed;++slot) {
         if (valid && !valid()) break;
         auto const& item = inventory.getItem(slot);
-        if (readAmmoId(item)!=ammoId) continue;
-        int amount=std::min(int(item.mCount),needed-taken);
-        if (amount<=0) continue;
-        int before=item.mCount;
-        // External server-authoritative consumption must not remain an ordinary
-        // unbalanced inventory action that can coalesce with the next pickup.
-        ItemStack remaining(item);
-        remaining.remove(amount);
-        if (valid && !valid()) break;
-        { debug::invwatch::ModWriteScope modWrite{"ammo-extract",slot,&inventory};
-          inventory.setItemWithForceBalance(slot,remaining,true); }
-        taken+=amount;
-        sendTrackedInventorySlot(player,slot,before,"extract");
+        if (readAmmoId(item) == ammoId) {
+            int amount=std::min(int(item.mCount),needed-taken);
+            if (amount<=0) continue;
+            int before=item.mCount;
+            // External server-authoritative consumption must not remain an ordinary
+            // unbalanced inventory action that can coalesce with the next pickup.
+            ItemStack remaining(item);
+            remaining.remove(amount);
+            if (valid && !valid()) break;
+            { debug::invwatch::ModWriteScope modWrite{"ammo-extract",slot,&inventory};
+              inventory.setItemWithForceBalance(slot,remaining,true); }
+            taken+=amount;
+            sendTrackedInventorySlot(player,slot,before,"extract");
+            continue;
+        }
+        if (auto box = readAmmoBox(item)) {
+            if (box->allTypeCreative || (box->creative && pack::ResourceId::parse(box->ammoId) == ammoId)) {
+                taken = needed;
+                break;
+            }
+            if (pack::ResourceId::parse(box->ammoId) == ammoId && box->ammoCount > 0) {
+                int amount = std::min(box->ammoCount, needed - taken);
+                if (amount <= 0) continue;
+                int before = item.mCount;
+                box->ammoCount -= amount;
+                if (box->ammoCount <= 0) {
+                    box->ammoCount = 0;
+                    box->ammoId.clear();
+                }
+                ItemStack updated(item);
+                writeAmmoBox(updated, *box);
+                if (valid && !valid()) break;
+                { debug::invwatch::ModWriteScope modWrite{"ammo-box-extract", slot, &inventory};
+                  inventory.setItemWithForceBalance(slot, updated, true); }
+                taken += amount;
+                sendTrackedInventorySlot(player, slot, before, "extract-box");
+            }
+        }
     }
     return taken;
 }

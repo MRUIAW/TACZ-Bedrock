@@ -81,6 +81,10 @@ inline constexpr CreativeGroupSpec CreativeWorkbenchGroup{
     "workbench", "itemGroup.name.tacz_workbench", "tacz", "gun_smith_table"
 };
 
+inline constexpr CreativeGroupSpec CreativeBlocksGroup{
+    "blocks", "itemGroup.name.tacz_blocks", "tacz", "target"
+};
+
 namespace detail {
 
 inline std::string creativeAsciiLower(std::string_view text) {
@@ -233,6 +237,61 @@ inline CreativeCatalog buildCreativeCatalog(GunPackRegistry const& packs) {
     );
 
     return catalog;
+}
+
+inline std::vector<CreativeCatalogItem> builtinDecorationCreativeItems() {
+    static constexpr std::array<std::string_view, 9> BlockPaths{{
+        "target",
+        "statue",
+        "gun_pegboard",
+        "glow_gun_pegboard",
+        "ammo_storage",
+        "ammo_storage_gold",
+        "ammo_storage_diamond",
+        "gun_display_case",
+        "target_minecart",
+    }};
+    std::vector<CreativeCatalogItem> items;
+    items.reserve(BlockPaths.size());
+    for (size_t i = 0; i < BlockPaths.size(); ++i) {
+        std::string path(BlockPaths[i]);
+        std::string fullName = "tacz:" + path;
+        items.push_back(CreativeCatalogItem{
+            ItemIdentity{ItemKind::Gun, ResourceId{"tacz", std::move(path)}},
+            nlohmann::json::object(),
+            1000 + static_cast<int>(i),
+            std::move(fullName),
+            true,
+        });
+    }
+    return items;
+}
+
+inline std::vector<CreativeCatalogItem> builtinAmmoBoxCreativeItems() {
+    struct VariantSpec {
+        std::string_view path;
+        int              sort;
+        nlohmann::json   userData;
+    };
+    static std::array<VariantSpec, 5> const Variants{{
+        {"ammo_box_iron", -100, nlohmann::json{{"Level", 0}}},
+        {"ammo_box_gold", -99, nlohmann::json{{"Level", 1}}},
+        {"ammo_box_diamond", -98, nlohmann::json{{"Level", 2}}},
+        {"ammo_box_creative", -97, nlohmann::json{{"Level", 0}, {"Creative", true}}},
+        {"ammo_box_all_type_creative", -96, nlohmann::json{{"Level", 0}, {"AllTypeCreative", true}}},
+    }};
+    std::vector<CreativeCatalogItem> items;
+    items.reserve(Variants.size());
+    for (auto const& v : Variants) {
+        items.push_back(CreativeCatalogItem{
+            ItemIdentity{ItemKind::Ammo, ResourceId{"tacz", std::string(v.path)}},
+            v.userData,
+            v.sort,
+            "tacz:ammo_box",
+            true,
+        });
+    }
+    return items;
 }
 
 } // namespace tacz::pack

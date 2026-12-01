@@ -8,6 +8,7 @@
 #include "net/CrawlIntentPacket.h"
 #include "nbt/GunItem.h"
 #include "mod/TaczMod.h"
+#include "config/RuntimeConfig.h"
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/player/LocalPlayer.h"
@@ -46,6 +47,7 @@ std::deque<Key> keys;
 gun::crawltrial::diagnostics::IntentLogBudget budget;
 debug::crawlprobe::ProcessRate processRate;
 uint64_t sequence=0,completedTick=0,lastState=0;
+size_t configListenerId=0;
 uint64_t now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 unsigned liveModifiers() noexcept {
@@ -115,8 +117,35 @@ public:
 };
 } // namespace
 
+void applyLiveClientConfig(model::config::ClientConfig const& cfg) {
+    bool const hold = cfg.holdToCrawl;
+    std::string keyText = cfg.crawlKey.empty() ? std::string{"C"} : cfg.crawlKey;
+    auto parsed = gun::unload::parseKey(keyText);
+    bool const keyEnabled = parsed.has_value();
+    gun::unload::KeyBinding keyBind = parsed.value_or(gun::unload::KeyBinding{'C', 0});
+    shooter::configureCrawlKey(keyEnabled ? keyBind.text() : std::string{"Disabled"});
+    std::lock_guard lock(mutex);
+    localConfig.holdToCrawl = hold;
+    localConfig.keyEnabled = keyEnabled;
+    localConfig.crawlKey = keyBind;
+    input.hold = hold;
+    requiredModifiers = keyBind.modifiers;
+    applyEffectiveConfigLocked();
+}
+
 void enable() {
     auto cfg=server::crawlintent::config();
+    auto const clientCfg = config::clientConfig();
+    auto const activeSrv = config::activeServerConfig();
+    cfg.holdToCrawl = clientCfg.holdToCrawl;
+    if (auto parsed = gun::unload::parseKey(clientCfg.crawlKey)) {
+        cfg.keyEnabled = true;
+        cfg.crawlKey = *parsed;
+    } else if (clientCfg.crawlKey == "Disabled") {
+        cfg.keyEnabled = false;
+    }
+    cfg.enableCrawl = activeSrv.enableCrawl;
+    cfg.enableCrawlWithoutGun = activeSrv.enableCrawlWithoutGun;
     shooter::configureCrawlKey(cfg.keyText());
     overrideActive.store(false,std::memory_order_release);
     {
@@ -134,6 +163,7 @@ void enable() {
         budget={};
         lastState=0;
     }
+    if (!configListenerId) configListenerId = config::addClientListener(applyLiveClientConfig);
     server::crawlintent::setClientCrawlOverride(0,0,false);
     enabled.store(cfg.enableCrawl && cfg.keyEnabled,std::memory_order_relaxed);
     logger().info("[crawl-intent] client enabled={} withoutGun={} holdToCrawl={} key={}",
@@ -141,6 +171,10 @@ void enable() {
 }
 
 void disable() {
+    if (configListenerId) {
+        config::removeClientListener(configListenerId);
+        configListenerId = 0;
+    }
     enabled.store(false,std::memory_order_relaxed);
     overrideActive.store(false,std::memory_order_release);
     std::lock_guard lock(mutex);

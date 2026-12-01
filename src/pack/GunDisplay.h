@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <set>
 #include <string>
 
 #include <nlohmann/json.hpp>
@@ -12,6 +13,7 @@
 #include "pack/AdsPreset.h"
 #include "pack/ParticleTranslation.h"
 #include "pack/SoundData.h"
+#include "pack/TextShowData.h"
 
 // assets/<ns>/display/guns/*.json (TACZ client/resource/pojo/display/gun/GunDisplay).
 // Only the fields the renderer uses so far; the rest stays in `raw`.
@@ -73,10 +75,13 @@ struct GunDisplay {
     bool                      ammoPercent = false;
     // "shoot", "reload_tactical", ... -> sound id; the file is tacz_sounds/<path>.ogg
     std::map<std::string, ResourceId> sounds;
+    // Keys explicitly silenced with "" or null so defaults never overwrite them.
+    std::set<std::string> mutedSounds;
     // Present only for object syntax; string entries retain the exact legacy path.
     std::map<std::string, SoundData> soundData;
     std::optional<ShellEjection>      shell;
     std::optional<MuzzleFlash>        muzzleFlash;
+    std::map<std::string, TextShowConfig> textShows;
     nlohmann::json                    raw;
     TransformScale                    transformScale;
     LayerGunShow                      offhandShow;

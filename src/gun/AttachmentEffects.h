@@ -63,18 +63,28 @@ inline StaticModifier propertyModifier(nlohmann::json const& raw,std::string_vie
     if (modern && !modern->is_null()) return staticModifier(modern);
     return {legacy.empty() ? 0 : effectNumber(effectField(raw,legacy),0),0,1,false};
 }
+inline constexpr int DefaultGunFireSoundDistance = 64;
+inline constexpr int DefaultGunSilenceSoundDistance = 16;
+inline constexpr int DefaultGunOtherSoundDistance = 16;
+
 inline bool useSilenceSound(nlohmann::json const* raw) {
     if (!raw) return false;
     auto silence=effectField(*raw,"silence");
     auto use=silence ? effectField(*silence,"use_silence_sound") : nullptr;
     return use && *use==true;
 }
+inline StaticModifier silenceDistanceModifier(nlohmann::json const* raw) {
+    if (!raw) return {};
+    auto silence = effectField(*raw, "silence");
+    if (!silence || !silence->is_object()) return {};
+    return propertyModifier(*silence, "distance", "distance_addend");
+}
 inline constexpr char const* shootSoundKey(bool silenced,bool thirdPerson=false) {
     if (thirdPerson) return silenced ? "silence_3p" : "shoot_3p";
     return silenced ? "silence" : "shoot";
 }
 inline constexpr float shootSoundVolume(bool silenced) {
-    return silenced ? 0.6f : 0.8f;
+    return silenced ? 0.36f : 0.64f;
 }
 inline float muzzleFlashScale(nlohmann::json const* muzzle) {
     if (!muzzle) return 1;
@@ -82,13 +92,21 @@ inline float muzzleFlashScale(nlohmann::json const* muzzle) {
     if (hider && hider->is_number()) return static_cast<float>(std::max(0.,effectNumber(hider,1)));
     return useSilenceSound(muzzle) ? 0.f : 1.f;
 }
-struct ScopeView { float zoom=1,modelFov=70; };
-inline ScopeView scopeView(pack::AttachmentDisplay const* scope,float ironZoom,float gunFov) {
-    if (!scope) return {ironZoom,gunFov};
-    float zoom=scope->zoom && !scope->zoom->empty() ? scope->zoom->front() : 1.f;
-    float fov=scope->viewsFov && !scope->viewsFov->empty() ? scope->viewsFov->front() : scope->fov;
-    return {std::isfinite(zoom) && zoom>=1 ? zoom : 1.f,
-        std::isfinite(fov) && fov>0 && fov<180 ? fov : gunFov};
+struct ScopeView { float zoom = 1.f, modelFov = 70.f; int viewIndex = 1; };
+inline ScopeView scopeView(pack::AttachmentDisplay const* scope, float ironZoom, float gunFov, int zoomNumber = 0) {
+    if (!scope) return {ironZoom, gunFov, 1};
+    int const safeZoom = zoomNumber >= 0 ? zoomNumber : 0;
+    float zoom = (scope->zoom && !scope->zoom->empty())
+        ? (*scope->zoom)[static_cast<size_t>(safeZoom) % scope->zoom->size()] : 1.f;
+    float fov = (scope->viewsFov && !scope->viewsFov->empty())
+        ? (*scope->viewsFov)[static_cast<size_t>(safeZoom) % scope->viewsFov->size()] : scope->fov;
+    int viewIndex = (scope->views && !scope->views->empty())
+        ? std::max(1, (*scope->views)[static_cast<size_t>(safeZoom) % scope->views->size()]) : 1;
+    return {
+        std::isfinite(zoom) && zoom >= 1.f ? zoom : 1.f,
+        std::isfinite(fov) && fov > 0.f && fov < 180.f ? fov : gunFov,
+        viewIndex
+    };
 }
 // Java AttachmentDataUtils: capacity is a replacement, never an addend.
 inline int extendedMagLevel(int level) { return std::clamp(level,0,3); }

@@ -3,7 +3,7 @@ add_rules("mode.debug", "mode.release")
 
 -- Single source of the mod version. Keep tooth.json "version" in sync.
 -- Patch +1 per small item / test round; minor +1 per finished feature or phase.
-local tacz_version = "0.4.156"
+local tacz_version = "0.4.188"
 set_version(tacz_version)
 
 add_repositories("levimc-repo https://github.com/LiteLDev/xmake-repo.git")
@@ -17,7 +17,7 @@ option_end()
 -- add_requires("levilamina x.x.x") for a specific version
 -- add_requires("levilamina develop") to use develop version
 -- please note that you should add bdslibrary yourself if using dev version
-add_requires("levilamina 26.60.9", {configs = {target_type = get_config("target_type")}})
+add_requires("levilamina 26.60.12", {configs = {target_type = get_config("target_type")}})
 
 add_requires("levibuildscript")
 
@@ -45,10 +45,34 @@ rule("tacz.builtin_assets")
             text = text .. "inline constexpr char " .. name .. "[] = R\"tacz_asset("
                 .. io.readfile(path.join(os.projectdir(), "resources/tacz", name .. ext)) .. ")tacz_asset\";\n"
         end
-        for _, code in ipairs({"en_us", "zh_cn"}) do
-            text = text .. "inline constexpr char lang_" .. code .. "[] = R\"tacz_asset("
-                .. io.readfile(path.join(os.projectdir(), "resources/tacz/lang", code .. ".json")) .. ")tacz_asset\";\n"
+        local lang_files = os.files(path.join(os.projectdir(), "resources/tacz/lang/*.json"))
+        table.sort(lang_files)
+        for _, file in ipairs(lang_files) do
+            local code = path.basename(file)
+            local ident = code:gsub("[^%w_]", "_")
+            text = text .. "inline constexpr char lang_" .. ident .. "[] = R\"tacz_asset("
+                .. io.readfile(file) .. ")tacz_asset\";\n"
         end
+        text = text .. "struct LangAsset { char const* code; char const* path; char const* text; };\ninline constexpr LangAsset langs[] = {\n"
+        for _, file in ipairs(lang_files) do
+            local code = path.basename(file)
+            local ident = code:gsub("[^%w_]", "_")
+            text = text .. '{"' .. code .. '","assets/tacz/lang/' .. code .. '.json",lang_' .. ident .. '},\n'
+        end
+        text = text .. "};\n"
+        local recipe_root = path.join(os.projectdir(), "resources/tacz/data/recipes")
+        local recipe_files = os.files(path.join(recipe_root, "**.json"))
+        table.sort(recipe_files)
+        for i, file in ipairs(recipe_files) do
+            text = text .. "inline constexpr char recipe_" .. i .. "[] = R\"tacz_asset("
+                .. io.readfile(file) .. ")tacz_asset\";\n"
+        end
+        text = text .. "struct RecipeAsset { char const* ns; char const* idPath; char const* path; char const* text; };\ninline constexpr RecipeAsset recipes[] = {\n"
+        for i, file in ipairs(recipe_files) do
+            local rel = path.relative(file, recipe_root):gsub("\\", "/"):gsub("%.json$", "")
+            text = text .. '{"tacz","' .. rel .. '","data/tacz/recipes/' .. rel .. '.json",recipe_' .. i .. '},\n'
+        end
+        text = text .. "};\n"
         local images = os.files(path.join(os.projectdir(), "resources/tacz/textures/**.png"))
         table.sort(images)
         for i, file in ipairs(images) do
@@ -61,6 +85,18 @@ rule("tacz.builtin_assets")
         for i, file in ipairs(images) do
             local relative = path.relative(file, path.join(os.projectdir(), "resources/tacz")):gsub("\\", "/")
             text = text .. '{"assets/tacz/' .. relative .. '",image_' .. i .. ',sizeof(image_' .. i .. ')},\n'
+        end
+        text = text .. "};\n"
+        local models = os.files(path.join(os.projectdir(), "resources/tacz/models/**.json"))
+        table.sort(models)
+        for i, file in ipairs(models) do
+            text = text .. "inline constexpr char model_" .. i .. "[] = R\"tacz_asset("
+                .. io.readfile(file) .. ")tacz_asset\";\n"
+        end
+        text = text .. "struct TextAsset { char const* path; char const* text; };\ninline constexpr TextAsset models[] = {\n"
+        for i, file in ipairs(models) do
+            local relative = path.relative(file, path.join(os.projectdir(), "resources/tacz")):gsub("\\", "/")
+            text = text .. '{"assets/tacz/' .. relative .. '",model_' .. i .. '},\n'
         end
         text = text .. "};\n}\n"
         local output = path.join(dir, "TaczBuiltinAssets.h")
@@ -78,7 +114,7 @@ target("tacz")
     -- declaration without modifying the installed SDK or resolving new symbols.
     on_load(function (target)
         local pkg = target:pkg("levilamina")
-        assert(tostring(pkg:version()) == "26.60.9", "Review ItemDescriptor overlay before upgrading SDK")
+        assert(tostring(pkg:version()) == "26.60.12", "Review ItemDescriptor overlay before upgrading SDK")
         local relative = "mc/world/item/ItemDescriptor.h"
         local header = io.readfile(path.join(pkg:installdir(), "include", relative))
         local anchor = "    ItemDescriptor() { mImpl = nullptr; }"
@@ -96,10 +132,9 @@ target("tacz")
     add_defines(format('TACZ_VERSION="%s"', tacz_version))
     if is_plat("windows") then
         add_defines("NOMINMAX", "UNICODE", "_HAS_CXX23=1")
-        set_exceptions("none") -- To avoid conflicts with /EHa.
-        add_cxflags( "/EHa", "/utf-8", "/W4", "/w44265", "/w44289", "/w44296", "/w45263", "/w44738", "/w45204")
+        set_exceptions("none")
+        add_cxflags("/EHs", "/utf-8", "/W4", "/w44265", "/w44289", "/w44296", "/w45263", "/w44738", "/w45204")
         add_cxflags(
-            "/EHs",
             "-Wno-microsoft-cast",
             "-Wno-invalid-offsetof",
             "-Wno-c++2b-extensions",
@@ -131,7 +166,7 @@ target("tacz")
     else
         add_defines("TACZ_CLIENT")
         add_packages("stb")
-        add_syslinks("user32") -- GetKeyState for key modifiers
+        add_syslinks("user32", "shell32") -- GetKeyState, clipboard, ShellExecuteW
         add_headerfiles("src-client/**.h")
         add_includedirs("src-client")
         add_files("src-client/**.cpp")

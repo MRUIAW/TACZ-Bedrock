@@ -152,4 +152,40 @@ bool hit(Action const& action, Box const& attackerBox, glm::dvec3 eye,
     return evaluate(action, attackerBox, eye, pitch, yaw, targetBox, targetEye, los, false).hit();
 }
 
+// Java GunMeleeDebug.showRange + ModernKineticGunItem.doMelee cone sampling at 0.5-block steps.
+inline std::vector<glm::dvec3> debugRangePoints(
+    glm::dvec3 eye, float pitch, float yaw, float distance, float rangeAngle) {
+    std::vector<glm::dvec3> points;
+    if (!finite(eye) || !std::isfinite(pitch) || !std::isfinite(yaw)
+        || !std::isfinite(distance) || !std::isfinite(rangeAngle) || distance <= 0.f || rangeAngle <= 0.f) {
+        return points;
+    }
+    int const distInt = static_cast<int>(std::lround(distance));
+    if (distInt <= 0) return points;
+    glm::dvec3 const fwd = forward(pitch, yaw);
+    glm::dvec3 const eyeVec = fwd * static_cast<double>(distance);
+    glm::dvec3 const centrePos = eye - eyeVec;
+    int const half = distInt / 2;
+    glm::dvec3 const startPos = eye - glm::dvec3{static_cast<double>(half), static_cast<double>(half), static_cast<double>(half)};
+    int const steps = distInt * 2;
+    double const halfAngle = static_cast<double>(rangeAngle) / 2.0;
+    for (int i = 0; i < steps; ++i) {
+        for (int j = 0; j < steps; ++j) {
+            for (int k = 0; k < steps; ++k) {
+                glm::dvec3 const tmpPos = startPos + glm::dvec3{i / 2.0, j / 2.0, k / 2.0};
+                glm::dvec3 const targetVec = tmpPos - centrePos;
+                double const targetLength = glm::length(targetVec);
+                if (!std::isfinite(targetLength) || targetLength < static_cast<double>(distInt)) continue;
+                // Mirror Java GunMeleeDebug.showRange unclamped acos so distance > round(distance) matches NaN behavior.
+                double const rawCos = glm::dot(targetVec, eyeVec) / (targetLength * static_cast<double>(distInt));
+                double const degree = glm::degrees(std::acos(rawCos));
+                if (std::isfinite(degree) && degree < halfAngle) {
+                    points.push_back(tmpPos);
+                }
+            }
+        }
+    }
+    return points;
+}
+
 } // namespace tacz::gun::melee

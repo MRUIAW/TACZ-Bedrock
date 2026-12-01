@@ -10,5 +10,6 @@ void disable();
 void clear();
 void tick();
 void draw(LevelRendererPlayer&, BaseActorRenderContext&);
+bool lamiumItemDetailsEnabled();
 
 } // namespace tacz::client::hitboxdebug

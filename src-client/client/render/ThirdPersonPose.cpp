@@ -15,6 +15,7 @@
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/options/IOptionRegistry.h"
 #include "mc/client/player/LocalPlayer.h"
+#include "mc/legacy/ActorRuntimeID.h"
 #include "mc/world/actor/RenderParams.h"
 #include "mc/world/actor/animation/ActorSkeletalAnimationPlayer.h"
 #include "mc/world/actor/animation/BoneOrientation.h"
@@ -103,6 +104,8 @@ LL_TYPE_INSTANCE_HOOK(
             && aimState.gun == gun->gunId) {
             aimProgress = aimState.progress;
         }
+    } else {
+        aimProgress = shooter::syncedAimingProgress(player.getRuntimeID().rawID);
     }
 
     model::ArmPoseDeg appliedPose;

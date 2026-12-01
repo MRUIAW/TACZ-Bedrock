@@ -2,6 +2,8 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <string_view>
+#include <vector>
 #include "model/GeoModel.h"
 
 namespace tacz::model::scope {
@@ -24,6 +26,8 @@ bool disjoint(std::span<Vertex const>, glm::mat4 const&, Window const&);
 // Positive-w and D3D [0,w] near/far clipping precede perspective division.
 // Intersections interpolate local attributes with the homogeneous edge parameter.
 Cut subtract(std::span<Vertex const> quads, glm::mat4 const& clipFromLocal, Window const&);
+// Keep only geometry falling INSIDE the convex polygon union mask (for optical divisions/reticles).
+Cut clipInside(std::span<Vertex const> quads, glm::mat4 const& clipFromLocal, Window const&);
 // One upload can contain independent draw ranges. Keep each range's original
 // bone-local coordinates and origin: no baking/quantization of animated matrices.
 struct Range {
@@ -38,9 +42,32 @@ struct Batch {
 };
 // Zero tolerance. Even subpixel changes rebuild; no stale window can leak pixels.
 bool reusable(Batch const&,Batch const&);
-enum class Part { Physical, Body, Ocular, Ring, Hidden };
+enum class Part { Physical, Body, Ocular, Division, Ring, Hidden };
+struct ParsedOcular {
+    int order = 1;
+    bool isScopeOcular = false;
+};
+struct OcularEntry {
+    int bone = -1;
+    int order = 1;
+    int slot = 0;
+    bool isScopeOcular = false;
+};
+std::optional<ParsedOcular> parseOcularBoneName(std::string_view name);
+std::optional<int> parseDivisionBoneName(std::string_view name); // 0-based: division->0, division_2->1
+std::vector<OcularEntry> collectOculars(GeoModel const& model);
+std::optional<int> ocularSlot(GeoModel const& model, std::vector<OcularEntry> const& oculars, int bone);
+std::optional<int> divisionSlot(GeoModel const& model, int bone);
+bool isIlluminatedBone(GeoModel const& model, int bone);
 Part part(GeoModel const&, int bone);
 Visit acogVisibility(Bone const&, Bone const*);
+int scopeViewBoneForIndex(GeoModel const& attachment, int desired1Based = 1);
+int scopeViewBone(GeoModel const& attachment, std::optional<std::vector<int>> const& views = std::nullopt, int zoomNumber = 0);
+glm::mat4 aimInverseForView(GeoModel const& gun, GeoModel const& attachment,
+    std::optional<std::array<float, 3>> const& mountOffset = std::nullopt,
+    int desired1Based = 1);
 glm::mat4 aimInverse(GeoModel const& gun, GeoModel const& attachment,
-    std::optional<std::array<float, 3>> const& mountOffset = std::nullopt);
+    std::optional<std::array<float, 3>> const& mountOffset = std::nullopt,
+    std::optional<std::vector<int>> const& views = std::nullopt,
+    int zoomNumber = 0);
 } // namespace tacz::model::scope

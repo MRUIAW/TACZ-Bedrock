@@ -20,7 +20,7 @@ void compile(GeoModel const& model,int index,int anchor,glm::mat4 relative,Rigid
     auto const& bone=model.bones[index];
     (offset ? out.magazineTraversal : out.traversal).push_back(index);
     auto const* parent=bone.parent<0 ? nullptr : &model.bones[bone.parent];
-    bool fold=anchor>=0 && bone.name.empty() && parent && parent->name!="attachment_adapter"
+    bool fold=anchor>=0 && bone.name.empty() && parent
         && bone.illuminated==model.bones[anchor].illuminated;
     if (!fold) { anchor=index; relative=glm::mat4(1); }
     else relative*=out.restLocal[index];

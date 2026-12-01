@@ -33,7 +33,7 @@ template<class Button> struct Hold {
     void focusLost() { physical = owned = false; }
 };
 std::string source(char const* path) {
-    std::ifstream in(std::filesystem::path(__FILE__).parent_path().parent_path() / path, std::ios::binary);
+    std::ifstream in(std::filesystem::path(TACZ_PROJECT_DIR) / path, std::ios::binary);
     REQUIRE(in);
     return {std::istreambuf_iterator<char>(in), {}};
 }

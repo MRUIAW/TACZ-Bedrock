@@ -247,11 +247,11 @@ TEST_CASE("Workbench: recipe sorting prioritizes tacz namespace, then other name
 }
 
 #ifdef TACZ_PROJECT_DIR
-TEST_CASE("Workbench: TACZ-1.2.0 default pack loads 199 recipes, filters, blocks, pack_info, By Item In Hand, and crafted gun NBT") {
+TEST_CASE("Workbench: TACZ-1.2.0 default pack loads 199 pack recipes + 1 built-in recipe, filters, blocks, pack_info, By Item In Hand, and crafted gun NBT") {
     auto const& packs = defaultPack120();
 
-    // 1. Exact counts from TACZ-1.2.0 default pack
-    CHECK(packs.recipes().size() == 199);
+    // 1. Exact counts from TACZ-1.2.0 default pack + built-in tacz:misc/blood_strike_1 recipe
+    CHECK(packs.recipes().size() == 200);
     CHECK(packs.recipeFilters().size() == 1);
     CHECK(packs.blocks().size() == 3);
 
@@ -275,8 +275,8 @@ TEST_CASE("Workbench: TACZ-1.2.0 default pack loads 199 recipes, filters, blocks
     CHECK(tableBlock->data.filter == pack::ResourceId{"tacz", "default"});
     CHECK(tableBlock->data.tabs.size() == 9);
 
-    // 2. MVP default (tableFilterEnabled=false): all 199 recipes appear on tacz:gun_smith_table
-    //    across the 16 default tabs (non-empty tabs only: 15 tabs since misc has 0 recipes).
+    // 2. MVP default (tableFilterEnabled=false): all 200 recipes appear on tacz:gun_smith_table
+    //    across the 16 default tabs (including tacz:misc with built-in tacz:misc/blood_strike_1).
     wb::WorkbenchFilterOptions mvpOpts;
     mvpOpts.tableFilterEnabled = false;
     auto mvpTabs = wb::classifyWorkbenchRecipes(packs, {"tacz", "gun_smith_table"}, mvpOpts);
@@ -291,7 +291,7 @@ TEST_CASE("Workbench: TACZ-1.2.0 default pack loads 199 recipes, filters, blocks
         if (t.tab.id == pack::ResourceId{"tacz", "rifle"}) hasRifleTab = true;
         if (t.tab.id == pack::ResourceId{"tacz", "scope"}) hasScopeTab = true;
     }
-    CHECK(totalMvpRecipes == 199);
+    CHECK(totalMvpRecipes == 200);
     CHECK(hasAmmoTab);
     CHECK(hasRifleTab);
     CHECK(hasScopeTab);
@@ -423,6 +423,17 @@ TEST_CASE("Workbench: TACZ-1.2.0 default pack loads 199 recipes, filters, blocks
     }
     CHECK(opaqueCount > 1000);
     CHECK(opaqueCount < 128 * 128);
+    // 7. Verify built-in tacz:misc/blood_strike_1 recipe loads and survives defaultTableLimit=true
+    auto const* painting = packs.recipe({"tacz", "misc/blood_strike_1"});
+    REQUIRE(painting != nullptr);
+    CHECK(painting->result.kind == pack::RecipeResultKind::Custom);
+    CHECK(painting->result.id == pack::ResourceId{"minecraft", "painting"});
+    REQUIRE(painting->materials.size() == 2);
+    CHECK(painting->materials[0].count == 8);
+    CHECK(painting->materials[1].count == 1);
+    CHECK(wb::isRecipeAllowedOnTable(packs, {"tacz", "gun_smith_table"}, *painting, true));
+    CHECK(wb::recipeResultFormattedName(packs, painting->result, "zh_cn") == "§eTaCZ × 血战突袭 联动纪念 - ETHAN");
+    CHECK(wb::recipeResultDisplayName(packs, painting->result, "en_us") == "TaCZ x BloodStrike Collaboration - ETHAN");
 }
 #endif
 
@@ -583,4 +594,57 @@ TEST_CASE("Workbench: multi-block shapes, OpenMsg filter codec, underline parser
     REQUIRE(img0.rgba.size() == 64 * 48 * 4);
     CHECK(std::any_of(img0.rgba.begin(), img0.rgba.end(), [](uint8_t b) { return b != 0; }));
     CHECK(img0.rgba != img1.rgba);
+}
+
+TEST_CASE("Workbench: external URL validator accepts HTTP(S) URLs and rejects unsafe schemes") {
+    CHECK(wb::trimExternalUrl("  https://example.com/pack  \n") == "https://example.com/pack");
+    CHECK(wb::isSafeExternalHttpUrl("https://github.com/MCModderAnchor/TACZ"));
+    CHECK(wb::isSafeExternalHttpUrl("  HTTP://Example.ORG:8080/docs?id=1#top  "));
+
+    CHECK_FALSE(wb::isSafeExternalHttpUrl(""));
+    CHECK_FALSE(wb::isSafeExternalHttpUrl("https://"));
+    CHECK_FALSE(wb::isSafeExternalHttpUrl("https:///path"));
+    CHECK_FALSE(wb::isSafeExternalHttpUrl("file:///C:/Windows/System32/calc.exe"));
+    CHECK_FALSE(wb::isSafeExternalHttpUrl("javascript:alert(1)"));
+    CHECK_FALSE(wb::isSafeExternalHttpUrl("https://example.com/with space"));
+    CHECK_FALSE(wb::isSafeExternalHttpUrl("https://example.com/\"quote\""));
+}
+
+#ifdef TACZ_PROJECT_DIR
+TEST_CASE("Workbench: recipe formatted names preserve color codes while display names strip them") {
+    auto const& packs = defaultPack120();
+
+    pack::ItemIdentity const timeless{pack::ItemKind::Gun, {"tacz", "timeless50"}};
+    CHECK(pack::formattedItemName(packs, timeless, "zh_cn").find("\xC2\xA7" "6") != std::string::npos);
+    CHECK(pack::itemName(packs, timeless, "zh_cn").find("\xC2\xA7") == std::string::npos);
+
+    pack::ItemIdentity const ammo9mm{pack::ItemKind::Ammo, {"tacz", "9mm"}};
+    CHECK(pack::formattedItemName(packs, ammo9mm, "zh_cn").find("\xC2\xA7" "a") != std::string::npos);
+    CHECK(pack::itemName(packs, ammo9mm, "zh_cn").find("\xC2\xA7") == std::string::npos);
+
+    pack::RecipeResult gunRes{pack::RecipeResultKind::Gun, {"tacz", "timeless50"}, 1};
+    CHECK(wb::recipeResultFormattedName(packs, gunRes, "zh_cn").find("\xC2\xA7" "6") != std::string::npos);
+    CHECK(wb::recipeResultDisplayName(packs, gunRes, "zh_cn").find("\xC2\xA7") == std::string::npos);
+
+    pack::RecipeResult ammoRes{pack::RecipeResultKind::Ammo, {"tacz", "9mm"}, 30};
+    CHECK(wb::recipeResultFormattedName(packs, ammoRes, "zh_cn").find("\xC2\xA7" "a") != std::string::npos);
+    CHECK(wb::recipeResultDisplayName(packs, ammoRes, "zh_cn").find("\xC2\xA7") == std::string::npos);
+}
+#endif
+
+TEST_CASE("Workbench: scrollingTextOffset matches Java ping-pong bounds and edge cases") {
+    CHECK(wb::scrollingTextOffset(60.f, 72.f, 0.0) == 0.f);
+    CHECK(wb::scrollingTextOffset(72.f, 72.f, 1.5) == 0.f);
+    CHECK(wb::scrollingTextOffset(std::numeric_limits<float>::quiet_NaN(), 72.f, 0.5) == 0.f);
+    CHECK(wb::scrollingTextOffset(120.f, std::numeric_limits<float>::infinity(), 0.5) == 0.f);
+
+    float const overflow = 100.f - 72.f; // period = max(28 * 0.5, 3.0) = 14.0 s
+    CHECK(wb::scrollingTextOffset(100.f, 72.f, 0.0) == doctest::Approx(overflow).epsilon(1e-4f));
+    CHECK(wb::scrollingTextOffset(100.f, 72.f, 3.5) == doctest::Approx(overflow * 0.5f).epsilon(1e-4f));
+    CHECK(wb::scrollingTextOffset(100.f, 72.f, 7.0) == doctest::Approx(0.f).epsilon(1e-4f));
+    for (int ms = 0; ms <= 14000; ms += 250) {
+        float const off = wb::scrollingTextOffset(100.f, 72.f, static_cast<double>(ms) / 1000.0);
+        CHECK(off >= 0.f);
+        CHECK(off <= overflow);
+    }
 }

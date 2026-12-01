@@ -534,13 +534,82 @@ inline bool recipeResultExists(pack::GunPackRegistry const& packs, pack::RecipeR
     return false;
 }
 
+inline std::optional<std::string> extractCustomNbtDisplayName(
+    pack::GunPackRegistry const&         packs,
+    std::optional<nlohmann::json> const& nbt,
+    std::string const&                   locale
+) {
+    if (!nbt || !nbt->is_object()) return std::nullopt;
+    auto dispIt = nbt->find("display");
+    if (dispIt == nbt->end() || !dispIt->is_object()) return std::nullopt;
+    auto nameIt = dispIt->find("Name");
+    if (nameIt == dispIt->end()) return std::nullopt;
+
+    auto resolveObj = [&](nlohmann::json const& comp) -> std::optional<std::string> {
+        if (!comp.is_object()) return std::nullopt;
+        if (auto tr = comp.find("translate"); tr != comp.end() && tr->is_string()) {
+            std::string key = tr->get<std::string>();
+            std::string val = packs.localize(key, locale);
+            if (!val.empty() && val != key) return val;
+            return key;
+        }
+        if (auto txt = comp.find("text"); txt != comp.end() && txt->is_string()) {
+            return txt->get<std::string>();
+        }
+        return std::nullopt;
+    };
+
+    if (nameIt->is_string()) {
+        std::string const& raw = nameIt->get_ref<std::string const&>();
+        if (raw.empty()) return std::nullopt;
+        if (raw.front() == '{') {
+            auto parsed = nlohmann::json::parse(raw, nullptr, false);
+            if (!parsed.is_discarded()) {
+                if (auto res = resolveObj(parsed)) return res;
+            }
+        }
+        return raw;
+    }
+    if (nameIt->is_object()) {
+        return resolveObj(*nameIt);
+    }
+    return std::nullopt;
+}
+
 inline std::string recipeResultDisplayName(
     pack::GunPackRegistry const& packs,
     pack::RecipeResult const&    res,
     std::string const&           locale
 ) {
     if (auto id = recipeResultIdentity(res)) return pack::itemName(packs, *id, locale);
+    if (auto custom = extractCustomNbtDisplayName(packs, res.nbt, locale); custom && !custom->empty()) {
+        return pack::stripFormatting(*custom);
+    }
     return res.id.toString();
+}
+
+inline std::string recipeResultFormattedName(
+    pack::GunPackRegistry const& packs,
+    pack::RecipeResult const&    res,
+    std::string const&           locale
+) {
+    if (auto id = recipeResultIdentity(res)) return pack::formattedItemName(packs, *id, locale);
+    if (auto custom = extractCustomNbtDisplayName(packs, res.nbt, locale); custom && !custom->empty()) {
+        return *custom;
+    }
+    return res.id.toString();
+}
+
+// Mirrors Java AbstractWidget.renderScrollingString ease/pause ping-pong curve.
+inline float scrollingTextOffset(float textWidth, float maxWidth, double timeSeconds) {
+    if (!std::isfinite(textWidth) || !std::isfinite(maxWidth) || !std::isfinite(timeSeconds)
+        || !(textWidth > maxWidth) || !(maxWidth > 0.f)) return 0.f;
+    double const overflow = static_cast<double>(textWidth - maxWidth);
+    double const period   = std::max(overflow * 0.5, 3.0);
+    constexpr double TwoPi  = 6.28318530717958647692;
+    constexpr double HalfPi = 1.57079632679489661923;
+    double const t = 0.5 * std::sin(HalfPi * std::cos(TwoPi * timeSeconds / period)) + 0.5;
+    return static_cast<float>(std::clamp(t, 0.0, 1.0) * overflow);
 }
 
 inline std::optional<std::string> recipeResultIcon(
@@ -965,5 +1034,36 @@ inline std::optional<CraftResultMsg> decodeCraftResult(std::string_view bytes) {
 }
 
 } // namespace wire
+
+inline std::string trimExternalUrl(std::string_view raw) {
+    auto isSpace = [](unsigned char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+    };
+    while (!raw.empty() && isSpace(static_cast<unsigned char>(raw.front()))) raw.remove_prefix(1);
+    while (!raw.empty() && isSpace(static_cast<unsigned char>(raw.back()))) raw.remove_suffix(1);
+    return std::string(raw);
+}
+
+inline bool isSafeExternalHttpUrl(std::string_view raw) {
+    std::string const trimmed = trimExternalUrl(raw);
+    if (trimmed.empty() || trimmed.size() > 2048) return false;
+    std::string const lower = toLowerAscii(trimmed);
+    size_t            after = 0;
+    if (lower.starts_with("https://")) after = 8;
+    else if (lower.starts_with("http://")) after = 7;
+    else return false;
+
+    std::string_view const rest(trimmed.data() + after, trimmed.size() - after);
+    size_t const           hostEnd = rest.find_first_of("/?#");
+    std::string_view const host    = hostEnd == std::string_view::npos ? rest : rest.substr(0, hostEnd);
+    if (host.empty()) return false;
+
+    for (unsigned char c : trimmed) {
+        if (c <= 0x20 || c == 0x7F || c == '"' || c == '\'' || c == '<' || c == '>' || c == '\\') {
+            return false;
+        }
+    }
+    return true;
+}
 
 } // namespace tacz::gun::workbench

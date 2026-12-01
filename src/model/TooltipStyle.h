@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <vector>
 
 namespace tacz::model::tooltip {
 
@@ -15,6 +17,11 @@ inline constexpr float PadBottom = 3.f;
 inline constexpr float OffsetX = 10.f;
 inline constexpr float OffsetY = -10.f;
 inline constexpr float ViewportMargin = 0.5f;
+inline constexpr float TitleGap = 2.f;
+inline constexpr float CollapsedShiftGap = 5.f;
+inline constexpr float CollapsedFooterGap = 3.f;
+inline constexpr float ExpandedFooterGap = 6.f;
+inline constexpr float DefaultMaxTooltipTextWidth = 300.f;
 
 struct SliceStyle {
     float w = 4.f, e = 4.f, n = 4.f, s = 4.f;
@@ -103,10 +110,63 @@ inline AttachmentGridLayout computeAttachmentGridLayout(float textMaxWidth, floa
     auto const columns = std::min(gunCount, SupportedGunColumns);
     auto const rows = gunCount ? 1 + (gunCount - 1) / SupportedGunColumns : 0;
     float const width = columns ? std::max(textMaxWidth, columns * SupportedGunIconSize + 2.f * SupportInset) : textMaxWidth;
-    float const bannerY = upperLines * lineHeight + 3.f;
+    float const upperHeight = upperLines * lineHeight + (upperLines > 1 ? TitleGap : 0.f);
+    float const bannerY = upperHeight + 3.f;
     float const iconsY = bannerY + SupportBannerHeight + 4.f;
-    float const lowerTextY = iconsY + (rows ? (rows - 1) * SupportedGunRowPitch + SupportedGunIconSize + 6.f : 0.f);
+    float const lowerTextY = iconsY + (rows ? (rows - 1) * SupportedGunRowPitch + SupportedGunIconSize + ExpandedFooterGap : ExpandedFooterGap);
     return {width, lowerTextY + lowerLines * lineHeight, bannerY, iconsY, lowerTextY};
+}
+
+struct RichLineSpec {
+    float width = 0.f;
+    float gapBefore = 0.f;
+    float indentX = 0.f;
+};
+
+struct RichIconSpec {
+    std::size_t anchorLine = 0;
+    float offsetX = 0.f;
+    float offsetY = 2.f;
+    float size = 16.f;
+};
+
+struct RichLayoutMetrics {
+    float contentWidth = 0.f;
+    float contentHeight = 0.f;
+    std::vector<float> lineY;
+};
+
+inline RichLayoutMetrics computeRichTooltipMetrics(
+    std::span<RichLineSpec const> lines,
+    std::span<RichIconSpec const> icons,
+    float lineHeight
+) {
+    RichLayoutMetrics out;
+    if (lines.empty() || !std::isfinite(lineHeight) || lineHeight <= 0.f) return out;
+
+    out.lineY.resize(lines.size(), 0.f);
+    float y = 0.f;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        auto const& line = lines[i];
+        float const gap = (i > 0 && std::isfinite(line.gapBefore) && line.gapBefore > 0.f) ? line.gapBefore : 0.f;
+        float const indent = (std::isfinite(line.indentX) && line.indentX > 0.f) ? line.indentX : 0.f;
+        float const w = (std::isfinite(line.width) && line.width > 0.f) ? line.width : 0.f;
+        y += gap;
+        out.lineY[i] = y;
+        out.contentWidth = std::max(out.contentWidth, indent + w);
+        y += lineHeight;
+    }
+    out.contentHeight = y;
+    for (auto const& icon : icons) {
+        if (icon.anchorLine >= out.lineY.size()) continue;
+        float const size = (std::isfinite(icon.size) && icon.size > 0.f) ? icon.size : 0.f;
+        float const ox = std::isfinite(icon.offsetX) ? icon.offsetX : 0.f;
+        float const oy = std::isfinite(icon.offsetY) ? icon.offsetY : 0.f;
+        out.contentWidth = std::max(out.contentWidth, ox + size);
+        out.contentHeight = std::max(out.contentHeight, out.lineY[icon.anchorLine] + oy + size);
+    }
+    out.contentWidth = std::max(out.contentWidth, 1.f);
+    return out;
 }
 
 struct NineSliceQuad {

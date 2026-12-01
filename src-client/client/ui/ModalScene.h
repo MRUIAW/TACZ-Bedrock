@@ -8,6 +8,7 @@
 class AbstractScene;
 class IClientInstance;
 class ISceneStack;
+class ScreenView;
 
 namespace tacz::client::modal {
 
@@ -24,6 +25,7 @@ bool ready();
 bool isOpen();
 bool isActive(AbstractScene const* scene);
 bool isTop(IClientInstance& client, AbstractScene const* scene);
+bool isRenderingModalView(ScreenView const& view);
 
 Bedrock::NotNullNonOwnerPtr<ISceneStack> sceneStack(IClientInstance& client);
 

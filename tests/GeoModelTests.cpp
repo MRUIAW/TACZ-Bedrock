@@ -84,6 +84,57 @@ TEST_CASE("Geo: errors are reported") {
         "bones": [{"name": "a", "parent": "missing", "pivot": [0, 0, 0]}]}]})"), model::ModelError);
 }
 
+TEST_CASE("Geo: ocular bone name matching and subtree extra inflate (1.2.0-hotfix)") {
+    CHECK(model::isOcularBoneName("ocular"));
+    CHECK(model::isOcularBoneName("ocular_1"));
+    CHECK(model::isOcularBoneName("ocular_sight"));
+    CHECK(model::isOcularBoneName("ocular_sight_2"));
+    CHECK(model::isOcularBoneName("ocular_scope"));
+    CHECK(model::isOcularBoneName("ocular_scope_10"));
+    CHECK_FALSE(model::isOcularBoneName("ocular_ring"));
+    CHECK_FALSE(model::isOcularBoneName("ocular_"));
+    CHECK_FALSE(model::isOcularBoneName("ocular_abc"));
+    CHECK_FALSE(model::isOcularBoneName("scope_body"));
+
+    // Place child BEFORE parent to ensure pass ordering still inflates child under ocular.
+    char const* doc = R"({"format_version": "1.12.0", "minecraft:geometry": [{
+        "description": {"texture_width": 16, "texture_height": 16},
+        "bones": [
+            {"name": "ocular_child", "parent": "ocular_scope_2", "pivot": [0, 0, 0], "cubes": [
+                {"origin": [0, 0, 0], "size": [1, 1, 1], "uv": [0, 0]}
+            ]},
+            {"name": "ocular_scope_2", "pivot": [0, 0, 0], "cubes": [
+                {"origin": [0, 0, 0], "size": [1, 1, 1], "inflate": 0.001, "uv": [0, 0]}
+            ]},
+            {"name": "ocular_ring", "pivot": [0, 0, 0], "cubes": [
+                {"origin": [0, 0, 0], "size": [1, 1, 1], "uv": [0, 0]}
+            ]},
+            {"name": "scope_body", "pivot": [0, 0, 0], "cubes": [
+                {"origin": [0, 0, 0], "size": [1, 1, 1], "uv": [0, 0]}
+            ]}
+        ]}]})";
+
+    auto m = model::parseGeoModel(pack::parseJsonText(doc), 0.0005f);
+    REQUIRE(m.bones.size() == 4);
+    auto maxX = [&](std::string const& name) {
+        auto const& q = m.bones[m.find(name)].quads;
+        float       hi = -1e9f;
+        for (auto const& quad : q)
+            for (auto const& p : quad.pos) hi = std::max(hi, p.x);
+        return hi;
+    };
+    CHECK(maxX("ocular_child") == doctest::Approx(1.0005f));
+    CHECK(maxX("ocular_scope_2") == doctest::Approx(1.0015f));
+    CHECK(maxX("ocular_ring") == doctest::Approx(1.0f));
+    CHECK(maxX("scope_body") == doctest::Approx(1.0f));
+
+    auto plain = model::parseGeoModel(pack::parseJsonText(doc), 0.0f);
+    float hiPlain = -1e9f;
+    for (auto const& quad : plain.bones[plain.find("ocular_child")].quads)
+        for (auto const& p : quad.pos) hiPlain = std::max(hiPlain, p.x);
+    CHECK(hiPlain == doctest::Approx(1.0f));
+}
+
 #ifdef TACZ_DEFAULT_PACK_DIR
 
 TEST_CASE("AK47 model loads and idle_view sits at the camera") {

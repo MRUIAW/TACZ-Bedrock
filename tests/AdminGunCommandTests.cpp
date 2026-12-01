@@ -236,7 +236,8 @@ TEST_CASE("Attachment lock, reload, and streamlined /tacz command production wir
     CHECK(commands.find("net::ReloadGunPacksPacket{seq}.sendTo(target)") != std::string::npos);
     CHECK(commands.find("client::reload::markLocalSequence(seq)") != std::string::npos);
     CHECK(commands.find("client::reload::onPackReload()") != std::string::npos);
-    CHECK(commands.find("Reloaded gun packs in {:.2f} ms") != std::string::npos);
+    CHECK(commands.find("Reloaded gun packs in {:.3f} ms") != std::string::npos);
+    CHECK(commands.find("commands.tacz.reload.success") != std::string::npos);
 
     // Streamlined command surface: temporary give commands kept; obsolete commands removed.
     CHECK(commands.find(".text(\"give\").text(\"gun\")") != std::string::npos);

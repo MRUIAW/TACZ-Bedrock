@@ -1,20 +1,23 @@
 #include "pack/AttachmentAssets.h"
+#include "pack/BuiltInAttachments.h"
 #include "pack/GunPackParser.h"
 
 namespace tacz::pack {
 namespace {
-AttachmentAssets loadAssets(GunPackRegistry const& packs,ResourceId const& modelId,ResourceId const& textureId,char const* kind) {
+AttachmentAssets loadAssets(GunPackRegistry const& packs,ResourceId const& modelId,ResourceId const& textureId,char const* kind,
+    float ocularExtraInflate=0.0f) {
     auto text=packs.readFile(assetPath(modelId,"geo_models",".json"),ResourceLookup::Direct);
     auto png=packs.readFile(assetPath(textureId,"textures",".png"),ResourceLookup::Direct);
     if (!text || !png) throw ParseError(std::string(kind)+" model/texture file missing");
-    auto model=model::parseGeoModel(parseJsonText(*text));
+    auto model=model::parseGeoModel(parseJsonText(*text),ocularExtraInflate);
     if (model.bones.empty()) throw ParseError(std::string("empty ")+kind+" model");
     return {modelId,textureId,std::move(model),std::move(*png)};
 }
 
-AttachmentAssets loadAssets(GunPackRegistry const& packs,AttachmentDisplay const* display,char const* kind) {
+AttachmentAssets loadAssets(GunPackRegistry const& packs,AttachmentDisplay const* display,char const* kind,
+    float ocularExtraInflate=0.0f) {
     if (!display || !display->model || !display->texture) throw ParseError(std::string(kind)+" model/texture not declared");
-    return loadAssets(packs,*display->model,*display->texture,kind);
+    return loadAssets(packs,*display->model,*display->texture,kind,ocularExtraInflate);
 }
 
 ResourceId ammoResourceId(nlohmann::json const& value, char const* field) {
@@ -55,10 +58,20 @@ RenderAttachments resolveRenderAttachments(GunPackRegistry const& packs,gun::Ins
     }
     return result;
 }
-AttachmentAssets loadAttachmentAssets(GunPackRegistry const& packs,ResourceId const& id) {
+RenderAttachments resolveRenderAttachments(GunPackRegistry const& packs,GunData const& data,gun::InstalledAttachments const& raw) {
+    return resolveRenderAttachments(packs,effectiveAttachments(data,raw));
+}
+AttachmentAssets loadAttachmentAssets(GunPackRegistry const& packs,ResourceId const& id,float ocularExtraInflate) {
     auto entry=packs.attachment(id);
     auto display=entry && entry->index.display ? packs.attachmentDisplay(*entry->index.display) : nullptr;
-    return loadAssets(packs,display,"attachment");
+    return loadAssets(packs,display,"attachment",ocularExtraInflate);
+}
+std::optional<AttachmentAssets> loadOptionalAttachmentAssets(GunPackRegistry const& packs,ResourceId const& id,float ocularExtraInflate) {
+    auto entry=packs.attachment(id);
+    auto display=entry && entry->index.display ? packs.attachmentDisplay(*entry->index.display) : nullptr;
+    if (!display) throw ParseError("attachment display missing");
+    if (!display->model && !display->texture) return std::nullopt;
+    return loadAssets(packs,display,"attachment",ocularExtraInflate);
 }
 SlotAdapterAssets loadSlotAdapterAssets(GunPackRegistry const& packs,ResourceId const& id) {
     auto entry=packs.slotAdapter(id);

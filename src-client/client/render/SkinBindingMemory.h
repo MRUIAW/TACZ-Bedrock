@@ -103,15 +103,22 @@ inline bool sharedHeader(void const* source, SharedHeader& out) noexcept {
             || (code.Protect & 0xff) == PAGE_EXECUTE_READWRITE || (code.Protect & 0xff) == PAGE_EXECUTE_WRITECOPY);
 }
 
-// Destination must be empty. On a fault do not run a destructor on a partial
-// native shared_ptr; at worst an acquired reference is leaked on this fail-close
-// path. Caller globally disables binding after this failure.
-template <class T> __declspec(noinline) bool retain(std::shared_ptr<T>* destination,
-    std::shared_ptr<T> const* source) noexcept {
-    __try { *destination = *source; return true; }
-    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
+// Pure-POD SEH leaf: increments the MSVC _Ref_count_base::_Uses counter via
+// atomic CAS when still positive, with zero C++ objects or destructors inside __try.
+static_assert(offsetof(ControlHeader, strong) == 8);
+static_assert(sizeof(LONG) == sizeof(int32_t));
+__declspec(noinline) inline bool tryIncrementStrongRefLeaf(uintptr_t controlBlock) noexcept {
+    auto* strongPtr = reinterpret_cast<volatile LONG*>(controlBlock + offsetof(ControlHeader, strong));
+    __try {
+        for (;;) {
+            LONG cur = *strongPtr;
+            if (cur <= 0 || cur >= 0x7ffffff0) return false;
+            if (InterlockedCompareExchange(strongPtr, cur + 1, cur) == cur) return true;
+        }
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
         || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
-        std::memset(destination, 0, sizeof(*destination)); ++sehIntercepts; return false;
+        ++sehIntercepts;
+        return false;
     }
 }
 
@@ -119,27 +126,25 @@ template <class T> bool retainChecked(std::shared_ptr<T>& destination,
     std::shared_ptr<T> const* source, size_t objectBytes = sizeof(T)) noexcept {
     ReadMeasurement measurement;
     SharedHeader before{}, after{};
-    if (!sharedHeader(source, before) || !before.object) return false;
+    if (!sharedHeader(source, before) || !before.object || !before.control) return false;
     if (!readable(reinterpret_cast<void const*>(before.object), objectBytes)) return false;
-    if (!retain(&destination, source)) return false;
-    SharedHeader acquired{};
-    std::memcpy(&acquired, &destination, sizeof(acquired));
-    if (!copy(&after, source, sizeof(after)) || before != after || before != acquired) {
-        // Do not release a control block whose identity changed during acquisition.
+    if (!readable(reinterpret_cast<void const*>(before.control), sizeof(ControlHeader))) return false;
+    if (!tryIncrementStrongRefLeaf(before.control)) return false;
+    if (!copy(&after, source, sizeof(after)) || before != after) {
+        // Do not touch a control block whose identity changed during acquisition.
         // The bounded failure path sacrifices this reference and disables binding.
-        std::memset(&destination, 0, sizeof(destination));
         ++snapshotRejects;
         return false;
     }
+    destination.reset();
+    static_assert(sizeof(SharedHeader) == sizeof(std::shared_ptr<T>));
+    static_assert(alignof(SharedHeader) == alignof(std::shared_ptr<T>));
+    alignas(std::shared_ptr<T>) unsigned char storage[sizeof(std::shared_ptr<T>)];
+    std::memcpy(storage, &before, sizeof(before));
+    auto* rawPtr = std::launder(reinterpret_cast<std::shared_ptr<T>*>(storage));
+    destination = std::move(*rawPtr);
+    rawPtr->~shared_ptr();
     return true;
-}
-
-template <class T> __declspec(noinline) bool retainTexture(void* destination, T const* source) noexcept {
-    __try { ::new (destination) T(*source); return true; }
-    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
-        || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
-        ++sehIntercepts; return false;
-    }
 }
 
 } // namespace tacz::client::render::skinmemory

@@ -3,12 +3,15 @@
 #include "nbt/PackItem.h"
 #include "nbt/InventorySync.h"
 #include "debug/InventoryWatch.h"
+#include "gun/AttachmentExchange.h"
 #include "gun/AttachmentCommand.h"
 #include "gun/AttachmentInstall.h"
+#include "gun/RefitProtocol.h"
 #include "gun/SlotAdapters.h"
 #include "model/InventorySlotSync.h"
 #include "pack/AttachmentCompatibility.h"
 #include "pack/AttachmentEffects.h"
+#include "pack/BuiltInAttachments.h"
 #include "nbt/AmmoItem.h"
 #include "mod/TaczMod.h"
 #include "mc/deps/nbt/CompoundTag.h"
@@ -46,9 +49,16 @@ ItemStack restore(CompoundTag const& saved) {
         (*native)["Name"]=(*native)["id"].get<StringTag>();
     return ItemStack::fromTag(*native);
 }
+bool isVirtualOemStack(ItemStack const& stack) {
+    if (stack.isNull() || !stack.mUserData) return false;
+    auto const& tag = *stack.mUserData;
+    return tag.contains("VirtualOemAttachment", Tag::Byte)
+        && static_cast<schar>(tag["VirtualOemAttachment"]) != 0;
+}
 std::string change(Player& player,int sourceSlot,std::string const& requested,bool detach,
-    std::optional<gun::AttachmentRejection>& rejection) {
+    std::string const& virtualAttachmentId,std::optional<gun::AttachmentRejection>& rejection) {
     using namespace gun;
+    bool const installVirtual = !detach && !virtualAttachmentId.empty();
     auto& inventory=player.getInventory();
     int size=inventory.getContainerSize(),gunSlot=player.getSelectedItemSlot();
     auto const& packs=TaczMod::getInstance().gunPacks();
@@ -66,7 +76,36 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
     std::string type=requested;
     ItemStack source;
     std::optional<pack::ResourceId> attachmentId;
-    if (!detach) {
+    auto reject = [&](AttachmentRejection why) {
+        rejection = why;
+        return attachmentRejectionText(why);
+    };
+    if (installVirtual) {
+        if (!input.isGun) return reject(AttachmentRejection::NotGun);
+        if (input.locked) return reject(AttachmentRejection::Locked);
+        auto const slotIdx = refit::typeIndex(type);
+        if (!slotIdx || !allowAttachmentType(allowed, type)) {
+            return reject(AttachmentRejection::TypeNotAllowed);
+        }
+        attachmentId = pack::ResourceId::parse(virtualAttachmentId);
+        auto attachment = attachmentId ? packs.attachment(*attachmentId) : nullptr;
+        if (!attachment || attachmentCommandType(attachment->index.type).value_or("") != type
+            || !pack::isAllowedVirtualOem(entry->data, *attachmentId, static_cast<size_t>(*slotIdx))) {
+            return reject(AttachmentRejection::AttachmentNotAllowed);
+        }
+        bool const attachmentAllowed = allowAttachment(state->gunId.toString(), attachmentId->toString(),
+            type, packs.ruleTags(), allowed, adapter::makeAdapterAllow(bridge.read, packs.ruleTags(), packs.adapterRules()));
+        if (!attachmentAllowed) {
+            return reject(AttachmentRejection::AttachmentNotAllowed);
+        }
+        source.reinit(std::string(pack::itemType(pack::ItemKind::Attachment)), 1, 0);
+        if (source.isNull()) return "Cannot create virtual attachment item; no items changed";
+        auto vTag = std::make_unique<CompoundTag>();
+        (*vTag)["AttachmentId"]         = StringTag{attachmentId->toString()};
+        (*vTag)["VirtualOemAttachment"] = ByteTag{1};
+        source.setUserData(std::move(vTag));
+        input.attachmentAllowed = true;
+    } else if (!detach) {
         if (attachmentInventorySlot(sourceSlot,size)) source=inventory.getItem(sourceSlot);
         attachmentId=readAttachmentId(source);
         auto attachment=attachmentId ? packs.attachment(*attachmentId) : nullptr;
@@ -83,21 +122,32 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
     ItemStack old;
     if (installed) old=restore(*installed);
     input.current.present=!old.isNull();
-    // No virtual/OEM items are created in 0.4.77. Keep the pure decision's
-    // explicit ClearVirtual / InstallAndClearSource branches for future callers.
-    input.current.virtualMarked=false;
+    input.current.virtualMarked=isVirtualOemStack(old);
     int freeSlot=-1;
-    if (detach) for (int slot=0;slot<size;++slot) if (slot!=gunSlot && inventory.getItem(slot).isNull()) {
-        freeSlot=slot; input.freeSlots=1; break;
+    if (detach || (installVirtual && input.current.present && !input.current.virtualMarked)) {
+        for (int slot=0;slot<size;++slot) if (slot!=gunSlot && inventory.getItem(slot).isNull()) {
+            freeSlot=slot; input.freeSlots=1; break;
+        }
     }
-    auto decision=detach ? decideAttachmentUnload(input) : decideAttachmentRefit(input);
-    if (!decision.accepted()) { rejection=decision.rejection; return attachmentRejectionText(decision.rejection); }
-    if (!detach && source.mCount!=1) return "Attachment stack count must be exactly one";
+    AttachmentExchangeDecision decision;
+    if (installVirtual) {
+        if (input.current.present && !input.current.virtualMarked && freeSlot < 0) {
+            return reject(AttachmentRejection::NoFreeSlot);
+        }
+        decision.rejection = AttachmentRejection::None;
+        decision.type      = type;
+    } else {
+        decision = detach ? decideAttachmentUnload(input) : decideAttachmentRefit(input);
+        if (!decision.accepted()) { rejection=decision.rejection; return attachmentRejectionText(decision.rejection); }
+        if (!detach && source.mCount!=1) return "Attachment stack count must be exactly one";
+    }
     // A nonempty unreadable old compound must never be silently overwritten.
     if (installed && old.isNull() && installed->contains("tag",Tag::Compound))
         return "Installed attachment stack cannot be restored; no items changed";
     ItemStack afterGun(beforeGun),afterItem;
-    int itemSlot=detach ? freeSlot : sourceSlot;
+    int itemSlot = installVirtual
+        ? (input.current.present && !input.current.virtualMarked ? freeSlot : -1)
+        : (detach ? freeSlot : sourceSlot);
     ItemStack beforeItem(itemSlot>=0 ? inventory.getItem(itemSlot) : empty);
     if (detach) {
         if (unloadAttachment(bridge,type,allowed)!=AttachmentWriteResult::Written) return "Cannot clear attachment NBT";
@@ -111,7 +161,11 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
         AttachmentItemInfo<CompoundTag> info{true,type,*saved};
         if (installAttachment(bridge,type,info,input.attachmentAllowed)!=AttachmentWriteResult::Written)
             return "Cannot write attachment NBT";
-        if (decision.action==AttachmentExchangeAction::InstallAndReturnOldToSource) afterItem=old;
+        if (installVirtual) {
+            if (itemSlot>=0) afterItem=old;
+        } else if (decision.action==AttachmentExchangeAction::InstallAndReturnOldToSource) {
+            afterItem=old;
+        }
     }
     std::vector<AttachmentSlotChange<ItemStack>> changes;
     int returned=0,overflow=0;
@@ -195,13 +249,19 @@ std::string change(Player& player,int sourceSlot,std::string const& requested,bo
 }
 RefitOutcome attachInventoryItemDetailed(Player& player,int sourceSlot) {
     RefitOutcome outcome;
-    try { outcome.error=change(player,sourceSlot,{},false,outcome.rejection); }
+    try { outcome.error=change(player,sourceSlot,{},false,{},outcome.rejection); }
+    catch (std::exception const& e) { outcome.error=std::string("Attachment operation failed: ")+e.what(); }
+    return outcome;
+}
+RefitOutcome attachVirtualOemDetailed(Player& player,std::string const& type,std::string const& attachmentId) {
+    RefitOutcome outcome;
+    try { outcome.error=change(player,-1,type,false,attachmentId,outcome.rejection); }
     catch (std::exception const& e) { outcome.error=std::string("Attachment operation failed: ")+e.what(); }
     return outcome;
 }
 RefitOutcome detachInventoryItemDetailed(Player& player,std::string const& type) {
     RefitOutcome outcome;
-    try { outcome.error=change(player,-1,type,true,outcome.rejection); }
+    try { outcome.error=change(player,-1,type,true,{},outcome.rejection); }
     catch (std::exception const& e) { outcome.error=std::string("Attachment operation failed: ")+e.what(); }
     return outcome;
 }

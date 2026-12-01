@@ -1,6 +1,10 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
+#include <string>
+#include <system_error>
+#include <utility>
 
 #include "gun/SyncedShooterData.h"
 #include "net/UnloadPackets.h"
@@ -120,6 +124,62 @@ public:
     Bedrock::Result<void> read(ReadOnlyBinaryStream&) override { return {}; }
 };
 
+// Client -> server: cycle installed scope zoom level (ClientMessagePlayerZoom).
+class ZoomPacket final : public ll::network::PacketBase<ZoomPacket> {
+public:
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
+    void                  write(BinaryStream&) const override {}
+    Bedrock::Result<void> read(ReadOnlyBinaryStream&) override { return {}; }
+};
+
+// Server -> client: sync server-managed config & debug toggle (/tacz debug, /tacz config, UI).
+class ServerConfigSyncPacket final : public ll::network::PacketBase<ServerConfigSyncPacket> {
+public:
+    static constexpr uint                    PacketVersion{2};
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
+    bool                                     debugMode            = false;
+    bool                                     canEditServerConfig  = false;
+    std::string                              payloadJson;
+    ServerConfigSyncPacket() = default;
+    ServerConfigSyncPacket(bool debug, bool canEdit, std::string payload)
+        : debugMode(debug), canEditServerConfig(canEdit), payloadJson(std::move(payload)) {}
+    void write(BinaryStream& stream) const override {
+        stream.writeBool(debugMode, nullptr, nullptr);
+        stream.writeBool(canEditServerConfig, nullptr, nullptr);
+        stream.writeString(payloadJson, nullptr, nullptr);
+    }
+    Bedrock::Result<void> read(ReadOnlyBinaryStream& stream) override {
+        auto d = stream.getBool();
+        if (!d) return nonstd::make_unexpected(d.error());
+        auto e = stream.getBool();
+        if (!e) return nonstd::make_unexpected(e.error());
+        auto p = stream.getString(65536);
+        if (!p) return nonstd::make_unexpected(p.error());
+        debugMode           = *d;
+        canEditServerConfig = *e;
+        payloadJson         = std::move(*p);
+        return {};
+    }
+};
+
+// Client -> server: OP settings update request from the TaCZ Settings menu.
+class ServerConfigUpdatePacket final : public ll::network::PacketBase<ServerConfigUpdatePacket> {
+public:
+    static constexpr uint                    PacketVersion{1};
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
+    static constexpr bool                    Optional{true};
+    std::string                              payloadJson;
+    ServerConfigUpdatePacket() = default;
+    explicit ServerConfigUpdatePacket(std::string payload) : payloadJson(std::move(payload)) {}
+    void write(BinaryStream& stream) const override { stream.writeString(payloadJson, nullptr, nullptr); }
+    Bedrock::Result<void> read(ReadOnlyBinaryStream& stream) override {
+        auto p = stream.getString(65536);
+        if (!p) return nonstd::make_unexpected(p.error());
+        payloadJson = std::move(*p);
+        return {};
+    }
+};
+
 // Server -> entity owner and trackers. Pure codec is shared by both variants/tests.
 // Bounded raw payloads reach the handler for pure-codec validation; malformed
 // payloads are dropped there, never exposed as partial entity state.
@@ -143,6 +203,130 @@ public:
             else payload.assign(remaining);
         }
         stream.mReadPointer = stream.mView.size();
+        return {};
+    }
+};
+
+// Server -> nearby clients: third-person positioned gun sound (ServerMessageSound).
+class ServerSoundPacket final : public ll::network::PacketBase<ServerSoundPacket> {
+public:
+    static constexpr uint                    PacketVersion{1};
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Client};
+    static constexpr bool                    Optional{false};
+
+    uint64_t    entityRuntimeId = 0;
+    std::string gunId;
+    std::string gunDisplayId;
+    std::string soundName;
+    float       volume   = 0.8f;
+    float       pitch    = 1.0f;
+    int32_t     distance = 64;
+    float       x        = 0.f;
+    float       y        = 0.f;
+    float       z        = 0.f;
+
+    ServerSoundPacket() = default;
+    ServerSoundPacket(
+        uint64_t    runtimeId,
+        std::string gun,
+        std::string display,
+        std::string sound,
+        float       vol,
+        float       pit,
+        int32_t     dist,
+        float       px,
+        float       py,
+        float       pz
+    )
+    : entityRuntimeId(runtimeId),
+      gunId(std::move(gun)),
+      gunDisplayId(std::move(display)),
+      soundName(std::move(sound)),
+      volume(vol),
+      pitch(pit),
+      distance(dist),
+      x(px),
+      y(py),
+      z(pz) {}
+
+    void write(BinaryStream& stream) const override {
+        stream.writeUnsignedInt64(entityRuntimeId, nullptr, nullptr);
+        stream.writeString(gunId, nullptr, nullptr);
+        stream.writeString(gunDisplayId, nullptr, nullptr);
+        stream.writeString(soundName, nullptr, nullptr);
+        stream.writeFloat(volume, nullptr, nullptr);
+        stream.writeFloat(pitch, nullptr, nullptr);
+        stream.writeSignedInt(distance, nullptr, nullptr);
+        stream.writeFloat(x, nullptr, nullptr);
+        stream.writeFloat(y, nullptr, nullptr);
+        stream.writeFloat(z, nullptr, nullptr);
+    }
+
+    Bedrock::Result<void> read(ReadOnlyBinaryStream& stream) override {
+        auto bad = []() {
+            return nonstd::make_unexpected(
+                Bedrock::ErrorInfo<std::error_code>{std::make_error_code(std::errc::bad_message)}
+            );
+        };
+        auto rid = stream.getUnsignedInt64();
+        if (!rid) return nonstd::make_unexpected(rid.error());
+        auto gId = stream.getString(256);
+        if (!gId) return nonstd::make_unexpected(gId.error());
+        auto dId = stream.getString(256);
+        if (!dId) return nonstd::make_unexpected(dId.error());
+        auto sName = stream.getString(128);
+        if (!sName) return nonstd::make_unexpected(sName.error());
+        auto vol = stream.getFloat();
+        if (!vol) return nonstd::make_unexpected(vol.error());
+        auto pit = stream.getFloat();
+        if (!pit) return nonstd::make_unexpected(pit.error());
+        auto dist = stream.getSignedInt();
+        if (!dist) return nonstd::make_unexpected(dist.error());
+        auto px = stream.getFloat();
+        if (!px) return nonstd::make_unexpected(px.error());
+        auto py = stream.getFloat();
+        if (!py) return nonstd::make_unexpected(py.error());
+        auto pz = stream.getFloat();
+        if (!pz) return nonstd::make_unexpected(pz.error());
+        if (!std::isfinite(*vol) || *vol < 0.f || !std::isfinite(*pit) || *pit < 0.f
+            || *dist < 0 || *dist > 1024
+            || !std::isfinite(*px) || !std::isfinite(*py) || !std::isfinite(*pz)) {
+            return bad();
+        }
+        entityRuntimeId = *rid;
+        gunId           = std::move(*gId);
+        gunDisplayId    = std::move(*dId);
+        soundName       = std::move(*sName);
+        volume          = *vol;
+        pitch           = *pit;
+        distance        = *dist;
+        x               = *px;
+        y               = *py;
+        z               = *pz;
+        return {};
+    }
+};
+
+// Client -> server: request full shooter sync snapshot for a remote player entering tracking range.
+class RequestShooterSyncPacket final : public ll::network::PacketBase<RequestShooterSyncPacket> {
+public:
+    static constexpr uint                    PacketVersion{1};
+    static constexpr ll::network::PacketSide Side{ll::network::PacketSide::Server};
+    static constexpr bool                    Optional{false};
+
+    uint64_t targetRuntimeId = 0;
+
+    RequestShooterSyncPacket() = default;
+    explicit RequestShooterSyncPacket(uint64_t runtimeId) : targetRuntimeId(runtimeId) {}
+
+    void write(BinaryStream& stream) const override {
+        stream.writeUnsignedInt64(targetRuntimeId, nullptr, nullptr);
+    }
+
+    Bedrock::Result<void> read(ReadOnlyBinaryStream& stream) override {
+        auto rid = stream.getUnsignedInt64();
+        if (!rid) return nonstd::make_unexpected(rid.error());
+        targetRuntimeId = *rid;
         return {};
     }
 };

@@ -50,6 +50,8 @@ struct Snapshot {
     uintptr_t client = 0; // comparison-only render owner, also while keeping put-away item
     bool cameraAllowed = false;
     float cameraAim = 0, cameraZoom = 1;
+    int scopeZoomNumber = 0;
+    int ammoCount = 0;
     animation::Pose pose;
     model::GunRenderState renderState;
     pack::RenderAttachments attachments{};

@@ -54,15 +54,15 @@ inline constexpr double PlayerHitboxOffset = 3.0;
 // getFixedBoundingBox without the player-vs-player latency rewind: the box grows a little for
 // standing players, stretches along the target's motion, and is shifted back along it to match
 // where clients draw moving entities.
-inline Box fixedHitbox(HitboxTarget const& t) {
+inline Box fixedHitbox(HitboxTarget const& t, double playerOffset = PlayerHitboxOffset) {
     Box  box          = t.box;
     auto vel          = t.velocity;
     double expandHeight = t.isPlayer && !t.isCrouching ? 0.0625 : 0.0;
     box               = box.expandTowards({0, expandHeight, 0});
     box               = box.expandTowards(vel);
     if (t.isPlayer) {
-        if (t.isRiding) box = box.move(vel * (PlayerHitboxOffset / 2));
-        box = box.move(vel * PlayerHitboxOffset);
+        if (t.isRiding) box = box.move(vel * (playerOffset / 2.0));
+        box = box.move(vel * playerOffset);
     }
     if (t.isRiding) box = box.move(vel * -2.5);
     return box.move(vel * -5.0);

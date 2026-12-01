@@ -23,9 +23,12 @@ AmmoVisualAssets ammoVisualAssets(GunPackRegistry const& packs,model::ammo::Mess
     // Java resolves the gun display before BOTH model and particle selection.
     if (!gunDisplay) return result;
     result.gunResolved=true;
-    auto g=gunDisplay->raw.find("particle");
-    bool gunParticle=g!=gunDisplay->raw.end() && !g->is_null();
-    if (gunParticle) { result.particleDeclared=true; result.particle=model::ammo::particleConfig(*g); }
+    bool gunParticle=false;
+    if (auto ammoObj=gunDisplay->raw.find("ammo"); ammoObj!=gunDisplay->raw.end() && ammoObj->is_object()) {
+        auto g=ammoObj->find("particle");
+        gunParticle=g!=ammoObj->end() && !g->is_null();
+        if (gunParticle) { result.particleDeclared=true; result.particle=model::ammo::particleConfig(*g); }
+    }
     nlohmann::json ammo;
     if (auto id=ResourceId::parse(m.ammo)) if (auto* entry=packs.ammo(*id)) if (entry->index.display) {
         auto text=packs.readFile(assetPath(*entry->index.display,"display/ammo",".json"),ResourceLookup::Listed);

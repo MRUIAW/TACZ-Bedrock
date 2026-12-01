@@ -51,6 +51,7 @@ char const* kindName(Kind kind) {
     case Kind::SetVariant: return "set-variant";
     case Kind::SetAdapter: return "set-adapter";
     case Kind::SetLaserColor: return "set-laser-color";
+    case Kind::InstallVirtual: return "install-virtual";
     default: return "unknown";
     }
 }
@@ -82,6 +83,7 @@ Verdict execute(Player& player, gun::refit::Request const& request) {
     case Kind::SetVariant: outcome = nbt::setVariantDetailed(player, type(), request.id); break;
     case Kind::SetAdapter: outcome = nbt::setAdapterDetailed(player, type(), request.id); break;
     case Kind::SetLaserColor: outcome = nbt::setLaserColorDetailed(player, type(), request.value); break;
+    case Kind::InstallVirtual: outcome = nbt::attachVirtualOemDetailed(player, type(), request.id); break;
     default: return {Status::Error, "unknown kind"};
     }
     return {gun::refit::statusOf(outcome.error, outcome.rejection), outcome.error};

@@ -1,11 +1,27 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <glm/glm.hpp>
+#include "mc/comprehensive/ParticleType.h"
 class Actor;
 class BaseActorRenderContext;
+class Block;
+class BlockPos;
 class ClientLevel;
+class Level;
 class LevelRendererPlayer;
 namespace tacz::client::ammo {
+struct HitParticleSpec {
+    glm::dvec3               position{};
+    glm::dvec3               velocity{}; // Java blocks/tick (multiplied by 20 for Bedrock blocks/sec)
+    std::optional<int>       lifetimeTicks;
+    std::optional<glm::vec3> color;
+    std::optional<float>     scale;
+};
+size_t spawnTerrainHitParticles(Level& level, BlockPos const& blockPos, Block const& block, std::span<HitParticleSpec const> specs);
+bool   spawnStandardHitParticle(Level& level, ParticleType type, HitParticleSpec const& spec, int data = 0);
 void enable();
 void disable();
 void clear();

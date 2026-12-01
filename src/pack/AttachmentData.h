@@ -9,6 +9,7 @@
 #include "pack/MeleeData.h"
 #include "pack/ResourceId.h"
 #include "pack/SoundData.h"
+#include "pack/TextShowData.h"
 
 namespace tacz::pack {
 struct AttachmentIndexData {
@@ -43,6 +44,7 @@ struct AttachmentDisplay {
     // "install", "uninstall" -> sound id; the file is tacz_sounds/<path>.ogg. soundData only holds object entries.
     std::map<std::string, ResourceId> sounds;
     std::map<std::string, SoundData> soundData;
+    std::map<std::string, TextShowConfig> textShows;
     nlohmann::json raw;
 };
 } // namespace tacz::pack

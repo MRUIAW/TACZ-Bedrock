@@ -217,11 +217,22 @@ inline glm::mat4 thirdPersonHandBasis() {
     return glm::scale(glm::translate(glm::mat4(1.f), {0, 1.5f, 0}), {-1, -1, 1});
 }
 
+inline glm::mat4 slotIconBasis() {
+    // buildItemIconGeoModel centers 2D item cards at y_model = 1.0 (not 1.5); T(0,1,0)*S(-1,-1,1) maps y=1 -> y=0.
+    return glm::scale(glm::translate(glm::mat4(1.f), {0, 1.f, 0}), {-1, -1, 1});
+}
+
 inline glm::mat4 thirdPersonAttachmentPlacement(HandAlignment const& align = HandAlignment{}) {
     // Java attachment.json applies this display transform before AttachmentItemRenderer.
     auto display = glm::translate(glm::mat4(1.f), {0, 1.f / 16.f, 1.f / 16.f});
     display = glm::scale(display, glm::vec3(0.55f));
     return handAlignmentMatrix(align) * display * thirdPersonHandBasis();
+}
+
+inline glm::mat4 thirdPersonAttachmentIconPlacement(HandAlignment const& align = HandAlignment{}) {
+    auto display = glm::translate(glm::mat4(1.f), {0, 1.f / 16.f, 1.f / 16.f});
+    display = glm::scale(display, glm::vec3(0.55f));
+    return handAlignmentMatrix(align) * display * slotIconBasis();
 }
 
 inline glm::mat4 thirdPersonPlacement(GeoModel const& model, std::optional<std::array<float, 3>> const& scale,
@@ -234,6 +245,12 @@ inline glm::mat4 thirdPersonPlacement(GeoModel const& model, std::optional<std::
     return glm::translate(matrix, {0, -1.5f, 0});
 }
 
+inline glm::mat4 thirdPersonAmmoIconPlacement(std::optional<std::array<float, 3>> const& scale,
+    HandAlignment const& align = HandAlignment{}) {
+    auto sanitized = sanitizeTransformScale(scale);
+    return glm::scale(handAlignmentMatrix(align), sanitized) * slotIconBasis();
+}
+
 inline glm::mat4 groundPlacement(GeoModel const& model, std::optional<std::array<float, 3>> const& scale) {
     auto sanitized = sanitizeTransformScale(scale);
     auto matrix = thirdPersonHandBasis()
@@ -243,9 +260,18 @@ inline glm::mat4 groundPlacement(GeoModel const& model, std::optional<std::array
     return glm::translate(matrix, {0, -1.5f, 0});
 }
 
+inline glm::mat4 groundAmmoIconPlacement(std::optional<std::array<float, 3>> const& scale) {
+    return glm::scale(glm::mat4(1.f), sanitizeTransformScale(scale)) * slotIconBasis();
+}
+
 inline glm::mat4 groundAttachmentPlacement() {
     auto display = glm::translate(glm::mat4(1.f), {0, 2.f / 16.f, 0});
     return glm::scale(display, glm::vec3(0.5f)) * thirdPersonHandBasis();
+}
+
+inline glm::mat4 groundAttachmentIconPlacement() {
+    auto display = glm::translate(glm::mat4(1.f), {0, 2.f / 16.f, 0});
+    return glm::scale(display, glm::vec3(0.5f)) * slotIconBasis();
 }
 
 struct DroppedItemBobSpin {

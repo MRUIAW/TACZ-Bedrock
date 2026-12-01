@@ -182,12 +182,32 @@ TEST_CASE("HUD PNGs are authorized TACZ jar assets and embedded byte-for-byte") 
         auto relative=std::filesystem::relative(entry.path(),textures).generic_string();
         auto embedded=pack::builtinAsset("assets/tacz/textures/"+relative); REQUIRE(embedded);
         std::ifstream file(entry.path(),std::ios::binary); std::string bytes{std::istreambuf_iterator<char>(file),{}};
-        std::ifstream authorized(root/"_reference/TACZ-1.1.8/src/main/resources/assets/tacz/textures"/relative,std::ios::binary);
+        auto authPath = root/"_reference/TACZ-1.1.8/src/main/resources/assets/tacz/textures"/relative;
+        if (!std::filesystem::exists(authPath)) {
+            authPath = root/"_reference/TACZ-1.2.0/src/main/resources/assets/tacz/textures"/relative;
+        }
+        std::ifstream authorized(authPath,std::ios::binary);
         std::string reference{std::istreambuf_iterator<char>(authorized),{}};
         CHECK(bytes==reference); CHECK(*embedded==bytes); REQUIRE(embedded->size()>8);
         CHECK(embedded->substr(0,8)==std::string_view("\x89PNG\r\n\x1a\n",8)); ++count;
     }
-    CHECK(count == 35);
+    CHECK(count == 98);
+    for (auto p : {
+             "assets/tacz/textures/item/target.png",
+             "assets/tacz/textures/item/ammo_box.png",
+             "assets/tacz/textures/item/statue.png",
+             "assets/tacz/textures/block/target.png",
+             "assets/tacz/textures/block/statue.png",
+         }) {
+        auto png = pack::builtinAsset(p);
+        REQUIRE(png);
+        REQUIRE(png->size() > 8);
+        CHECK(png->substr(0, 8) == std::string_view("\x89PNG\r\n\x1a\n", 8));
+    }
+    auto paintingPng = pack::builtinAsset("assets/tacz/textures/painting/blood_strike_1.png");
+    REQUIRE(paintingPng);
+    REQUIRE(paintingPng->size() > 8);
+    CHECK(paintingPng->substr(0, 8) == std::string_view("\x89PNG\r\n\x1a\n", 8));
     for (auto name:{"refit_slot","refit_slot_icons","refit_unload","refit_turn_page","gun_smith_table","gun_smith_table_side"}) {
         auto embedded=pack::builtinAsset(std::string("assets/tacz/textures/gui/")+name+".png"); REQUIRE(embedded);
         REQUIRE(embedded->size()>8); CHECK(embedded->substr(0,8)==std::string_view("\x89PNG\r\n\x1a\n",8));

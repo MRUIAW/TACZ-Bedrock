@@ -264,6 +264,9 @@ public:
         auto found = entities.find(runtimeId);
         return found == entities.end() ? defaults : found->second;
     }
+    bool hasEntity(uint64_t token, uint64_t runtimeId) const {
+        return token && token == world && entities.find(runtimeId) != entities.end();
+    }
     Snapshot const& local(uint64_t token, uint64_t localRuntimeId) const { return view(token, localRuntimeId); }
     template<class Exists> void prune(Exists&& exists) {
         for (auto it = entities.begin(); it != entities.end();) {

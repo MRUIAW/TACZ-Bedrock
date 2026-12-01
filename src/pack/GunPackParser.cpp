@@ -10,6 +10,7 @@
 #include <charconv>
 #include <regex>
 #include "pack/LenientJson.h"
+#include "gun/AttachmentRules.h"
 #include "gun/RecoilPush.h"
 #include "gun/Melee.h"
 
@@ -356,13 +357,17 @@ GunMeleeData parseGunMelee(json const& j) {
 }
 
 // The "sounds" map of a gun or attachment display: a string id, or an object with id, volume, pitch and random ranges.
-void parseSoundMap(json const& j, std::map<std::string, ResourceId>& sounds, std::map<std::string, SoundData>& soundData) {
+void parseSoundMap(json const& j, std::map<std::string, ResourceId>& sounds, std::map<std::string, SoundData>& soundData,
+                   std::set<std::string>* muted = nullptr) {
     auto* entries = object(j, "sounds");
     if (!entries) return;
     for (auto const& [key, value] : entries->items()) {
         // An empty id is a valid (path-less) ResourceLocation in Java and simply plays
         // nothing; several default-pack displays use it to silence a sound.
-        if (value.is_null() || (value.is_string() && value.get<std::string>().empty())) continue;
+        if (value.is_null() || (value.is_string() && value.get<std::string>().empty())) {
+            if (muted) muted->insert(key);
+            continue;
+        }
         if (!value.is_object()) {
             sounds.emplace(key, toResourceId(value, "sounds." + key));
             continue;
@@ -414,6 +419,52 @@ AttachmentData parseAttachmentData(nlohmann::json const& j) {
     return out;
 }
 
+RangefinderConfig parseRangefinder(nlohmann::json const& j) {
+    RangefinderConfig rf;
+    read(j, "max_distance", rf.maxDistance);
+    if (rf.maxDistance < 0.0f) rf.maxDistance = 512.0f;
+    read(j, "refresh_tick", rf.refreshTick);
+    if (rf.refreshTick <= 0) rf.refreshTick = 2;
+    read(j, "show_impact_prediction", rf.showImpactPrediction);
+    std::string colorText = "#FFFFFF";
+    read(j, "impact_prediction_color", colorText);
+    rf.impactPredictionColor = 0xFF000000u | parseHexColorRgb(colorText, 0xFFFFFFu);
+    read(j, "impact_prediction_scale", rf.impactPredictionScale);
+    if (rf.impactPredictionScale <= 0.0f) rf.impactPredictionScale = 1.0f;
+    return rf;
+}
+
+std::map<std::string, TextShowConfig> parseTextShows(nlohmann::json const& j) {
+    std::map<std::string, TextShowConfig> result;
+    auto* mapObj = object(j, "text_show");
+    if (!mapObj) return result;
+    for (auto const& [bone, entry] : mapObj->items()) {
+        if (entry.is_null()) continue;
+        requireObject(entry, "text_show entry");
+        TextShowConfig cfg;
+        read(entry, "scale", cfg.scale);
+        std::string alignStr = "center";
+        read(entry, "align", alignStr);
+        std::transform(alignStr.begin(), alignStr.end(), alignStr.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (alignStr == "left") cfg.align = TextAlign::Left;
+        else if (alignStr == "right") cfg.align = TextAlign::Right;
+        else cfg.align = TextAlign::Center;
+        read(entry, "shadow", cfg.shadow);
+        std::string colorText = "#FFFFFF";
+        read(entry, "color", colorText);
+        cfg.color = parseHexColorRgb(colorText, 0xFFFFFFu);
+        read(entry, "light", cfg.textLight);
+        read(entry, "text", cfg.textKey);
+        if (auto* rf = object(entry, "rangefinder")) {
+            cfg.rangefinder = parseRangefinder(*rf);
+        }
+        result.emplace(bone, std::move(cfg));
+    }
+    return result;
+}
+
 AttachmentDisplay parseAttachmentDisplay(nlohmann::json const& j) {
     if (!j.is_object()) throw ParseError("attachment display is not an object");
     AttachmentDisplay out; out.raw=j;
@@ -441,6 +492,7 @@ AttachmentDisplay parseAttachmentDisplay(nlohmann::json const& j) {
         }
         out.mountOffset=offset;
     }
+    out.textShows = parseTextShows(j);
     return out;
 }
 
@@ -544,6 +596,8 @@ GunData parseGunData(nlohmann::json const& j) {
     read(j, "can_crawl", data.canCrawl);
     read(j, "can_slide", data.canSlide);
     read(j, "allow_ammo_unload", data.allowAmmoUnload);
+    read(j, "force_aim_exit_on_reload", data.forceAimExitOnReload);
+    read(j, "force_aim_exit_on_bolt", data.forceAimExitOnBolt);
     readEnum(j, "bolt", data.bolt, parseBolt);
     read(j, "rpm", data.rpm);
     if (auto* bullet = object(j, "bullet")) data.bullet = parseBullet(*bullet);
@@ -631,6 +685,72 @@ GunData parseGunData(nlohmann::json const& j) {
         data.melee = it->is_null() ? std::nullopt : std::optional{parseGunMelee(*it)};
     data.exclusiveAttachments = raw(j, "exclusive_attachments");
     data.builtinAttachments   = raw(j, "builtin_attachments");
+    if (auto* builtins = object(j, "builtin_attachments")) {
+        auto parseResId = [&](json const& elem, std::string_view field) {
+            if (!elem.is_string()) fail(field, "a resource id string");
+            auto parsed = ResourceId::parse(elem.get<std::string>());
+            if (!parsed) fail(field, "a valid resource id");
+            return *parsed;
+        };
+        auto parseList = [&](json const& arr, std::string_view field) {
+            std::vector<ResourceId> out;
+            for (auto const& elem : arr) {
+                out.push_back(parseResId(elem, field));
+            }
+            return out;
+        };
+        for (auto const& [slotName, value] : builtins->items()) {
+            if (value.is_null()) continue;
+            int slotIdx = -1;
+            std::string lower = slotName;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            for (size_t i = 0; i < data.builtInAttachments.size(); ++i) {
+                if (lower == gun::AttachmentTypes[i].serialized) {
+                    slotIdx = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (slotIdx < 0) continue;
+            BuiltInAttachmentSpec spec;
+            if (value.is_string()) {
+                auto id                = parseResId(value, "builtin_attachments");
+                spec.displayAttachment = id;
+                spec.attachments.push_back(std::move(id));
+                spec.showIcon = false;
+            } else if (value.is_array()) {
+                spec.attachments = parseList(value, "builtin_attachments");
+                spec.showIcon    = true;
+            } else if (value.is_object()) {
+                if (auto atIt = value.find("attachments"); atIt != value.end() && !atIt->is_null()) {
+                    if (atIt->is_array()) {
+                        spec.attachments = parseList(*atIt, "builtin_attachments.attachments");
+                    } else if (atIt->is_string()) {
+                        spec.attachments.push_back(parseResId(*atIt, "builtin_attachments.attachments"));
+                    } else {
+                        fail("builtin_attachments.attachments", "a string or string array");
+                    }
+                }
+                auto defIt = value.find("default_attached");
+                if (defIt == value.end()) defIt = value.find("default");
+                if (defIt != value.end() && !defIt->is_null()) {
+                    auto defId             = parseResId(*defIt, "builtin_attachments.default_attached");
+                    spec.defaultAttachment = defId;
+                    if (std::find(spec.attachments.begin(), spec.attachments.end(), defId) == spec.attachments.end()) {
+                        spec.attachments.push_back(defId);
+                    }
+                }
+                if (auto dispIt = value.find("display_attachment"); dispIt != value.end() && !dispIt->is_null()) {
+                    spec.displayAttachment = parseResId(*dispIt, "builtin_attachments.display_attachment");
+                }
+                read(value, "show_icon", spec.showIcon);
+            } else {
+                fail("builtin_attachments", "a string, array, or object");
+            }
+            data.builtInAttachments[static_cast<size_t>(slotIdx)] = std::move(spec);
+        }
+    }
     if (auto* charges = object(j, "charging")) {
         for (auto const& [name, value] : charges->items()) {
             auto mode = parseFireMode(name);
@@ -800,8 +920,8 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
     std::string countStyle;
     read(j,"ammo_count_style",countStyle);
     display.ammoPercent=countStyle=="percent";
-    parseSoundMap(j, display.sounds, display.soundData);
-    // GunDisplayInstance: sounds every gun gets unless the display names its own.
+    parseSoundMap(j, display.sounds, display.soundData, &display.mutedSounds);
+    // GunDisplayInstance: sounds every gun gets unless the display names its own (or explicitly silences it with "").
     for (auto const& [key, path] : std::initializer_list<std::pair<char const*, char const*>>{
              {"dry_fire",      "dry_fire"                       },
              {"fire_select",   "fire_select"                    },
@@ -812,8 +932,11 @@ GunDisplay parseGunDisplay(nlohmann::json const& j) {
              {"melee_stock",   "melee_stock/melee_stock_01"    },
              {"melee_push",    "melee_stock/melee_stock_02"    },
     }) {
-        display.sounds.try_emplace(key, ResourceId{"tacz", path});
+        if (!display.mutedSounds.contains(key)) {
+            display.sounds.try_emplace(key, ResourceId{"tacz", path});
+        }
     }
+    display.textShows = parseTextShows(j);
     display.raw = j;
     return display;
 }

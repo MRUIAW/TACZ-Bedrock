@@ -102,8 +102,17 @@ TEST_CASE("Sound aliases share categories per id and capacity grows only to high
     CHECK(pool.acquire(1, playing) == 0); CHECK(pool.capacity() == 1); CHECK(pool.allocated() == 1);
     CHECK(pool.acquire(4, playing) == 0); CHECK(pool.capacity() == 4); CHECK(pool.allocated() == 1);
     CHECK(pool.acquire(2, playing) == 0); CHECK(pool.capacity() == 4);
-    CHECK_THROWS_AS(pool.acquire(0, playing), std::invalid_argument);
-    CHECK_THROWS_AS(f.play({"fixture", "unlimited"}, 0), std::invalid_argument);
+    sound::SoundAliasPool unlimitedPool;
+    CHECK(unlimitedPool.acquire(0, playing) == 0);
+    auto const stoppedBefore = f.stopped.size();
+    CHECK(f.play({"fixture", "unlimited"}, 0) > 0);
+    CHECK(f.stopped.size() == stoppedBefore);
+    CHECK(sound::concurrencyLimit(sound::Category::Hit, 0, 2, 4) == 0);
+    CHECK(sound::squareVolume(0.8f) == doctest::Approx(0.64f));
+    CHECK(sound::squareVolume(-1.0f) == doctest::Approx(0.0f));
+    CHECK(sound::javaQuadraticAttenuation(0.8f, 0.0f, 64.0f) == doctest::Approx(0.64f));
+    CHECK(sound::javaQuadraticAttenuation(0.8f, 32.0f, 64.0f) == doctest::Approx(0.16f));
+    CHECK(sound::javaQuadraticAttenuation(0.8f, 64.0f, 64.0f) == doctest::Approx(0.0f));
     Fixture growing;
     growing.play({"fixture", "shared"}, 1);
     for (int i = 1; i < 4; ++i) { growing.play({"fixture", "shared"}, 4); CHECK(growing.aliases.back() == i); }
@@ -196,4 +205,30 @@ TEST_CASE("Temporary replacement does not stop its predecessor and failed base p
     f.play({"fixture", "draw"}, 2, true);
     f.playback.play(1, {"fixture", "missing"}, 2, true, f.playing, f.stop, [](size_t) { return uint64_t{0}; });
     f.playback.stopTemporary(f.stop); CHECK(f.stopped.empty()); CHECK(f.active[3]);
+}
+
+TEST_CASE("Alias pools are isolated per owner so local and remote shooters never exhaust shared slots") {
+    sound::SoundPlaybackState playback;
+    std::map<uint64_t, bool> active;
+    std::vector<uint64_t> stopped;
+    std::vector<std::pair<uint64_t, size_t>> played;
+    uint64_t next = 0;
+    auto playing = [&](uint64_t h) { return active[h]; };
+    auto stop = [&](uint64_t h) { stopped.push_back(h); active[h] = false; };
+    pack::ResourceId const soundId{"tacz", "ak47/ak47_shoot"};
+    for (int i = 0; i < 4; ++i) {
+        auto h1 = playback.play(101, soundId, 4, false, playing, stop, [&](size_t slot) {
+            played.emplace_back(101, slot); active[++next] = true; return next;
+        });
+        CHECK(h1 != 0);
+        auto h2 = playback.play(202, soundId, 4, false, playing, stop, [&](size_t slot) {
+            played.emplace_back(202, slot); active[++next] = true; return next;
+        });
+        CHECK(h2 != 0);
+    }
+    CHECK(stopped.empty());
+    CHECK(playback.trackedCount() == 8);
+    playback.cleanup(playing, [](uint64_t owner) { return owner != 202; }, stop);
+    CHECK(stopped.size() == 4);
+    CHECK(playback.trackedCount() == 4);
 }

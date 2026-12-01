@@ -23,7 +23,10 @@ inline model::gundiagram::Mode diagramMode(std::optional<FireMode> mode) {
 
 inline model::gundiagram::Inputs gunDiagramInputs(GunPackRegistry const& packs, GunData const& data,
     gun::InstalledAttachments const& installed, std::optional<FireMode> mode, bool barrel,
-    float globalBulletSpeed = gun::GlobalBulletSpeedModifier) {
+    float globalBulletSpeed = gun::GlobalBulletSpeedModifier,
+    float damageBaseMultiplier = 1.f,
+    float armorIgnoreBaseMultiplier = 1.f,
+    float headShotBaseMultiplier = 1.f) {
     using model::gundiagram::Stat;
     model::gundiagram::Inputs in;
     in.mode = diagramMode(mode);
@@ -50,11 +53,15 @@ inline model::gundiagram::Inputs gunDiagramInputs(GunPackRegistry const& packs, 
     auto const& extra = data.bullet.extraDamage;
     float armor = (extra ? extra->armorIgnore : 0.f) + (adjust ? adjust->armorIgnore : 0.f);
     in.armorIgnore = stat(armor, "armor_ignore");
+    in.armorIgnore.base = std::clamp(in.armorIgnore.base * armorIgnoreBaseMultiplier, 0.f, 1.f);
+    in.armorIgnore.modified = std::clamp(in.armorIgnore.modified * armorIgnoreBaseMultiplier, 0.f, 1.f);
 
     // DamageModifier: the first distance/damage pair, or the plain damage when there is no table.
     float damageAdjust = adjust ? adjust->damage : 0.f;
     float rawDamage = extra && !extra->damageAdjust.empty() ? extra->damageAdjust.front().damage : data.bullet.damage;
     in.damage = stat(rawDamage + damageAdjust, "damage");
+    in.damage.base *= damageBaseMultiplier;
+    in.damage.modified *= damageBaseMultiplier;
 
     // The diagram reads 0 for a gun without a damage_adjust table, while the cache itself is INT32_MAX.
     float range = extra && !extra->damageAdjust.empty() ? extra->damageAdjust.front().distance : 0.f;
@@ -63,6 +70,8 @@ inline model::gundiagram::Inputs gunDiagramInputs(GunPackRegistry const& packs, 
 
     float headShot = (extra ? extra->headShotMultiplier : 0.f) + (adjust ? adjust->headShotMultiplier : 0.f);
     in.headShot = stat(headShot, "head_shot");
+    in.headShot.base *= headShotBaseMultiplier;
+    in.headShot.modified *= headShotBaseMultiplier;
 
     // InaccuracyModifier: plain "inaccuracy" covers stand and move, the other states have their own keys.
     auto inaccuracy = [&](InaccuracyType type) {

@@ -8,11 +8,12 @@ Request variant(std::string id = "tacz:deltapoint_rifle") { return setVariantReq
 Request adapter(std::string id = "tacz:riser_rail_mid") { return setAdapterRequest(4, 0, "tacz:ak47", 0, std::move(id)); }
 Request laserGun() { return setLaserColorRequest(5, 2, "tacz:ak47", LaserGunTarget, int32_t(0xFFFF8000u)); }
 Request laserSlot() { return setLaserColorRequest(6, 2, "tacz:ak47", 4, int32_t(0xFF00FF00u)); }
+Request installVirtual(std::string id = "tacz:scope_aug_default") { return installVirtualRequest(7, 2, "tacz:aug", 0, std::move(id)); }
 }
 
-TEST_CASE("revision 2 requests round trip every kind") {
-    CHECK(Revision == 2);
-    for (auto const& request : {variant(), variant(""), adapter(), adapter(""), laserGun(), laserSlot()}) {
+TEST_CASE("revision 3 requests round trip every kind") {
+    CHECK(Revision == 3);
+    for (auto const& request : {variant(), variant(""), adapter(), adapter(""), laserGun(), laserSlot(), installVirtual()}) {
         auto bytes = encode(request);
         CHECK(bytes.size() <= MaxRequestBytes);
         auto decoded = decodeRequest(bytes);
@@ -71,8 +72,8 @@ TEST_CASE("an unknown kind or a malformed body is rejected with a readable heade
     CHECK_FALSE(decode(old).rejected);
 }
 
-TEST_CASE("revision 2 results carry the new kinds and Unknown errors") {
-    for (auto kind : {Kind::Install, Kind::Unload, Kind::SetVariant, Kind::SetAdapter, Kind::SetLaserColor})
+TEST_CASE("revision 3 results carry the new kinds and Unknown errors") {
+    for (auto kind : {Kind::Install, Kind::Unload, Kind::SetVariant, Kind::SetAdapter, Kind::SetLaserColor, Kind::InstallVirtual})
         for (auto status : {Status::Success, Status::Refused, Status::NoSpace, Status::Stale, Status::Error}) {
             Result result{9, kind, status};
             auto decoded = decodeResult(encode(result));

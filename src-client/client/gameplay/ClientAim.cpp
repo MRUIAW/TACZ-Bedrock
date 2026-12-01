@@ -39,6 +39,7 @@
 #include "model/SprintInput.h"
 #include "gun/NativeCrawl.h"
 #include "gun/Sprint.h"
+#include "gun/InteractKey.h"
 #include "gun/UnloadKey.h"
 #include "gun/MeleeProtocol.h"
 #include "gun/InputSwallow.h"
@@ -46,6 +47,7 @@
 #include "client/gameplay/ClientInputHandoff.h"
 #include "mc/deps/input/MouseAction.h"
 #include "mod/TaczMod.h"
+#include "config/RuntimeConfig.h"
 #include "nbt/GunItem.h"
 #include "pack/AttachmentEffects.h"
 #include "mc/world/item/ItemStack.h"
@@ -65,9 +67,10 @@ static_assert(std::is_same_v<decltype(&LocalPlayer::$setSprinting), void (LocalP
 std::atomic<bool> rightDown{false}, swallowed{false}, focusReset{false};
 std::atomic<bool> physicalRight{false};
 std::atomic<unsigned> togglePresses{0};
-bool holdToAim = true; // read from our own config at enable, before callbacks install
-float screenDistance = 1.33f, sensitivityMultiplier = 1.f;
-model::CrawlPitchLimits crawlPitch;
+std::atomic<bool> holdToAimAtomic{true};
+std::atomic<float> screenDistanceAtomic{1.33f}, sensitivityMultiplierAtomic{1.f};
+size_t aimConfigListenerId = 0;
+size_t aimServerConfigListenerId = 0;
 std::atomic<uintptr_t> sprintInput{0}, sprintPlayerOwner{0};
 std::atomic<bool> sprintBlocked{false}, crawlTickBlocked{false};
 std::atomic<uintptr_t> sprintSenderOwner{0};
@@ -86,6 +89,15 @@ std::optional<Clock::time_point> lastTick, lastFrame;
 model::AimDynamics view;
 std::mutex publishMutex;
 Snapshot published;
+
+struct PredictedZoom {
+    pack::ResourceId gun;
+    int slot = -1;
+    int observedNbtZoom = 0;
+    int predictedZoom = 0;
+    Clock::time_point until{};
+};
+std::optional<PredictedZoom> predictedZoom;
 
 std::mutex cameraMutex;
 uint64_t cameraWorld = 0;
@@ -156,7 +168,16 @@ LL_TYPE_INSTANCE_HOOK(AimSensitivityHook, ll::memory::HookPriority::Normal, Loca
     if (recoil::isApplyingTurn(*this)) { origin(delta); return; }
     if (!shooter::worldToken()) { origin(delta); return; }
     auto state = snapshot();
-    if (!state.world || !state.gun || state.player != reinterpret_cast<uintptr_t>(this)) { origin(delta); return; }
+    if (!state.world || state.player != reinterpret_cast<uintptr_t>(this)) { origin(delta); return; }
+    if (!state.gun) {
+        origin(delta);
+        return;
+    }
+    auto const activeSrv = config::activeServerConfig();
+    model::CrawlPitchLimits const liveCrawlPitch{
+        static_cast<float>(activeSrv.crawlMaxUpAngle),
+        static_cast<float>(activeSrv.crawlMaxDownAngle)
+    };
     std::optional<float> base;
     { std::lock_guard lock(cameraMutex);
         if (cameraWorld==state.world && fovClient==state.client && fovGun==state.gun
@@ -165,12 +186,14 @@ LL_TYPE_INSTANCE_HOOK(AimSensitivityHook, ll::memory::HookPriority::Normal, Loca
     }
     // MouseHandlerMixin.java:60-70: synced progress for sensitivity ONLY. FOV,
     // model pose, recoil and crosshair still use the locally predicted snapshot.
-    auto scale = base ? model::aimingSensitivity(*base, state.ironZoom, shooter::syncedAimingProgress(), screenDistance, sensitivityMultiplier) : 1.f;
+    auto scale = base ? model::aimingSensitivity(*base, state.ironZoom, shooter::syncedAimingProgress(),
+        screenDistanceAtomic.load(std::memory_order_relaxed),
+        sensitivityMultiplierAtomic.load(std::memory_order_relaxed)) : 1.f;
     // Native turn is degrees with reversed pitch (0.3.15 measured adapter), not
     // Java Entity.turn's mouse units * 0.15F. Clamp AFTER the existing ADS scale,
     // even without a fresh FOV base (hip fire / first frame after switching).
     bool crawling = anim::crawling(state.world, state.client, state.player, *state.gun);
-    auto applied = model::crawlMouseTurn({delta.x, delta.z}, scale, getRotation().x, crawlPitch, true, crawling);
+    auto applied = model::crawlMouseTurn({delta.x, delta.z}, scale, getRotation().x, liveCrawlPitch, true, crawling);
     if (state.world != shooter::worldToken()) { origin(delta); return; }
     origin(Vec2{applied.pitch, applied.yaw});
 }
@@ -321,6 +344,19 @@ void handoff(bool switchedToGun, bool gameplay) {
         toggleHandoffPending = true;
     }
 }
+void predictZoom(pack::ResourceId const& gun, int slot, int baseZoomNumber, int nextZoomNumber) {
+    std::lock_guard lock(publishMutex);
+    int const observed = (predictedZoom && predictedZoom->gun == gun && predictedZoom->slot == slot)
+        ? predictedZoom->observedNbtZoom
+        : baseZoomNumber;
+    predictedZoom = PredictedZoom{
+        gun,
+        slot,
+        observed,
+        std::max(0, nextZoomNumber),
+        Clock::now() + std::chrono::milliseconds(500)
+    };
+}
 bool nativeSprintIntent(LocalPlayer& player) {
     if (!shooter::worldToken() || focusReset.load()) return false;
     if (gun::nativeCrawl(player.isCrawling(), player.isSwimming()) || crawlintent::isOverrideActive()) return false;
@@ -332,7 +368,8 @@ bool nativeSprintIntent(LocalPlayer& player) {
         || input->mFlagValues->test(static_cast<size_t>(MoveInputComponent::Flag::Sprinting))));
 }
 void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::ResourceId> gun,
-    pack::GunData const* data, pack::GunDisplay const* display, bool selectionChanged, bool allowed, bool stopSprint) {
+    pack::GunData const* data, pack::GunDisplay const* display, bool selectionChanged, bool allowed, bool stopSprint,
+    bool blockAim) {
     auto now = Clock::now();
     double elapsed = lastFrame ? std::chrono::duration<double>(now - *lastFrame).count() : 0;
     lastFrame = now;
@@ -365,10 +402,27 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     if (!allowed && !toggleHandoffPending) toggled = false;
     bool usable = gameplay && !reset && gun && data && display && allowed;
     auto held=usable ? nbt::readGun(player.getSelectedItem()) : std::nullopt;
-    auto scope=gun::scopeView(held ? pack::installedScope(TaczMod::getInstance().gunPacks(),held->attachments) : nullptr,
-        display ? display->ironZoom : 1.f,display ? display->zoomModelFov : 70.f);
+    int nbtZoom = held ? held->scopeZoomNumber : 0;
+    int effectiveZoom = nbtZoom;
+    {
+        std::lock_guard lock(publishMutex);
+        if (predictedZoom) {
+            if (!usable || selectionChanged || reset || resourcesChanged
+                || predictedZoom->gun != *gun
+                || predictedZoom->slot != player.getSelectedItemSlot()
+                || nbtZoom != predictedZoom->observedNbtZoom
+                || Clock::now() > predictedZoom->until) {
+                predictedZoom.reset();
+            } else {
+                effectiveZoom = predictedZoom->predictedZoom;
+            }
+        }
+    }
+    auto scope=gun::scopeView((held && data) ? pack::installedScope(TaczMod::getInstance().gunPacks(),*data,held->attachments) : nullptr,
+        display ? display->ironZoom : 1.f,display ? display->zoomModelFov : 70.f, effectiveZoom);
     if (usable) toggleHandoffPending = false;
-    setTarget(usable && (holdToAim ? rightDown.load() : toggled));
+    if (blockAim) { toggled = false; toggleHandoffPending = false; }
+    setTarget(usable && !blockAim && (holdToAimAtomic.load(std::memory_order_relaxed) ? rightDown.load() : toggled));
     tickValid = usable;
     adsSeconds = data ? model::effectiveAdsTime(held ? nbt::adsTime(*held,*data) : data->aimTime) : .2f;
     if (!usable) {
@@ -419,6 +473,8 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
         next.ads=display->ads;
         next.resources=resources;
         next.resetSerial=aimResetSerial;
+        next.scopeZoomNumber=effectiveZoom;
+        next.scopeViewIndex=scope.viewIndex;
         if (held) next.attachments=held->attachments;
     }
     std::lock_guard lock(publishMutex);
@@ -465,57 +521,57 @@ void clear() {
     previous = current = 0;
     lastTick.reset(); lastFrame.reset();
     view.reset();
-    { std::lock_guard lock(publishMutex); published = {}; }
+    { std::lock_guard lock(publishMutex); published = {}; predictedZoom.reset(); }
     { std::lock_guard lock(cameraMutex); cameraWorld = 0; fovAt.reset(); worldFov.reset();
         lastRenderedFov.reset(); fovClient=0; fovGun.reset(); }
 }
+void applyInteractConfig(model::config::ClientConfig const& cfg, model::config::ServerGameplayConfig const& srv) {
+    gun::interact::InteractConfig interactCfg;
+    if (cfg.interactKey == "Disabled") {
+        interactCfg.enabled = false;
+        interactCfg.key = {'O', 0};
+    } else if (auto parsed = gun::interact::parseInteractKey(cfg.interactKey)) {
+        interactCfg.enabled = true;
+        interactCfg.key = *parsed;
+    }
+    interactCfg.disableHudText = cfg.disableInteractHudText;
+    interactCfg.whitelistBlocks = srv.interactKeyWhitelistBlocks;
+    interactCfg.blacklistBlocks = srv.interactKeyBlacklistBlocks;
+    interactCfg.whitelistEntities = srv.interactKeyWhitelistEntities;
+    interactCfg.blacklistEntities = srv.interactKeyBlacklistEntities;
+    shooter::configureInteract(interactCfg);
+}
+void applyClientAimConfig(model::config::ClientConfig const& cfg) {
+    holdToAimAtomic.store(cfg.holdToAim, std::memory_order_relaxed);
+    float const sd = (std::isfinite(static_cast<float>(cfg.screenDistanceCoefficient)) && cfg.screenDistanceCoefficient >= 0.0)
+        ? static_cast<float>(cfg.screenDistanceCoefficient) : 1.33f;
+    float const sm = std::isfinite(static_cast<float>(cfg.zoomSensitivityBaseMultiplier))
+        ? std::clamp(static_cast<float>(cfg.zoomSensitivityBaseMultiplier), 0.f, 2.f) : 1.f;
+    screenDistanceAtomic.store(sd, std::memory_order_relaxed);
+    sensitivityMultiplierAtomic.store(sm, std::memory_order_relaxed);
+
+    auto unloadBinding = gun::unload::parseKey(cfg.unloadKey).value_or(gun::unload::KeyBinding{});
+    shooter::configureUnloadKey(unloadBinding.text());
+
+    auto meleeParsed = gun::melee::parseConfigurableBinding(cfg.meleeKey);
+    auto meleeSelected = meleeParsed.value_or(gun::melee::Binding{});
+    if (meleeSelected.enabled && meleeSelected.key.key == unloadBinding.key && meleeSelected.key.modifiers == unloadBinding.modifiers) {
+        meleeSelected.enabled = false;
+    }
+    shooter::configureMeleeKey(meleeSelected.text());
+
+    applyInteractConfig(cfg, config::activeServerConfig());
+}
+
 void enable() {
     clear();
-    shooter::configureUnloadKey("Alt+R");
-    shooter::configureMeleeKey("V");
-    holdToAim = true;
-    screenDistance = 1.33f; sensitivityMultiplier = 1.f;
-    crawlPitch = {};
     auto& mod = TaczMod::getInstance();
-    try {
-        auto path = mod.getSelf().getModDir() / "config" / "aim.json";
-        nlohmann::json config = nlohmann::json::object();
-        if (std::ifstream input{path}; input) {
-            config = nlohmann::json::parse(input);
-            holdToAim = config.value("hold_to_aim", true);
-            screenDistance = config.value("screen_distance_coefficient",1.33f);
-            sensitivityMultiplier = config.value("zoom_sensitivity_base_multiplier",1.f);
-        }
-        if (!std::isfinite(screenDistance) || screenDistance <= 0) screenDistance = 1.33f;
-        sensitivityMultiplier = std::isfinite(sensitivityMultiplier) ? std::clamp(sensitivityMultiplier,0.f,2.f) : 1.f;
-        crawlPitch = model::crawlPitchLimits(config);
-        auto binding = config.contains("unloadKey") && config["unloadKey"].is_string()
-            ? gun::unload::parseKey(config["unloadKey"].get<std::string>()).value_or(gun::unload::KeyBinding{})
-            : gun::unload::KeyBinding{};
-        config["unloadKey"] = binding.text();
-        shooter::configureUnloadKey(binding.text());
-        auto meleeText=config.contains("meleeKey") && config["meleeKey"].is_string()
-            ? config["meleeKey"].get<std::string>() : std::string{"V"};
-        auto melee=gun::melee::parseBinding(meleeText,binding);
-        if (!melee || (config.contains("meleeKey") && !config["meleeKey"].is_string()))
-            mod.getSelf().getLogger().warn("[melee] invalid/conflicting meleeKey; reset to V (or Disabled if V conflicts)");
-        auto selected=melee.value_or(gun::melee::Binding{});
-        if (!gun::melee::parseBinding(selected.text(),binding)) selected.enabled=false;
-        config["meleeKey"]=selected.text();
-        shooter::configureMeleeKey(selected.text());
-        config["hold_to_aim"] = holdToAim;
-        config.erase("camera_bone_animation"); // 0.3.17: one switch, the live game Camera Shake option
-        config["screen_distance_coefficient"] = screenDistance;
-        config["zoom_sensitivity_base_multiplier"] = sensitivityMultiplier;
-        config["crawlPitchUp"] = crawlPitch.up;
-        config["crawlPitchDown"] = crawlPitch.down;
-        std::filesystem::create_directories(path.parent_path());
-        std::ofstream output{path};
-        output << config.dump(2) << '\n'; // preserve unrelated user keys, migrate old config
-    } catch (std::exception const& e) {
-        holdToAim = true;
-        mod.getSelf().getLogger().warn("[ads] config unavailable; hold-to-aim default: {}", e.what());
-    }
+    applyClientAimConfig(config::clientConfig());
+    aimConfigListenerId = config::addClientListener(applyClientAimConfig);
+    aimServerConfigListenerId = config::addServerListener([](model::config::ServerGameplayConfig const& srv) {
+        applyInteractConfig(config::clientConfig(), srv);
+    });
+
     fovHooked = AimFovHook::hook() == 0;
     turnHooked = AimSensitivityHook::hook() == 0;
     focusHooked = AimFocusHook::hook() == 0;
@@ -524,12 +580,25 @@ void enable() {
     rawHooked = AimSprintRaw::hook() == 0;
     packetHooked = AimSprintPacket::hook() == 0;
     crawlprobe::installed(inputHooked,rawHooked,packetHooked);
-    mod.getSelf().getLogger().info("[ads-input] sprintState/input/raw/packetHooks={}/{}/{}/{} MDV={} zoomSensitivity={}",sprintHooked,inputHooked,rawHooked,packetHooked,screenDistance,sensitivityMultiplier);
-    mod.getSelf().getLogger().info("[crawl-pitch] mouse limits up={} down={} degrees",crawlPitch.up,crawlPitch.down);
+    mod.getSelf().getLogger().info("[ads-input] sprintState/input/raw/packetHooks={}/{}/{}/{} MDV={} zoomSensitivity={}",
+        sprintHooked, inputHooked, rawHooked, packetHooked,
+        screenDistanceAtomic.load(std::memory_order_relaxed),
+        sensitivityMultiplierAtomic.load(std::memory_order_relaxed));
+    auto const srvCfg = config::activeServerConfig();
+    mod.getSelf().getLogger().info("[crawl-pitch] mouse limits up={} down={} degrees",
+        srvCfg.crawlMaxUpAngle, srvCfg.crawlMaxDownAngle);
     mod.getSelf().getLogger().info("[ads] holdToAim={} worldFovHook={} sensitivityHook={} focusHook={}",
-        holdToAim, fovHooked, turnHooked, focusHooked);
+        holdToAimAtomic.load(std::memory_order_relaxed), fovHooked, turnHooked, focusHooked);
 }
 void disable() {
+    if (aimConfigListenerId) {
+        config::removeClientListener(aimConfigListenerId);
+        aimConfigListenerId = 0;
+    }
+    if (aimServerConfigListenerId) {
+        config::removeServerListener(aimServerConfigListenerId);
+        aimServerConfigListenerId = 0;
+    }
     if (packetHooked) AimSprintPacket::unhook();
     if (rawHooked) AimSprintRaw::unhook();
     packetHooked=rawHooked=false;

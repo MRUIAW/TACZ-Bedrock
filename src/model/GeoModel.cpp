@@ -142,7 +142,37 @@ bool isNewFormat(std::string const& version) {
     }
 }
 
+bool isUnderOcularBone(GeoModel const& model, int index) {
+    size_t const maxSteps = model.bones.size();
+    int          cur      = index;
+    for (size_t step = 0; cur >= 0 && step < maxSteps; ++step) {
+        auto const& bone = model.bones[cur];
+        if (isOcularBoneName(bone.name)) return true;
+        cur = bone.parent;
+    }
+    return false;
+}
+
 } // namespace
+
+bool isOcularBoneName(std::string_view name) {
+    for (std::string_view prefix : {"ocular_sight", "ocular_scope", "ocular"}) {
+        if (!name.starts_with(prefix)) continue;
+        auto const rest = name.substr(prefix.size());
+        if (rest.empty()) return true;
+        if (rest.size() >= 2 && rest[0] == '_') {
+            bool allDigits = true;
+            for (char c : rest.substr(1)) {
+                if (c < '0' || c > '9') {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if (allDigits) return true;
+        }
+    }
+    return false;
+}
 
 std::vector<int> GeoModel::path(int bone) const {
     std::vector<int> out;
@@ -150,7 +180,7 @@ std::vector<int> GeoModel::path(int bone) const {
     return out;
 }
 
-GeoModel parseGeoModel(json const& j) {
+GeoModel parseGeoModel(json const& j, float ocularExtraInflate) {
     if (!j.is_object()) fail("geometry file is not a JSON object");
     std::string version = j.value("format_version", std::string{});
     if (version == "1.10.0") fail("legacy 1.10.0 geometry is not supported yet");
@@ -190,29 +220,43 @@ GeoModel parseGeoModel(json const& j) {
         rawPivot.push_back(vec3(b, "pivot", name));
     }
 
-    // Second pass: pivots, rotations, hierarchy and cubes.
+    // Second pass (parents only): resolve parent links so ancestor checks (e.g. ocular subtrees)
+    // work regardless of JSON bone order without changing children order relative to rotated-cube helpers.
     for (auto const& b : bones) {
-        auto        name  = b["name"].get<std::string>();
-        int const   index = model.byName.at(name);
-        glm::vec3   pivot = vec3(b, "pivot", name);
+        auto      name  = b["name"].get<std::string>();
+        int const index = model.byName.at(name);
+        if (auto p = b.find("parent"); p != b.end() && p->is_string() && !p->get_ref<std::string const&>().empty()) {
+            auto const& parentName = p->get_ref<std::string const&>();
+            int const   parent     = model.find(parentName);
+            if (parent < 0) fail("bone '" + name + "' has unknown parent '" + parentName + "'");
+            model.bones[index].parent = parent;
+        } else {
+            model.bones[index].parent = -1;
+        }
+    }
+
+    // Third pass: pivots, children/roots, rotations, and cubes (including ocular extra inflate).
+    bool const applyOcularInflate = std::isfinite(ocularExtraInflate) && ocularExtraInflate > 0.f;
+    for (auto const& b : bones) {
+        auto        name       = b["name"].get<std::string>();
+        int const   index      = model.byName.at(name);
+        glm::vec3   pivot      = vec3(b, "pivot", name);
         bool const  boneMirror = b.value("mirror", false);
-        std::string parentName;
-        if (auto p = b.find("parent"); p != b.end() && p->is_string()) parentName = p->get<std::string>();
+        int const   parent     = model.bones[index].parent;
 
         // convertPivot: root (x, 24 - y, z); child (x - px, py - y, z - pz).
-        if (parentName.empty()) {
-            model.bones[index].pivot  = {pivot.x, 24.0f - pivot.y, pivot.z};
-            model.bones[index].parent = -1;
+        if (parent < 0) {
+            model.bones[index].pivot = {pivot.x, 24.0f - pivot.y, pivot.z};
             model.roots.push_back(index);
         } else {
-            int parent = model.find(parentName);
-            if (parent < 0) fail("bone '" + name + "' has unknown parent '" + parentName + "'");
-            glm::vec3 pp              = rawPivot[parent];
-            model.bones[index].pivot  = {pivot.x - pp.x, pp.y - pivot.y, pivot.z - pp.z};
-            model.bones[index].parent = parent;
+            glm::vec3 pp             = rawPivot[parent];
+            model.bones[index].pivot = {pivot.x - pp.x, pp.y - pivot.y, pivot.z - pp.z};
             model.bones[parent].children.push_back(index);
         }
         if (auto rot = optVec3(b, "rotation", name)) model.bones[index].rotation = *rot * DegToRad;
+
+        float const extraInflate =
+            (applyOcularInflate && isUnderOcularBone(model, index)) ? ocularExtraInflate : 0.f;
 
         auto cubes = b.find("cubes");
         if (cubes == b.end() || cubes->is_null()) continue;
@@ -221,7 +265,7 @@ GeoModel parseGeoModel(json const& j) {
             if (!cube.is_object()) fail("bone '" + name + "': cube is not an object");
             glm::vec3 origin   = vec3(cube, "origin", name);
             glm::vec3 size     = vec3(cube, "size", name);
-            float     inflate  = number(cube, "inflate", 0);
+            float     inflate  = number(cube, "inflate", 0) + extraInflate;
             bool      mirror   = cube.contains("mirror") && cube["mirror"].is_boolean() ? cube["mirror"].get<bool>() : boneMirror;
             auto      rotation = optVec3(cube, "rotation", name);
             auto      uvIt     = cube.find("uv");
@@ -235,9 +279,10 @@ GeoModel parseGeoModel(json const& j) {
                 auto cubePivot = optVec3(cube, "pivot", name);
                 if (!cubePivot) fail("bone '" + name + "': rotated cube has no pivot");
                 Bone helper;
-                helper.parent   = index;
-                helper.pivot    = {cubePivot->x - pivot.x, pivot.y - cubePivot->y, cubePivot->z - pivot.z};
-                helper.rotation = *rotation * DegToRad;
+                helper.parent      = index;
+                helper.pivot       = {cubePivot->x - pivot.x, pivot.y - cubePivot->y, cubePivot->z - pivot.z};
+                helper.rotation    = *rotation * DegToRad;
+                helper.illuminated = model.bones[index].illuminated;
                 int helperIndex = static_cast<int>(model.bones.size());
                 model.bones.push_back(std::move(helper));
                 model.bones[index].children.push_back(helperIndex);

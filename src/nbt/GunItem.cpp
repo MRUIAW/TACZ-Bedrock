@@ -1,6 +1,7 @@
 #include "nbt/GunItem.h"
 #include "debug/InventoryWatch.h"
 
+#include <limits>
 #include <memory>
 
 #include "mc/deps/nbt/ByteTag.h"
@@ -32,15 +33,20 @@ void writeHeatTags(CompoundTag& tag, gun::HeatState const& heat) {
     tag["OverHeated"] = ByteTag{heat.locked ? 1 : 0};
 }
 
-void commitSelectedGunItem(Player& player, ItemStack const& item, char const* reason) {
-    int before=player.getSelectedItem().mCount;
+void commitInventoryGunItem(Player& player, int slot, ItemStack const& item, char const* reason) {
+    auto& inventory = player.getInventory();
+    int before = inventory.getItem(slot).mCount;
     // NBT participates in the native transaction balance key. Keep the existing
     // force-balanced write, immediate single-slot packet and same-slot baseline.
-    { debug::invwatch::ModWriteScope modWrite{reason,player.getSelectedItemSlot(),&player.getInventory()};
-      model::writeServerInventorySlot(player.getInventory(),player.getSelectedItemSlot(),item); }
-    InventorySlotPacket packet{InventorySlotPacketPayload{ContainerID::Inventory,player.getSelectedItemSlot(),player.getSelectedItem()}};
+    { debug::invwatch::ModWriteScope modWrite{reason, slot, &inventory};
+      model::writeServerInventorySlot(inventory, slot, item); }
+    InventorySlotPacket packet{InventorySlotPacketPayload{ContainerID::Inventory, slot, inventory.getItem(slot)}};
     player.sendNetworkPacket(packet);
-    recordSentInventorySlot(player,player.getSelectedItemSlot(),before,"gun-nbt");
+    recordSentInventorySlot(player, slot, before, "gun-nbt");
+}
+
+void commitSelectedGunItem(Player& player, ItemStack const& item, char const* reason) {
+    commitInventoryGunItem(player, player.getSelectedItemSlot(), item, reason);
 }
 }
 
@@ -103,6 +109,12 @@ std::optional<GunItemState> readGun(ItemStackBase const& item) {
     if (tag->contains("DummyAmmo", Tag::Int)) state.dummyAmmo = std::max(0, static_cast<int>((*tag)["DummyAmmo"]));
     if (tag->contains("MaxDummyAmmo", Tag::Int)) state.maxDummyAmmo = std::max(0, static_cast<int>((*tag)["MaxDummyAmmo"]));
     if (tag->contains("TaczAttachmentRevision",Tag::Int)) state.attachmentRevision=static_cast<int>((*tag)["TaczAttachmentRevision"]);
+    auto const zoomNbt = readNbt(tag.get(), {"AttachmentSCOPE", "tag"}, std::string(ZoomNumber), 1);
+    if (zoomNbt.is_number_integer()) {
+        state.scopeZoomNumber = std::max(0, zoomNbt.get<int>());
+    } else if (tag->contains(std::string(BuiltinZoomNumber), Tag::Int)) {
+        state.scopeZoomNumber = std::max(0, static_cast<int>((*tag)[std::string(BuiltinZoomNumber)]));
+    }
     auto const& packs=TaczMod::getInstance().gunPacks();
     auto entry=packs.gun(state.gunId);
     if (entry) state.attachments=gun::readInstalledAttachments(&entry->data.allowAttachmentTypes,
@@ -142,8 +154,7 @@ nlohmann::json readNbt(CompoundTag const* tag, std::vector<std::string> const& p
     }
 }
 
-bool writeSelectedGun(Player& player, GunItemState const& state, char const* reason) {
-    ItemStack item(player.getSelectedItem());
+bool populateGunStack(ItemStack& item, GunItemState const& state) {
     if (item.isNull()) return false;
     auto tag = item.mUserData ? item.mUserData->clone() : std::make_unique<CompoundTag>();
     (*tag)[GunId]               = StringTag{state.gunId.toString()};
@@ -155,6 +166,30 @@ bool writeSelectedGun(Player& player, GunItemState const& state, char const* rea
     }
     if (state.dummyAmmo) (*tag)["DummyAmmo"] = IntTag{std::max(0, *state.dummyAmmo)};
     item.setUserData(std::move(tag));
+    return true;
+}
+
+bool writeInventoryGun(Player& player, int slot, GunItemState const& state, char const* reason) {
+    ItemStack item(player.getInventory().getItem(slot));
+    if (!populateGunStack(item, state)) return false;
+    commitInventoryGunItem(player, slot, item, reason);
+    return true;
+}
+
+bool writeOffhandGun(Player& player, GunItemState const& state, char const* reason) {
+    (void)reason;
+    ItemStack item(player.getOffhandSlot());
+    if (!populateGunStack(item, state)) return false;
+    item.serverInitNetId();
+    player.setOffhandSlot(item);
+    InventorySlotPacket packet{InventorySlotPacketPayload{ContainerID::Offhand, 0, player.getOffhandSlot()}};
+    player.sendNetworkPacket(packet);
+    return true;
+}
+
+bool writeSelectedGun(Player& player, GunItemState const& state, char const* reason) {
+    ItemStack item(player.getSelectedItem());
+    if (!populateGunStack(item, state)) return false;
     commitSelectedGunItem(player,item,reason);
     return true;
 }
@@ -193,6 +228,49 @@ bool setMainHandAttachmentLock(Actor& target, bool locked) {
         target.setCarriedItem(item);
         static_cast<Mob&>(target).sendInventory(false);
     }
+    return true;
+}
+
+bool cycleSelectedScopeZoom(Player& player, int& outZoomNumber) {
+    ItemStack item(player.getSelectedItem());
+    auto state = item.isNull() ? std::nullopt : readGun(item);
+    if (!state || !item.mUserData) return false;
+    auto const& packs = TaczMod::getInstance().gunPacks();
+    auto const* entry = packs.gun(state->gunId);
+    if (!entry) return false;
+
+    auto tag = item.mUserData->clone();
+    std::string const scopeKey = "AttachmentSCOPE";
+    bool hasInstalledScopeTag = false;
+    if (tag->contains(scopeKey, Tag::Compound)) {
+        auto& scopeCompound = (*tag)[scopeKey].get<CompoundTag>();
+        if (scopeCompound.contains("tag", Tag::Compound)) {
+            auto& innerTag = scopeCompound["tag"].get<CompoundTag>();
+            if (innerTag.contains("AttachmentId", Tag::String)) {
+                auto const& idStr = static_cast<std::string const&>(innerTag["AttachmentId"]);
+                if (!idStr.empty() && idStr != gun::EmptyAttachment) {
+                    hasInstalledScopeTag = true;
+                    int current = innerTag.contains(std::string(ZoomNumber), Tag::Int)
+                        ? std::max(0, static_cast<int>(innerTag[std::string(ZoomNumber)]))
+                        : 0;
+                    outZoomNumber = (current + 1) % (std::numeric_limits<int>::max() - 1);
+                    innerTag[std::string(ZoomNumber)] = IntTag{outZoomNumber};
+                }
+            }
+        }
+    }
+    if (!hasInstalledScopeTag) {
+        auto builtin = pack::effectiveSlotAttachmentId(entry->data, state->attachments, 0);
+        if (!builtin) return false;
+        int current = tag->contains(std::string(BuiltinZoomNumber), Tag::Int)
+            ? std::max(0, static_cast<int>((*tag)[std::string(BuiltinZoomNumber)]))
+            : 0;
+        outZoomNumber = (current + 1) % (std::numeric_limits<int>::max() - 1);
+        (*tag)[std::string(BuiltinZoomNumber)] = IntTag{outZoomNumber};
+    }
+
+    item.setUserData(std::move(tag));
+    commitSelectedGunItem(player, item, "scope-zoom");
     return true;
 }
 

@@ -16,6 +16,8 @@
 #include "client/gameplay/ClientShooter.h"
 #include "client/render/BulletHoles.h"
 #include "client/render/GunRenderer.h"
+#include "client/render/RuntimeParticles.h"
+#include "client/render/TaczBlockRenderer.h"
 #include "client/render/WorkbenchRenderer.h"
 #include "client/sound/GunSound.h"
 #include "client/ui/GunHud.h"
@@ -40,7 +42,9 @@ void invalidateCachesOnClientThread() {
     sound::clear();
     holes::clear();
     render::onPackReload();
+    render::releaseRuntimeParticles();
     workbenchrender::onPackReload();
+    blockrender::onPackReload();
     hud::onPackReload();
     recoil::requestClear();
     if (auto client = ll::service::getClientInstance()) {

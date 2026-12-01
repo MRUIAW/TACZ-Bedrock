@@ -47,11 +47,9 @@ inline bool isShellNode(std::string_view name) {
 // Bones that are hidden, or that a functional renderer replaces (its own cubes are then
 // never drawn), with no attachment installed.
 inline Visit gunVisibility(Bone const& bone, Bone const* parent, GunRenderState const& state) {
-    if (parent && parent->name == "attachment_adapter") {
-        if (!bone.name.empty()) {
-            for (auto const& adapter : state.adapterNodes) {
-                if (adapter == bone.name) return Visit::Draw;
-            }
+    if (parent && parent->name == "attachment_adapter" && !bone.name.empty()) {
+        for (auto const& adapter : state.adapterNodes) {
+            if (adapter == bone.name) return Visit::Draw;
         }
         return Visit::Hide;
     }

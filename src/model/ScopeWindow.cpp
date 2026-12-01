@@ -8,6 +8,23 @@
 namespace tacz::model::scope {
 namespace {
 constexpr double epsilon=1e-10;
+bool parsePositiveIndexSuffix(std::string_view suffix, int& outValue) {
+    if (suffix.empty()) return false;
+    int value = 0;
+    for (char c : suffix) {
+        if (c < '0' || c > '9') return false;
+        if (value > (std::numeric_limits<int>::max() - (c - '0')) / 10) return false;
+        value = value * 10 + (c - '0');
+    }
+    outValue = value;
+    return true;
+}
+struct PreparedMask {
+    Polygon const* polygon;
+    glm::dvec2 lo, hi;
+    std::vector<glm::dvec3> edges;
+    bool certified = true;
+};
 double cross(glm::dvec2 a,glm::dvec2 b) { return a.x*b.y-a.y*b.x; }
 double area(Polygon const& p) {
     double a=0;
@@ -103,16 +120,6 @@ Polygon projected(Face const& p) {
     for (auto const& v:p) out.emplace_back(v.clip.x/v.clip.w,v.clip.y/v.clip.w);
     return clean(std::move(out));
 }
-bool overlap(Polygon const& a,Polygon const& b) {
-    if (a.empty() || b.empty()) return false;
-    auto bounds=[](Polygon const& p) {
-        glm::dvec2 lo=p[0],hi=lo;
-        for (auto v:p) { lo=glm::min(lo,v); hi=glm::max(hi,v); }
-        return std::pair{lo,hi};
-    };
-    auto [al,ah]=bounds(a); auto [bl,bh]=bounds(b);
-    return al.x<bh.x && bl.x<ah.x && al.y<bh.y && bl.y<ah.y;
-}
 void emit(Face const& p,std::vector<Vertex>& out) {
     if (p.size()<3) return;
     for (size_t i=1;i+1<p.size();++i) {
@@ -140,6 +147,26 @@ Face face(std::span<Vertex const> q,glm::mat4 const& m) {
         p.push_back({v,c});
     }
     return p;
+}
+std::vector<PreparedMask> prepareMasks(Window const& window,
+    glm::dvec3 (*mkLine)(glm::dvec2, glm::dvec2),
+    Polygon (*mkClean)(Polygon),
+    double (*mkArea)(Polygon const&)) {
+    std::vector<PreparedMask> masks;
+    for (auto const& polygon : window) {
+        if (mkClean(polygon).empty()) continue;
+        PreparedMask mask{&polygon, polygon.front(), polygon.front(), {}};
+        for (size_t i = 0; i < polygon.size(); ++i) {
+            mask.lo = glm::min(mask.lo, polygon[i]);
+            mask.hi = glm::max(mask.hi, polygon[i]);
+            mask.edges.push_back(mkLine(polygon[i], polygon[(i + 1) % polygon.size()]));
+            mask.certified &= cross(polygon[(i + 1) % polygon.size()] - polygon[i],
+                polygon[(i + 2) % polygon.size()] - polygon[(i + 1) % polygon.size()]) >= 0;
+        }
+        mask.certified &= mkArea(polygon) > epsilon;
+        masks.push_back(std::move(mask));
+    }
+    return masks;
 }
 }
 Polygon intersect(Polygon subject,Polygon const& convex) {
@@ -213,25 +240,7 @@ Window intersect(Window const& w,Polygon const& convex) {
 }
 Cut subtract(std::span<Vertex const> quads,glm::mat4 const& m,Window const& window) {
     Cut result;
-    struct Mask {
-        Polygon const* polygon;
-        glm::dvec2 lo,hi;
-        std::vector<glm::dvec3> edges;
-        bool certified=true;
-    };
-    std::vector<Mask> masks;
-    for (auto const& polygon:window) {
-        if (clean(polygon).empty()) continue;
-        Mask mask{&polygon,polygon.front(),polygon.front(),{}};
-        for (size_t i=0;i<polygon.size();++i) {
-            mask.lo=glm::min(mask.lo,polygon[i]); mask.hi=glm::max(mask.hi,polygon[i]);
-            mask.edges.push_back(line(polygon[i],polygon[(i+1)%polygon.size()]));
-            mask.certified&=cross(polygon[(i+1)%polygon.size()]-polygon[i],
-                polygon[(i+2)%polygon.size()]-polygon[(i+1)%polygon.size()])>=0;
-        }
-        mask.certified&=area(polygon)>epsilon;
-        masks.push_back(std::move(mask));
-    }
+    auto masks = prepareMasks(window, &line, &clean, &area);
     for (size_t q=0;q+4<=quads.size();q+=4) for (auto indices:{std::array<size_t,3>{0,1,2},{0,2,3}}) {
         ++result.stats.triangles;
         std::array<Vertex,3> triangle{quads[q+indices[0]],quads[q+indices[1]],quads[q+indices[2]]};
@@ -300,6 +309,81 @@ Cut subtract(std::span<Vertex const> quads,glm::mat4 const& m,Window const& wind
     result.stats.output=(result.untouched.size()+result.clipped.size())/4;
     return result;
 }
+Cut clipInside(std::span<Vertex const> quads, glm::mat4 const& m, Window const& window) {
+    Cut result;
+    auto masks = prepareMasks(window, &line, &clean, &area);
+    if (masks.empty()) {
+        for (size_t q = 0; q + 4 <= quads.size(); q += 4) {
+            result.stats.triangles += 2;
+            result.affected.push_back(false);
+            result.affected.push_back(false);
+        }
+        return result;
+    }
+    for (size_t q = 0; q + 4 <= quads.size(); q += 4) for (auto indices : {std::array<size_t, 3>{0, 1, 2}, {0, 2, 3}}) {
+        ++result.stats.triangles;
+        std::array<Vertex, 3> triangle{quads[q + indices[0]], quads[q + indices[1]], quads[q + indices[2]]};
+        auto p = near(face(triangle, m));
+        auto projectedSource = projected(p);
+        if (projectedSource.empty()) {
+            result.affected.push_back(false);
+            continue;
+        }
+        struct Fragment { Face face; Polygon projection; };
+        std::vector<Fragment> remaining{{std::move(p), std::move(projectedSource)}};
+        size_t const beforeVertices = result.clipped.size();
+        for (auto const& cached : masks) {
+            auto const& mask = *cached.polygon;
+            std::vector<Fragment> nextRemaining;
+            nextRemaining.reserve(remaining.size() + 2);
+            for (auto& fragment : remaining) {
+                auto const& f = fragment.face;
+                auto const& fp = fragment.projection;
+                if (fp.empty()) continue;
+                auto lo = fp.front(), hi = lo;
+                for (auto v : fp) { lo = glm::min(lo, v); hi = glm::max(hi, v); }
+                if (!(lo.x < cached.hi.x && cached.lo.x < hi.x && lo.y < cached.hi.y && cached.lo.y < hi.y)) {
+                    nextRemaining.push_back(std::move(fragment));
+                    continue;
+                }
+                bool covered = cached.certified, separated = false;
+                if (cached.certified) for (auto l : cached.edges) {
+                    bool allOutside = true;
+                    for (auto v : fp) {
+                        double d = glm::dot(l, glm::dvec3(v, 1));
+                        covered &= d >= 0;
+                        allOutside &= d < 0;
+                    }
+                    if (allOutside) { separated = true; break; }
+                }
+                if (separated || (!covered && intersect(fp, mask).empty())) {
+                    nextRemaining.push_back(std::move(fragment));
+                    continue;
+                }
+                if (covered) {
+                    emit(f, result.clipped);
+                    continue;
+                }
+                auto inside = f;
+                for (size_t e = 0; e < mask.size() && !inside.empty(); ++e) {
+                    auto l = cached.edges[e];
+                    auto outside = edge(inside, l, false);
+                    auto outsideProj = projected(outside);
+                    if (!outsideProj.empty()) nextRemaining.push_back({std::move(outside), std::move(outsideProj)});
+                    inside = edge(inside, l, true);
+                }
+                if (!projected(inside).empty()) emit(inside, result.clipped);
+            }
+            remaining = std::move(nextRemaining);
+            if (remaining.empty()) break;
+        }
+        bool const emitted = result.clipped.size() > beforeVertices;
+        result.affected.push_back(emitted);
+        if (emitted) ++result.stats.intersecting;
+    }
+    result.stats.output = result.clipped.size() / 4;
+    return result;
+}
 bool disjoint(std::span<Vertex const> vertices,glm::mat4 const& matrix,Window const& window) {
     if (vertices.empty()) return true;
     glm::dvec2 lo(std::numeric_limits<double>::infinity()),hi(-std::numeric_limits<double>::infinity());
@@ -334,23 +418,136 @@ bool reusable(Batch const& a,Batch const& b) {
     }
     return true;
 }
-Part part(GeoModel const& model,int bone) {
-    for (int i=bone;i>=0;i=model.bones[i].parent) {
-        auto const& n=model.bones[i].name;
-        if (n=="division" || n.starts_with("scope_view") || n.starts_with("laser_beam")) return Part::Hidden;
-        if (n=="ocular_ring") return Part::Ring;
-        if (n=="ocular") return Part::Ocular;
-        if (n=="scope_body") return Part::Body;
+std::optional<ParsedOcular> parseOcularBoneName(std::string_view name) {
+    bool isScope = false;
+    std::string_view rest;
+    if (name.starts_with("ocular_scope")) {
+        isScope = true;
+        rest = name.substr(std::string_view("ocular_scope").size());
+    } else if (name.starts_with("ocular_sight")) {
+        rest = name.substr(std::string_view("ocular_sight").size());
+    } else if (name.starts_with("ocular")) {
+        rest = name.substr(std::string_view("ocular").size());
+    } else {
+        return std::nullopt;
+    }
+    if (rest.empty()) return ParsedOcular{1, isScope};
+    if (!rest.starts_with('_')) return std::nullopt;
+    int num = 0;
+    if (!parsePositiveIndexSuffix(rest.substr(1), num)) return std::nullopt;
+    return ParsedOcular{num, isScope};
+}
+
+std::optional<int> parseDivisionBoneName(std::string_view name) {
+    if (!name.starts_with("division")) return std::nullopt;
+    auto rest = name.substr(std::string_view("division").size());
+    if (rest.empty()) return 0;
+    if (!rest.starts_with('_')) return std::nullopt;
+    int num = 0;
+    if (!parsePositiveIndexSuffix(rest.substr(1), num) || num <= 0) return std::nullopt;
+    return num - 1;
+}
+
+std::vector<OcularEntry> collectOculars(GeoModel const& model) {
+    std::vector<OcularEntry> out;
+    for (int i = 0; i < static_cast<int>(model.bones.size()); ++i) {
+        if (auto parsed = parseOcularBoneName(model.bones[i].name)) {
+            out.push_back({i, parsed->order, 0, parsed->isScopeOcular});
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](OcularEntry const& a, OcularEntry const& b) {
+        return a.order < b.order;
+    });
+    for (int slot = 0; slot < static_cast<int>(out.size()); ++slot) {
+        out[slot].slot = slot;
+    }
+    return out;
+}
+
+std::optional<int> ocularSlot(GeoModel const& model, std::vector<OcularEntry> const& oculars, int bone) {
+    for (int i = bone; i >= 0; i = model.bones[i].parent) {
+        for (auto const& entry : oculars) {
+            if (entry.bone == i) return entry.slot;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<int> divisionSlot(GeoModel const& model, int bone) {
+    for (int i = bone; i >= 0; i = model.bones[i].parent) {
+        if (auto slot = parseDivisionBoneName(model.bones[i].name)) return slot;
+    }
+    return std::nullopt;
+}
+
+bool isIlluminatedBone(GeoModel const& model, int bone) {
+    auto containsIlluminated = [](std::string_view s) {
+        constexpr std::string_view target = "illuminated";
+        if (s.size() < target.size()) return false;
+        for (size_t i = 0; i + target.size() <= s.size(); ++i) {
+            bool match = true;
+            for (size_t k = 0; k < target.size(); ++k) {
+                char c = s[i + k];
+                if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+                if (c != target[k]) { match = false; break; }
+            }
+            if (match) return true;
+        }
+        return false;
+    };
+    for (int i = bone; i >= 0; i = model.bones[i].parent) {
+        if (model.bones[i].illuminated || containsIlluminated(model.bones[i].name)) return true;
+    }
+    return false;
+}
+
+Part part(GeoModel const& model, int bone) {
+    for (int i = bone; i >= 0; i = model.bones[i].parent) {
+        auto const& n = model.bones[i].name;
+        if (n.starts_with("scope_view") || n.starts_with("laser_beam")) return Part::Hidden;
+    }
+    for (int i = bone; i >= 0; i = model.bones[i].parent) {
+        auto const& n = model.bones[i].name;
+        if (n == "ocular_ring") return Part::Ring;
+        if (parseOcularBoneName(n).has_value()) return Part::Ocular;
+        if (parseDivisionBoneName(n).has_value()) return Part::Division;
+        if (n == "scope_body") return Part::Body;
     }
     return Part::Physical;
 }
 Visit acogVisibility(Bone const& b,Bone const*) {
     auto n=std::string_view(b.name);
-    return n.starts_with("scope_view") || n.starts_with("division") || n.starts_with("laser_beam") ? Visit::Hide : Visit::Draw;
+    return n.starts_with("scope_view") || n.starts_with("laser_beam") ? Visit::Hide : Visit::Draw;
 }
-glm::mat4 aimInverse(GeoModel const& gun,GeoModel const& attachment,std::optional<std::array<float, 3>> const& mountOffset) {
+int scopeViewBoneForIndex(GeoModel const& attachment, int desired1Based) {
+    int const desired = std::max(1, desired1Based);
+    if (desired > 1) {
+        if (int idx = attachment.find("scope_view_" + std::to_string(desired)); idx >= 0) return idx;
+    }
+    if (int idx = attachment.find("scope_view"); idx >= 0) return idx;
+    if (int idx = attachment.find("scope_view_2"); idx >= 0) return idx;
+    return -1;
+}
+int scopeViewBone(GeoModel const& attachment, std::optional<std::vector<int>> const& views, int zoomNumber) {
+    int desired = 1;
+    if (views && !views->empty()) {
+        int const safeZoom = zoomNumber >= 0 ? zoomNumber : 0;
+        desired = std::max(1, (*views)[static_cast<size_t>(safeZoom) % views->size()]);
+    }
+    return scopeViewBoneForIndex(attachment, desired);
+}
+glm::mat4 aimInverseForView(GeoModel const& gun, GeoModel const& attachment,
+    std::optional<std::array<float, 3>> const& mountOffset, int desired1Based) {
     // positioningInverse handles each independent root's 24-pixel offset.
-    return glm::translate(positioningInverse(attachment,attachment.path(attachment.find("scope_view"))),
+    int const viewBone = scopeViewBoneForIndex(attachment, desired1Based);
+    return glm::translate(positioningInverse(attachment, attachment.path(viewBone)),
+        -attachmentMountOffset(mountOffset))
+        * positioningInverse(gun, gun.path(gun.find("scope_pos")));
+}
+glm::mat4 aimInverse(GeoModel const& gun,GeoModel const& attachment,std::optional<std::array<float, 3>> const& mountOffset,
+    std::optional<std::vector<int>> const& views, int zoomNumber) {
+    int const viewBone = scopeViewBone(attachment, views, zoomNumber);
+    return glm::translate(positioningInverse(attachment,attachment.path(viewBone)),
         -attachmentMountOffset(mountOffset))
         *positioningInverse(gun,gun.path(gun.find("scope_pos")));
 }

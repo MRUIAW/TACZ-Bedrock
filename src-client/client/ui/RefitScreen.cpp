@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <vector>
 #include "ll/api/event/EventBus.h"
@@ -14,8 +15,8 @@
 #include "ll/api/event/input/KeyInputEvent.h"
 #include "ll/api/event/input/MouseInputEvent.h"
 #include "ll/api/event/render/UIRenderEvent.h"
-#include "ll/api/input/KeyRegistry.h"
 #include "ll/api/service/TargetedBedrock.h"
+#include "ll/api/thread/ClientThreadExecutor.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/game/IMinecraftGame.h"
 #include "mc/client/gui/CaretMeasureData.h"
@@ -29,19 +30,23 @@
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
 #include "mc/deps/core/string/HashedString.h"
+#include "mc/deps/input/HIDController.h"
 #include "mc/deps/input/MouseAction.h"
+#include "mc/deps/nbt/ByteTag.h"
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/locale/I18n.h"
 #include "mc/locale/Localization.h"
 #include "mc/world/actor/player/Inventory.h"
 #include "mc/world/item/ItemStack.h"
 #include "client/gameplay/ClientShooter.h"
-#include "client/ui/ActionBar.h"
 #include "client/ui/GunDiagram.h"
 #include "client/ui/GunHud.h"
 #include "client/ui/ModalScene.h"
 #include "client/ui/RefitButtons.h"
 #include "client/ui/RefitSounds.h"
+#include "config/RuntimeConfig.h"
+#include "gun/UnloadKey.h"
+#include <Windows.h>
 #include "client/ui/UiImages.h"
 #include "gun/AttachmentCommand.h"
 #include "gun/AttachmentInstall.h"
@@ -54,6 +59,7 @@
 #include "nbt/GunItem.h"
 #include "nbt/PackItem.h"
 #include "net/RefitPackets.h"
+#include "pack/BuiltInAttachments.h"
 #include "pack/ItemTooltip.h"
 #include "pack/PackItems.h"
 
@@ -115,10 +121,9 @@ bool renderDrawAll = false;
 constexpr int RenderFallbackMinCalls = 30;
 
 struct Stats {
-    int opens = 0, closes = 0, keyDowns = 0, installs = 0, unloads = 0, timeouts = 0;
+    int opens = 0, closes = 0, installs = 0, unloads = 0, timeouts = 0;
     int results[5] = {};
-    bool keyRegistered = false;
-    std::string keyName, lastExit = "none";
+    std::string lastExit = "none";
 } stats;
 
 ll::event::ListenerPtr listeners[4];
@@ -182,15 +187,16 @@ std::string slotLabel(int index, std::string const& locale) {
 }
 
 pack::AttachmentRichTooltip const& attachmentTooltipLines(std::string const& id, std::string const& locale,
-    std::optional<int> laserColor, std::vector<std::string> const& lore) {
+    std::optional<int> laserColor, std::vector<std::string> const& lore, bool builtinSuffix) {
     static std::string cachedId, cachedLocale;
     static uint64_t cachedGeneration = 0;
     static std::optional<int> cachedLaser;
     static std::vector<std::string> cachedLore;
+    static bool cachedBuiltinSuffix = false;
     static pack::AttachmentRichTooltip tooltip;
     auto const& packs = TaczMod::getInstance().gunPacks();
     if (cachedId == id && cachedLocale == locale && cachedGeneration == packs.generation()
-        && cachedLaser == laserColor && cachedLore == lore) return tooltip;
+        && cachedLaser == laserColor && cachedLore == lore && cachedBuiltinSuffix == builtinSuffix) return tooltip;
     pack::AttachmentRichTooltip next;
     if (auto parsed = pack::ResourceId::parse(id)) {
         pack::TooltipState state;
@@ -198,12 +204,22 @@ pack::AttachmentRichTooltip const& attachmentTooltipLines(std::string const& id,
         next = pack::buildAttachmentTooltip(packs, *parsed, locale, state, {}, lore);
     }
     if (next.upperLines.empty()) next.upperLines.push_back(id);
+    if (builtinSuffix && !next.upperLines.empty()) {
+        std::string suffix = tr("gui.tacz.refit.builtin_suffix", locale);
+        auto& line = next.upperLines.front();
+        if (line.size() >= 3 && line.compare(line.size() - 3, 3, "§r") == 0) {
+            line.insert(line.size() - 3, suffix);
+        } else {
+            line += suffix;
+        }
+    }
     tooltip = std::move(next);
     cachedId = id;
     cachedLocale = locale;
     cachedGeneration = packs.generation();
     cachedLaser = laserColor;
     cachedLore = lore;
+    cachedBuiltinSuffix = builtinSuffix;
     return tooltip;
 }
 
@@ -221,7 +237,7 @@ bool attachmentLocked(ItemStack const& stack) {
 struct View {
     nbt::GunItemState state;
     pack::GunEntry const* entry = nullptr;
-    std::array<bool, mdl::SlotCount> allowed{}, installed{};
+    std::array<bool, mdl::SlotCount> allowed{}, installed{}, installedVirtual{}, installedBuiltin{};
     std::array<std::string, mdl::SlotCount> installedName, installedIcon, installedId;
     std::string gunName;
     std::vector<mdl::InventoryEntry> list;
@@ -240,7 +256,7 @@ void refreshInventory(Player& player, View const& view, std::string const& local
     auto signature = gunId + "|" + locale + "|" + std::to_string(packs.generation()) + "|" + std::to_string(gunSlot);
     for (size_t slot = 0; slot < gun::RenderAttachmentSlots; ++slot) {
         auto adapter = gun::adapter::selectedFor(gunId, gun::AttachmentTypes[slot].constant, read, packs.ruleTags(), packs.adapterRules());
-        signature += "|" + adapter.value_or("");
+        signature += "|" + adapter.value_or("") + ":" + view.installedId[slot];
     }
     auto& inventory = player.getInventory();
     int size = std::min(inventory.getContainerSize(), proto::MaxInventorySlot + 1);
@@ -256,6 +272,7 @@ void refreshInventory(Player& player, View const& view, std::string const& local
     cache.signature = std::move(signature);
     cache.all.clear();
     auto adapterAllow = gun::adapter::makeAdapterAllow(read, packs.ruleTags(), packs.adapterRules());
+    std::array<std::set<std::string>, gun::RenderAttachmentSlots> displayedBySlot;
     for (auto const& item : raw) {
         auto const* attachment = packs.attachment(item.id);
         if (!attachment) continue;
@@ -266,12 +283,51 @@ void refreshInventory(Player& player, View const& view, std::string const& local
         entry.isAttachment = !type.empty();
         entry.allowed = entry.isAttachment && gun::allowAttachment(gunId, item.id.toString(), type, packs.ruleTags(),
             &view.entry->data.allowAttachmentTypes, adapterAllow);
+        entry.builtinOem = attachment->index.builtinAttachment;
         entry.type = std::move(type);
         entry.sort = attachment->index.sort;
         entry.id = item.id.toString();
         entry.name = pack::itemName(packs, pack::ItemIdentity{pack::ItemKind::Attachment, item.id}, locale);
         entry.icon = pack::itemIcon(packs, pack::ItemIdentity{pack::ItemKind::Attachment, item.id}).value_or("");
+        if (entry.allowed) {
+            if (auto idx = proto::typeIndex(entry.type)) {
+                displayedBySlot[static_cast<size_t>(*idx)].insert(entry.id);
+            }
+        }
         cache.all.push_back(std::move(entry));
+    }
+    for (size_t slot = 0; slot < gun::RenderAttachmentSlots; ++slot) {
+        auto const& spec = view.entry->data.builtInAttachments[slot];
+        auto const typeConst = gun::AttachmentTypes[slot].constant;
+        if (!spec || !gun::allowAttachmentType(&view.entry->data.allowAttachmentTypes, typeConst)) continue;
+        std::set<std::string> seenVirtual;
+        for (auto const& candId : spec->attachments) {
+            std::string const candStr = candId.toString();
+            if (!seenVirtual.insert(candStr).second) continue;
+            if (candStr == view.installedId[slot] || displayedBySlot[slot].contains(candStr)) continue;
+            if (!pack::shouldShowVirtualOemIcon(view.entry->data, candId, slot)) continue;
+            auto const* attachment = packs.attachment(candId);
+            if (!attachment) continue;
+            auto type = gun::attachmentCommandType(attachment->index.type).value_or("");
+            if (type != typeConst) continue;
+            if (!gun::allowAttachment(gunId, candStr, type, packs.ruleTags(),
+                    &view.entry->data.allowAttachmentTypes, adapterAllow)) {
+                continue;
+            }
+            mdl::InventoryEntry entry;
+            entry.slot = -1;
+            entry.count = 1;
+            entry.isAttachment = true;
+            entry.type = std::move(type);
+            entry.allowed = true;
+            entry.sort = attachment->index.sort;
+            entry.virtualOem = true;
+            entry.builtinOem = attachment->index.builtinAttachment;
+            entry.id = candStr;
+            entry.name = pack::itemName(packs, pack::ItemIdentity{pack::ItemKind::Attachment, candId}, locale);
+            entry.icon = pack::itemIcon(packs, pack::ItemIdentity{pack::ItemKind::Attachment, candId}).value_or("");
+            cache.all.push_back(std::move(entry));
+        }
     }
 }
 
@@ -285,13 +341,28 @@ std::optional<View> readView(Player& player, std::string const& locale) {
     view.state = std::move(*state);
     view.entry = entry;
     view.gunName = pack::itemName(packs, pack::ItemIdentity{pack::ItemKind::Gun, view.state.gunId}, locale);
+    auto const* root = player.getSelectedItem().mUserData.get();
     for (int i = 0; i < mdl::SlotCount; ++i) {
         auto const& id = view.state.attachments[static_cast<size_t>(i)];
-        view.allowed[i] = gun::allowAttachmentType(&entry->data.allowAttachmentTypes, gun::AttachmentTypes[static_cast<size_t>(i)].constant);
+        auto const typeConst = gun::AttachmentTypes[static_cast<size_t>(i)].constant;
+        view.allowed[i] = gun::allowAttachmentType(&entry->data.allowAttachmentTypes, typeConst);
         view.installed[i] = view.allowed[i] && !emptyAttachment(id);
         if (!view.installed[i]) continue;
         view.installedId[static_cast<size_t>(i)] = id;
+        if (root) {
+            auto const key = "Attachment" + std::string(typeConst);
+            if (root->contains(key, Tag::Compound)) {
+                auto const& installed = (*root)[key].get<CompoundTag>();
+                if (installed.contains("tag", Tag::Compound)) {
+                    auto const& tag = installed["tag"].get<CompoundTag>();
+                    view.installedVirtual[static_cast<size_t>(i)] = tag.contains("VirtualOemAttachment", Tag::Byte)
+                        && static_cast<schar>(tag["VirtualOemAttachment"]) != 0;
+                }
+            }
+        }
         auto parsed = pack::ResourceId::parse(id);
+        auto const* attEntry = parsed ? packs.attachment(*parsed) : nullptr;
+        view.installedBuiltin[static_cast<size_t>(i)] = attEntry && attEntry->index.builtinAttachment;
         view.installedName[static_cast<size_t>(i)] = parsed
             ? pack::itemName(packs, pack::ItemIdentity{pack::ItemKind::Attachment, *parsed}, locale) : id;
         if (parsed) view.installedIcon[static_cast<size_t>(i)] = pack::itemIcon(packs, pack::ItemIdentity{pack::ItemKind::Attachment, *parsed}).value_or("");
@@ -311,7 +382,7 @@ bool dispatch(LocalPlayer& player, Make make, std::string const&) {
     sequence = request.sequence;
     pendingAt = Clock::now();
     message.clear();
-    if (request.kind == proto::Kind::Install) ++stats.installs;
+    if (request.kind == proto::Kind::Install || request.kind == proto::Kind::InstallVirtual) ++stats.installs;
     else if (request.kind == proto::Kind::Unload) ++stats.unloads;
     net::RefitRequestPacket{std::move(request)}.sendToServer();
     return true;
@@ -343,7 +414,7 @@ void uploadColors(LocalPlayer* player, bool all) {
     }
 }
 
-void consumeResults(LocalPlayer& player, std::string const& locale) {
+void consumeResults(LocalPlayer&, std::string const& locale) {
     std::vector<proto::Result> results;
     { std::lock_guard lock(inboxMutex); results.swap(inbox); }
     for (auto const& result : results) {
@@ -354,7 +425,7 @@ void consumeResults(LocalPlayer& player, std::string const& locale) {
         case proto::Status::NoSpace: {
             auto text = tr("gui.tacz.gun_refit.unload.no_space", locale);
             setMessage(text);
-            ui::showActionBar(player, text);
+            hud::showToast(text);
             break;
         }
         case proto::Status::Refused:
@@ -465,13 +536,22 @@ void render(ll::event::UIRenderEvent& event) {
         }
         case mdl::HitKind::Unload:
             if (enabled && send(*player, *data, proto::Kind::Unload, target.index, locale)
-                && model::refitsounds::uninstallPlays(data->installed[static_cast<size_t>(target.index)], hasFreeSlot(*player), false))
+                && model::refitsounds::uninstallPlays(data->installed[static_cast<size_t>(target.index)], hasFreeSlot(*player),
+                    data->installedVirtual[static_cast<size_t>(target.index)]))
                 sounds::attachment(data->installedId[static_cast<size_t>(target.index)], sounds::Refit::Uninstall);
             break;
         case mdl::HitKind::Entry: {
             auto const& item = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + target.index)];
             // Java plays the install sound when the request leaves, before the server answers; a refusal does not undo it.
-            if (enabled && send(*player, *data, proto::Kind::Install, item.slot, locale)) sounds::attachment(item.id, sounds::Refit::Install);
+            if (enabled) {
+                bool sent = item.virtualOem
+                    ? dispatch(*player, [&](uint64_t next) {
+                          return proto::installVirtualRequest(next, player->getSelectedItemSlot(),
+                              data->state.gunId.toString(), selected, item.id);
+                      }, locale)
+                    : send(*player, *data, proto::Kind::Install, item.slot, locale);
+                if (sent) sounds::attachment(item.id, sounds::Refit::Install);
+            }
             break;
         }
         case mdl::HitKind::PageUp: --page; break;
@@ -598,21 +678,26 @@ void render(ll::event::UIRenderEvent& event) {
     std::string attachmentId;
     std::optional<int> tipLaserColor;
     std::vector<std::string> tipLore;
+    bool tipBuiltin = false;
     if (hover.kind == mdl::HitKind::Unload) tip.push_back(tr("tooltip.tacz.refit.unload", locale));
     else if (hover.kind == mdl::HitKind::Entry) {
         auto const& entry = data->list[static_cast<size_t>(mdl::pageBegin(page, total) + hover.index)];
         attachmentId = entry.id;
-        auto const& stack = player->getInventory().getItem(entry.slot);
-        gun::NbtReader read = [&](std::vector<std::string> const& path, std::string const& key, int mode) {
-            return nbt::readNbt(stack.mUserData.get(), path, key, mode);
-        };
-        tipLaserColor = gun::laser::stored(read, "");
-        tipLore = stack.getCustomLore();
+        tipBuiltin = entry.builtinOem;
+        if (!entry.virtualOem && entry.slot >= 0) {
+            auto const& stack = player->getInventory().getItem(entry.slot);
+            gun::NbtReader read = [&](std::vector<std::string> const& path, std::string const& key, int mode) {
+                return nbt::readNbt(stack.mUserData.get(), path, key, mode);
+            };
+            tipLaserColor = gun::laser::stored(read, "");
+            tipLore = stack.getCustomLore();
+        }
     }
     else if (hover.kind == mdl::HitKind::PageUp) tip.push_back(tr("gui.tacz.refit.page_up", locale));
     else if (hover.kind == mdl::HitKind::PageDown) tip.push_back(tr("gui.tacz.refit.page_down", locale));
     else if (hoverSlot >= 0 && data->installed[static_cast<size_t>(hoverSlot)]) {
         attachmentId = data->installedId[static_cast<size_t>(hoverSlot)];
+        tipBuiltin = data->installedBuiltin[static_cast<size_t>(hoverSlot)];
         auto const type = gun::AttachmentTypes[static_cast<size_t>(hoverSlot)].constant;
         auto const* root = player->getSelectedItem().mUserData.get();
         gun::NbtReader read = [&](std::vector<std::string> const& path, std::string const& key, int mode) {
@@ -635,7 +720,7 @@ void render(ll::event::UIRenderEvent& event) {
         }
     }
     if (!attachmentId.empty()) {
-        auto const& attachment = attachmentTooltipLines(attachmentId, locale, tipLaserColor, tipLore);
+        auto const& attachment = attachmentTooltipLines(attachmentId, locale, tipLaserColor, tipLore, tipBuiltin);
         hud::drawAttachmentTooltip(context, font, attachment, pointer.x, pointer.y, size.x, size.y, 1, attachmentId,
             shooter::tooltipShiftHeld(), hud::TooltipSurface::Refit);
         return;
@@ -712,26 +797,10 @@ std::string status() {
         + " unloads=" + std::to_string(stats.unloads) + " timeouts=" + std::to_string(stats.timeouts);
 }
 
-void load() {
-    try {
-        auto& key = ll::input::KeyRegistry::getInstance().getOrCreateKey("tacz_refit", {'Z'});
-        key.registerButtonDownHandler([](FocusImpact focus, IClientInstance& current) {
-            ++stats.keyDowns;
-            logger().info("[refit] key down n={} focus={} screen={}", stats.keyDowns, static_cast<int>(focus), current.getScreenName());
-            open(current);
-        });
-        stats.keyRegistered = true;
-        stats.keyName = key.getFullName();
-    } catch (...) { stats.keyRegistered = false; }
-    logger().info("[refit] key at load: registered={} name={} default=Z", stats.keyRegistered, stats.keyName);
-}
-
 void enable() {
     auto& bus = ll::event::EventBus::getInstance();
 
-    auto& registry = ll::input::KeyRegistry::getInstance();
-    logger().info("[refit] key at enable: registered={} hasKey={} registeredKeys={} hooksReady={}",
-        stats.keyRegistered, registry.hasKey("tacz_refit"), registry.getRegisteredKeys().size(), modal::ready());
+    logger().info("[refit] enabled hooksReady={}", modal::ready());
 
     listeners[0] = bus.emplaceListener<ll::event::BeforeUIRenderEvent>([](ll::event::BeforeUIRenderEvent& event) {
         std::lock_guard lock(mutex);
@@ -777,16 +846,40 @@ void enable() {
     });
 
     listeners[2] = bus.emplaceListener<ll::event::input::KeyInputEvent>([](ll::event::input::KeyInputEvent& event) {
-        std::lock_guard lock(mutex);
-        if (!ownsTop()) return;
-        if (event.isDown() && event.keyCode() == 0x1B) {
-            event.cancel();
-            if (closing) return;
-            pendingEscape = true;
-            closing = true;
-            model::refitview::controller().setOpen(false);
-            modal::scheduleClose(*client, scene.get());
+        {
+            std::lock_guard lock(mutex);
+            if (ownsTop()) {
+                auto held = [](int code) { return (GetKeyState(code) & 0x8000) != 0; };
+                unsigned modifiers = (held(VK_LMENU) || held(VK_RMENU) ? gun::unload::Alt : 0)
+                    | (held(VK_LCONTROL) || held(VK_RCONTROL) ? gun::unload::Ctrl : 0)
+                    | (held(VK_LSHIFT) || held(VK_RSHIFT) ? gun::unload::Shift : 0);
+                auto const rf = gun::unload::parseKey(config::clientConfig().refitKey);
+                bool const closePressed = event.isDown()
+                    && (event.keyCode() == 0x1B || (rf && rf->matches(event.keyCode(), modifiers)));
+                if (closePressed) {
+                    event.cancel();
+                    if (closing) return;
+                    pendingEscape = true;
+                    closing = true;
+                    model::refitview::controller().setOpen(false);
+                    modal::scheduleClose(*client, scene.get());
+                }
+                return;
+            }
         }
+        if (!event.isDown() || event.controller().mTextboxIsFocused || modal::isOpen() || !shooter::inGameplay()) return;
+        auto parsed = gun::unload::parseKey(config::clientConfig().refitKey);
+        if (!parsed) return;
+        auto held = [](int code) { return (GetKeyState(code) & 0x8000) != 0; };
+        unsigned mods = (held(VK_LMENU) || held(VK_RMENU) ? gun::unload::Alt : 0)
+            | (held(VK_LCONTROL) || held(VK_RCONTROL) ? gun::unload::Ctrl : 0)
+            | (held(VK_LSHIFT) || held(VK_RSHIFT) ? gun::unload::Shift : 0);
+        if (!parsed->matches(event.keyCode(), mods)) return;
+        event.cancel();
+        ll::thread::ClientThreadExecutor::getDefault().execute([] {
+            if (modal::isOpen() || !shooter::inGameplay()) return;
+            if (auto ci = ll::service::getClientInstance()) open(*ci);
+        });
     });
 
     listeners[3] = bus.emplaceListener<ll::event::ClientExitLevelEvent>([](auto&) {

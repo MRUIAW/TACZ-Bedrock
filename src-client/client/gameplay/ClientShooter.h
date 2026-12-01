@@ -5,6 +5,7 @@
 #include <string>
 
 #include "gun/Reload.h"
+#include "gun/InteractKey.h"
 #include "pack/GunData.h"
 #include "gun/HeatRules.h"
 #include "pack/ResourceId.h"
@@ -24,9 +25,19 @@ namespace tacz::client::shooter {
 // Zero outside ClientJoinLevelEvent..ClientExitLevelEvent; changes on every rejoin.
 uint64_t worldToken();
 bool ownsClient(IClientInstance const* client); // cached identity only, no native service access
+bool inGameplay();
 void configureUnloadKey(std::string const& text);
 void configureMeleeKey(std::string const& text);
 void configureCrawlKey(std::string const& text);
+void configureInteract(gun::interact::InteractConfig const& cfg);
+gun::interact::InteractConfig interactConfig();
+
+struct InteractTarget {
+    bool                              valid       = false;
+    bool                              isWorkbench = false;
+    gun::interact::InteractTargetKind kind        = gun::interact::InteractTargetKind::None;
+};
+InteractTarget currentInteractTarget();
 void inputFocusLost();
 bool tooltipShiftHeld(); // physical key state, foreground process + active world guarded
 // The refit screen's S button: switches the held gun's fire mode at the next frame, like G but also while the
@@ -40,9 +51,10 @@ void carriedItemSent(IClientInstance const* client);
 void enable();
 void disable();
 
-// Thread-safe projections of the local-player synced view, reset at world end.
+// Thread-safe projections of the local-player and remote-player synced views, reset at world end.
 gun::ReloadStateType reloadState();
 float syncedAimingProgress();
+float syncedAimingProgress(uint64_t runtimeId);
 bool syncedIsAiming();
 gun::HeatState syncedHeat(pack::ResourceId const& gun, int slot, gun::HeatState fallback = {});
 

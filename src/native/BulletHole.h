@@ -11,8 +11,9 @@ inline bool holeTarget(Block const& block) {
 #ifdef TACZ_SERVER
     // Keep TargetBlock::$vftable() client-only; server matches the block type name while
     // TargetBlock's full class definition stays available on both Client and Server builds.
-    return block.getTypeName()=="minecraft:target";
+    return block.getTypeName()=="minecraft:target" || block.getTypeName()=="tacz:target";
 #else
+    if (block.getTypeName()=="tacz:target") return true;
     // Typed native class identity; no block-name/namespace special case or RVA.
     void** table=nullptr;
     auto const& type=block.getBlockType();

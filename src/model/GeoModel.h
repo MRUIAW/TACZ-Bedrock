@@ -58,7 +58,8 @@ struct GeoModel {
 };
 
 // Parses a geometry file (format_version 1.12.0 or newer). Throws ModelError.
-GeoModel parseGeoModel(nlohmann::json const& json);
+bool isOcularBoneName(std::string_view name);
+GeoModel parseGeoModel(nlohmann::json const& json, float ocularExtraInflate = 0.0f);
 
 // BedrockPart.translateAndRotateAndScale at rest: T(pivot / 16) * Rz * Ry * Rx.
 glm::mat4 partTransform(Bone const& bone, animation::BonePose const* pose = nullptr);

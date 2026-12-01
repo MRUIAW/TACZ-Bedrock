@@ -135,14 +135,15 @@ TEST_CASE("computeAttachmentGridLayout handles 0, 1..15, 16, and 17 gun counts")
         for (float const textMaxWidth : {12.f, 128.f, 300.f}) {
             CAPTURE(textMaxWidth);
             auto const grid = tip::computeAttachmentGridLayout(textMaxWidth, 10.f, 4, 2, 0);
-            float const expectedBannerY = 4.f * 10.f + 3.f;
+            float const expectedBannerY = 4.f * 10.f + tip::TitleGap + 3.f;
             float const expectedIconsY = expectedBannerY + 11.f + 4.f;
+            float const expectedLowerY = expectedIconsY + tip::ExpandedFooterGap;
             checkGridLayout(grid, {
                 .contentWidth = textMaxWidth,
-                .contentHeight = expectedIconsY + 2.f * 10.f,
+                .contentHeight = expectedLowerY + 2.f * 10.f,
                 .bannerY = expectedBannerY,
                 .iconsY = expectedIconsY,
-                .lowerTextY = expectedIconsY,
+                .lowerTextY = expectedLowerY,
             });
         }
     }
@@ -151,10 +152,10 @@ TEST_CASE("computeAttachmentGridLayout handles 0, 1..15, 16, and 17 gun counts")
         auto const fiveNarrow = tip::computeAttachmentGridLayout(60.f, 10.f, 3, 1, 5);
         checkGridLayout(fiveNarrow, {
             .contentWidth = 84.f,
-            .contentHeight = (33.f + 15.f + 16.f + 6.f) + 10.f,
-            .bannerY = 33.f,
-            .iconsY = 48.f,
-            .lowerTextY = 70.f,
+            .contentHeight = (35.f + 15.f + 16.f + 6.f) + 10.f,
+            .bannerY = 35.f,
+            .iconsY = 50.f,
+            .lowerTextY = 72.f,
         });
 
         auto const fiveWide = tip::computeAttachmentGridLayout(140.f, 10.f, 3, 1, 5);
@@ -168,8 +169,8 @@ TEST_CASE("computeAttachmentGridLayout handles 0, 1..15, 16, and 17 gun counts")
             auto const wide = tip::computeAttachmentGridLayout(275.f, 10.f, 2, 1, gunCount);
             CHECK(narrow.contentWidth == std::max(18.f, minGridWidth));
             CHECK(wide.contentWidth == 275.f);
-            CHECK(narrow.bannerY == 23.f);
-            CHECK(narrow.iconsY == 38.f);
+            CHECK(narrow.bannerY == 25.f);
+            CHECK(narrow.iconsY == 40.f);
             CHECK(narrow.lowerTextY == narrow.iconsY + 16.f + 6.f);
             CHECK(narrow.contentHeight == narrow.lowerTextY + 10.f);
         }
@@ -179,10 +180,10 @@ TEST_CASE("computeAttachmentGridLayout handles 0, 1..15, 16, and 17 gun counts")
         auto const narrow = tip::computeAttachmentGridLayout(120.f, 10.f, 4, 1, 16);
         checkGridLayout(narrow, {
             .contentWidth = 260.f,
-            .contentHeight = 90.f,
-            .bannerY = 43.f,
-            .iconsY = 58.f,
-            .lowerTextY = 80.f,
+            .contentHeight = 92.f,
+            .bannerY = 45.f,
+            .iconsY = 60.f,
+            .lowerTextY = 82.f,
         });
 
         auto const wide = tip::computeAttachmentGridLayout(290.f, 10.f, 4, 1, 16);
@@ -194,10 +195,10 @@ TEST_CASE("computeAttachmentGridLayout handles 0, 1..15, 16, and 17 gun counts")
         auto const narrow = tip::computeAttachmentGridLayout(120.f, 10.f, 4, 1, 17);
         checkGridLayout(narrow, {
             .contentWidth = 260.f,
-            .contentHeight = 108.f,
-            .bannerY = 43.f,
-            .iconsY = 58.f,
-            .lowerTextY = 58.f + 18.f + 16.f + 6.f,
+            .contentHeight = 110.f,
+            .bannerY = 45.f,
+            .iconsY = 60.f,
+            .lowerTextY = 60.f + 18.f + 16.f + 6.f,
         });
 
         auto const wide = tip::computeAttachmentGridLayout(312.f, 10.f, 4, 1, 17);
@@ -211,30 +212,30 @@ TEST_CASE("computeAttachmentGridLayout handles 0, 1..15, 16, and 17 gun counts")
     }
 }
 
-TEST_CASE("ccrp:laser_peq15 219-gun grid fits at scale 1 inside a 640x346 viewport") {
+TEST_CASE("ccrp:laser_peq15 219-gun grid fits at scale 1 inside a 640x356 viewport") {
     auto const grid = tip::computeAttachmentGridLayout(120.f, 10.f, 5, 1, 219);
     checkGridLayout(grid, {
         .contentWidth = 260.f,
-        .contentHeight = 334.f,
-        .bannerY = 53.f,
-        .iconsY = 68.f,
-        .lowerTextY = 324.f,
+        .contentHeight = 336.f,
+        .bannerY = 55.f,
+        .iconsY = 70.f,
+        .lowerTextY = 326.f,
     });
 
     for (auto const [cursorX, cursorY] : {std::pair{180.f, 160.f}, std::pair{520.f, 320.f}, std::pair{20.f, 10.f}}) {
         CAPTURE(cursorX);
         CAPTURE(cursorY);
-        auto const box = tip::computeTooltipLayout(cursorX, cursorY, grid.contentWidth, grid.contentHeight, 640.f, 346.f);
+        auto const box = tip::computeTooltipLayout(cursorX, cursorY, grid.contentWidth, grid.contentHeight, 640.f, 356.f);
         CHECK(box.scale == 1.f);
         CHECK(box.boxW == 269.f);
-        CHECK(box.boxH == 342.f);
+        CHECK(box.boxH == 344.f);
         CHECK(box.textW == 260.f);
-        CHECK(box.textH == 334.f);
+        CHECK(box.textH == 336.f);
         CHECK(box.lineStep == 0.f);
         CHECK(box.boxX >= tip::ViewportMargin);
         CHECK(box.boxY >= tip::ViewportMargin);
         CHECK(box.boxX + box.boxW <= 640.f - tip::ViewportMargin);
-        CHECK(box.boxY + box.boxH <= 346.f - tip::ViewportMargin);
+        CHECK(box.boxY + box.boxH <= 356.f - tip::ViewportMargin);
         checkIconsFitGrid(grid, box, 219);
     }
 }
@@ -243,10 +244,10 @@ TEST_CASE("oversized 400-gun grid scales down uniformly and clamps inside viewpo
     auto const grid = tip::computeAttachmentGridLayout(120.f, 10.f, 5, 1, 400);
     checkGridLayout(grid, {
         .contentWidth = 260.f,
-        .contentHeight = 532.f,
-        .bannerY = 53.f,
-        .iconsY = 68.f,
-        .lowerTextY = 522.f,
+        .contentHeight = 534.f,
+        .bannerY = 55.f,
+        .iconsY = 70.f,
+        .lowerTextY = 524.f,
     });
 
     float const expectedScale = (346.f - 2.f * tip::ViewportMargin) / (grid.contentHeight + tip::PadTop + tip::PadBottom);
@@ -266,9 +267,9 @@ TEST_CASE("oversized 400-gun grid scales down uniformly and clamps inside viewpo
         CHECK(box.scale < 1.f);
         CHECK(box.scale == doctest::Approx(expectedScale));
         CHECK(box.boxW == doctest::Approx(269.f * box.scale));
-        CHECK(box.boxH == doctest::Approx(540.f * box.scale));
+        CHECK(box.boxH == doctest::Approx(542.f * box.scale));
         CHECK(box.textW == doctest::Approx(260.f * box.scale));
-        CHECK(box.textH == doctest::Approx(532.f * box.scale));
+        CHECK(box.textH == doctest::Approx(534.f * box.scale));
         CHECK(box.textX == doctest::Approx(box.boxX + tip::PadLeft * box.scale));
         CHECK(box.textY == doctest::Approx(box.boxY + tip::PadTop * box.scale));
         CHECK(box.boxX >= tip::ViewportMargin);
@@ -655,15 +656,15 @@ TEST_CASE("synthetic 219-gun ccrp:laser_peq15 rich tooltip integrates end-to-end
     auto const grid = tip::computeAttachmentGridLayout(110.f, 10.f, rich.upperLines.size(), rich.lowerLines.size(), rich.supportedGuns.size());
     checkGridLayout(grid, {
         .contentWidth = 260.f,
-        .contentHeight = 334.f,
-        .bannerY = 53.f,
-        .iconsY = 68.f,
-        .lowerTextY = 324.f,
+        .contentHeight = 336.f,
+        .bannerY = 55.f,
+        .iconsY = 70.f,
+        .lowerTextY = 326.f,
     });
-    auto const box = tip::computeTooltipLayout(250.f, 180.f, grid.contentWidth, grid.contentHeight, 640.f, 346.f);
+    auto const box = tip::computeTooltipLayout(250.f, 180.f, grid.contentWidth, grid.contentHeight, 640.f, 360.f);
     CHECK(box.scale == 1.f);
     CHECK(box.boxW == 269.f);
-    CHECK(box.boxH == 342.f);
+    CHECK(box.boxH == 344.f);
 }
 
 } // TEST_SUITE("AttachmentGunIconGridTests")

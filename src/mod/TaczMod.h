@@ -30,6 +30,9 @@ public:
     /// @return True if the mod is disabled successfully.
     bool disable();
 
+    /// @return True if the mod is unloaded cleanly (tears down load()-stage hooks).
+    bool unload();
+
     /// Folder scanned for gun packs, the counterpart of Java's `.minecraft/tacz`.
     [[nodiscard]] std::filesystem::path gunPackDir() const { return mSelf.getModDir() / "gunpacks"; }
 

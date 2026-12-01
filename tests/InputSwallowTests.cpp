@@ -17,7 +17,7 @@ struct Button {
     }
 };
 std::string source(char const* relative) {
-    auto path = std::filesystem::path(__FILE__).parent_path().parent_path() / relative;
+    auto path = std::filesystem::path(TACZ_PROJECT_DIR) / relative;
     std::ifstream in(path, std::ios::binary);
     REQUIRE(in);
     return {std::istreambuf_iterator<char>(in), {}};

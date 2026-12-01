@@ -26,11 +26,18 @@ struct CursorIconSource {
 // Require both authoritative cursor views to agree; never recover from a
 // conflict by taking the group, renderer NBT or an ordinary slot instead.
 inline std::optional<ItemIdentity> cursorIconIdentity(bool cursorControl,bool controller,int visualId,int visualAux,
-    std::optional<CursorIconSource> const& group,std::optional<CursorIconSource> const& source) {
-    if (!cursorControl || !controller || !group || !source
-        || source->id!=visualId || source->aux!=visualAux || source->id!=group->id || source->aux!=group->aux
-        || !source->identity || !group->identity || source->identity!=group->identity) return std::nullopt;
-    return source->identity;
+    std::optional<CursorIconSource> const& group,std::optional<CursorIconSource> const& source,
+    bool splitDragging=false) {
+    if (!cursorControl || !controller || !group || !group->identity) return std::nullopt;
+    if (source) {
+        if (source->id!=visualId || source->aux!=visualAux || source->id!=group->id || source->aux!=group->aux
+            || !source->identity || source->identity!=group->identity) return std::nullopt;
+        return source->identity;
+    }
+    if (splitDragging && group->id==visualId && group->aux==visualAux) {
+        return group->identity;
+    }
+    return std::nullopt;
 }
 struct SlotCollectionIndex { std::string collection; int index=-1; };
 bool validSlotCollectionIndex(std::string_view collection,int index);
@@ -58,5 +65,6 @@ std::string normalizeLanguage(std::string code);
 using LanguageTable=std::map<std::string,std::map<std::string,std::string>>;
 std::string lookupTranslation(LanguageTable const& languages,std::string const& key,std::string const& locale);
 std::string itemName(GunPackRegistry const& packs,ItemIdentity const&,std::string const& locale);
+std::string formattedItemName(GunPackRegistry const& packs,ItemIdentity const&,std::string const& locale);
 std::optional<std::string> itemIcon(GunPackRegistry const& packs,ItemIdentity const&);
 }

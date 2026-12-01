@@ -16,6 +16,9 @@ inline constexpr std::string_view HasBulletInBarrel   = "HasBulletInBarrel";
 inline constexpr std::string_view SlotAdapters        = "SlotAdapters";
 // VariantHelper: string on the attachment stack's tag ("AttachmentSCOPE/tag/Variant" once installed).
 inline constexpr std::string_view Variant             = "Variant";
+// Scope zoom step index on AttachmentSCOPE/tag (AttachmentItemDataAccessor.ZOOM_NUMBER_TAG).
+inline constexpr std::string_view ZoomNumber          = "ZoomNumber";
+inline constexpr std::string_view BuiltinZoomNumber   = "TaczBuiltinZoomNumber";
 // Attachment stack tag and gun root: ARGB int (AttachmentItemDataAccessor / GunItemDataAccessor).
 inline constexpr std::string_view LaserColor          = "LaserColor";
 

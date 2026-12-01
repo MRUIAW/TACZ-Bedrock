@@ -1,4 +1,5 @@
 #include "server/CrawlIntent.h"
+#include "config/RuntimeConfig.h"
 #include "gun/CrawlIntent.h"
 #include "gun/CrawlObservability.h"
 #include "debug/CrawlProbe.h"
@@ -279,6 +280,9 @@ void enable() {
                 migratedV1Defaults = rawVer < 2 && hadV1Bools;
             }
             crawlConfig = c::parseConfig(json);
+            auto const rt = config::serverConfig();
+            crawlConfig.enableCrawl           = rt.enableCrawl;
+            crawlConfig.enableCrawlWithoutGun = rt.enableCrawlWithoutGun;
             c::applyConfigToJson(json, crawlConfig);
             std::filesystem::create_directories(path.parent_path());
             std::ofstream output{path};
@@ -331,6 +335,21 @@ void disable() {
 c::Config config() {
     std::lock_guard lock(mutex);
     return crawlConfig;
+}
+
+void setCrawlPolicy(bool enableCrawl, bool enableCrawlWithoutGun) {
+    {
+        std::lock_guard lock(mutex);
+        crawlConfig.enableCrawl           = enableCrawl;
+        crawlConfig.enableCrawlWithoutGun = enableCrawlWithoutGun;
+    }
+    if (auto level = ll::service::getLevel()) {
+        net::CrawlConfigPacket pkt{enableCrawl, enableCrawlWithoutGun};
+        level->forEachPlayer([&](Player& player) {
+            pkt.sendTo(player);
+            return true;
+        });
+    }
 }
 
 void observeJump(int64_t uniqueId, bool jump) {

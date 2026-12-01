@@ -59,12 +59,12 @@ struct HitMarker {
         if (headshot) head=now;
     }
     struct Frame { float alpha=0,offset=4; bool red=false; };
-    Frame sample(int64_t now) const {
+    Frame sample(int64_t now,float startPosition=4.f) const {
         auto age=[&](auto const& at) { return at && now>=*at ? now-*at : int64_t(301); };
         bool killing=age(kill)<=300;
         auto elapsed=killing ? age(kill) : age(hit);
         if (elapsed>300) return {};
-        return {1.f-static_cast<float>(elapsed)/300.f,4.f+(killing ? static_cast<float>(elapsed)*4.f/300.f : 0.f),age(head)<=300};
+        return {1.f-static_cast<float>(elapsed)/300.f,startPosition+(killing ? static_cast<float>(elapsed)*4.f/300.f : 0.f),age(head)<=300};
     }
 };
 } // namespace tacz::model::hud

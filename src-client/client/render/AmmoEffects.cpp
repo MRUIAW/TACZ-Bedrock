@@ -2,6 +2,7 @@
 #include "client/render/CampfireTrail.h"
 #include "client/render/TrailBreadcrumb.h"
 #include "client/render/GunRenderer.h"
+#include "config/RuntimeConfig.h"
 
 #include <array>
 #include <chrono>
@@ -21,6 +22,7 @@
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/gui/GuiData.h"
 #include "mc/client/multiplayer/ClientLevel.h"
+#include "mc/client/particle/Particle.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/gui/screens/ScreenContext.h"
 #include "mc/client/particlesystem/particle/CommonParticle.h"
@@ -67,6 +69,7 @@
 #include "mc/deps/renderer/Camera.h"
 #include "mc/deps/renderer/MatrixStack.h"
 #include "mc/world/level/BlockSource.h"
+#include "mc/world/level/block/Block.h"
 #include "mc/world/level/block/BlockRenderLayer.h"
 #include "mc/world/level/block/BrightnessPair.h"
 #include "mc/world/level/block/actor/BlockActorRendererId.h"
@@ -120,6 +123,17 @@ struct RequestScope {
     explicit RequestScope(Emission& r):previous(request) { request=&r; }
     ~RequestScope() { request=previous; }
 };
+struct HitEmission {
+    std::span<HitParticleSpec const> specs;
+    size_t consumed=0;
+    bool busy=false;
+};
+thread_local HitEmission* hitRequest=nullptr;
+struct HitRequestScope {
+    HitEmission* previous;
+    explicit HitRequestScope(HitEmission& r):previous(hitRequest) { hitRequest=&r; }
+    ~HitRequestScope() { hitRequest=previous; }
+};
 bool matches(Access& emitter) {
     return request && !request->busy && shooter::worldToken()
         && emitter.getEffectName().getString()==request->effect;
@@ -128,20 +142,24 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
     &E::_emitNewParticle,void,ParticleSystem::ParticleEffect const& effect,
     Vec3 const& offset,Vec3 const& velocity,float scale,float alpha) {
     auto* active=matches(*this) ? request : nullptr;
+    auto* hitActive=(!active && hitRequest && !hitRequest->busy && shooter::worldToken()) ? hitRequest : nullptr;
     auto trail=campfiretrail::capture(*this);
     auto trailToken=trail.token;
     TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeBefore.before",trailToken);
     size_t trailBefore=trailToken ? mParticles->size() : 0;
     TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeBefore.after",trailToken);
     size_t before=active ? mParticles->size() : 0;
+    size_t hitBefore=hitActive ? mParticles->size() : 0;
     struct Restore {
         Emission* active;
+        HitEmission* hitActive;
         ~Restore() {
-            if (!active) return;
-            active->busy=false;
+            if (active) active->busy=false;
+            if (hitActive) hitActive->busy=false;
         }
-    } restore{active};
+    } restore{active,hitActive};
     if (active) active->busy=true; // nested native effect emissions are not ours
+    if (hitActive) hitActive->busy=true;
     TACZ_TRAIL_WRITE(trail.sample,"initializer.origin.before",trailToken);
     origin(effect,offset,velocity,scale,alpha); // always unchanged and first
     TACZ_TRAIL_WRITE(trail.sample,"initializer.origin.after",trailToken);
@@ -150,6 +168,42 @@ LL_TYPE_INSTANCE_HOOK(AmmoInitialize,ll::memory::HookPriority::Normal,E,
         bool appended=mParticles->size()>trailBefore;
         TACZ_TRAIL_WRITE(trail.sample,"initializer.sizeAfter.after",trailToken);
         campfiretrail::observed(trailToken,appended);
+    }
+    if (hitActive) {
+        auto& particles=mParticles.get();
+        if (particles.size()>hitBefore) {
+            size_t const appended=particles.size()-hitBefore;
+            size_t const remaining=hitActive->consumed<hitActive->specs.size() ? (hitActive->specs.size()-hitActive->consumed) : 0;
+            size_t const keep=std::min(appended,remaining);
+            for (size_t i=0;i<keep;++i) {
+                auto const& spec=hitActive->specs[hitActive->consumed++];
+                auto& particle=particles[hitBefore+i];
+                particle.mPosition=native(spec.position);
+                particle.mPositionPrev=particle.mPosition.get();
+                particle.mVelocity=native(spec.velocity*20.);
+                particle.mVelocityPrev=particle.mVelocity.get();
+                if (spec.lifetimeTicks && *spec.lifetimeTicks>0) {
+                    particle.mParticleLifetime=std::chrono::nanoseconds{int64_t(*spec.lifetimeTicks)*50000000LL};
+                }
+                if (spec.color) {
+                    particle.mColor=mce::Color{spec.color->r,spec.color->g,spec.color->b,particle.mColor->a};
+                    particle.mColorPrev=particle.mColor.get();
+                }
+                if (spec.scale && *spec.scale>0.f) {
+                    auto const cur=particle.mRenderSize.get();
+                    if (cur.x>0.f && cur.y>0.f) {
+                        particle.mRenderSize=Vec2{cur.x**spec.scale,cur.y**spec.scale};
+                    } else {
+                        particle.mRenderSize=Vec2{0.1f**spec.scale,0.1f**spec.scale};
+                    }
+                    particle.mRenderSizePrev=particle.mRenderSize.get();
+                }
+            }
+            if (appended>keep) {
+                particles.resize(hitBefore+keep);
+            }
+        }
+        return;
     }
     if (!active) return;
     auto& particles=mParticles.get();
@@ -386,53 +440,87 @@ void replayFirst(Visual& v,Actor* actor,int age,bool allowed) {
         firstDrop(result==campfiretrail::Result::Deadline ? "submit-rejected-deadline" : "submit-rejected-other"); return false;
     });
 }
-void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
+ParticleType bedrockParticleType(std::string_view name) {
+    name = a::normalizeJavaParticleName(name);
+    if (name == "smoke" || name == "large_smoke") return ParticleType::Smoke;
+    if (name == "mycelium") return ParticleType::MyceliumDust;
+    if (name == "campfire_cosy_smoke") return ParticleType::CampfireSmoke;
+    if (name == "end_rod") return ParticleType::EndRod;
+    if (name == "crit") return ParticleType::Crit;
+    if (name == "flame") return ParticleType::Flame;
+    if (name == "lava") return ParticleType::Lava;
+    if (name == "cloud" || name == "poof") return ParticleType::Explode;
+    if (name == "portal") return ParticleType::Portal;
+    if (name == "dragon_breath") return ParticleType::DragonBreath;
+    return ParticleType::CampfireSmokeTall;
+}
+void particles(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age) {
     if (v.particleAge>=age) return;
-    if (age==0) cancelFirstLocked(v.message.serial,f::DropReason::Duplicate); // normal age0 won: never replay it
-    v.particleAge=age;
-    if (!v.assets.particle) return;
+    if (!v.assets.particle) {
+        if (age==0) cancelFirstLocked(v.message.serial,f::DropReason::Duplicate);
+        v.particleAge=age;
+        return;
+    }
     auto const& p=*v.assets.particle; auto name=a::bedrockParticle(p.name);
-    if (name.empty()) { diagnosticOnce("particle:"+p.name,"unknown Java particle "+p.name+"; no particle"); return; }
+    if (name.empty()) {
+        if (age==0) cancelFirstLocked(v.message.serial,f::DropReason::Duplicate);
+        v.particleAge=age;
+        diagnosticOnce("particle:"+p.name,"unknown Java particle "+p.name+"; no particle");
+        return;
+    }
     auto route=campfiretrail::route(p);
-    if (route==model::campfiretrail::Route::Skip) return;
+    if (route==model::campfiretrail::Route::Skip) {
+        if (age==0) cancelFirstLocked(v.message.serial,f::DropReason::Duplicate);
+        v.particleAge=age;
+        return;
+    }
     bool named=route==model::campfiretrail::Route::Named;
     bool campfire=model::campfiretrail::matches(p.name);
+    // Campfire trails already use captureFirst/replayFirst on missing tick-0 actor; wait for native actor.
+    if (campfire && !actor) return;
+    if (v.message.removed || state.world!=shooter::worldToken() ||
+        state.pack!=TaczMod::getInstance().gunPacks().generation() ||
+        v.message.dimension!=state.dimension) return;
     auto routeSample=named ? trailbreadcrumb::route() : 0;
     TACZ_TRAIL_WRITE(routeSample,"particles.named.enter",0,"serial="+std::to_string(v.message.serial)+" age="+std::to_string(age));
     TACZ_TRAIL_WRITE(routeSample,"particles.clientLookup.before");
     auto client=ll::service::getClientInstance();
     TACZ_TRAIL_WRITE(routeSample,"particles.clientLookup.after");
     TACZ_TRAIL_WRITE(routeSample,"particles.residency.before");
+    if (!client || !shooter::ownsClient(&*client)) return;
+    Level* level = actor ? &actor->getLevel() : client->getLevel();
+    if (!level) return;
     if (campfire) {
-        if (v.message.removed || state.world!=shooter::worldToken() ||
-            state.pack!=TaczMod::getInstance().gunPacks().generation() ||
-            v.message.dimension!=state.dimension || actor.mRemoved) return;
+        if (actor->mRemoved) return;
         TACZ_TRAIL_WRITE(routeSample,"particles.actorIdentity.before");
-        auto unique=actor.getOrCreateUniqueID().rawID;
+        auto unique=actor->getOrCreateUniqueID().rawID;
         TACZ_TRAIL_WRITE(routeSample,"particles.actorIdentity.after");
         if (unique!=v.message.unique) return;
         TACZ_TRAIL_WRITE(routeSample,"particles.actorLevel.before");
-        auto& level=actor.getLevel();
+        auto& actorLevel=actor->getLevel();
         TACZ_TRAIL_WRITE(routeSample,"particles.actorLevel.after");
         TACZ_TRAIL_WRITE(routeSample,"particles.runtimeEntity.before");
-        auto* resolved=level.getRuntimeEntity(ActorRuntimeID{v.message.runtime},false);
+        auto* resolved=actorLevel.getRuntimeEntity(ActorRuntimeID{v.message.runtime},false);
         TACZ_TRAIL_WRITE(routeSample,"particles.runtimeEntity.after");
-        if (resolved!=&actor) return;
+        if (resolved!=actor) return;
         TACZ_TRAIL_WRITE(routeSample,"particles.actorDimension.before");
-        auto dimension=int(actor.getDimensionId());
+        auto dimension=int(actor->getDimensionId());
         TACZ_TRAIL_WRITE(routeSample,"particles.actorDimension.after");
-        if (dimension!=state.dimension || !client || !shooter::ownsClient(&*client)) return;
+        if (dimension!=state.dimension) return;
         TACZ_TRAIL_WRITE(routeSample,"particles.clientLevel.before");
         auto* clientLevel=client->getLevel();
         TACZ_TRAIL_WRITE(routeSample,"particles.clientLevel.after");
-        if (clientLevel!=&level) return;
+        if (clientLevel!=&actorLevel) return;
+    } else if (actor && (actor->mRemoved || client->getLevel()!=level)) {
+        return;
     }
+    if (age==0) cancelFirstLocked(v.message.serial,f::DropReason::Duplicate); // normal age0 won: never replay it
+    v.particleAge=age;
     TACZ_TRAIL_WRITE(routeSample,"particles.residency.after");
-    ParticleType type=name=="minecraft:basic_smoke_particle" ? ParticleType::Smoke
-        : name=="minecraft:mycelium_dust_particle" ? ParticleType::MyceliumDust : ParticleType::CampfireSmokeTall;
+    ParticleType const type = bedrockParticleType(p.name);
     std::optional<glm::dvec3> owner;
     TACZ_TRAIL_WRITE(routeSample,"particles.owner.before");
-    if (auto* found=actor.getLevel().fetchEntity(ActorUniqueID{v.message.owner},false)) owner=vector(found->getPosition());
+    if (auto* found=level->fetchEntity(ActorUniqueID{v.message.owner},false)) owner=vector(found->getPosition());
     TACZ_TRAIL_WRITE(routeSample,"particles.owner.after");
     std::uniform_real_distribution<double> uniform(0,1); std::normal_distribution<double> normal(0,1);
     auto gauss=[&] { return glm::dvec3(normal(random),normal(random),normal(random)); };
@@ -443,7 +531,7 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
     ParticleSystemInterface* particleSystem=nullptr;
     if (diagnostic || named) {
         TACZ_TRAIL_WRITE(routeSample,"particles.provider.before");
-        particleSystem=actor.getLevel().mParticleProvider.get()->mParticleSystemInterface.get();
+        particleSystem=level->mParticleProvider.get()->mParticleSystemInterface.get();
         TACZ_TRAIL_WRITE(routeSample,"particles.provider.after");
         if (particleSystem && !named) radius=a::particleRadius(particleSystem->getViewDistanceChunks(),particleSystem->getParticleViewDistance());
     }
@@ -484,7 +572,7 @@ void particles(Visual& v,Actor& actor,glm::dvec3 position,glm::dvec3 velocity,in
         }
         {
             RequestScope scope(emission);
-            actor.getLevel().addParticle(type,native(c.position),Vec3{0,0,0},0,nullptr,false);
+            level->addParticle(type,native(c.position),Vec3{0,0,0},0,nullptr,false);
         }
         if (emission.appended) {
             ++counts.appended; state.reservations.added(v.message.serial,state.tick,p.lifetime);
@@ -517,7 +605,7 @@ void step(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age
     v.velocityFallback=std::string_view(source)=="fallback";
     observeStep(v,actor,position,velocity,age,source);
     if (v.rotationAge<age) { v.rotation.tick(velocity); v.rotationAge=age; }
-    if (actor) particles(v,*actor,position,velocity,age);
+    particles(v,actor,position,velocity,age);
 }
 Asset* assetFor(Visual const& v,IClientInstance& client,bool tracer=false) {
     if (!tracer && (!v.assets.model || !v.assets.texture)) return nullptr;
@@ -840,13 +928,14 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                 // No camera-mode accessor is used elsewhere in this client; retain
                 // the existing near-eye fallback. Snapshot at first eligible render,
                 // before the Java age/distance visibility gate, independently per bullet.
-                if (first && state.tracerFirstPerson && !v.firstTracer.locked) {
+                bool const fpTracer = state.tracerFirstPerson && config::clientConfig().firstPersonBulletTracerEnable;
+                if (first && fpTracer && !v.firstTracer.locked) {
                     if (auto muzzle=render::muzzleOffset()) {
                         auto rot=interpolatedRotation(*player,context.mFrameAlpha);
                         v.firstTracer.capture(muzzle->tracerView,rot.x,rot.y);
                     }
                 }
-                auto beam=gun::tracer::beam(age,eyeDistance,speed,first,v.message.tracerSize,headDistance,state.tracerFirstPerson);
+                auto beam=gun::tracer::beam(age,eyeDistance,speed,first,v.message.tracerSize,headDistance,fpTracer);
                 bool submitted=false;
                 auto renderWidth=beam.width;
                 auto const* energy=beam.visible ? tracerEnergyMaterial(lighting) : nullptr;
@@ -904,7 +993,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
         auto brightness=region.getBrightnessPair(BlockPos{native(a::lightProbe(vector(actorPosition)))});
         brightness.block->mValue=15;
         int sky=std::clamp(int(brightness.sky->mValue),0,15); auto& mesh=meshFor(*asset,screen,sky);
-        ActorShaderManager::setupShaderParameters(screen,region,brightness,glm::vec4(1),1.f,false,*light,Vec2{1,1},Vec4{0,0,0,0});
+        ActorShaderManager::setupShaderParameters(screen,region,brightness,glm::vec4(0),1.f,false,*light,Vec2{1,1},Vec4{0,0,0,0});
         MatrixScope matrix(stack);
         matrix.ref.mat->_m=glm::translate(base,glm::vec3(vector(actorPosition)-vector(camera)))*a::pose(v.rotation,context.mFrameAlpha);
         model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
@@ -936,5 +1025,63 @@ void disable() {
     if (initializedHook) AmmoInitialize::unhook();
     initializedHook=false;
     std::lock_guard lock(mutex); clearLocked(); state.enabled=false;
+}
+size_t spawnTerrainHitParticles(Level& level, BlockPos const& blockPos, Block const& block, std::span<HitParticleSpec const> specs) {
+    if (specs.empty() || !shooter::worldToken()) return 0;
+    int const blockNetId = static_cast<int>(block.mNetworkId);
+    size_t    spawned    = 0;
+    if (spawnStandardHitParticle(level, ParticleType::Terrain, specs[0], blockNetId)) {
+        ++spawned;
+        for (size_t i = 1; i < specs.size(); ++i) {
+            if (spawnStandardHitParticle(level, ParticleType::Terrain, specs[i], blockNetId)) {
+                ++spawned;
+            }
+        }
+        static uint64_t loggedLegacyWorld = 0;
+        if (loggedLegacyWorld != shooter::worldToken()) {
+            loggedLegacyWorld = shooter::worldToken();
+            log().info("[hit-particle] terrain path=legacy-terrain blockSpawned={}/{}", spawned, specs.size());
+        }
+        return spawned;
+    }
+
+    // Fallback when addParticle(ParticleType::Terrain) returns null: invoke addTerrainParticleEffect per spec
+    // without early-break so all configured blockCount bursts actually spawn.
+    HitEmission     req{specs};
+    HitRequestScope scope(req);
+    for (size_t i = 0; i < specs.size(); ++i) {
+        level.addTerrainParticleEffect(blockPos, block, native(specs[i].position), 1.f, 1.f, 0.02f);
+        ++spawned;
+    }
+    static uint64_t loggedEffectWorld = 0;
+    if (loggedEffectWorld != shooter::worldToken()) {
+        loggedEffectWorld = shooter::worldToken();
+        log().info("[hit-particle] terrain path=terrain-effect reqConsumed={} blockSpawned={}/{}", req.consumed, spawned, specs.size());
+    }
+    return spawned;
+}
+bool spawnStandardHitParticle(Level& level, ParticleType type, HitParticleSpec const& spec, int data) {
+    if (!shooter::worldToken()) return false;
+    std::array<HitParticleSpec,1> single{spec};
+    HitEmission req{single};
+    HitRequestScope scope(req);
+    Particle* legacy=level.addParticle(type,native(spec.position),Vec3{0,0,0},data,nullptr,false);
+    if (req.consumed>0) return true;
+    if (legacy) {
+        legacy->mPos=native(spec.position);
+        legacy->mPosOld=legacy->mPos;
+        legacy->mPosDelta=native(spec.velocity);
+        if (spec.lifetimeTicks && *spec.lifetimeTicks>0) {
+            legacy->mLifetime=*spec.lifetimeTicks;
+        }
+        if (spec.color) {
+            legacy->mColor=mce::Color{spec.color->r,spec.color->g,spec.color->b,legacy->mColor->a};
+        }
+        if (spec.scale && *spec.scale>0.f) {
+            legacy->mSize=legacy->mSize**spec.scale;
+        }
+        return true;
+    }
+    return false;
 }
 } // namespace tacz::client::ammo

@@ -5,11 +5,12 @@ using namespace tacz::gun::refit;
 
 namespace {
 Request install() { return {Kind::Install, 7, 2, "tacz:ak47", 11}; }
+Request installVirtual() { return installVirtualRequest(9, 2, "tacz:aug", 0, "tacz:scope_aug_default"); }
 Request unloadScope() { return {Kind::Unload, 8, 0, "tacz:hk416d", 3}; }
 }
 
 TEST_CASE("refit request round trips both kinds") {
-    for (auto const& request : {install(), unloadScope()}) {
+    for (auto const& request : {install(), installVirtual(), unloadScope()}) {
         auto bytes = encode(request);
         CHECK(bytes.size() <= MaxRequestBytes);
         auto decoded = decodeRequest(bytes);
@@ -40,7 +41,7 @@ TEST_CASE("refit request decode rejects malformed input") {
     for (size_t cut = 0; cut < good.size(); ++cut) CHECK_FALSE(decodeRequest(std::string_view(good).substr(0, cut)));
     CHECK_FALSE(decodeRequest(good + std::string(1, '\0'))); // trailing byte
     auto wrongRevision = good; wrongRevision[0] = char(Revision + 1); CHECK_FALSE(decodeRequest(wrongRevision));
-    auto wrongKind = good; wrongKind[4] = char(5); CHECK_FALSE(decodeRequest(wrongKind));
+    auto wrongKind = good; wrongKind[4] = char(6); CHECK_FALSE(decodeRequest(wrongKind));
     CHECK_FALSE(decodeRequest(std::string(MaxRequestBytes + 1, 'x')));
     auto longId = install(); longId.gunId = "tacz:" + std::string(MaxIdBytes, 'a');
     CHECK_FALSE(valid(longId));

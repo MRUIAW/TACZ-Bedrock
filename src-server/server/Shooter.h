@@ -19,5 +19,9 @@ void enable();
 void disable();
 void onPackReload();
 void diagnosticShot(int64_t shooterKey);
+void setShootNetworkCheck(bool enabled, bool persist = true);
+bool shootNetworkCheck();
+void setShootCooldownCheck(bool enabled, bool persist = true);
+bool shootCooldownCheck();
 
 } // namespace tacz::server::shooter

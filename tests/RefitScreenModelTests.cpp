@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
+#include "gun/AttachmentExchange.h"
 #include "model/RefitScreenModel.h"
+#include "pack/BuiltInAttachments.h"
+#include "pack/GunPackParser.h"
 
 using namespace tacz::model::refit;
 
@@ -395,4 +398,86 @@ TEST_CASE("Refit slot selection defaults to none, toggles off on re-click, and r
     CHECK(hit(l, s, s0x, s0y).index == 0);
     CHECK(hit(l, s, s1x, s1y).kind == HitKind::None);
     CHECK(slotAt(l, s1x, s1y) == 1);
+}
+
+TEST_CASE("Built-in OEM attachments: parser, effective fallback, virtual filtering and builtin-first ordering") {
+    auto const data = tacz::pack::parseGunData(tacz::pack::parseJsonText(R"({
+        "bullet": { "damage": 6, "speed": 200 },
+        "builtin_attachments": {
+            "scope": {
+                "attachments": ["tacz:scope_a", "tacz:scope_b"],
+                "default_attached": "tacz:scope_a",
+                "display_attachment": "tacz:scope_display",
+                "show_icon": true
+            },
+            "muzzle": "tacz:muzzle_fixed",
+            "stock": ["tacz:stock_a"]
+        }
+    })"));
+    REQUIRE(data.builtInAttachments[0].has_value());
+    CHECK(data.builtInAttachments[0]->defaultAttachment == tacz::pack::ResourceId{"tacz", "scope_a"});
+    CHECK(data.builtInAttachments[0]->displayAttachment == tacz::pack::ResourceId{"tacz", "scope_display"});
+    CHECK(data.builtInAttachments[0]->showIcon);
+    CHECK(tacz::pack::isAllowedVirtualOem(data, {"tacz", "scope_a"}, 0));
+    CHECK(tacz::pack::isAllowedVirtualOem(data, {"tacz", "scope_b"}, 0));
+    CHECK_FALSE(tacz::pack::isAllowedVirtualOem(data, {"tacz", "other"}, 0));
+    CHECK(tacz::pack::shouldShowVirtualOemIcon(data, {"tacz", "scope_a"}, 0));
+    CHECK_FALSE(tacz::pack::shouldShowVirtualOemIcon(data, {"tacz", "scope_display"}, 0));
+
+    REQUIRE(data.builtInAttachments[1].has_value());
+    CHECK(data.builtInAttachments[1]->displayAttachment == tacz::pack::ResourceId{"tacz", "muzzle_fixed"});
+    CHECK_FALSE(data.builtInAttachments[1]->showIcon);
+
+    REQUIRE(data.builtInAttachments[2].has_value());
+    CHECK_FALSE(data.builtInAttachments[2]->defaultAttachment.has_value());
+    CHECK(tacz::pack::shouldShowVirtualOemIcon(data, {"tacz", "stock_a"}, 2));
+
+    tacz::gun::InstalledAttachments raw{};
+    auto const eff = tacz::pack::effectiveAttachments(data, raw);
+    CHECK(eff[0] == "tacz:scope_display");
+    CHECK(eff[1] == "tacz:muzzle_fixed");
+    CHECK(eff[2].empty());
+
+    raw[0] = "tacz:scope_custom";
+    auto const effOverride = tacz::pack::effectiveAttachments(data, raw);
+    CHECK(effOverride[0] == "tacz:scope_custom");
+    CHECK(effOverride[1] == "tacz:muzzle_fixed");
+
+    // Refit list: virtual OEM included without slot index; builtinOem entries sorted before regular ones.
+    InventoryEntry regA = entry(1, "SCOPE", 1, "Alpha Scope");
+    regA.id = "tacz:alpha";
+    InventoryEntry regB = entry(2, "SCOPE", 10, "Beta Builtin Inventory");
+    regB.id = "tacz:beta";
+    regB.builtinOem = true;
+    InventoryEntry virt;
+    virt.slot = -1;
+    virt.count = 1;
+    virt.isAttachment = true;
+    virt.type = "SCOPE";
+    virt.allowed = true;
+    virt.sort = 50;
+    virt.virtualOem = true;
+    virt.builtinOem = true;
+    virt.id = "tacz:oem_scope";
+    virt.name = "Zeta OEM";
+
+    auto const sorted = installableList({regA, regB, virt}, "SCOPE", 0);
+    REQUIRE(sorted.size() == 3);
+    CHECK(sorted[0].id == "tacz:beta");
+    CHECK(sorted[1].id == "tacz:oem_scope");
+    CHECK(sorted[2].id == "tacz:alpha");
+
+    // Virtual OEM unload succeeds without free inventory slots.
+    tacz::gun::AttachmentExchangeInput unloadIn;
+    unloadIn.inventorySize = 36;
+    unloadIn.gunSlot = 0;
+    unloadIn.isGun = true;
+    unloadIn.typeAllowed = true;
+    unloadIn.requestedType = "SCOPE";
+    unloadIn.current.present = true;
+    unloadIn.current.virtualMarked = true;
+    unloadIn.freeSlots = 0;
+    auto const dec = tacz::gun::decideAttachmentUnload(unloadIn);
+    CHECK(dec.accepted());
+    CHECK(dec.action == tacz::gun::AttachmentExchangeAction::ClearVirtual);
 }

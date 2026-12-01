@@ -32,21 +32,26 @@ struct Message {
     glm::ivec3 block{};
     glm::dvec3 hit{};
     uint8_t face=0; // Bedrock/Java: down, up, north, south, west, east
+    bool incendiary=false;
     std::string ammo,gun,display;
 };
-inline bool recipient(int dimension,glm::dvec3 playerPosition,Message const& m) {
+inline bool recipient(int dimension,glm::dvec3 playerPosition,Message const& m,double maxDistance=32.) {
+    if (dimension!=m.dimension) return false;
+    if (maxDistance<=0.) return true;
     auto centre=glm::floor(playerPosition)+glm::dvec3(.5);
     auto delta=centre-m.hit;
-    return dimension==m.dimension && glm::dot(delta,delta)<32.*32.;
+    return glm::dot(delta,delta)<maxDistance*maxDistance;
 }
 inline bool eligible(bool blockHit,bool explosion,bool cancelled,bool target) {
     return blockHit && !explosion && !cancelled && !target;
 }
 // Versioned, bounded LE protocol, independent of engine streams for round-trip tests.
 inline std::string encode(Message const& m) {
+    if (m.face>5) return {};
     std::string out;
     auto put=[&]<class T>(T v) { for (auto b:std::bit_cast<std::array<uint8_t,sizeof(T)>>(v)) out+=char(b); };
-    put(uint8_t{1}); put(m.dimension); put(m.face);
+    uint8_t const packedFace=uint8_t(m.face|(m.incendiary ? 0x80u : 0u));
+    put(uint8_t{1}); put(m.dimension); put(packedFace);
     for (int i=0;i<3;++i) put(int32_t(m.block[i]));
     for (int i=0;i<3;++i) put(m.hit[i]);
     for (auto const* id:{&m.ammo,&m.gun,&m.display}) {
@@ -64,7 +69,10 @@ inline std::optional<Message> decode(std::string_view bytes) {
         return std::bit_cast<T>(v);
     };
     if (get.operator()<uint8_t>()!=1) return {};
-    Message m; m.dimension=get.operator()<int32_t>(); m.face=get.operator()<uint8_t>();
+    Message m; m.dimension=get.operator()<int32_t>();
+    uint8_t const rawFace=get.operator()<uint8_t>();
+    m.incendiary=(rawFace&0x80u)!=0;
+    m.face=rawFace&0x7Fu;
     if (m.face>5) return {};
     for (int i=0;i<3;++i) m.block[i]=get.operator()<int32_t>();
     for (int i=0;i<3;++i) {
@@ -115,7 +123,12 @@ inline glm::vec3 tint(glm::vec3 tracer,int64_t age) {
     return tracer*(float(L)/15.f)*javaLightTexture(L);
 }
 inline constexpr std::array<glm::vec3,6> normals={glm::vec3{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
-// Direction.getRotation applied to (-1,.01,-1),(-1,.01,1),(1,.01,1),(1,.01,-1).
+// Dynamic per-particle normal offset matching TACZ 1.2.0-hotfix BulletHoleParticle (#792): [0.005, 0.010].
+inline glm::vec3 randomOffset(uint8_t face,float unitRandom) {
+    float const clamped=std::isfinite(unitRandom) ? std::clamp(unitRandom,0.f,1.f) : 0.f;
+    return normals[std::min<uint8_t>(face,5)]*(clamped*0.005f+0.005f);
+}
+// Direction.getRotation applied to (-1,0,-1),(-1,0,1),(1,0,1),(1,0,-1) scaled by 0.05 (lift moved to randomOffset).
 inline std::array<glm::vec3,4> vertices(uint8_t face) {
     auto rotate=[&](glm::vec3 p) {
         switch (face) {
@@ -127,8 +140,8 @@ inline std::array<glm::vec3,4> vertices(uint8_t face) {
         default: return glm::vec3{p.y,-p.z,-p.x};
         }
     };
-    return {rotate({-.05f,.0005f,-.05f}),rotate({-.05f,.0005f,.05f}),
-        rotate({.05f,.0005f,.05f}),rotate({.05f,.0005f,-.05f})};
+    return {rotate({-.05f,0.f,-.05f}),rotate({-.05f,0.f,.05f}),
+        rotate({.05f,0.f,.05f}),rotate({.05f,0.f,-.05f})};
 }
 inline glm::vec4 patch(glm::vec4 sprite,unsigned u,unsigned v) {
     // Bedrock destruction sprites have independent normalized U/V extents

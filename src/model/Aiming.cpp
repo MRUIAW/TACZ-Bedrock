@@ -39,11 +39,14 @@ float aimingSensitivity(float baseDegrees, float zoom, float progress, float scr
     auto p = progressValue(progress);
     auto expo = p <= 0 ? 0.f : p >= 1 ? 1.f : static_cast<float>(std::pow(2.0, 10.0 * p - 10.0));
     auto current = aimingFov(baseDegrees, zoom, expo);
-    if (!std::isfinite(screenDistance) || screenDistance <= 0) screenDistance = 1.33f;
+    if (!std::isfinite(screenDistance) || screenDistance < 0.f) screenDistance = 1.33f;
     multiplier = std::isfinite(multiplier) ? std::clamp(multiplier, 0.f, 2.f) : 1.f;
-    return std::atan(std::tan(glm::radians(current) / 2.f) * screenDistance)
-        / std::atan(std::tan(glm::radians(baseDegrees) / 2.f) * screenDistance)
-        * (1 + (multiplier - 1) * progressValue(progress));
+    float const tanHalfCur  = std::tan(glm::radians(current) / 2.f);
+    float const tanHalfBase = std::tan(glm::radians(baseDegrees) / 2.f);
+    float const baseRatio   = (screenDistance < 1e-6f)
+        ? (tanHalfCur / tanHalfBase)
+        : (std::atan(tanHalfCur * screenDistance) / std::atan(tanHalfBase * screenDistance));
+    return baseRatio * (1 + (multiplier - 1) * progressValue(progress));
 }
 float movementModifier(pack::MoveSpeed const& speed, bool aiming, bool reloading) {
     auto amount = reloading ? speed.reload : aiming ? speed.aim : speed.base;
@@ -135,6 +138,34 @@ glm::mat4 blendAimViews(glm::mat4 const& idle, glm::mat4 const& iron, float prog
     auto result = glm::mat4_cast(rotation);
     result[3] = glm::vec4(glm::mix(glm::vec3(idle[3]), glm::vec3(iron[3]), alpha), 1);
     return result;
+}
+void ScopeViewSwitcher::reset() {
+    initialized = false;
+    currentViewIndex = -1;
+    oldViewIndex = 0.f;
+    oldAimingViewMatrix = glm::mat4{1};
+    dynamics.reset(0.f);
+}
+glm::mat4 ScopeViewSwitcher::update(int targetViewIndex, glm::mat4 const& currentTargetMatrix, double elapsedSeconds) {
+    if (!initialized) {
+        initialized = true;
+        currentViewIndex = targetViewIndex;
+        oldViewIndex = static_cast<float>(targetViewIndex);
+        oldAimingViewMatrix = currentTargetMatrix;
+        dynamics.reset(static_cast<float>(targetViewIndex));
+        return currentTargetMatrix;
+    }
+    float const viewInterpret = dynamics.update(static_cast<float>(targetViewIndex), elapsedSeconds);
+    float const span = static_cast<float>(currentViewIndex) - oldViewIndex;
+    float const switchingProgress = std::abs(span) < 0.05f ? 1.f : (viewInterpret - oldViewIndex) / span;
+    float const alpha = std::isfinite(switchingProgress) ? switchingProgress : 1.f;
+    glm::mat4 const blended = blendAimViews(oldAimingViewMatrix, currentTargetMatrix, alpha);
+    if (currentViewIndex != targetViewIndex) {
+        oldAimingViewMatrix = blended;
+        oldViewIndex = viewInterpret;
+        currentViewIndex = targetViewIndex;
+    }
+    return blended;
 }
 glm::mat4 firstPersonAimTransform(glm::mat4 const& idle, glm::mat4 const& iron, float progress) {
     auto m = glm::translate(glm::mat4(1), {0, 1.5f, 0});

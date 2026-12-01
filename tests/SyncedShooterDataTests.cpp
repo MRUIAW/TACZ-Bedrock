@@ -262,3 +262,22 @@ TEST_CASE("Shooter sync client rejects retired sessions even if runtime id is re
     CHECK(store.local(first, actorId).sprintTime() == 0);
     CHECK(store.local(second, actorId).sprintTime() == .25f);
 }
+
+TEST_CASE("EntityStore::hasEntity tracks applied actors and clears on prune/clear/world switch") {
+    sync::EntityStore store;
+    CHECK_FALSE(store.hasEntity(1, 55));
+    store.begin(1);
+    CHECK_FALSE(store.hasEntity(1, 55));
+    CHECK(store.apply(1, sync::full(55, active())));
+    CHECK(store.hasEntity(1, 55));
+    CHECK_FALSE(store.hasEntity(2, 55));
+    store.prune([](uint64_t id) { return id != 55; });
+    CHECK_FALSE(store.hasEntity(1, 55));
+    CHECK(store.apply(1, sync::full(55, active())));
+    store.begin(2);
+    CHECK_FALSE(store.hasEntity(1, 55));
+    CHECK_FALSE(store.hasEntity(2, 55));
+    CHECK(store.apply(2, sync::full(55, active())));
+    store.clear();
+    CHECK_FALSE(store.hasEntity(2, 55));
+}

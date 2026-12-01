@@ -1,30 +1,44 @@
 #include "client/render/GunRenderer.h"
+#include "client/render/ScopeTechProbe.h"
+#include "client/render/SkinnedPbrDraw.h"
+#include "client/render/TaczBlockRenderer.h"
 #include "client/render/WorkbenchRenderer.h"
 #include "gun/WorkbenchCraft.h"
+#include "model/TaczBlocks.h"
+#include "config/RuntimeConfig.h"
 
 #include <algorithm>
+#include <bit>
 #include <exception>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <list>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <type_traits>
 #include <utility>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <stb_image.h>
 
 #include "ll/api/io/Logger.h"
 #include "ll/api/memory/Hook.h"
+#include "ll/api/service/Bedrock.h"
 
+#include "mc/client/game/ClientInstance.h"
 #include "mc/client/game/IClientInstance.h"
+#include "mc/client/multiplayer/ClientLevel.h"
 #include "mc/client/options/IOptionRegistry.h"
 #include "mc/common/Globals.h"
 #include "mc/deps/minecraft_renderer/framebuilder/FrameBuilder.h"
@@ -39,9 +53,13 @@
 #include "mc/client/renderer/TextureGroup.h"
 #include "mc/client/renderer/actor/ActorRenderData.h"
 #include "mc/client/renderer/actor/DataDrivenRenderer.h"
+#include "mc/client/renderer/actor/v2/DataDrivenRendererV2.h"
+#include "mc/client/renderer/actor/v2/GameplayRelatedRenderData.h"
+#include "mc/client/renderer/actor/v2/RequestedDataDrivenRender.h"
 #include "mc/client/renderer/actor/ItemRenderer.h"
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
+#include "mc/client/renderer/helpers/shaderpacking/BlockLightingFlags.h"
 #include "mc/deps/core/container/Blob.h"
 #include "mc/deps/core/file/PathView.h"
 #include "mc/deps/core/image/Image.h"
@@ -54,13 +72,19 @@
 #include "mc/deps/core/renderer/RenderMaterialInfo.h"
 #include "mc/deps/core/string/HashedString.h"
 #include "mc/deps/ecs/gamerefs_entity/EntityContext.h"
+#include "mc/deps/vanilla_components/AABBShapeComponent.h"
+#include "mc/deps/vanilla_components/OffsetsComponent.h"
 #include "mc/entity/components/ActorRotationComponent.h"
 #include "mc/entity/components/SwimAmountComponent.h"
+#include "mc/legacy/ActorRuntimeID.h"
+#include "mc/world/phys/AABB.h"
+#include "mc/world/actor/Mob.h"
 #include "mc/util/MolangScriptArg.h"
 #include "mc/util/MolangVariableMap.h"
 #include "mc/deps/core_graphics/ImageBuffer.h"
 #include "mc/deps/core_graphics/TextureSetLayerType.h"
 #include "mc/deps/core_graphics/enums/PrimitiveMode.h"
+#include "mc/deps/core_graphics/enums/RenderState.h"
 #include "mc/deps/minecraft_renderer/game/ItemContextFlags.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTexture.h"
 #include "mc/deps/minecraft_renderer/renderer/MaterialPtr.h"
@@ -74,9 +98,13 @@
 #include "mc/deps/minecraft_renderer/resources/ServerTexture.h"
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/deps/nbt/CompoundTagVariant.h"
+#include "mc/deps/nbt/IntTag.h"
 #include "mc/deps/renderer/Camera.h"
 #include "mc/deps/renderer/MatrixStack.h"
+#include "mc/deps/renderer/ShaderColor.h"
+#include "mc/entity/utilities/RailMovementUtility.h"
 #include "mc/world/actor/item/ItemActor.h"
+#include "mc/world/actor/item/Minecart.h"
 #include "mc/world/actor/player/Inventory.h"
 #include "mc/world/item/ItemStack.h"
 
@@ -87,12 +115,17 @@
 #include "mc/deps/core/math/Vec2.h"
 #include "mc/deps/core/math/Vec4.h"
 #include "mc/world/level/BlockSource.h"
+#include "mc/world/level/Level.h"
+#include "mc/world/level/ShapeType.h"
 #include "mc/world/level/block/Block.h"
 #include "mc/world/level/block/BlockRenderLayer.h"
 #include "mc/world/level/block/BrightnessPair.h"
 #include "mc/world/level/block/VanillaStates.h"
 #include "mc/world/level/block/actor/BlockActorRendererId.h"
 #include "mc/world/level/block/actor/ItemFrameBlockActor.h"
+#include "mc/world/phys/HitResult.h"
+#include "mc/locale/I18n.h"
+#include "mc/locale/Localization.h"
 
 #include <fmt/format.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -108,6 +141,7 @@
 #include "client/render/SkinTextureSource.h"
 #include "client/render/ThirdPersonPose.h"
 #include "client/ui/RefitScreen.h"
+#include "gun/BulletHit.h"
 #include "gun/HitInput.h"
 #include "gun/ItemFrameRules.h"
 #include "gun/SlotAdapters.h"
@@ -122,10 +156,13 @@
 #include "model/LaserBeam.h"
 #include "model/PackItemTransforms.h"
 #include "model/AttachmentPlacement.h"
+#include "model/ScopeLens.h"
 #include "model/ScopeWindow.h"
 #include "model/ScopePerformance.h"
+#include "model/TextShow.h"
 #include "pack/AttachmentAssets.h"
 #include "pack/AttachmentEffects.h"
+#include "nbt/GunItem.h"
 #include "model/HeldLighting.h"
 #include "model/RenderResourceKey.h"
 #include "model/Aiming.h"
@@ -138,10 +175,14 @@
 #include "model/LocalMeshFrame.h"
 #include <glm/gtc/packing.hpp>
 #include <cstring>
+#include <fstream>
+#include "mod/TaczMod.h"
 #include "model/GunAlpha.h"
 #include "model/ThirdPersonTransform.h"
+#include "model/WorkbenchRender.h"
 #include "client/render/CameraBones.h"
 #include "mod/TaczMod.h"
+#include "nbt/AmmoBoxItem.h"
 #include "nbt/GunItem.h"
 #include "nbt/PackItem.h"
 #include "pack/GunPackParser.h"
@@ -194,15 +235,26 @@ int64_t shellWallMillis() {
 
 // Everything needed to draw one gun display, built on first use on the render thread.
 struct GunVisual {
-    struct GroupMesh { std::optional<mce::Mesh> mesh; uint count=0; glm::vec3 origin{0}; };
+    struct GroupMesh {
+        std::optional<mce::Mesh>          mesh;
+        uint                              count = 0;
+        std::optional<mce::Mesh>          previewMesh;
+        uint                              previewCount = 0;
+        glm::vec3                         origin{0};
+        std::vector<model::Vertex>        localVertices;
+        std::unique_ptr<pbr::SkinnedMeshBox> pbrMesh;
+        bool                              pbrAttempted = false;
+    };
+    struct DynamicGroupMesh { std::unique_ptr<mce::Mesh> mesh; uint count=0; glm::vec3 origin{0}; };
     struct WindowMesh {
-        GroupMesh outside, changing;
+        DynamicGroupMesh outside, changing;
         std::vector<model::Vertex> outsideVertices, changingVertices;
         bool twoSided=false;
     };
     std::vector<std::unique_ptr<WindowMesh>> windowMeshes;
     struct WindowBatch {
-        GroupMesh gpu,staticGpu;
+        DynamicGroupMesh gpu;
+        GroupMesh staticGpu;
         model::scope::Batch previous,staticBatch;
         std::vector<model::scope::Range> staticRanges;
         bool twoSided=false;
@@ -211,9 +263,55 @@ struct GunVisual {
     };
     std::unique_ptr<WindowBatch> windowBatch;
     std::vector<std::vector<model::Vertex>> windowSource;
-    bool acog=false;
+    struct RtxScopeStaticCache {
+        bool ready = false;
+        std::vector<DynamicGroupMesh> adsCutBodyMeshes;
+        std::vector<uint8_t>          bodyModified;
+        std::vector<DynamicGroupMesh> adsClippedDivMeshes;
+        std::vector<uint8_t>          divClippedValid;
+        struct MagnifiedSlotClip {
+            size_t              slot      = 0;
+            int                 viewOrder = 1;
+            glm::mat4           clipFromScope{1.f};
+            model::scope::Window subtractPolys;
+            model::scope::Window clipPolys;
+        };
+        std::vector<MagnifiedSlotClip> magnifiedSlots;
+    };
+    struct RtxGunAdsCutCache {
+        pack::ResourceId                   scopeId{};
+        std::optional<std::array<float, 3>> mountOffset;
+        bool                               ready = false;
+        std::vector<DynamicGroupMesh>      cutMeshes;
+        std::vector<uint8_t>               modified;
+    };
+    std::array<RtxScopeStaticCache, 2> rtxScopeCache;
+    std::array<RtxGunAdsCutCache, 2>   rtxGunAdsCut;
+    bool isScope = false;
+    bool isSight = false;
+    bool opticModel = false;
+    std::vector<model::scope::OcularEntry> oculars;
+    model::scope::ScopeLensConfig lensConfig{};
+    struct ScopeLensSlotVisual {
+        size_t                            slot = 0;
+        std::vector<model::Vertex>        sourceQuad;
+        std::unique_ptr<ResourceLocation> textureLocation;
+        TextureVariant                    texture;
+        DynamicGroupMesh                  gpu;
+        std::vector<model::Vertex>        cachedClipped;
+    };
+    std::vector<ScopeLensSlotVisual> lensSlots;
+    std::map<std::string, pack::TextShowConfig> textShows;
+    int impactPredictionBone = -1;
+    model::ScopeViewSwitcher scopeViewSwitcher;
+    std::optional<std::chrono::steady_clock::time_point> scopeViewAt;
+    pack::ResourceId lastScopeViewAttachment{};
+    int  scopeViewBone=-1;
+    float idleScopeHeightAdjust=0.f;
+    std::optional<std::vector<int>> scopeViews;
     bool                              failed = false; // logged once; retry after resource-scope refresh
     bool                              noModel = false;
+    bool                              is2dIcon = false;
     glm::mat4                         transform{1.0f};
     glm::mat4                         modelView{1.0f};
     glm::mat4                         idleView{1}, ironView{1};
@@ -238,6 +336,8 @@ struct GunVisual {
     std::optional<std::array<float, 3>> mountOffset;
     model::RigidGunModel              rigid;
     model::BoneFrame                  frame;
+    model::BoneFrame                  opticFrame;
+    model::BoneFrame const&           scopeDrawFrame() const { return opticModel ? opticFrame : frame; }
     uint64_t                          frameRevision=0;
     glm::vec2                         frameTurn{0}, meshTurn{0};
     std::array<std::vector<std::unique_ptr<GroupMesh>>,2> rigidMeshes;
@@ -275,6 +375,8 @@ struct GunVisual {
     TextureVariant                    texture;
     TextureVariant                    cutoutTexture;
     TextureVariant                    energyTexture;
+    std::shared_ptr<BedrockTextureData> pbrNormalData;
+    std::shared_ptr<BedrockTextureData> pbrMersData;
     std::weak_ptr<mce::TextureGroup>   textureOwner;
     std::unique_ptr<GunVisual>        shellAsset;
     bool shellAssetAttempted=false, shellBackendWarning=false;
@@ -316,6 +418,39 @@ char const* materialName(int index) {
 
 std::mutex cacheMutex;
 model::scope::PerformanceMode scopePerformance; // experimental merged ranges OFF by default
+bool  enableOcularInflate = true;
+float ocularInflateAmount = 0.0005f;
+std::atomic<bool> enableLaserFadeOutAtomic{true};
+std::atomic<bool> renderMuzzleSmokeAtomic{true};
+std::atomic<bool> disableThirdPersonOffhandAndHotbarAtomic{false};
+std::atomic<bool> enableExperimentalScopeLensAtomic{true};
+std::atomic<bool> ocularInflateDirty{false};
+size_t renderConfigListenerId = 0;
+
+float activeOcularInflate() { return enableOcularInflate ? ocularInflateAmount : 0.f; }
+
+void applyRenderConfig(model::config::ClientConfig const& cfg) {
+    enableLaserFadeOutAtomic.store(cfg.enableLaserFadeOut, std::memory_order_relaxed);
+    renderMuzzleSmokeAtomic.store(cfg.renderMuzzleSmoke, std::memory_order_relaxed);
+    disableThirdPersonOffhandAndHotbarAtomic.store(cfg.disableThirdPersonOffhandAndHotbarGunRender, std::memory_order_relaxed);
+    enableExperimentalScopeLensAtomic.store(cfg.enableExperimentalScopeLens, std::memory_order_relaxed);
+    float const newAmt = (std::isfinite(static_cast<float>(cfg.ocularInflate)) && cfg.ocularInflate >= 0.0)
+        ? static_cast<float>(cfg.ocularInflate) : 0.0005f;
+    bool changed = false;
+    {
+        std::lock_guard lock(cacheMutex);
+        changed = (enableOcularInflate != cfg.enableOcularInflate) || (std::abs(ocularInflateAmount - newAmt) > 1e-7f);
+        enableOcularInflate = cfg.enableOcularInflate;
+        ocularInflateAmount = newAmt;
+    }
+    if (changed) {
+        ocularInflateDirty.store(true, std::memory_order_release);
+    }
+}
+
+void configureOcularInflate() {
+    applyRenderConfig(config::clientConfig());
+}
 
 // Meshes, textures and materials are GPU resources. They are intentionally leaked at process
 // exit: a static destructor could run after the renderer is gone. disable() empties them.
@@ -326,6 +461,7 @@ struct VisualKey {
 };
 auto& cache     = *new std::map<VisualKey, GunVisual>;
 auto& attachmentCache = *new std::map<pack::ResourceId,GunVisual>;
+auto& attachmentIconCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& adapterCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& ammoCache = *new std::map<pack::ResourceId,GunVisual>;
 auto& materials = *new std::array<std::optional<mce::MaterialPtr>, MaterialCount>;
@@ -438,6 +574,21 @@ bool waitingForResources = false;
 uint64_t boundPackGeneration=0;
 model::muzzle::OffsetCache muzzleOffsetCache; // guarded by cacheMutex, read-only public accessor
 auto& muzzleMaterials=*new std::array<std::optional<mce::MaterialPtr>,2>;
+struct ScopeLensMaterialCache {
+    bool                                     built           = false;
+    int                                      lighting        = -1;
+    bool                                     usesMovingBlock = false;
+    std::shared_ptr<mce::RenderMaterialInfo> info;
+    std::optional<mce::MaterialPtr>          mat;
+
+    void reset() {
+        mat.reset();
+        info.reset();
+        lighting        = -1;
+        usesMovingBlock = false;
+        built           = false;
+    }
+} scopeLensMatCache;
 model::muzzle::ResolutionDiagnostic muzzleResolutionDiagnostic; // guarded by cacheMutex
 model::muzzle::LayerDiagnostic muzzleLayerDiagnostic; // guarded by cacheMutex; not persisted
 model::muzzle::ResolutionDiagnostic muzzleRtxDrawDiagnostic; // guarded by cacheMutex; once per world
@@ -457,30 +608,114 @@ struct LaserResources {
 };
 auto& laserResources = *new LaserResources;
 
+struct TextShowResources {
+    std::unique_ptr<ResourceLocation> fontLocation;
+    std::unique_ptr<ResourceLocation> fontMersLocation;
+    std::unique_ptr<ResourceLocation> whiteLocation;
+    std::unique_ptr<ResourceLocation> whiteMersLocation;
+    std::weak_ptr<mce::TextureGroup> owner;
+    TextureVariant fontTexture;
+    TextureVariant whiteTexture;
+    uint64_t loggedLockSerial = 0;
+    bool failed = false;
+    std::unordered_map<uint64_t, GunVisual::DynamicGroupMesh> rtxTextMeshes;
+    GunVisual::DynamicGroupMesh rtxPredMesh;
+    uint32_t rtxPredColor = 0;
+    float    rtxPredScale = -1.f;
+};
+auto& textShowResources = *new TextShowResources;
+
+struct RangefinderRuntimeState {
+    uint64_t world = 0;
+    pack::ResourceId gun{};
+    int64_t lastUpdateMs = 0;
+    int lastRefreshTick = 2;
+    std::string text = "---";
+    bool hitEntity = false;
+    double hitDistance = 0.0;
+    float impactProjectionY = 0.0f;
+    uint32_t impactColor = 0xFFFFFFFFu;
+    float impactScale = 1.0f;
+    bool showImpactPrediction = false;
+
+    void reset() {
+        world = 0;
+        gun = {};
+        lastUpdateMs = 0;
+        lastRefreshTick = 2;
+        text = "---";
+        hitEntity = false;
+        hitDistance = 0.0;
+        impactProjectionY = 0.0f;
+        impactColor = 0xFFFFFFFFu;
+        impactScale = 1.0f;
+        showImpactPrediction = false;
+    }
+} rangefinderState;
+
+std::deque<std::pair<uint64_t, std::unique_ptr<mce::Mesh>>> retiredDynamicMeshes;
+uint64_t dynamicMeshFrame = 0;
+
+void retireDynamicMesh(GunVisual::DynamicGroupMesh& m) {
+    if (m.mesh) {
+        retiredDynamicMeshes.emplace_back(dynamicMeshFrame, std::move(m.mesh));
+    }
+    m.count = 0;
+}
+
 void releaseVisual(GunVisual& visual) {
     if (visual.muzzleAsset) releaseVisual(*visual.muzzleAsset);
     visual.muzzleAsset.reset(); visual.muzzle.clear();
     if (visual.shellAsset) releaseVisual(*visual.shellAsset);
     visual.shellAsset.reset(); visual.shells.clear(); visual.thirdPersonShells.clear();
     visual.mesh.reset();
+    for (auto& wm : visual.windowMeshes) {
+        if (!wm) continue;
+        retireDynamicMesh(wm->outside);
+        retireDynamicMesh(wm->changing);
+    }
     visual.windowMeshes.clear();
-    visual.windowBatch.reset();
+    if (visual.windowBatch) {
+        retireDynamicMesh(visual.windowBatch->gpu);
+        visual.windowBatch.reset();
+    }
     visual.windowSource.clear();
+    for (auto& rc : visual.rtxScopeCache) {
+        for (auto& m : rc.adsCutBodyMeshes) retireDynamicMesh(m);
+        for (auto& m : rc.adsClippedDivMeshes) retireDynamicMesh(m);
+        rc = {};
+    }
+    for (auto& gc : visual.rtxGunAdsCut) {
+        for (auto& m : gc.cutMeshes) retireDynamicMesh(m);
+        gc = {};
+    }
+    for (auto& ls : visual.lensSlots) {
+        retireDynamicMesh(ls.gpu);
+        ls.texture = {};
+    }
     for (auto& variant:visual.rigidMeshes) variant.clear();
     visual.texture={}; visual.cutoutTexture={}; visual.energyTexture={};
+    visual.pbrNormalData.reset();
+    visual.pbrMersData.reset();
     auto owner=visual.textureOwner.lock();
     if (owner && visual.energyLocation) owner->unloadTexture(*visual.energyLocation,false);
     if (owner && visual.cutoutLocation) owner->unloadTexture(*visual.cutoutLocation,false);
     if (owner && visual.textureLocation) owner->unloadTexture(*visual.textureLocation,false);
     if (owner) {
         for (auto const& loc : visual.pbrLocations) owner->unloadTexture(*loc, false);
+        for (auto const& ls : visual.lensSlots) {
+            if (ls.textureLocation) owner->unloadTexture(*ls.textureLocation, false);
+        }
     }
+    visual.lensSlots.clear();
     visual.pbrLocations.clear();
 }
 
 void releaseFirstPersonResources(char const* reason) {
     muzzleOffsetCache.clear();
+    rangefinderState.reset();
     for (auto& material:muzzleMaterials) material.reset();
+    scopeLensMatCache.reset();
     releasePlayerArms(reason);
     lastWindowAttachments={};
     lastWindowSlotAdapters={};
@@ -499,6 +734,17 @@ void releaseGunVisuals(char const* reason) {
         owner->unloadTexture(*laserResources.location, false);
     }
     laserResources = {};
+    textShowResources.fontTexture = {};
+    textShowResources.whiteTexture = {};
+    if (auto owner = textShowResources.owner.lock()) {
+        if (textShowResources.fontLocation) owner->unloadTexture(*textShowResources.fontLocation, false);
+        if (textShowResources.fontMersLocation) owner->unloadTexture(*textShowResources.fontMersLocation, false);
+        if (textShowResources.whiteLocation) owner->unloadTexture(*textShowResources.whiteLocation, false);
+        if (textShowResources.whiteMersLocation) owner->unloadTexture(*textShowResources.whiteMersLocation, false);
+    }
+    for (auto& [k, m] : textShowResources.rtxTextMeshes) retireDynamicMesh(m);
+    retireDynamicMesh(textShowResources.rtxPredMesh);
+    textShowResources = {};
     for (auto& [id, visual] : cache) {
         releaseVisual(visual);
         logger().info("[gun-gpu] release {} world={} serial={} reason={}",id.display.toString(),
@@ -507,19 +753,31 @@ void releaseGunVisuals(char const* reason) {
     cache.clear();
     for (auto& [id,visual]:attachmentCache) releaseVisual(visual);
     attachmentCache.clear();
+    for (auto& [id,visual]:attachmentIconCache) releaseVisual(visual);
+    attachmentIconCache.clear();
     for (auto& [id,visual]:adapterCache) releaseVisual(visual);
     adapterCache.clear();
     for (auto& [id,visual]:ammoCache) releaseVisual(visual);
     ammoCache.clear();
     loggedPbrTextures.clear();
+    pbr::resetSession();
     for (auto& slot : materials) slot.reset();
     resourceKey.reset();
+}
+
+void pruneRetiredDynamicMeshes() {
+    uint64_t const maxAge = (resourceKey && resourceKey->lighting == 1) ? 2100ull : 120ull;
+    while (!retiredDynamicMeshes.empty()
+           && (dynamicMeshFrame - retiredDynamicMeshes.front().first > maxAge || retiredDynamicMeshes.size() > 1024)) {
+        retiredDynamicMeshes.pop_front();
+    }
 }
 
 void releaseResources(char const* reason) {
     releaseFirstPersonResources(reason);
     firstPersonResourceSerial = 0;
     releaseGunVisuals(reason);
+    retiredDynamicMeshes.clear();
 }
 
 constexpr auto resourceChange = "world/pipeline/resource-owner/sampling change";
@@ -533,12 +791,21 @@ model::RenderResourceKey gunResourceKey(IClientInstance& client, uint64_t world,
 }
 
 void bindGunVisuals(model::RenderResourceKey const& key, int requestedSampler, uint64_t packGeneration) {
-    if (resourceKey && *resourceKey == key && boundSampler == requestedSampler && boundPackGeneration == packGeneration) return;
+    if (resourceKey && *resourceKey == key && boundSampler == requestedSampler && boundPackGeneration == packGeneration) {
+        if (ocularInflateDirty.exchange(false, std::memory_order_acq_rel)) {
+            for (auto& [id, visual] : attachmentCache) releaseVisual(visual);
+            attachmentCache.clear();
+            ++resourceSerial;
+        }
+        return;
+    }
+    ocularInflateDirty.store(false, std::memory_order_release);
     releaseGunVisuals(resourceChange);
     resourceKey = key;
     boundSampler = requestedSampler;
     boundPackGeneration = packGeneration;
     ++resourceSerial;
+    scopeprobe::onLightingMode(key.lighting);
     logger().info("[gun-gpu] bind world={} serial={} rtx={} deferred={}", key.world, resourceSerial,
         key.lighting == 1, key.lighting == 2);
 }
@@ -649,10 +916,12 @@ bool uploadTexture(
         auto mers = uploadPbrCompanion(*group, visual, *pbrSourceId, runtimeName,
             "_s", "_mer", model::convertLabPbrSpecularToMers);
         if (normal) {
+            visual.pbrNormalData = normal;
             texture.mBedrockNormalTextureData = normal;
             if (masked) masked->mBedrockNormalTextureData = normal;
         }
         if (mers) {
+            visual.pbrMersData = mers;
             texture.mBedrockMERSTextureData = mers;
             if (masked) masked->mBedrockMERSTextureData = mers;
         }
@@ -755,6 +1024,35 @@ mce::Mesh uploadMesh(ScreenContext& screen, std::span<model::Vertex const> verti
     if (trackFirstPerson) ++counters.builds;
     return mesh;
 }
+
+mce::Mesh uploadPreviewMesh(
+    ScreenContext&                 screen,
+    std::span<model::Vertex const> vertices,
+    bool                           twoSided,
+    uint&                          uploadedCount
+) {
+    auto safeVertices = model::packedRepeatUVQuads(vertices);
+    vertices          = safeVertices;
+    uploadedCount     = static_cast<uint>(vertices.size() * (twoSided ? 2 : 1));
+    Tessellator batch(screen.tessellator.mBufferResourceService);
+    batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(uploadedCount), false);
+    batch.color(1.f, 1.f, 1.f, 0.65f);
+    glm::vec2 const lightUv = model::ammo::lightUV(15);
+    auto            emit    = [&](model::Vertex const& v, float normalSign) {
+        batch.mNextUV[0]         = v.uv;
+        batch.mNextUV[1]         = lightUv;
+        batch.mNextNormal        = glm::vec4(v.normal * normalSign, 0.f);
+        batch.mNextPBRTextureIdx = 65535;
+        batch.vertex(v.pos.x, v.pos.y, v.pos.z);
+    };
+    for (size_t q = 0; q + 4 <= vertices.size(); q += 4) {
+        for (size_t k = 0; k < 4; ++k) emit(vertices[q + k], 1.f);
+        if (twoSided) {
+            for (size_t k = 4; k-- > 0;) emit(vertices[q + k], -1.f);
+        }
+    }
+    return batch.end(Tessellator::UploadMode::Buffered, "tacz gun preview", static_cast<SupplementaryFieldAutoGenerationMode>(3));
+}
 void buildMesh(ScreenContext& screen,GunVisual& visual,bool twoSided) {
     visual.meshTwoSided=twoSided;
     visual.mesh.emplace(uploadMesh(screen,visual.vertices,twoSided,visual.vertexCount,&visual.diagnostics.uploadDelta));
@@ -774,6 +1072,7 @@ void ensureRigidMeshes(ScreenContext& screen,GunVisual& visual,bool twoSided,boo
         auto local=group.vertices;
         if (gpu->origin!=glm::vec3(0)) for (auto& v:local) v.pos-=gpu->origin;
         gpu->mesh.emplace(uploadMesh(screen,local,twoSided,gpu->count,nullptr,nullptr,trackFirstPerson));
+        gpu->localVertices=std::move(local);
         vertices+=gpu->count;
         meshes.push_back(std::move(gpu));
     }
@@ -826,6 +1125,7 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId, boo
         visual.idleModelFov=display->modelFov;
         visual.zoomModelFov=display->zoomModelFov;
         visual.ads=display->ads;
+        visual.textShows = display->textShows;
         auto const& geo  = visual.model;
         visual.armPaths = {geo.path(geo.find("lefthand_pos")), geo.path(geo.find("righthand_pos"))};
         visual.transform = model::firstPersonIdleTransform(geo);
@@ -894,14 +1194,22 @@ MovingBlockActorRenderer* movingBlockRenderer(IClientInstance& client) {
     return static_cast<MovingBlockActorRenderer*>(dispatcher.mRenderers.get()[BlockActorRendererId::MovingBlock].get());
 }
 
+bool isMaterialResolved(mce::MaterialPtr const& mat) {
+    auto const* info = mat.mRenderMaterialInfoPtr.get();
+    return info && info->mPtr.get() != nullptr;
+}
+
 mce::MaterialPtr const* gunMaterial(int index, ItemInHandRenderer& renderer, IClientInstance& client) {
     if (index < 0 || index >= MaterialCount) return nullptr;
     auto& slot = materials[index];
     if (!slot) {
         switch (index) {
         case 0:
-            // TACZ draws guns with entityCutout (alpha test).
-            slot.emplace(mce::RenderMaterialGroup::common(), HashedString{"entity_alphatest"});
+            // TACZ draws guns with entityCutout (alpha test); entity_alphatest lives in switchable().
+            slot.emplace(mce::RenderMaterialGroup::switchable(), HashedString{"entity_alphatest"});
+            if (!isMaterialResolved(*slot)) {
+                slot.emplace(mce::RenderMaterialGroup::common(), HashedString{"entity_alphatest"});
+            }
             break;
         case 1:
             slot.emplace(renderer.mEntityMaterial.get());
@@ -920,7 +1228,9 @@ mce::MaterialPtr const* gunMaterial(int index, ItemInHandRenderer& renderer, ICl
             break;
         case 6:
         case 7:
-            if (auto* selected=model::heldMaterial(renderer,resourceKey->lighting,index==7,
+            if (resourceKey->lighting == 1 && index == 6) {
+                slot.emplace(mce::RenderMaterialGroup::switchable(), HashedString{"entity_alphatest"});
+            } else if (auto* selected=model::heldMaterial(renderer,resourceKey->lighting,index==7,
                 [&](bool blend) -> mce::MaterialPtr const* {
                     auto* moving=movingBlockRenderer(client);
                     if (!moving) return nullptr;
@@ -932,10 +1242,21 @@ mce::MaterialPtr const* gunMaterial(int index, ItemInHandRenderer& renderer, ICl
                 // The default constructor is not exported; an unknown name gives an empty material.
                 slot.emplace(mce::RenderMaterialGroup::common(), HashedString{"tacz_missing_material"});
             }
+            if (!isMaterialResolved(*slot)) {
+                if (auto* fallback=model::heldMaterial(renderer,resourceKey->lighting,index==7,
+                    [&](bool blend) -> mce::MaterialPtr const* {
+                        auto* moving=movingBlockRenderer(client);
+                        if (!moving) return nullptr;
+                        auto layer=blend ? BlockRenderLayer::RenderlayerBlend : BlockRenderLayer::RenderlayerAlphatest;
+                        return &moving->mBlockMaterials[static_cast<int>(layer)].get();
+                    })) {
+                    slot.emplace(*fallback);
+                }
+            }
             break;
         }
     }
-    return slot->mRenderMaterialInfoPtr ? &*slot : nullptr;
+    return isMaterialResolved(*slot) ? &*slot : nullptr;
 }
 
 std::string str(glm::vec3 v) { return fmt::format("({:.3f}, {:.3f}, {:.3f})", v.x, v.y, v.z); }
@@ -959,14 +1280,55 @@ void pop(MatrixStack::MatrixStackRef& ref) {
     ref.stack = nullptr;
 }
 
-bool drawRigidGroup(ScreenContext& screen, model::BoneFrame const& frame, int bone, GunVisual::GroupMesh const& mesh,
-    mce::MaterialPtr const& material, TextureVariant const& texture) {
+bool drawRigidGroup(ScreenContext& screen, model::BoneFrame const& frame, int bone, GunVisual::GroupMesh& mesh,
+    mce::MaterialPtr const& material, TextureVariant const& texture,
+    GunVisual const* pbrOwner = nullptr, bool twoSided = false, bool pbrBlended = false,
+    bool previewTranslucent = false) {
     if (!model::drawableRigidBone(frame, bone)) return false;
     auto matrix = screen.camera.worldMatrixStack->push(false);
     matrix.stack->_isDirty = true;
     matrix.mat->_m = matrix.mat->_m.get() * model::localMeshMatrix(frame.world[bone], mesh.origin);
     try {
-        mesh.mesh->renderMesh(screen, material, texture, 0, mesh.count, OffscreenCaptureDescription{}, nullptr);
+        if (previewTranslucent) {
+            if (!mesh.previewMesh && !mesh.localVertices.empty()) {
+                mesh.previewMesh.emplace(uploadPreviewMesh(screen, mesh.localVertices, twoSided, mesh.previewCount));
+            }
+            if (mesh.previewMesh && mesh.previewCount > 0) {
+                model::hole::SingleBlockScope const sbScope(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
+                mesh.previewMesh->renderMesh(
+                    screen, material, texture, 0, mesh.previewCount, OffscreenCaptureDescription{}, nullptr
+                );
+            } else {
+                mesh.mesh->renderMesh(screen, material, texture, 0, mesh.count, OffscreenCaptureDescription{}, nullptr);
+            }
+        } else {
+            bool pbrDrawn = false;
+            if (resourceKey && resourceKey->lighting == 2 && pbrOwner
+                && (pbrOwner->pbrMersData || pbrOwner->pbrNormalData) && !mesh.localVertices.empty()) {
+                if (!mesh.pbrAttempted) {
+                    mesh.pbrAttempted = true;
+                    auto box = std::make_unique<pbr::SkinnedMeshBox>();
+                    if (box->build(screen, mesh.localVertices, twoSided, "tacz gun pbr")) {
+                        mesh.pbrMesh = std::move(box);
+                    }
+                }
+                if (mesh.pbrMesh) {
+                    pbrDrawn = pbr::draw(
+                        screen,
+                        *mesh.pbrMesh,
+                        texture,
+                        pbrOwner->pbrMersData,
+                        pbrOwner->pbrNormalData,
+                        pbrBlended,
+                        nullptr,
+                        true
+                    );
+                }
+            }
+            if (!pbrDrawn) {
+                mesh.mesh->renderMesh(screen, material, texture, 0, mesh.count, OffscreenCaptureDescription{}, nullptr);
+            }
+        }
     } catch (...) { pop(matrix); throw; }
     pop(matrix);
     return true;
@@ -1147,28 +1509,49 @@ mce::MaterialPtr const* muzzleMaterial(bool glow) {
     return info && info->mPtr ? &*material : nullptr;
 }
 
-GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& id,bool trackFirstPerson=true) {
+GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& id,bool trackFirstPerson=true,bool* noModelOut=nullptr) {
+    if (noModelOut) *noModelOut = false;
     auto [it,inserted]=attachmentCache.try_emplace(id);
     auto& asset=it->second;
     if (trackFirstPerson) ++(inserted ? counters.cacheMisses : counters.cacheHits);
-    if (!inserted) return asset.failed ? nullptr : &asset;
+    if (!inserted) {
+        if (noModelOut) *noModelOut = asset.noModel;
+        return asset.failed || asset.noModel ? nullptr : &asset;
+    }
     try {
         auto const& packs = TaczMod::getInstance().gunPacks();
-        auto loaded=pack::loadAttachmentAssets(packs,id);
+        auto loadedOpt=pack::loadOptionalAttachmentAssets(packs,id,activeOcularInflate());
+        if (!loadedOpt) {
+            // Attachments such as built-in OEM stocks declare no 3D mesh or texture; treat cleanly like Java.
+            asset.noModel = true;
+            if (noModelOut) *noModelOut = true;
+            return nullptr;
+        }
+        auto loaded = std::move(*loadedOpt);
         asset.model=std::move(loaded.model);
         asset.laserBones = model::laser::attachmentLaserBones(asset.model);
         auto const* entry = packs.attachment(id);
         if (entry && entry->index.display) {
             if (auto const* display = packs.attachmentDisplay(*entry->index.display)) {
                 asset.laserConfig = gun::laser::configOf(display->raw);
+                asset.idleScopeHeightAdjust = display->idleScopeHeightAdjust;
+                asset.scopeViews = display->views;
+                asset.isScope = display->scope;
+                asset.isSight = display->sight;
+                asset.textShows = display->textShows;
+                asset.lensConfig = model::scope::parseScopeLensConfig(display->raw);
             }
         }
-        asset.acog=id==pack::ResourceId{"tacz","scope_acog_ta31"}
-            && asset.model.find("ocular")>=0 && asset.model.find("scope_body")>=0 && asset.model.find("scope_view")>=0;
+        asset.scopeViewBone=model::scope::scopeViewBone(asset.model,asset.scopeViews);
+        asset.oculars = model::scope::collectOculars(asset.model);
+        asset.impactPredictionBone = asset.model.find("rangefinder_impact_prediction_pos");
+        asset.opticModel = (asset.isScope || asset.isSight) && !asset.oculars.empty();
         asset.rigid=model::compileRigidGunModel(asset.model);
-        auto visibility=asset.acog ? model::scope::acogVisibility : model::attachmentVisibility;
-        model::evaluateBoneFrame(asset.model,asset.rigid,{},visibility,asset.frame);
-        asset.vertices=model::bake(asset.model,visibility);
+        model::evaluateBoneFrame(asset.model,asset.rigid,{},model::attachmentVisibility,asset.frame);
+        if (asset.opticModel) {
+            model::evaluateBoneFrame(asset.model,asset.rigid,{},model::scope::acogVisibility,asset.opticFrame);
+        }
+        asset.vertices=model::bake(asset.model,model::attachmentVisibility);
         if (asset.vertices.empty()) {
             if (!asset.laserBones.empty()) return &asset;
             throw std::runtime_error("empty physical attachment mesh");
@@ -1176,10 +1559,180 @@ GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& i
         // Attachments use Java entityCutout, independently of gun display transparency.
         if (!uploadTexture(client,loaded.png,"attachment/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset,loaded.textureId))
             throw std::runtime_error("attachment texture upload failed");
+        if (asset.opticModel && asset.isScope && asset.lensConfig.hasOverlay()) {
+            auto group = client.getTextureGroup();
+            int pw = 0, ph = 0, pch = 0;
+            std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> lensPng(
+                stbi_load_from_memory(
+                    reinterpret_cast<stbi_uc const*>(loaded.png.data()),
+                    static_cast<int>(loaded.png.size()),
+                    &pw,
+                    &ph,
+                    &pch,
+                    4
+                ),
+                stbi_image_free
+            );
+            if (group && lensPng && pw > 0 && ph > 0) {
+                std::span<uint8_t const> const pngRgba(
+                    lensPng.get(),
+                    static_cast<size_t>(pw) * static_cast<size_t>(ph) * 4
+                );
+                model::BoneFrame fullRest;
+                model::evaluateBoneFrame(
+                    asset.model,
+                    asset.rigid,
+                    {},
+                    [](auto const&, auto const*) { return model::Visit::Draw; },
+                    fullRest
+                );
+                auto const& drawFrame = asset.scopeDrawFrame();
+                std::vector<model::Vertex> ringVerts;
+                for (auto const& rg : asset.rigid.groups) {
+                    if (model::scope::part(asset.model, rg.bone) != model::scope::Part::Ring) continue;
+                    glm::mat4 const& bm = drawFrame.world[rg.bone];
+                    glm::mat3 const  nm(bm);
+                    for (auto const& v : rg.vertices) {
+                        model::Vertex tv = v;
+                        tv.pos           = glm::vec3(bm * glm::vec4(v.pos, 1.f));
+                        float const nl   = glm::length(nm * v.normal);
+                        tv.normal        = nl > 1e-6f ? (nm * v.normal) / nl : v.normal;
+                        ringVerts.push_back(tv);
+                    }
+                }
+                for (size_t s = 0; s < asset.oculars.size(); ++s) {
+                    bool const isScopeOcular = asset.isScope && (!asset.isSight || asset.oculars[s].isScopeOcular);
+                    if (!isScopeOcular) continue;
+                    std::vector<model::Vertex> ocularVerts;
+                    for (auto const& rg : asset.rigid.groups) {
+                        if (model::scope::part(asset.model, rg.bone) != model::scope::Part::Ocular) continue;
+                        auto slotOpt = model::scope::ocularSlot(asset.model, asset.oculars, rg.bone);
+                        if (!slotOpt || static_cast<size_t>(*slotOpt) != s) continue;
+                        glm::mat4 const& bm = drawFrame.world[rg.bone];
+                        glm::mat3 const  nm(bm);
+                        for (auto const& v : rg.vertices) {
+                            model::Vertex tv = v;
+                            tv.pos           = glm::vec3(bm * glm::vec4(v.pos, 1.f));
+                            float const nl   = glm::length(nm * v.normal);
+                            tv.normal        = nl > 1e-6f ? (nm * v.normal) / nl : v.normal;
+                            ocularVerts.push_back(tv);
+                        }
+                    }
+                    int const viewBone = model::scope::scopeViewBoneForIndex(asset.model, asset.oculars[s].order);
+                    glm::vec3 const eyePos = (viewBone >= 0 && static_cast<size_t>(viewBone) < fullRest.world.size())
+                                               ? glm::vec3(fullRest.world[static_cast<size_t>(viewBone)][3])
+                                               : glm::vec3{0.f, 0.f, 10.f};
+                    auto built = model::scope::buildScopeLensSlot(
+                        ocularVerts, eyePos, pngRgba, pw, ph, asset.lensConfig, 512, ringVerts
+                    );
+                    if (!built.valid()) continue;
+
+                    mce::Image lensImg(
+                        static_cast<uint32_t>(built.size),
+                        static_cast<uint32_t>(built.size),
+                        mce::ImageFormat::RGBA8Unorm,
+                        mce::ImageUsage::SRGB
+                    );
+                    lensImg.mAlphaUsage = mce::AlphaUsage::Transparent;
+                    lensImg.setRawImage(mce::Blob(built.rgba.data(), built.rgba.size()));
+                    auto lensPath = fmt::format(
+                        "tacz/runtime/{}/{}/{}/scope-lens/{}/{}/{}",
+                        resourceKey->world,
+                        resourceSerial,
+                        ++textureSerial,
+                        loaded.textureId.ns,
+                        loaded.textureId.path,
+                        s
+                    );
+                    GunVisual::ScopeLensSlotVisual slotVis;
+                    slotVis.slot            = s;
+                    slotVis.sourceQuad      = std::move(built.quad);
+                    slotVis.textureLocation = std::make_unique<ResourceLocation>(
+                        Core::PathView(lensPath), ResourceFileSystem::Raw
+                    );
+                    auto& gpuTex    = uploadGunImage(*group, *slotVis.textureLocation, std::move(lensImg));
+                    slotVis.texture = mce::TexturePtr(gpuTex, *slotVis.textureLocation, cg::TextureSetLayerType::Color);
+                    asset.lensSlots.push_back(std::move(slotVis));
+                }
+                if (!asset.lensSlots.empty()) {
+                    logger().info(
+                        "[scope-lens] built id={} slots={} tint=#{:06X} tintStr={:.2f} vigStr={:.2f} vigW={:.2f} mode={}",
+                        id.toString(),
+                        asset.lensSlots.size(),
+                        asset.lensConfig.tintRgb,
+                        asset.lensConfig.tintStrength,
+                        asset.lensConfig.vignetteStrength,
+                        asset.lensConfig.vignetteWidth,
+                        static_cast<int>(asset.lensConfig.visionMode)
+                    );
+                }
+            }
+        }
         return &asset;
     } catch (std::exception const& e) {
         logger().warn("[attachment-unavailable] id={} {}; no substitute model/texture (once per resource scope)",id.toString(),e.what());
         asset.failed=true;
+        return nullptr;
+    }
+}
+
+GunVisual* standaloneAttachmentVisualFor(
+    IClientInstance&             client,
+    pack::GunPackRegistry const& packs,
+    pack::ResourceId const&      id
+) {
+    bool noModel = false;
+    if (auto* v = attachmentVisualFor(client, id, false, &noModel)) return v;
+    if (!noModel) return nullptr;
+
+    auto [it, inserted] = attachmentIconCache.try_emplace(id);
+    auto& asset         = it->second;
+    if (!inserted) return asset.failed || asset.noModel ? nullptr : &asset;
+    try {
+        auto icon = pack::itemIcon(packs, {pack::ItemKind::Attachment, id});
+        if (!icon) {
+            asset.noModel = true;
+            return nullptr;
+        }
+        auto bytes = packs.readFile(*icon, pack::ResourceLookup::Direct);
+        if (!bytes || bytes->empty() || bytes->size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+            throw std::runtime_error("attachment icon PNG missing or invalid");
+        }
+        int w = 0, h = 0;
+        std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+            stbi_load_from_memory(
+                reinterpret_cast<stbi_uc const*>(bytes->data()),
+                static_cast<int>(bytes->size()),
+                &w,
+                &h,
+                nullptr,
+                4
+            ),
+            stbi_image_free
+        );
+        if (!pixels) throw std::runtime_error("attachment icon PNG decode failed");
+        asset.model    = model::buildItemIconGeoModel({pixels.get(), static_cast<size_t>(w) * h * 4}, w, h);
+        asset.is2dIcon = true;
+        asset.rigid    = model::compileRigidGunModel(asset.model);
+        if (asset.rigid.groups.empty()) throw std::runtime_error("empty attachment 2d mesh");
+        model::evaluateBoneFrame(
+            asset.model,
+            asset.rigid,
+            {},
+            [](model::Bone const&, model::Bone const*) { return model::Visit::Draw; },
+            asset.frame
+        );
+        if (!uploadTexture(client, *bytes, "attachment_2d/" + id.ns + "/" + id.path, asset)) {
+            throw std::runtime_error("attachment 2d texture upload failed");
+        }
+        return &asset;
+    } catch (std::exception const& e) {
+        logger().warn(
+            "[attachment-2d-unavailable] id={} {}; no substitute icon (once per resource scope)",
+            id.toString(),
+            e.what()
+        );
+        asset.failed = true;
         return nullptr;
     }
 }
@@ -1217,6 +1770,7 @@ GunVisual* ammoVisualFor(IClientInstance& client, pack::GunPackRegistry const& p
                     &w, &h, nullptr, 4), stbi_image_free);
             if (!pixels) throw std::runtime_error("ammo icon PNG decode failed");
             asset.model = model::buildItemIconGeoModel({pixels.get(), static_cast<size_t>(w) * h * 4}, w, h);
+            asset.is2dIcon = true;
             asset.thirdPersonScale = {0.55f, 0.55f, 0.55f};
             asset.groundScale = {0.5f, 0.5f, 0.5f};
             asset.fixedScale = {1.0f, 1.0f, 1.0f};
@@ -1263,7 +1817,14 @@ GunVisual* slotAdapterVisualFor(IClientInstance& client,pack::ResourceId const& 
 
 struct ScopeFrame {
     bool merged=false;
-    model::scope::Window ocular,window;
+    float aimProgress = 0.f;
+    std::vector<model::scope::Window> ocularPolys;
+    std::vector<model::scope::Window> windowPolys;
+    std::vector<uint8_t> ocularIsScope;
+    std::vector<uint8_t> rtxMagnifiedOpen;
+    bool rtxAnyMagnifiedOpen = false;
+    model::scope::Window bodySubtractMask;
+    model::scope::Window gunSubtractMask;
     glm::mat4 clipFromGun{1};
     glm::mat4 mount{1};
     model::scope::Stats stats;
@@ -1358,10 +1919,10 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
             *model::muzzle::layerTransform(settings.scale*pose.muzzleFlashScale,now-shot.at,shot.rotation,layer==1);
         mce::Mesh const* drawMesh=&*asset->mesh;
         uint drawCount=asset->vertexCount;
-        if (scope && !scope->window.empty()) {
+        if (lighting != 1 && scope && !scope->gunSubtractMask.empty()) {
             glm::mat4 const clipFromLocal=projection*view*worldM;
-            if (!model::scope::disjoint(asset->vertices,clipFromLocal,scope->window)) {
-                auto cut=model::scope::subtract(asset->vertices,clipFromLocal,scope->window);
+            if (!model::scope::disjoint(asset->vertices,clipFromLocal,scope->gunSubtractMask)) {
+                auto cut=model::scope::subtract(asset->vertices,clipFromLocal,scope->gunSubtractMask);
                 std::vector<model::Vertex> clipped;
                 clipped.reserve(cut.untouched.size()+cut.clipped.size());
                 clipped.insert(clipped.end(),cut.untouched.begin(),cut.untouched.end());
@@ -1372,9 +1933,8 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
                 auto& entry=*asset->windowMeshes[layer];
                 if (!sameVertices(entry.changingVertices,clipped) || !entry.changing.mesh) {
                     entry.changingVertices=std::move(clipped);
-                    entry.changing.mesh.reset();
-                    entry.changing.count=0;
-                    entry.changing.mesh.emplace(uploadMesh(screen,entry.changingVertices,false,entry.changing.count,nullptr,nullptr,false));
+                    retireDynamicMesh(entry.changing);
+                    entry.changing.mesh=std::make_unique<mce::Mesh>(uploadMesh(screen,entry.changingVertices,false,entry.changing.count,nullptr,nullptr,false));
                 }
                 if (!entry.changing.mesh || !entry.changing.mesh->isValid() || !entry.changing.count) continue;
                 drawMesh=&*entry.changing.mesh;
@@ -1407,10 +1967,72 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
         pop(matrix);
     }
 }
-size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::mat4 const& clip,
-    model::scope::Window const& window,bool twoSided,mce::MaterialPtr const& material,TextureVariant const& texture,ScopeFrame& frame) {
+std::unique_ptr<mce::Mesh> uploadWindowMesh(
+    ScreenContext&               screen,
+    std::span<model::Vertex const> vertices,
+    bool                         twoSided,
+    uint&                        uploadedCount,
+    double*                      bufferedEndMs = nullptr
+) {
+    auto safeVertices = model::packedRepeatUVQuads(vertices);
+    std::vector<model::Vertex> quads;
+    quads.reserve(safeVertices.size() * (twoSided ? 2 : 1));
+    auto nonDegenerateTri = [](model::Vertex const& a, model::Vertex const& b, model::Vertex const& c) {
+        glm::vec3 const cr = glm::cross(b.pos - a.pos, c.pos - a.pos);
+        return glm::dot(cr, cr) >= 1e-18f;
+    };
+    auto pushQuad = [&](model::Vertex const& a, model::Vertex const& b, model::Vertex const& c, model::Vertex const& d) {
+        quads.push_back(a);
+        quads.push_back(b);
+        quads.push_back(c);
+        quads.push_back(d);
+    };
+    auto flipNormal = [](model::Vertex v) {
+        v.normal = -v.normal;
+        return v;
+    };
+    for (size_t q = 0; q + 4 <= safeVertices.size(); q += 4) {
+        auto const& v0      = safeVertices[q];
+        auto const& v1      = safeVertices[q + 1];
+        auto const& v2      = safeVertices[q + 2];
+        auto const& v3      = safeVertices[q + 3];
+        bool const  t012    = nonDegenerateTri(v0, v1, v2);
+        bool const  t023    = glm::length(v3.pos - v2.pos) > 1e-6f && nonDegenerateTri(v0, v2, v3);
+        if (t012 && t023) {
+            pushQuad(v0, v1, v2, v3);
+            if (twoSided) pushQuad(flipNormal(v3), flipNormal(v2), flipNormal(v1), flipNormal(v0));
+        } else if (t012) {
+            pushQuad(v0, v1, v2, v2);
+            if (twoSided) pushQuad(flipNormal(v0), flipNormal(v2), flipNormal(v1), flipNormal(v1));
+        } else if (t023) {
+            pushQuad(v0, v2, v3, v3);
+            if (twoSided) pushQuad(flipNormal(v0), flipNormal(v3), flipNormal(v2), flipNormal(v2));
+        }
+    }
+    uploadedCount = static_cast<uint>(quads.size());
+    if (quads.empty()) return nullptr;
+    Tessellator batch(screen.tessellator.mBufferResourceService);
+    batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(quads.size()), false);
+    batch.color(1.f, 1.f, 1.f, 1.f);
+    for (auto const& v : quads) {
+        batch.mNextUV[0]  = v.uv;
+        batch.mNextNormal = glm::vec4(v.normal, 0.f);
+        batch.vertex(v.pos.x, v.pos.y, v.pos.z);
+    }
+    auto uploadStart = ScopeClock::now();
+    auto out         = std::make_unique<mce::Mesh>(
+        batch.end(Tessellator::UploadMode::Buffered, "tacz scope window", SupplementaryFieldAutoGenerationMode{})
+    );
+    if (bufferedEndMs) *bufferedEndMs += scopeElapsed(uploadStart);
+    return out;
+}
+
+size_t drawWindowGroupMode(ScreenContext& screen,GunVisual& asset,size_t index,glm::mat4 const& clip,
+    model::scope::Window const& mask,bool twoSided,bool keepInside,mce::MaterialPtr const& material,TextureVariant const& texture,ScopeFrame& frame) {
     auto const& group=asset.rigid.groups[index];
-    if (!model::drawableRigidBone(asset.frame,group.bone)) return 0;
+    auto const& drawFrame = asset.scopeDrawFrame();
+    if (!model::drawableRigidBone(drawFrame,group.bone)) return 0;
+    if (keepInside && mask.empty()) return 0;
     ++frame.groups;
     auto prepareStart=ScopeClock::now();
     // Repeat UVs are split before clipping, while they still have parser rectangular topology.
@@ -1418,18 +2040,45 @@ size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::
         asset.windowSource.clear(); asset.windowSource.reserve(asset.rigid.groups.size());
         for (auto const& g:asset.rigid.groups) asset.windowSource.push_back(model::packedRepeatUVQuads(g.vertices));
     }
-    auto localClip=clip*asset.frame.world[group.bone];
+    auto localClip=clip*drawFrame.world[group.bone];
     frame.ms[5]+=scopeElapsed(prepareStart);
     model::scope::Cut cut;
     auto boundsStart=ScopeClock::now();
-    bool distant=model::scope::disjoint(asset.windowSource[index],localClip,window);
+    bool distant=model::scope::disjoint(asset.windowSource[index],localClip,mask);
     frame.ms[0]+=scopeElapsed(boundsStart);
+    size_t const variant = twoSided ? 1 : 0;
+    bool const   hasStatic = variant < asset.rigidMeshes.size() && index < asset.rigidMeshes[variant].size()
+                        && asset.rigidMeshes[variant][index] && asset.rigidMeshes[variant][index]->mesh
+                        && asset.rigidMeshes[variant][index]->mesh->isValid();
+    if (!keepInside && (mask.empty() || distant) && hasStatic) {
+        ++frame.reused;
+        if (index < asset.windowMeshes.size() && asset.windowMeshes[index]) {
+            retireDynamicMesh(asset.windowMeshes[index]->outside);
+            retireDynamicMesh(asset.windowMeshes[index]->changing);
+            asset.windowMeshes[index]->outsideVertices.clear();
+            asset.windowMeshes[index]->changingVertices.clear();
+        }
+        auto submitStart = ScopeClock::now();
+        bool const drawn = drawRigidGroup(screen, drawFrame, group.bone, *asset.rigidMeshes[variant][index], material, texture, &asset, twoSided, false);
+        frame.ms[3] += scopeElapsed(submitStart);
+        if (drawn) {
+            ++counters.draws;
+            return 1;
+        }
+        return 0;
+    }
     if (distant) {
-        cut.untouched=asset.windowSource[index];
-        cut.stats.triangles=cut.stats.output=cut.untouched.size()/2;
+        if (!keepInside) {
+            cut.untouched=asset.windowSource[index];
+            cut.stats.triangles=cut.stats.output=cut.untouched.size()/2;
+        } else {
+            cut.stats.triangles=asset.windowSource[index].size()/2;
+        }
     } else {
         auto clipStart=ScopeClock::now();
-        cut=model::scope::subtract(asset.windowSource[index],localClip,window);
+        cut=keepInside
+            ? model::scope::clipInside(asset.windowSource[index],localClip,mask)
+            : model::scope::subtract(asset.windowSource[index],localClip,mask);
         frame.ms[1]+=scopeElapsed(clipStart);
     }
     frame.stats.triangles+=cut.stats.triangles; frame.stats.intersecting+=cut.stats.intersecting;
@@ -1437,14 +2086,16 @@ size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::
     if (asset.windowMeshes.size()!=asset.rigid.groups.size()) asset.windowMeshes.resize(asset.rigid.groups.size());
     auto& entry=asset.windowMeshes[index];
     if (!entry) entry=std::make_unique<GunVisual::WindowMesh>();
-    auto update=[&](GunVisual::GroupMesh& mesh,std::vector<model::Vertex>& old,std::vector<model::Vertex> const& vertices) {
+    auto update=[&](GunVisual::DynamicGroupMesh& mesh,std::vector<model::Vertex>& old,std::vector<model::Vertex> const& vertices) {
         if (entry->twoSided==twoSided && sameVertices(old,vertices) && (vertices.empty() || mesh.mesh)) { ++frame.reused; return; }
-        old=vertices; mesh.mesh.reset(); mesh.count=0;
+        old=vertices;
+        retireDynamicMesh(mesh);
         if (vertices.empty()) return;
         mesh.origin=model::localMeshOrigin(vertices);
         auto local=vertices; for (auto& v:local) v.pos-=mesh.origin;
         auto uploadStart=ScopeClock::now();
-        mesh.mesh.emplace(uploadMesh(screen,local,twoSided,mesh.count,nullptr,&frame.ms[4])); ++frame.uploads;
+        mesh.mesh=uploadWindowMesh(screen,local,twoSided,mesh.count,&frame.ms[4]);
+        if (mesh.mesh) ++frame.uploads;
         frame.ms[2]+=scopeElapsed(uploadStart);
     };
     update(entry->outside,entry->outsideVertices,cut.untouched);
@@ -1455,7 +2106,7 @@ size_t drawWindowGroup(ScreenContext& screen,GunVisual& asset,size_t index,glm::
         if (!mesh->count) continue;
         if (!mesh->mesh || !mesh->mesh->isValid()) throw std::runtime_error("scope CPU window mesh invalid");
         auto matrix=screen.camera.worldMatrixStack->push(false); matrix.stack->_isDirty=true;
-        matrix.mat->_m=matrix.mat->_m.get()*model::localMeshMatrix(asset.frame.world[group.bone],mesh->origin);
+        matrix.mat->_m=matrix.mat->_m.get()*model::localMeshMatrix(drawFrame.world[group.bone],mesh->origin);
         try {
             auto submitStart=ScopeClock::now();
             mesh->mesh->renderMesh(screen,material,texture,0,mesh->count,OffscreenCaptureDescription{},nullptr);
@@ -1470,7 +2121,8 @@ struct WindowDraw { model::scope::Range range; bool immutable=false; };
 void appendWindowGroup(GunVisual& asset,size_t index,glm::mat4 const& clip,
     model::scope::Window const& window,ScopeFrame& frame,model::scope::Batch& batch,std::vector<WindowDraw>& draws) {
     auto const& group=asset.rigid.groups[index];
-    if (!model::drawableRigidBone(asset.frame,group.bone)) return;
+    auto const& drawFrame = asset.scopeDrawFrame();
+    if (!model::drawableRigidBone(drawFrame,group.bone)) return;
     ++frame.groups;
     auto prepareStart=ScopeClock::now();
     if (asset.windowSource.size()!=asset.rigid.groups.size()) {
@@ -1487,7 +2139,7 @@ void appendWindowGroup(GunVisual& asset,size_t index,glm::mat4 const& clip,
             entry.staticBatch.append(i,source,range.origin);
         }
     }
-    auto localClip=clip*asset.frame.world[group.bone];
+    auto localClip=clip*drawFrame.world[group.bone];
     frame.ms[5]+=scopeElapsed(prepareStart);
     model::scope::Cut cut;
     auto boundsStart=ScopeClock::now();
@@ -1537,10 +2189,10 @@ size_t drawWindowBatch(ScreenContext& screen,GunVisual& asset,model::scope::Batc
     if (entry.twoSided==twoSided && model::scope::reusable(entry.previous,batch)
         && (batch.vertices.empty() || entry.gpu.mesh)) ++frame.reused;
     else {
-        entry.gpu.mesh.reset(); entry.gpu.count=0;
+        retireDynamicMesh(entry.gpu);
         if (!batch.vertices.empty()) {
             auto start=ScopeClock::now();
-            entry.gpu.mesh.emplace(uploadMesh(screen,batch.vertices,twoSided,entry.gpu.count,nullptr,&frame.ms[4]));
+            entry.gpu.mesh=std::make_unique<mce::Mesh>(uploadMesh(screen,batch.vertices,twoSided,entry.gpu.count,nullptr,&frame.ms[4]));
             frame.ms[2]+=scopeElapsed(start); ++frame.uploads;
         }
         entry.previous=std::move(batch); entry.twoSided=twoSided;
@@ -1549,25 +2201,25 @@ size_t drawWindowBatch(ScreenContext& screen,GunVisual& asset,model::scope::Batc
     uint sides=twoSided ? 2 : 1;
     for (auto const& draw:draws) {
         auto const& range=draw.range;
-        auto const& gpu=draw.immutable ? entry.staticGpu : entry.gpu;
-        if (!gpu.mesh || !gpu.mesh->isValid()) throw std::runtime_error("scope CPU window batch invalid");
+        mce::Mesh const* gpuMesh = draw.immutable ? (entry.staticGpu.mesh ? &*entry.staticGpu.mesh : nullptr) : entry.gpu.mesh.get();
+        if (!gpuMesh || !gpuMesh->isValid()) throw std::runtime_error("scope CPU window batch invalid");
         if (range.first && !entry.loggedRange) {
-            auto const& data=gpu.mesh->mMeshData.get();
-            auto nativeCount=gpu.mesh->mVertexCount.get();
+            auto const& data=gpuMesh->mMeshData.get();
+            auto nativeCount=gpuMesh->mVertexCount.get();
             logger().warn("[scope-range] EXPERIMENTAL firstVertex={} vertexCount={} sides={} passedStart={} passedCount={} nativeMode={} nativeVertexCount={} CPUpositions={} CPUindices={} (CPU metadata only; does not prove GPU range units; /taczscope perf 0 restores safe submissions)",
                 range.first,range.count,sides,range.first*sides,range.count*sides,
-                static_cast<int>(gpu.mesh->mPrimitiveMode),nativeCount.value_or(0),data.mPositions->size(),data.mIndices->size());
+                static_cast<int>(gpuMesh->mPrimitiveMode),nativeCount.value_or(0),data.mPositions->size(),data.mIndices->size());
             entry.loggedRange=true;
         }
         auto const& group=asset.rigid.groups[range.group];
         auto matrix=screen.camera.worldMatrixStack->push(false); matrix.stack->_isDirty=true;
-        matrix.mat->_m=matrix.mat->_m.get()*model::localMeshMatrix(asset.frame.world[group.bone],range.origin);
+        matrix.mat->_m=matrix.mat->_m.get()*model::localMeshMatrix(asset.scopeDrawFrame().world[group.bone],range.origin);
         try {
             auto start=ScopeClock::now();
             // Deliberately retained only for opt-in diagnosis of the failed
             // 0.4.87 experiment. These are vertex offsets, not verified engine
             // index offsets. Do not infer a 6/4 fix from the QuadList enum.
-            gpu.mesh->renderMesh(screen,material,texture,static_cast<uint>(range.first)*sides,
+            gpuMesh->renderMesh(screen,material,texture,static_cast<uint>(range.first)*sides,
                 static_cast<uint>(range.count)*sides,OffscreenCaptureDescription{},nullptr);
             frame.ms[3]+=scopeElapsed(start); ++calls; ++counters.draws;
         } catch (...) { pop(matrix); throw; }
@@ -1575,30 +2227,624 @@ size_t drawWindowBatch(ScreenContext& screen,GunVisual& asset,model::scope::Batc
     }
     return calls;
 }
+bool windowNearScreenCenter(model::scope::Window const& w) {
+    if (w.empty()) return false;
+    double minX = std::numeric_limits<double>::max(), maxX = -std::numeric_limits<double>::max();
+    double minY = std::numeric_limits<double>::max(), maxY = -std::numeric_limits<double>::max();
+    bool   any  = false;
+    for (auto const& poly : w) {
+        for (auto const& p : poly) {
+            minX = std::min(minX, p.x);
+            maxX = std::max(maxX, p.x);
+            minY = std::min(minY, p.y);
+            maxY = std::max(maxY, p.y);
+            any  = true;
+        }
+    }
+    return any && minX <= 0.35 && maxX >= -0.35 && minY <= 0.35 && maxY >= -0.35;
+}
+
+double projectedQuadsArea(std::span<model::Vertex const> verts, glm::mat4 const& clipFromLocal) {
+    auto   polys = model::scope::projectQuads(verts, clipFromLocal);
+    double total = 0.0;
+    for (auto const& poly : polys) {
+        if (poly.size() < 3) continue;
+        double a = 0.0;
+        for (size_t i = 0; i < poly.size(); ++i) {
+            auto const& p0 = poly[i];
+            auto const& p1 = poly[(i + 1) % poly.size()];
+            a += p0.x * p1.y - p0.y * p1.x;
+        }
+        total += std::abs(a) * 0.5;
+    }
+    return total;
+}
+
+model::scope::Window inflateWindow(model::scope::Window const& w, double scale) {
+    model::scope::Window out;
+    out.reserve(w.size());
+    for (auto const& poly : w) {
+        if (poly.size() < 3) continue;
+        glm::dvec2 centroid{0.0, 0.0};
+        for (auto const& p : poly) centroid += p;
+        centroid /= static_cast<double>(poly.size());
+        model::scope::Polygon expanded;
+        expanded.reserve(poly.size());
+        for (auto const& p : poly) expanded.push_back(centroid + (p - centroid) * scale);
+        out.push_back(std::move(expanded));
+    }
+    return out;
+}
+
+model::scope::Cut subtractInFrontOfNear(
+    std::span<model::Vertex const> quads, glm::mat4 const& m, model::scope::Window const& window
+) {
+    std::vector<model::Vertex> frontQuads;
+    std::vector<model::Vertex> behindQuads;
+    glm::dmat4 const           dm(m);
+    for (size_t q = 0; q + 4 <= quads.size(); q += 4) {
+        bool anyInFront = false;
+        for (size_t k = 0; k < 4; ++k) {
+            auto const c = dm * glm::dvec4(quads[q + k].pos, 1.0);
+            if (c.w > 1e-4 && c.z >= 0.0) {
+                anyInFront = true;
+                break;
+            }
+        }
+        auto& dst = anyInFront ? frontQuads : behindQuads;
+        dst.insert(
+            dst.end(), quads.begin() + static_cast<ptrdiff_t>(q), quads.begin() + static_cast<ptrdiff_t>(q + 4)
+        );
+    }
+    if (frontQuads.empty()) {
+        model::scope::Cut out;
+        out.untouched = std::move(behindQuads);
+        return out;
+    }
+    auto cut = model::scope::subtract(frontQuads, m, window);
+    cut.untouched.insert(cut.untouched.end(), behindQuads.begin(), behindQuads.end());
+    return cut;
+}
+
+GunVisual::DynamicGroupMesh uploadStaticDynamicMesh(
+    ScreenContext& screen, std::span<model::Vertex const> verts, bool twoSided
+) {
+    GunVisual::DynamicGroupMesh out;
+    if (verts.empty()) return out;
+    out.origin = model::localMeshOrigin(verts);
+    std::vector<model::Vertex> local(verts.begin(), verts.end());
+    if (out.origin != glm::vec3(0.f)) {
+        for (auto& v : local) v.pos -= out.origin;
+    }
+    out.mesh = uploadWindowMesh(screen, local, twoSided, out.count, nullptr);
+    return out;
+}
+
+bool drawDynamicRigidGroup(
+    ScreenContext&                      screen,
+    model::BoneFrame const&             frame,
+    int                                 bone,
+    GunVisual::DynamicGroupMesh const&  mesh,
+    mce::MaterialPtr const&             material,
+    TextureVariant const&               texture
+) {
+    if (!model::drawableRigidBone(frame, bone)) return false;
+    if (!mesh.mesh || !mesh.mesh->isValid() || mesh.count == 0) return false;
+    auto matrix            = screen.camera.worldMatrixStack->push(false);
+    matrix.stack->_isDirty = true;
+    matrix.mat->_m         = matrix.mat->_m.get() * model::localMeshMatrix(frame.world[bone], mesh.origin);
+    try {
+        mesh.mesh->renderMesh(screen, material, texture, 0, mesh.count, OffscreenCaptureDescription{}, nullptr);
+    } catch (...) {
+        pop(matrix);
+        throw;
+    }
+    pop(matrix);
+    return true;
+}
+
+void ensureRtxScopeStaticCache(ScreenContext& screen, GunVisual& asset, bool twoSided) {
+    auto& rtxCache = asset.rtxScopeCache[twoSided ? 1 : 0];
+    if (rtxCache.ready) return;
+    rtxCache.ready    = true;
+    size_t const n    = asset.rigid.groups.size();
+    rtxCache.adsCutBodyMeshes.resize(n);
+    rtxCache.bodyModified.assign(n, 0);
+    rtxCache.adsClippedDivMeshes.resize(n);
+    rtxCache.divClippedValid.assign(n, 0);
+
+    // opticFrame hides scope_view* via acogVisibility, so evaluate rest pose with full visibility to locate view bones.
+    model::BoneFrame fullRest;
+    model::evaluateBoneFrame(
+        asset.model, asset.rigid, {}, [](auto const&, auto const*) { return model::Visit::Draw; }, fullRest
+    );
+    auto const& drawFrame = asset.scopeDrawFrame();
+
+    for (size_t s = 0; s < asset.oculars.size(); ++s) {
+        bool const isScopeOcular = asset.isScope && (!asset.isSight || asset.oculars[s].isScopeOcular);
+        if (!isScopeOcular) continue;
+        int const viewBone = model::scope::scopeViewBoneForIndex(asset.model, asset.oculars[s].order);
+        if (viewBone < 0 || static_cast<size_t>(viewBone) >= fullRest.world.size()) continue;
+        glm::mat4 const eyeFromScope = glm::inverse(fullRest.world[viewBone]);
+
+        double avgZ     = 0.0;
+        size_t vCount   = 0;
+        for (auto const& group : asset.rigid.groups) {
+            if (model::scope::part(asset.model, group.bone) != model::scope::Part::Ocular) continue;
+            auto slotOpt = model::scope::ocularSlot(asset.model, asset.oculars, group.bone);
+            if (!slotOpt || static_cast<size_t>(*slotOpt) != s) continue;
+            glm::mat4 const m = eyeFromScope * drawFrame.world[group.bone];
+            for (auto const& v : group.vertices) {
+                avgZ += (m * glm::vec4(v.pos, 1.f)).z;
+                ++vCount;
+            }
+        }
+        if (vCount == 0) continue;
+        avgZ /= static_cast<double>(vCount);
+        if (std::abs(avgZ) < 1e-4) continue;
+
+        glm::mat4 orientedEye = eyeFromScope;
+        if (avgZ > 0.0) {
+            orientedEye = glm::scale(glm::mat4(1.f), glm::vec3(1.f, 1.f, -1.f)) * eyeFromScope;
+        }
+        float const     nearPlane     = std::clamp(static_cast<float>(std::abs(avgZ)) * 0.1f, 0.002f, 0.05f);
+        glm::mat4 const adsProj       = glm::perspectiveRH_ZO(glm::radians(120.f), 1.f, nearPlane, 500.f);
+        glm::mat4 const clipFromScope = adsProj * orientedEye;
+
+        model::scope::Window clipPolys;
+        for (auto const& group : asset.rigid.groups) {
+            if (model::scope::part(asset.model, group.bone) != model::scope::Part::Ocular) continue;
+            auto slotOpt = model::scope::ocularSlot(asset.model, asset.oculars, group.bone);
+            if (!slotOpt || static_cast<size_t>(*slotOpt) != s) continue;
+            auto contour = model::scope::projectQuads(group.vertices, clipFromScope * drawFrame.world[group.bone]);
+            clipPolys.insert(clipPolys.end(), contour.begin(), contour.end());
+        }
+        if (clipPolys.empty()) continue;
+
+        auto subtractPolys = inflateWindow(clipPolys, 1.04);
+        rtxCache.magnifiedSlots.push_back(
+            GunVisual::RtxScopeStaticCache::MagnifiedSlotClip{
+                s, asset.oculars[s].order, clipFromScope, std::move(subtractPolys), std::move(clipPolys)
+            }
+        );
+    }
+
+    if (rtxCache.magnifiedSlots.empty()) return;
+
+    for (size_t i = 0; i < n; ++i) {
+        auto const partKind = model::scope::part(asset.model, asset.rigid.groups[i].bone);
+        if (partKind == model::scope::Part::Body) {
+            std::vector<model::Vertex> current  = model::packedRepeatUVQuads(asset.rigid.groups[i].vertices);
+            bool                       modified = false;
+            for (auto const& slotClip : rtxCache.magnifiedSlots) {
+                if (current.empty()) break;
+                glm::mat4 const localClip = slotClip.clipFromScope * drawFrame.world[asset.rigid.groups[i].bone];
+                if (model::scope::disjoint(current, localClip, slotClip.subtractPolys)) continue;
+                auto cut = subtractInFrontOfNear(current, localClip, slotClip.subtractPolys);
+                if (cut.stats.intersecting > 0) {
+                    modified = true;
+                    std::vector<model::Vertex> next;
+                    next.reserve(cut.untouched.size() + cut.clipped.size());
+                    next.insert(next.end(), cut.untouched.begin(), cut.untouched.end());
+                    next.insert(next.end(), cut.clipped.begin(), cut.clipped.end());
+                    current = std::move(next);
+                }
+            }
+            if (modified) {
+                rtxCache.bodyModified[i]     = 1;
+                rtxCache.adsCutBodyMeshes[i] = uploadStaticDynamicMesh(screen, current, twoSided);
+            }
+        } else if (partKind == model::scope::Part::Division) {
+            auto         divSlot = model::scope::divisionSlot(asset.model, asset.rigid.groups[i].bone);
+            size_t const idx =
+                (divSlot && static_cast<size_t>(*divSlot) < asset.oculars.size()) ? static_cast<size_t>(*divSlot) : 0;
+            GunVisual::RtxScopeStaticCache::MagnifiedSlotClip const* matched = nullptr;
+            for (auto const& sc : rtxCache.magnifiedSlots) {
+                if (sc.slot == idx) {
+                    matched = &sc;
+                    break;
+                }
+            }
+            if (!matched) continue;
+            auto const src = model::packedRepeatUVQuads(asset.rigid.groups[i].vertices);
+            auto const cut =
+                model::scope::clipInside(src, matched->clipFromScope * drawFrame.world[asset.rigid.groups[i].bone], matched->clipPolys);
+            rtxCache.divClippedValid[i] = 1;
+            if (!cut.clipped.empty()) {
+                rtxCache.adsClippedDivMeshes[i] = uploadStaticDynamicMesh(screen, cut.clipped, twoSided);
+            }
+        }
+    }
+}
+
+void ensureRtxGunAdsCutCache(
+    ScreenContext&                         screen,
+    GunVisual&                             gun,
+    GunVisual const&                       scopeAsset,
+    pack::ResourceId const&                scopeId,
+    std::optional<std::array<float, 3>> const& mountOffset,
+    bool                                   twoSided
+) {
+    auto&       gunCut     = gun.rtxGunAdsCut[twoSided ? 1 : 0];
+    auto const& scopeCache = scopeAsset.rtxScopeCache[twoSided ? 1 : 0];
+    if (gunCut.ready && gunCut.scopeId == scopeId && gunCut.mountOffset == mountOffset) return;
+
+    for (auto& m : gunCut.cutMeshes) retireDynamicMesh(m);
+    gunCut.cutMeshes.clear();
+    gunCut.modified.clear();
+    gunCut.scopeId     = scopeId;
+    gunCut.mountOffset = mountOffset;
+    gunCut.ready       = true;
+
+    if (!scopeCache.ready || scopeCache.magnifiedSlots.empty()) return;
+    int const scopeLoc = gun.model.find("scope_pos");
+    if (scopeLoc < 0) return;
+
+    model::BoneFrame gunRest;
+    model::evaluateBoneFrame(
+        gun.model, gun.rigid, {}, [](auto const&, auto const*) { return model::Visit::Draw; }, gunRest
+    );
+    if (static_cast<size_t>(scopeLoc) >= gunRest.world.size()) return;
+
+    glm::mat4 const invMount = glm::inverse(model::attachmentPlacement(gunRest.world[scopeLoc], mountOffset));
+    size_t const    n        = gun.rigid.groups.size();
+    gunCut.cutMeshes.resize(n);
+    gunCut.modified.assign(n, 0);
+
+    for (size_t i = 0; i < n; ++i) {
+        std::vector<model::Vertex> current  = model::packedRepeatUVQuads(gun.rigid.groups[i].vertices);
+        bool                       modified = false;
+        for (auto const& slotClip : scopeCache.magnifiedSlots) {
+            if (current.empty()) break;
+            glm::mat4 const localClip = slotClip.clipFromScope * invMount * gunRest.world[gun.rigid.groups[i].bone];
+            if (model::scope::disjoint(current, localClip, slotClip.subtractPolys)) continue;
+            auto cut = subtractInFrontOfNear(current, localClip, slotClip.subtractPolys);
+            if (cut.stats.intersecting > 0) {
+                modified = true;
+                std::vector<model::Vertex> next;
+                next.reserve(cut.untouched.size() + cut.clipped.size());
+                next.insert(next.end(), cut.untouched.begin(), cut.untouched.end());
+                next.insert(next.end(), cut.clipped.begin(), cut.clipped.end());
+                current = std::move(next);
+            }
+        }
+        if (modified) {
+            gunCut.modified[i] = 1;
+            gunCut.cutMeshes[i] = uploadStaticDynamicMesh(screen, current, twoSided);
+        }
+    }
+}
+
 ScopeFrame scopeFrame(ScreenContext& screen,GunVisual const& gun,GunVisual const& asset,glm::mat4 const& selectedBase,
     float progress,std::optional<std::array<float, 3>> const& mountOffset) {
     ScopeFrame out;
     out.merged=scopePerformance.mergedRanges();
+    out.aimProgress = progress;
     auto viewBase=screen.camera.viewMatrixStack->top()._m.get()*selectedBase;
     auto projection=screen.camera.projectionMatrixStack->top()._m.get();
     out.clipFromGun=projection*viewBase*gun.transform;
     int locator=gun.model.find("scope_pos");
     out.mount=model::attachmentPlacement(gun.frame.world[locator],mountOffset);
     auto clip=out.clipFromGun*out.mount;
+    size_t const ocularCount = asset.oculars.size();
+    out.ocularPolys.resize(ocularCount);
+    out.windowPolys.resize(ocularCount);
+    out.ocularIsScope.resize(ocularCount, 0);
+    out.rtxMagnifiedOpen.resize(ocularCount, 0);
+    auto const& scopeDraw = asset.scopeDrawFrame();
     for (auto const& group:asset.rigid.groups) if (model::scope::part(asset.model,group.bone)==model::scope::Part::Ocular) {
-        auto contour=model::scope::projectQuads(group.vertices,clip*asset.frame.world[group.bone]);
-        out.ocular.insert(out.ocular.end(),contour.begin(),contour.end());
+        auto slotOpt = model::scope::ocularSlot(asset.model, asset.oculars, group.bone);
+        if (!slotOpt || static_cast<size_t>(*slotOpt) >= ocularCount) continue;
+        auto contour=model::scope::projectQuads(group.vertices,clip*scopeDraw.world[group.bone]);
+        auto& dst = out.ocularPolys[static_cast<size_t>(*slotOpt)];
+        dst.insert(dst.end(),contour.begin(),contour.end());
     }
-    auto origin=viewBase*gun.modelView*out.mount*asset.frame.world[asset.model.find("ocular")]*glm::vec4(0,0,0,1);
-    // Transport per-draw projection correction into view space; eye-box vertices
-    // themselves are already in view space, exactly as Java's z=-90 fan.
-    if (std::abs(glm::determinant(viewBase))>1e-10f && std::abs(glm::determinant(gun.modelView))>1e-10f) {
+    bool hasCorrection = std::abs(glm::determinant(viewBase))>1e-10f && std::abs(glm::determinant(gun.modelView))>1e-10f;
+    glm::mat4 viewProjection{1};
+    if (hasCorrection) {
         auto correction=gun.transform*glm::inverse(gun.modelView); // includes frozen model's captured correction
-        auto viewProjection=projection*viewBase*correction*glm::inverse(viewBase);
-        out.window=model::scope::intersect(out.ocular,model::scope::eyeBox(glm::vec3(origin),viewProjection,progress));
+        viewProjection=projection*viewBase*correction*glm::inverse(viewBase);
+    }
+    for (size_t s = 0; s < ocularCount; ++s) {
+        bool const isScopeOcular = asset.isScope && (!asset.isSight || asset.oculars[s].isScopeOcular);
+        out.ocularIsScope[s] = isScopeOcular ? 1 : 0;
+        if (isScopeOcular) {
+            if (hasCorrection) {
+                auto origin=viewBase*gun.modelView*out.mount*scopeDraw.world[asset.oculars[s].bone]*glm::vec4(0,0,0,1);
+                out.windowPolys[s] = model::scope::intersect(out.ocularPolys[s],
+                    model::scope::eyeBox(glm::vec3(origin), viewProjection, progress));
+            }
+            if (progress >= 0.65f && windowNearScreenCenter(out.windowPolys[s])) {
+                out.rtxMagnifiedOpen[s] = 1;
+                out.rtxAnyMagnifiedOpen = true;
+            }
+            out.bodySubtractMask.insert(out.bodySubtractMask.end(), out.ocularPolys[s].begin(), out.ocularPolys[s].end());
+            out.gunSubtractMask.insert(out.gunSubtractMask.end(), out.windowPolys[s].begin(), out.windowPolys[s].end());
+        } else {
+            // Holographic / reflex sights clip their division reticles against the lens polygon directly with no eye-box tunnel.
+            out.windowPolys[s] = out.ocularPolys[s];
+        }
     }
     return out;
 }
+std::unique_ptr<mce::Mesh> uploadScopeLensMesh(
+    ScreenContext&                 screen,
+    std::span<model::Vertex const> quads,
+    uint&                          uploadedCount
+) {
+    auto nonDegenerateTri = [](model::Vertex const& a, model::Vertex const& b, model::Vertex const& c) {
+        glm::vec3 const cr = glm::cross(b.pos - a.pos, c.pos - a.pos);
+        return glm::dot(cr, cr) >= 1e-18f;
+    };
+    std::vector<model::Vertex> filtered;
+    filtered.reserve(quads.size());
+    for (size_t q = 0; q + 4 <= quads.size(); q += 4) {
+        auto const& v0   = quads[q];
+        auto const& v1   = quads[q + 1];
+        auto const& v2   = quads[q + 2];
+        auto const& v3   = quads[q + 3];
+        bool const  t012 = nonDegenerateTri(v0, v1, v2);
+        bool const  t023 = glm::length(v3.pos - v2.pos) > 1e-6f && nonDegenerateTri(v0, v2, v3);
+        if (t012 && t023) {
+            filtered.push_back(v0);
+            filtered.push_back(v1);
+            filtered.push_back(v2);
+            filtered.push_back(v3);
+        } else if (t012) {
+            filtered.push_back(v0);
+            filtered.push_back(v1);
+            filtered.push_back(v2);
+            filtered.push_back(v2);
+        } else if (t023) {
+            filtered.push_back(v0);
+            filtered.push_back(v2);
+            filtered.push_back(v3);
+            filtered.push_back(v3);
+        }
+    }
+    uploadedCount = static_cast<uint>(filtered.size());
+    if (filtered.empty()) return nullptr;
+    Tessellator batch(screen.tessellator.mBufferResourceService);
+    batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(filtered.size()), false);
+    batch.color(1.f, 1.f, 1.f, 1.f);
+    glm::vec2 const lightUv = model::ammo::lightUV(15);
+    for (auto const& v : filtered) {
+        batch.mNextUV[0]         = v.uv;
+        batch.mNextUV[1]         = lightUv;
+        batch.mNextNormal        = glm::vec4(v.normal, 0.f);
+        batch.mNextPBRTextureIdx = 65535;
+        batch.vertex(v.pos.x, v.pos.y, v.pos.z);
+    }
+    return std::make_unique<mce::Mesh>(batch.end(
+        Tessellator::UploadMode::Buffered,
+        "tacz scope lens",
+        static_cast<SupplementaryFieldAutoGenerationMode>(3)
+    ));
+}
+
+std::string formatSamplerHex(mce::SamplerStateDescription const& s) {
+    std::array<uint8_t, sizeof(mce::SamplerStateDescription)> bytes{};
+    std::memcpy(bytes.data(), &s, bytes.size());
+    std::string out;
+    out.reserve(bytes.size() * 2);
+    for (uint8_t b : bytes) out += fmt::format("{:02x}", b);
+    return out;
+}
+
+mce::MaterialPtr const* scopeLensMaterial(
+    ItemInHandRenderer& renderer,
+    IClientInstance&    client,
+    bool&               usesMovingBlockOut
+) {
+    int const lighting = resourceKey ? resourceKey->lighting : 0;
+    if (scopeLensMatCache.built && scopeLensMatCache.lighting == lighting) {
+        usesMovingBlockOut = scopeLensMatCache.usesMovingBlock;
+        return scopeLensMatCache.mat ? &*scopeLensMatCache.mat : nullptr;
+    }
+    scopeLensMatCache.reset();
+    scopeLensMatCache.lighting = lighting;
+    scopeLensMatCache.built    = true;
+
+    std::optional<mce::MaterialPtr> parentHolder;
+    std::string                     parentName;
+    bool                            movingBlock = false;
+
+    mce::MaterialPtr entityAlphaBlendSw(mce::RenderMaterialGroup::switchable(), HashedString{"entity_alphablend"});
+    if (isMaterialResolved(entityAlphaBlendSw)) {
+        parentHolder = std::move(entityAlphaBlendSw);
+        parentName   = "entity_alphablend(switchable)";
+    } else {
+        mce::MaterialPtr entityAlphaBlendCommon(mce::RenderMaterialGroup::common(), HashedString{"entity_alphablend"});
+        if (isMaterialResolved(entityAlphaBlendCommon)) {
+            parentHolder = std::move(entityAlphaBlendCommon);
+            parentName   = "entity_alphablend(common)";
+        }
+    }
+
+    if (!parentHolder) {
+        auto const* moving = movingBlockRenderer(client);
+        if (moving && isMaterialResolved(moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerBlend)])) {
+            parentHolder = moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerBlend)].get();
+            parentName   = "moving_block_blend";
+            movingBlock  = true;
+        } else if (auto const* gunBlend = gunMaterial(7, renderer, client)) {
+            parentHolder = *gunBlend;
+            parentName   = "gunMaterial(7)";
+        }
+    }
+
+    if (!parentHolder || !isMaterialResolved(*parentHolder)) {
+        return nullptr;
+    }
+
+    try {
+        scopeLensMatCache.info              = std::make_shared<mce::RenderMaterialInfo>();
+        scopeLensMatCache.info->mHashedName = HashedString{"tacz_scope_lens_bilinear"};
+        scopeLensMatCache.info->mPtr =
+            std::make_unique<mce::RenderMaterial>(*parentHolder->mRenderMaterialInfoPtr->mPtr);
+        auto& rm = *scopeLensMatCache.info->mPtr;
+
+        std::string const s0Before = formatSamplerHex(rm.samplerStateDescriptions->at(0));
+        char const*       bilinearTemplate = "sampler1_fallback";
+        mce::MaterialPtr  overlayTpl(mce::RenderMaterialGroup::common(), HashedString{"overlay_quad"});
+        mce::MaterialPtr  cubemapTpl(mce::RenderMaterialGroup::common(), HashedString{"ui_cubemap"});
+        if (isMaterialResolved(overlayTpl)) {
+            rm.samplerStateDescriptions->at(0) =
+                overlayTpl.mRenderMaterialInfoPtr->mPtr->samplerStateDescriptions->at(0);
+            bilinearTemplate = "overlay_quad";
+        } else if (isMaterialResolved(cubemapTpl)) {
+            rm.samplerStateDescriptions->at(0) =
+                cubemapTpl.mRenderMaterialInfoPtr->mPtr->samplerStateDescriptions->at(0);
+            bilinearTemplate = "ui_cubemap";
+        } else {
+            rm.samplerStateDescriptions->at(0) = rm.samplerStateDescriptions->at(1);
+        }
+        std::string const s0After = formatSamplerHex(rm.samplerStateDescriptions->at(0));
+
+        auto mask = static_cast<uint16_t>(rm.mStateMask);
+        mask |= static_cast<uint16_t>(mce::RenderState::Blending)
+              | static_cast<uint16_t>(mce::RenderState::DisableCulling)
+              | static_cast<uint16_t>(mce::RenderState::DisableDepthWrite);
+        mask &= ~(static_cast<uint16_t>(mce::RenderState::DisableDepthTest)
+                  | static_cast<uint16_t>(mce::RenderState::DisableColorWrite));
+        rm.mStateMask                                  = static_cast<mce::RenderState>(mask);
+        rm.blendStateDescription->enableBlend          = true;
+        rm.blendStateDescription->colorWriteMask       = 0x0Fu;
+        rm.depthStencilStateDescription->depthTestEnabled = true;
+        rm.depthStencilStateDescription->depthWriteMask   = static_cast<mce::DepthWriteMask>(0);
+
+        mce::MaterialPtr cloned(*parentHolder);
+        cloned.mRenderMaterialInfoPtr       = scopeLensMatCache.info;
+        scopeLensMatCache.mat               = std::move(cloned);
+        scopeLensMatCache.usesMovingBlock   = movingBlock;
+        usesMovingBlockOut                  = movingBlock;
+        logger().info(
+            "[scope-lens-mat] lighting={} parent=\"{}\" movingBlock={} bilinearTemplate=\"{}\" s0Before={} s0After={}",
+            lighting,
+            parentName,
+            movingBlock,
+            bilinearTemplate,
+            s0Before,
+            s0After
+        );
+        return &*scopeLensMatCache.mat;
+    } catch (std::exception const& e) {
+        logger().warn("[scope-lens-mat] failed to clone lens material: {}", e.what());
+        scopeLensMatCache.reset();
+        return nullptr;
+    }
+}
+
+size_t drawScopeLensOverlay(
+    ItemInHandRenderer&     renderer,
+    BaseActorRenderContext& context,
+    GunVisual&              asset,
+    ScopeFrame const&       frame,
+    glm::mat4 const&        clip
+) {
+    if (!enableExperimentalScopeLensAtomic.load(std::memory_order_relaxed)) return 0;
+    if (asset.lensSlots.empty() || frame.aimProgress <= 0.01f) return 0;
+
+    bool                    usesMovingBlock = false;
+    mce::MaterialPtr const* lensMat         = scopeLensMaterial(renderer, context.mClientInstance, usesMovingBlock);
+    if (!lensMat) return 0;
+
+    auto& screen = context.mScreenContext;
+    struct RestoreColor {
+        ShaderColor&     shader;
+        mce::Color const prev;
+        bool const       prevDirty;
+        ~RestoreColor() {
+            shader.color = prev;
+            shader.dirty = prevDirty;
+        }
+    } const restoreColor{screen.currentShaderColor, screen.currentShaderColor.color, screen.currentShaderColor.dirty};
+    screen.currentShaderColor.color = mce::Color{1.f, 1.f, 1.f, 1.f};
+    screen.currentShaderColor.dirty = true;
+
+    std::optional<model::hole::SingleBlockScope> sbScope;
+    if (usesMovingBlock) sbScope.emplace(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
+
+    struct RestoreHeldLight {
+        ItemInHandRenderer&     renderer;
+        ScreenContext&          screen;
+        BaseActorRenderContext& context;
+        LocalPlayer*            player = nullptr;
+        ~RestoreHeldLight() {
+            if (player) model::setupHeldLighting(renderer, screen, context, *player);
+        }
+    } restoreLight{renderer, screen, context, nullptr};
+
+    if (!usesMovingBlock) {
+        if (auto* player = context.mClientInstance.getLocalPlayer()) {
+            if (auto* light = context.mClientInstance.getLightTexture()) {
+                BrightnessPair full;
+                full.sky->mValue   = 15;
+                full.block->mValue = 15;
+                ActorShaderManager::setupShaderParameters(
+                    screen,
+                    player->getDimensionBlockSource(),
+                    full,
+                    glm::vec4{1.f, 1.f, 1.f, 1.f},
+                    1.f,
+                    false,
+                    *light,
+                    Vec2{1.f, 1.f},
+                    Vec4{0.f, 0.f, 0.f, 0.f}
+                );
+                restoreLight.player = player;
+            }
+        }
+    }
+
+    size_t calls = 0;
+    for (auto& slotVis : asset.lensSlots) {
+        if (slotVis.slot >= frame.windowPolys.size() || frame.windowPolys[slotVis.slot].empty()) continue;
+        if (std::holds_alternative<std::monostate>(slotVis.texture)) continue;
+
+        auto const cut = model::scope::clipInside(slotVis.sourceQuad, clip, frame.windowPolys[slotVis.slot]);
+        std::vector<model::Vertex> verts;
+        verts.reserve(cut.untouched.size() + cut.clipped.size());
+        verts.insert(verts.end(), cut.untouched.begin(), cut.untouched.end());
+        verts.insert(verts.end(), cut.clipped.begin(), cut.clipped.end());
+        if (verts.empty()) continue;
+
+        if (!sameVertices(slotVis.cachedClipped, verts) || !slotVis.gpu.mesh || !slotVis.gpu.mesh->isValid()) {
+            slotVis.cachedClipped = verts;
+            retireDynamicMesh(slotVis.gpu);
+            slotVis.gpu.origin = model::localMeshOrigin(verts);
+            std::vector<model::Vertex> local = std::move(verts);
+            if (slotVis.gpu.origin != glm::vec3(0.f)) {
+                for (auto& v : local) v.pos -= slotVis.gpu.origin;
+            }
+            slotVis.gpu.mesh = uploadScopeLensMesh(screen, local, slotVis.gpu.count);
+        }
+        if (!slotVis.gpu.mesh || !slotVis.gpu.mesh->isValid() || slotVis.gpu.count == 0) continue;
+
+        auto matrix            = screen.camera.worldMatrixStack->push(false);
+        matrix.stack->_isDirty = true;
+        matrix.mat->_m         = matrix.mat->_m.get() * glm::translate(glm::mat4(1.f), slotVis.gpu.origin);
+        try {
+            slotVis.gpu.mesh->renderMesh(
+                screen,
+                *lensMat,
+                slotVis.texture,
+                0,
+                slotVis.gpu.count,
+                OffscreenCaptureDescription{},
+                nullptr
+            );
+            ++calls;
+            ++counters.draws;
+        } catch (...) {
+            pop(matrix);
+            throw;
+        }
+        pop(matrix);
+    }
+    return calls;
+}
+
 size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& asset,
     ScopeFrame& frame,bool twoSided,int materialIndex,bool alphaCompatibility) {
     int cutout=materialIndex==7 ? 6 : materialIndex;
@@ -1613,18 +2859,620 @@ size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gu
     model::scope::Window const empty;
     model::scope::Batch batch;
     std::vector<WindowDraw> draws;
+    auto* player = context.mClientInstance.getLocalPlayer();
+    auto* light = context.mClientInstance.getLightTexture();
+    bool const isRtx = resourceKey && resourceKey->lighting == 1;
     try {
-        // Ring is physical geometry and is never included in the subtraction mask.
-        for (auto phase:{model::scope::Part::Ring,model::scope::Part::Body,model::scope::Part::Ocular,model::scope::Part::Physical})
-            for (size_t i=0;i<asset.rigid.groups.size();++i) if (model::scope::part(asset.model,asset.rigid.groups[i].bone)==phase) {
-                auto const& mask=phase==model::scope::Part::Body ? frame.ocular
-                    : phase==model::scope::Part::Ocular ? frame.window : empty;
-                if (frame.merged) appendWindowGroup(asset,i,clip,mask,frame,batch,draws);
-                else calls+=drawWindowGroup(screen,asset,i,clip,mask,twoSided,*material,texture,frame);
+        if (isRtx) {
+            // Bedrock RTX caches BLAS by raw mce::Mesh* for 2001 frames with a 32,768 global handle cap.
+            // Use persistent static rigidMeshes plus pre-cut ADS caches so zero per-frame meshes are uploaded.
+            ensureRigidMeshes(screen, asset, twoSided, true);
+            ensureRtxScopeStaticCache(screen, asset, twoSided);
+            auto const& meshes     = asset.rigidMeshes[twoSided ? 1 : 0];
+            auto const& rtxCache   = asset.rtxScopeCache[twoSided ? 1 : 0];
+            auto const& drawFrame  = asset.scopeDrawFrame();
+            auto const* reticleMat = material;
+            TextureVariant const& reticleTex = (cutout == 4 || cutout == 5) ? TextureVariant{} : asset.texture;
+
+            for (auto phase : {model::scope::Part::Ring, model::scope::Part::Body, model::scope::Part::Ocular, model::scope::Part::Division, model::scope::Part::Physical}) {
+                for (size_t i = 0; i < asset.rigid.groups.size() && i < meshes.size(); ++i) {
+                    if (model::scope::part(asset.model, asset.rigid.groups[i].bone) != phase) continue;
+                    if (phase == model::scope::Part::Ring && !asset.isScope) continue;
+
+                    if (phase == model::scope::Part::Ocular) {
+                        auto slot = model::scope::ocularSlot(asset.model, asset.oculars, asset.rigid.groups[i].bone);
+                        if (!slot || static_cast<size_t>(*slot) >= frame.ocularIsScope.size()) continue;
+                        if (!frame.ocularIsScope[static_cast<size_t>(*slot)]) continue;
+                        if (frame.rtxMagnifiedOpen[static_cast<size_t>(*slot)]) continue;
+                        if (meshes[i] && meshes[i]->mesh && meshes[i]->mesh->isValid()
+                            && drawRigidGroup(screen, drawFrame, asset.rigid.groups[i].bone, *meshes[i], *material, texture, &asset, twoSided, false)) {
+                            ++calls; ++counters.draws;
+                        }
+                        continue;
+                    }
+
+                    if (phase == model::scope::Part::Body) {
+                        if (frame.rtxAnyMagnifiedOpen && i < rtxCache.bodyModified.size() && rtxCache.bodyModified[i]) {
+                            if (i < rtxCache.adsCutBodyMeshes.size()
+                                && drawDynamicRigidGroup(screen, drawFrame, asset.rigid.groups[i].bone, rtxCache.adsCutBodyMeshes[i], *material, texture)) {
+                                ++calls; ++counters.draws;
+                            }
+                        } else if (meshes[i] && meshes[i]->mesh && meshes[i]->mesh->isValid()
+                                   && drawRigidGroup(screen, drawFrame, asset.rigid.groups[i].bone, *meshes[i], *material, texture, &asset, twoSided, false)) {
+                            ++calls; ++counters.draws;
+                        }
+                        continue;
+                    }
+
+                    if (phase == model::scope::Part::Division) {
+                        auto divSlot = model::scope::divisionSlot(asset.model, asset.rigid.groups[i].bone);
+                        size_t idx = (divSlot && static_cast<size_t>(*divSlot) < frame.windowPolys.size()) ? static_cast<size_t>(*divSlot) : 0;
+                        if (idx >= frame.windowPolys.size()) continue;
+                        bool const isMagSlot = idx < frame.ocularIsScope.size() && frame.ocularIsScope[idx] != 0;
+
+                        GunVisual::DynamicGroupMesh const* preClippedDiv = nullptr;
+                        GunVisual::GroupMesh*              staticDiv     = nullptr;
+                        if (isMagSlot) {
+                            if (idx >= frame.rtxMagnifiedOpen.size() || !frame.rtxMagnifiedOpen[idx]) continue;
+                            if (i < rtxCache.divClippedValid.size() && rtxCache.divClippedValid[i]) {
+                                preClippedDiv = &rtxCache.adsClippedDivMeshes[i];
+                            } else {
+                                staticDiv = meshes[i].get();
+                            }
+                        } else {
+                            if (frame.windowPolys[idx].empty()) continue;
+                            glm::mat4 const localClip = clip * drawFrame.world[asset.rigid.groups[i].bone];
+                            auto const cut = model::scope::clipInside(asset.rigid.groups[i].vertices, localClip, frame.windowPolys[idx]);
+                            if (cut.clipped.empty()) continue;
+                            double const origArea    = projectedQuadsArea(asset.rigid.groups[i].vertices, localClip);
+                            double const clippedArea = projectedQuadsArea(cut.clipped, localClip);
+                            if (origArea > 1e-8 && clippedArea < origArea * 0.50) continue;
+                            staticDiv = meshes[i].get();
+                        }
+
+                        bool const illum = model::scope::isIlluminatedBone(asset.model, asset.rigid.groups[i].bone);
+                        if (illum && player && light) {
+                            BrightnessPair full; full.sky->mValue = 15; full.block->mValue = 15;
+                            ActorShaderManager::setupShaderParameters(screen, player->getDimensionBlockSource(), full,
+                                glm::vec4{1,1,1,1}, 1.f, false, *light, Vec2{1,1}, Vec4{0,0,0,0});
+                        }
+                        bool drawn = false;
+                        if (preClippedDiv) {
+                            drawn = drawDynamicRigidGroup(screen, drawFrame, asset.rigid.groups[i].bone, *preClippedDiv, *reticleMat, reticleTex);
+                        } else if (staticDiv && staticDiv->mesh && staticDiv->mesh->isValid()) {
+                            drawn = drawRigidGroup(screen, drawFrame, asset.rigid.groups[i].bone, *staticDiv, *reticleMat, reticleTex, &asset, twoSided, false);
+                        }
+                        if (drawn) {
+                            ++calls; ++counters.draws;
+                        }
+                        if (illum && player) {
+                            model::setupHeldLighting(renderer, screen, context, *player);
+                        }
+                        continue;
+                    }
+
+                    if (meshes[i] && meshes[i]->mesh && meshes[i]->mesh->isValid()
+                        && drawRigidGroup(screen, drawFrame, asset.rigid.groups[i].bone, *meshes[i], *material, texture, &asset, twoSided, false)) {
+                        ++calls; ++counters.draws;
+                    }
+                }
             }
-        if (frame.merged) calls+=drawWindowBatch(screen,asset,std::move(batch),draws,twoSided,*material,texture,frame);
+            pop(matrix);
+            return calls;
+        }
+        // Ring is physical geometry and is never included in the subtraction mask.
+        for (auto phase:{model::scope::Part::Ring,model::scope::Part::Body,model::scope::Part::Ocular,model::scope::Part::Division,model::scope::Part::Physical})
+            for (size_t i=0;i<asset.rigid.groups.size();++i) if (model::scope::part(asset.model,asset.rigid.groups[i].bone)==phase) {
+                if (phase == model::scope::Part::Ring && !asset.isScope) continue;
+                if (phase == model::scope::Part::Ocular) {
+                    auto slot = model::scope::ocularSlot(asset.model, asset.oculars, asset.rigid.groups[i].bone);
+                    if (!slot || static_cast<size_t>(*slot) >= frame.windowPolys.size()) continue;
+                    if (!frame.ocularIsScope[static_cast<size_t>(*slot)]) continue;
+                    calls += drawWindowGroupMode(screen, asset, i, clip, frame.windowPolys[static_cast<size_t>(*slot)], twoSided, false, *material, texture, frame);
+                    continue;
+                }
+                if (phase == model::scope::Part::Division) {
+                    auto divSlot = model::scope::divisionSlot(asset.model, asset.rigid.groups[i].bone);
+                    size_t idx = (divSlot && static_cast<size_t>(*divSlot) < frame.windowPolys.size()) ? static_cast<size_t>(*divSlot) : 0;
+                    if (idx >= frame.windowPolys.size() || frame.windowPolys[idx].empty()) continue;
+                    bool const illum = model::scope::isIlluminatedBone(asset.model, asset.rigid.groups[i].bone);
+                    if (illum && player && light) {
+                        BrightnessPair full; full.sky->mValue = 15; full.block->mValue = 15;
+                        ActorShaderManager::setupShaderParameters(screen, player->getDimensionBlockSource(), full,
+                            glm::vec4{1,1,1,1}, 1.f, false, *light, Vec2{1,1}, Vec4{0,0,0,0});
+                    }
+                    calls += drawWindowGroupMode(screen, asset, i, clip, frame.windowPolys[idx], twoSided, true, *material, texture, frame);
+                    if (illum && player) {
+                        model::setupHeldLighting(renderer, screen, context, *player);
+                    }
+                    continue;
+                }
+                auto const& mask = phase==model::scope::Part::Body ? frame.bodySubtractMask : empty;
+                if (frame.merged && !mask.empty()) appendWindowGroup(asset,i,clip,mask,frame,batch,draws);
+                else calls+=drawWindowGroupMode(screen,asset,i,clip,mask,twoSided,false,*material,texture,frame);
+            }
+        if (frame.merged && !draws.empty()) calls+=drawWindowBatch(screen,asset,std::move(batch),draws,twoSided,*material,texture,frame);
+        calls += drawScopeLensOverlay(renderer, context, asset, frame, clip);
     } catch (...) { pop(matrix); throw; }
     pop(matrix); return calls;
+}
+
+bool ensureTextShowResources(IClientInstance& client) {
+    if (textShowResources.failed) return false;
+    auto group = client.getTextureGroup();
+    if (!group) return false;
+    if (textShowResources.owner.lock() == group && textShowResources.fontLocation && textShowResources.whiteLocation) {
+        return true;
+    }
+    try {
+        auto attachEmissiveMers = [&](BedrockTexture& baseTex, std::string const& basePath,
+                                      std::unique_ptr<ResourceLocation>& mersLocOut) {
+            std::array<uint8_t, 4> const mersPx{0, 254, 255, 0};
+            mce::Image mers(1, 1, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::Data);
+            mers.mAlphaUsage = mce::AlphaUsage::Data;
+            mers.setRawImage(mce::Blob(mersPx.data(), mersPx.size()));
+            mersLocOut = std::make_unique<ResourceLocation>(Core::PathView(basePath + "_mer"), ResourceFileSystem::Raw);
+            auto& mersTex = group->uploadTexture(*mersLocOut, cg::ImageBuffer(std::move(mers)));
+            baseTex.mBedrockMERSTextureData = mersTex.mBedrockTextureData;
+        };
+
+        auto rgba = model::textshow::buildFontAtlasRgba();
+        mce::Image fontImg(model::textshow::FontAtlasWidth, model::textshow::FontAtlasHeight,
+            mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
+        fontImg.mAlphaUsage = mce::AlphaUsage::Transparent;
+        fontImg.setRawImage(mce::Blob(rgba.data(), rgba.size()));
+        auto fontPath = fmt::format("tacz/runtime/{}/{}/textshow-font", resourceKey->world, resourceSerial);
+        textShowResources.fontLocation = std::make_unique<ResourceLocation>(Core::PathView(fontPath), ResourceFileSystem::Raw);
+        auto& fontTex = uploadGunImage(*group, *textShowResources.fontLocation, std::move(fontImg));
+        attachEmissiveMers(fontTex, fontPath, textShowResources.fontMersLocation);
+        textShowResources.fontTexture = mce::TexturePtr(fontTex, *textShowResources.fontLocation, cg::TextureSetLayerType::Color);
+
+        std::array<uint8_t, 4> const whitePx{255, 255, 255, 255};
+        mce::Image whiteImg(1, 1, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
+        whiteImg.mAlphaUsage = mce::AlphaUsage::Transparent;
+        whiteImg.setRawImage(mce::Blob(whitePx.data(), whitePx.size()));
+        auto whitePath = fmt::format("tacz/runtime/{}/{}/textshow-white", resourceKey->world, resourceSerial);
+        textShowResources.whiteLocation = std::make_unique<ResourceLocation>(Core::PathView(whitePath), ResourceFileSystem::Raw);
+        auto& whiteTex = uploadGunImage(*group, *textShowResources.whiteLocation, std::move(whiteImg));
+        attachEmissiveMers(whiteTex, whitePath, textShowResources.whiteMersLocation);
+        textShowResources.whiteTexture = mce::TexturePtr(whiteTex, *textShowResources.whiteLocation, cg::TextureSetLayerType::Color);
+        textShowResources.owner = group;
+        return true;
+    } catch (std::exception const& e) {
+        textShowResources.failed = true;
+        logger().warn("[text-show] failed to upload procedural font/white textures: {}", e.what());
+        return false;
+    }
+}
+
+void updateRangefinder(LocalPlayer& player, pack::RangefinderConfig const& cfg, float progress,
+    pack::ResourceId const& gunId, pack::GunData const& gunData, gun::InstalledAttachments const& attachments, float currentWorldFov) {
+    uint64_t const world = shooter::worldToken();
+    if (!world) {
+        rangefinderState.reset();
+        return;
+    }
+    if (rangefinderState.world != world || rangefinderState.gun != gunId) {
+        rangefinderState.reset();
+        rangefinderState.world = world;
+        rangefinderState.gun = gunId;
+    }
+    int64_t const now = shellWallMillis();
+    if (rangefinderState.lastUpdateMs != 0
+        && now - rangefinderState.lastUpdateMs < static_cast<int64_t>(cfg.refreshTick) * 50
+        && cfg.refreshTick == rangefinderState.lastRefreshTick) {
+        return;
+    }
+    rangefinderState.lastUpdateMs = now;
+    rangefinderState.lastRefreshTick = cfg.refreshTick;
+    rangefinderState.impactColor = cfg.impactPredictionColor;
+    rangefinderState.impactScale = cfg.impactPredictionScale;
+
+    if (progress < 0.9f) {
+        rangefinderState.text = "---";
+        rangefinderState.hitEntity = false;
+        rangefinderState.showImpactPrediction = false;
+        return;
+    }
+
+    float const maxDist = cfg.maxDistance;
+    Vec3 const eyeRaw = player.getEyePos();
+    Vec3 const lookRaw = player.getViewVector(1.0f);
+    glm::dvec3 const start{eyeRaw.x, eyeRaw.y, eyeRaw.z};
+    glm::dvec3 const look{lookRaw.x, lookRaw.y, lookRaw.z};
+    glm::dvec3 const end = start + look * static_cast<double>(maxDist);
+
+    auto& region = player.getDimensionBlockSource();
+    auto const blockHit = region.clip(
+        Vec3{static_cast<float>(start.x), static_cast<float>(start.y), static_cast<float>(start.z)},
+        Vec3{static_cast<float>(end.x), static_cast<float>(end.y), static_cast<float>(end.z)},
+        false,
+        ShapeType::Collision,
+        static_cast<int>(maxDist) * 2 + 4,
+        false,
+        false,
+        nullptr,
+        [](BlockSource const&, Block const& block, bool) { return !block.isAir(); },
+        false
+    );
+    double blockDistance = std::numeric_limits<double>::max();
+    if (blockHit.mType == HitResultType::Tile) {
+        glm::dvec3 const hitPt{blockHit.mPos.x, blockHit.mPos.y, blockHit.mPos.z};
+        blockDistance = glm::length(hitPt - start);
+    }
+
+    constexpr double EntityXzExpand = 0.25;
+    constexpr double EntityYExpand = 8.0;
+    glm::dvec3 const minPt = glm::min(start, end) - glm::dvec3{EntityXzExpand, EntityYExpand, EntityXzExpand};
+    glm::dvec3 const maxPt = glm::max(start, end) + glm::dvec3{EntityXzExpand, EntityYExpand, EntityXzExpand};
+    AABB const scanBox{
+        Vec3{static_cast<float>(minPt.x), static_cast<float>(minPt.y) - 2.5f, static_cast<float>(minPt.z)},
+        Vec3{static_cast<float>(maxPt.x), static_cast<float>(maxPt.y), static_cast<float>(maxPt.z)}
+    };
+
+    // ClientLevel::getEntities misses synced mobs on BDS; enumerate runtime actors directly as in HitboxDebug.
+    auto& level = player.getLevel();
+    auto const localDim = player.getDimensionId();
+    std::vector<Actor*> candidates;
+    auto pushUnique = [&](Actor* actor) {
+        if (!actor || actor == &player || actor->mRemoved || actor->getDimensionId() != localDim) return;
+        if (!scanBox.intersects(actor->getAABB())) return;
+        if (std::find(candidates.begin(), candidates.end(), actor) == candidates.end()) {
+            candidates.push_back(actor);
+        }
+    };
+    for (Actor* candidate : level.getRuntimeActorList()) pushUnique(candidate);
+    level.forEachPlayer([&](Player& other) { pushUnique(&other); return true; });
+
+    auto containsPoint = [](gun::Box const& b, glm::dvec3 const& p) {
+        return p.x >= b.min.x && p.x <= b.max.x
+            && p.y >= b.min.y && p.y <= b.max.y
+            && p.z >= b.min.z && p.z <= b.max.z;
+    };
+    auto isSkippedRangefinderEntity = [](std::string const& typeName) {
+        return typeName == "minecraft:item" || typeName == "tacz:bullet" || typeName == "minecraft:xp_orb"
+            || typeName == "minecraft:arrow" || typeName == "minecraft:thrown_trident"
+            || typeName == "minecraft:snowball" || typeName == "minecraft:egg"
+            || typeName == "minecraft:ender_pearl" || typeName == "minecraft:falling_block"
+            || typeName == "minecraft:area_effect_cloud";
+    };
+
+    double closestEntityDist = std::min(static_cast<double>(maxDist), blockDistance);
+    bool foundEntity = false;
+    for (Actor* candidate : candidates) {
+        if (!candidate->isAlive() || candidate->isDead() || candidate->isSpectator()) continue;
+        std::string const& typeName = candidate->getTypeName();
+        if (isSkippedRangefinderEntity(typeName)) continue;
+        AABB const& rawBb = candidate->getAABB();
+        glm::dvec3  boxMin{rawBb.min.x, rawBb.min.y, rawBb.min.z};
+        glm::dvec3  boxMax{rawBb.max.x, rawBb.max.y, rawBb.max.z};
+        if (typeName == "tacz:target_minecart") {
+            double const cx = (boxMin.x + boxMax.x) * 0.5;
+            double const cz = (boxMin.z + boxMax.z) * 0.5;
+            boxMin          = {cx - 0.375, boxMin.y, cz - 0.375};
+            boxMax          = {cx + 0.375, boxMin.y + 2.4, cz + 0.375};
+        }
+        gun::Box expanded{
+            boxMin - glm::dvec3{EntityXzExpand, EntityYExpand, EntityXzExpand},
+            boxMax + glm::dvec3{EntityXzExpand, EntityYExpand, EntityXzExpand}
+        };
+        std::optional<glm::dvec3> hit = containsPoint(expanded, start)
+            ? std::optional<glm::dvec3>{start}
+            : gun::clip(expanded, start, end);
+        if (hit) {
+            double const dist = glm::length(*hit - start);
+            if (dist <= closestEntityDist) {
+                closestEntityDist = dist;
+                foundEntity = true;
+            }
+        }
+    }
+
+    if (foundEntity) {
+        rangefinderState.hitEntity = true;
+        rangefinderState.hitDistance = closestEntityDist;
+        rangefinderState.text = model::textshow::formatRangefinderDistance(closestEntityDist, maxDist);
+        rangefinderState.showImpactPrediction = false;
+        if (cfg.showImpactPrediction && closestEntityDist > 0.0) {
+            auto const shot = pack::attachmentShot(
+                TaczMod::getInstance().gunPacks(), gunData, attachments, std::nullopt);
+            float const speedMult = static_cast<float>(
+                std::max(0.01, config::activeServerConfig().globalBulletSpeedModifier) / gun::GlobalBulletSpeedModifier
+            );
+            float const speedPerTick = static_cast<float>(shot.speedPerTick) * speedMult;
+            if (speedPerTick > 0.0f) {
+                double const drop = model::textshow::calculateBallisticDrop(
+                    closestEntityDist, look.y, speedPerTick, gunData.bullet.gravity, gunData.bullet.friction);
+                if (auto proj = model::textshow::computeImpactProjectionY(closestEntityDist, drop, currentWorldFov)) {
+                    rangefinderState.impactProjectionY = *proj;
+                    rangefinderState.showImpactPrediction = true;
+                    if (textShowResources.loggedLockSerial != resourceSerial) {
+                        textShowResources.loggedLockSerial = resourceSerial;
+                        logger().info("[rangefinder] entity lock dist={:.2f} speedPerTick={:.2f} drop={:.4f} projY={:.4f}",
+                            closestEntityDist, speedPerTick, drop, *proj);
+                    }
+                }
+            }
+        }
+    } else if (blockDistance != std::numeric_limits<double>::max()) {
+        rangefinderState.hitEntity = false;
+        rangefinderState.hitDistance = blockDistance;
+        rangefinderState.text = model::textshow::formatRangefinderDistance(blockDistance, maxDist);
+        rangefinderState.showImpactPrediction = false;
+    } else {
+        rangefinderState.text = "---";
+        rangefinderState.hitEntity = false;
+        rangefinderState.showImpactPrediction = false;
+    }
+}
+
+mce::MaterialPtr const* laserAdditiveMaterial(int lighting);
+
+GunVisual::DynamicGroupMesh buildColoredMesh(ScreenContext& screen,
+    std::span<model::textshow::GlyphVertex const> vertices, int textLight, int lighting, char const* label) {
+    GunVisual::DynamicGroupMesh out;
+    if (vertices.empty()) return out;
+    Tessellator batch(screen.tessellator.mBufferResourceService);
+    batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(vertices.size() * 2), false);
+    uint8_t const lv = static_cast<uint8_t>(std::clamp(textLight, 0, 15));
+    glm::vec2 const lightUv{0.f, static_cast<float>((lv << 4) | lv) / 65535.f};
+    auto emit = [&](model::textshow::GlyphVertex const& v) {
+        batch.color(v.color.r, v.color.g, v.color.b, v.color.a);
+        batch.mNextUV[0] = v.vertex.uv;
+        batch.mNextUV[1] = lightUv;
+        batch.mNextNormal = glm::vec4(0.f, 1.f, 0.f, 0.f);
+        batch.mNextPBRTextureIdx = 65535;
+        batch.vertex(v.vertex.pos.x, v.vertex.pos.y, v.vertex.pos.z);
+    };
+    for (size_t q = 0; q + 4 <= vertices.size(); q += 4) {
+        for (size_t k = 0; k < 4; ++k) emit(vertices[q + k]);
+        for (size_t k = 4; k-- > 0;) emit(vertices[q + k]);
+    }
+    static_assert(static_cast<unsigned>(SupplementaryFieldAutoGenerationMode::NormalsAndTangents) == 1);
+    // Do NOT set UVBias (bit 2): drawTextShowsAndPrediction renders through entity_alphatest (RTX) or
+    // MeshFallbackForwardPBR (Deferred without isDrawingMovingBlock), neither of which decodes UVBias.
+    // Leaving UVBias on shifts quad-min UVs by +0.5 and halves quad-max UVs, compressing half the font
+    // atlas backwards into every glyph quad.
+    auto const fields = lighting != 0
+        ? SupplementaryFieldAutoGenerationMode::NormalsAndTangents
+        : SupplementaryFieldAutoGenerationMode::None;
+    auto mesh = batch.end(Tessellator::UploadMode::Buffered, label, fields);
+    if (mesh.isValid()) {
+        out.mesh  = std::make_unique<mce::Mesh>(std::move(mesh));
+        out.count = static_cast<uint>(vertices.size() * 2);
+    }
+    return out;
+}
+
+uint64_t hashTextShowKey(std::string_view boneName, int textLight, std::string_view resolved) {
+    uint64_t h = 14695981039346656037ull;
+    auto mix = [&](uint8_t b) {
+        h ^= b;
+        h *= 1099511628211ull;
+    };
+    for (char c : boneName) mix(static_cast<uint8_t>(c));
+    mix(0xff);
+    mix(static_cast<uint8_t>(textLight & 0xff));
+    for (char c : resolved) mix(static_cast<uint8_t>(c));
+    return h;
+}
+
+void renderColoredVertices(ScreenContext& screen, mce::MaterialPtr const& material, TextureVariant const& texture,
+    std::span<model::textshow::GlyphVertex const> vertices, int textLight, int lighting, char const* label) {
+    auto built = buildColoredMesh(screen, vertices, textLight, lighting, label);
+    if (built.mesh && built.mesh->isValid() && built.count > 0) {
+        built.mesh->renderMesh(screen, material, texture, 0, built.count, OffscreenCaptureDescription{}, nullptr);
+    }
+}
+
+void drawTextShowsAndPrediction(ItemInHandRenderer& renderer, BaseActorRenderContext& context, LocalPlayer& player,
+    GunVisual const& ownerVisual, glm::mat4 const& ownerMount, anim::Snapshot const& pose, pack::GunData const& gunData,
+    nbt::GunItemState const* heldGunState, float aimProgress, int materialIndex, ScopeFrame const* scope) {
+    int const lighting = resourceKey ? resourceKey->lighting : 0;
+    bool const isRtx = (lighting == 1);
+    bool const predictionCandidate = ownerVisual.impactPredictionBone >= 0
+        && rangefinderState.showImpactPrediction
+        && aimProgress >= 0.9f
+        && rangefinderState.lastUpdateMs != 0;
+    if (ownerVisual.textShows.empty() && !predictionCandidate) return;
+    auto& client = context.mClientInstance;
+    if (!ensureTextShowResources(client)) return;
+    int const cutout = materialIndex == 7 ? 6 : materialIndex;
+    auto* mat = gunMaterial(cutout, renderer, client);
+    auto* light = client.getLightTexture();
+    if (!mat || !light) return;
+
+    auto& screen = context.mScreenContext;
+    auto const& packs = TaczMod::getInstance().gunPacks();
+    std::string const locale = getI18n().getCurrentLanguage()->getFullLanguageCode();
+    auto const installed = heldGunState ? heldGunState->attachments : gun::InstalledAttachments{};
+    float const worldFov = aim::worldRenderFov().value_or(screen.camera.mFov);
+    auto const projection = screen.camera.projectionMatrixStack->top()._m.get();
+    auto const view = screen.camera.viewMatrixStack->top()._m.get();
+
+    bool changedLighting = false;
+    auto setupTextLight = [&](int textLight) {
+        BrightnessPair pair;
+        uint8_t const lv = static_cast<uint8_t>(std::clamp(textLight, 0, 15));
+        pair.sky->mValue = lv;
+        pair.block->mValue = lv;
+        ActorShaderManager::setupShaderParameters(screen, player.getDimensionBlockSource(), pair,
+            glm::vec4{0,0,0,0}, 1.f, lv >= 15, *light, Vec2{1,1}, Vec4{0,0,0,0});
+        changedLighting = true;
+    };
+
+    auto const& drawFrame = ownerVisual.scopeDrawFrame();
+    for (auto const& [boneName, cfg] : ownerVisual.textShows) {
+        int const bone = ownerVisual.model.find(boneName);
+        if (bone < 0 || !drawFrame.parentVisible[bone]) continue;
+        if (cfg.rangefinder) {
+            updateRangefinder(player, *cfg.rangefinder, aimProgress, *pose.gun, gunData, installed, worldFov);
+        }
+        model::textshow::TextShowContext ctx{
+            pose.ammoCount,
+            player.getRealName(),
+            rangefinderState.text
+        };
+        std::string const resolved = model::textshow::resolveTextShowString(packs, cfg.textKey, locale, ctx);
+        if (resolved.empty()) continue;
+
+        auto glyphs = model::textshow::buildTextShowVertices(resolved, cfg);
+        if (glyphs.empty()) continue;
+
+        glm::mat4 const boneLocal = ownerMount * drawFrame.world[bone];
+        if (scope) {
+            if (auto divSlot = model::scope::divisionSlot(ownerVisual.model, bone)) {
+                size_t const idx = static_cast<size_t>(*divSlot);
+                if (idx >= scope->windowPolys.size() || scope->windowPolys[idx].empty()) continue;
+                if (isRtx) {
+                    bool const isMag = idx < scope->ocularIsScope.size() && scope->ocularIsScope[idx] != 0;
+                    if (isMag && (idx >= scope->rtxMagnifiedOpen.size() || !scope->rtxMagnifiedOpen[idx])) continue;
+                }
+                glm::mat4 const clipFromBone = scope->clipFromGun * boneLocal;
+                std::vector<model::textshow::GlyphVertex> clippedGlyphs;
+                // Clip each uniform-color run preserving vertex colors
+                for (size_t i = 0; i < glyphs.size();) {
+                    glm::vec4 const runColor = glyphs[i].color;
+                    std::vector<model::Vertex> runVerts;
+                    while (i < glyphs.size() && glyphs[i].color == runColor) {
+                        runVerts.push_back(glyphs[i].vertex);
+                        ++i;
+                    }
+                    auto cut = model::scope::clipInside(runVerts, clipFromBone, scope->windowPolys[idx]);
+                    for (auto const& v : cut.clipped) {
+                        clippedGlyphs.push_back({v, runColor});
+                    }
+                }
+                if (clippedGlyphs.empty()) continue;
+                if (!isRtx) glyphs = std::move(clippedGlyphs);
+            }
+        }
+
+        setupTextLight(cfg.textLight);
+        auto m = screen.camera.worldMatrixStack->push(false);
+        m.stack->_isDirty = true;
+        m.mat->_m = m.mat->_m.get() * boneLocal;
+        try {
+            if (isRtx) {
+                uint64_t const cacheId = hashTextShowKey(boneName, cfg.textLight, resolved);
+                auto it = textShowResources.rtxTextMeshes.find(cacheId);
+                if (it == textShowResources.rtxTextMeshes.end()) {
+                    if (textShowResources.rtxTextMeshes.size() >= 256) {
+                        for (auto& [k, oldMesh] : textShowResources.rtxTextMeshes) retireDynamicMesh(oldMesh);
+                        textShowResources.rtxTextMeshes.clear();
+                    }
+                    it = textShowResources.rtxTextMeshes.emplace(
+                        cacheId, buildColoredMesh(screen, glyphs, cfg.textLight, lighting, "tacz text_show")
+                    ).first;
+                }
+                if (it->second.mesh && it->second.mesh->isValid() && it->second.count > 0) {
+                    it->second.mesh->renderMesh(
+                        screen, *mat, textShowResources.fontTexture, 0, it->second.count, OffscreenCaptureDescription{}, nullptr
+                    );
+                }
+            } else {
+                renderColoredVertices(screen, *mat, textShowResources.fontTexture, glyphs, cfg.textLight, lighting, "tacz text_show");
+            }
+        } catch (...) { pop(m); if (changedLighting) model::setupHeldLighting(renderer, screen, context, player); throw; }
+        pop(m);
+    }
+
+    int64_t const predNow = shellWallMillis();
+    bool const predictionValid = ownerVisual.impactPredictionBone >= 0
+        && rangefinderState.showImpactPrediction
+        && aimProgress >= 0.9f
+        && rangefinderState.lastUpdateMs != 0
+        && (predNow - rangefinderState.lastUpdateMs) <= static_cast<int64_t>(rangefinderState.lastRefreshTick + 1) * 50
+        && drawFrame.parentVisible[ownerVisual.impactPredictionBone];
+    if (predictionValid) {
+        int const bone = ownerVisual.impactPredictionBone;
+        glm::mat4 const boneLocal = ownerMount * drawFrame.world[bone];
+        auto m = screen.camera.worldMatrixStack->push(false);
+        m.stack->_isDirty = true;
+        m.mat->_m = m.mat->_m.get() * boneLocal;
+        try {
+            glm::mat4 const mvp = projection * view * m.mat->_m.get();
+            glm::vec4 const c0 = mvp * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+            constexpr float step = model::textshow::ModelTextScale;
+            glm::vec4 const c1 = mvp * glm::vec4(0.0f, step, 0.0f, 1.0f);
+            float yOffset = rangefinderState.impactProjectionY * model::textshow::FallbackPredictionHalfHeight;
+            if (c0.w > 1e-4f && c1.w > 1e-4f) {
+                float const ndc0 = c0.y / c0.w;
+                float const ndc1 = c1.y / c1.w;
+                float const ndcPerPx = ndc1 - ndc0;
+                if (std::isfinite(ndc0) && std::isfinite(ndc1) && std::abs(ndcPerPx) > 1e-5f) {
+                    yOffset = std::clamp((-rangefinderState.impactProjectionY - ndc0) / ndcPerPx, -1000.0f, 1000.0f);
+                }
+            }
+            auto boxQuads = model::textshow::buildImpactPredictionQuads(yOffset, rangefinderState.impactScale);
+            bool skipBox = false;
+            if (scope) {
+                if (auto divSlot = model::scope::divisionSlot(ownerVisual.model, bone)) {
+                    size_t const idx = static_cast<size_t>(*divSlot);
+                    if (idx >= scope->windowPolys.size() || scope->windowPolys[idx].empty()) skipBox = true;
+                    else {
+                        auto cut = model::scope::clipInside(boxQuads, scope->clipFromGun * boneLocal, scope->windowPolys[idx]);
+                        if (cut.clipped.empty()) skipBox = true;
+                        else if (!isRtx) boxQuads = std::move(cut.clipped);
+                    }
+                }
+            }
+            if (!skipBox && !boxQuads.empty()) {
+                uint32_t const c = rangefinderState.impactColor;
+                glm::vec4 const col{
+                    static_cast<float>((c >> 16) & 0xFFu) / 255.0f,
+                    static_cast<float>((c >> 8) & 0xFFu) / 255.0f,
+                    static_cast<float>(c & 0xFFu) / 255.0f,
+                    static_cast<float>((c >> 24) & 0xFFu) / 255.0f
+                };
+                auto const* boxMat = model::laser::usesAdditiveMaterial(lighting)
+                    ? laserAdditiveMaterial(lighting) : nullptr;
+                if (!boxMat) boxMat = mat;
+                setupTextLight(15);
+                struct RestoreShaderColor {
+                    ShaderColor& target;
+                    mce::Color   prev;
+                    ~RestoreShaderColor() {
+                        target.color = prev;
+                        target.dirty = true;
+                    }
+                } const restoreColor{screen.currentShaderColor, screen.currentShaderColor.color};
+                screen.currentShaderColor.color = mce::Color{1.f, 1.f, 1.f, 1.f};
+                screen.currentShaderColor.dirty = true;
+                if (isRtx) {
+                    if (!textShowResources.rtxPredMesh.mesh || textShowResources.rtxPredColor != c
+                        || textShowResources.rtxPredScale != rangefinderState.impactScale) {
+                        retireDynamicMesh(textShowResources.rtxPredMesh);
+                        auto unitQuads = model::textshow::buildImpactPredictionQuads(0.f, rangefinderState.impactScale);
+                        std::vector<model::textshow::GlyphVertex> unitColored;
+                        unitColored.reserve(unitQuads.size());
+                        for (auto const& v : unitQuads) unitColored.push_back({v, col});
+                        textShowResources.rtxPredMesh = buildColoredMesh(screen, unitColored, 15, lighting, "tacz xm157 box");
+                        textShowResources.rtxPredColor = c;
+                        textShowResources.rtxPredScale = rangefinderState.impactScale;
+                    }
+                    if (textShowResources.rtxPredMesh.mesh && textShowResources.rtxPredMesh.mesh->isValid()
+                        && textShowResources.rtxPredMesh.count > 0) {
+                        m.mat->_m = glm::translate(m.mat->_m.get(), glm::vec3(0.f, yOffset * model::textshow::ModelTextScale, 0.f));
+                        textShowResources.rtxPredMesh.mesh->renderMesh(
+                            screen, *boxMat, textShowResources.whiteTexture, 0, textShowResources.rtxPredMesh.count,
+                            OffscreenCaptureDescription{}, nullptr
+                        );
+                    }
+                } else {
+                    std::vector<model::textshow::GlyphVertex> colored;
+                    colored.reserve(boxQuads.size());
+                    for (auto const& v : boxQuads) colored.push_back({v, col});
+                    renderColoredVertices(screen, *boxMat, textShowResources.whiteTexture, colored, 15, lighting, "tacz xm157 box");
+                }
+            }
+        } catch (...) { pop(m); if (changedLighting) model::setupHeldLighting(renderer, screen, context, player); throw; }
+        pop(m);
+    }
+
+    if (changedLighting) {
+        model::setupHeldLighting(renderer, screen, context, player);
+    }
 }
 
 size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& gun,
@@ -1664,15 +3512,10 @@ size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& cont
                 auto const& meshes=asset.rigidMeshes[twoSided ? 1 : 0];
                 for (size_t i=0;i<asset.rigid.groups.size();++i) {
                     auto const& group=asset.rigid.groups[i];
-                    if (!model::drawableRigidBone(asset.frame,group.bone) || !meshes[i]->mesh->isValid()) continue;
-                    auto local=screen.camera.worldMatrixStack->push(false);
-                    local.stack->_isDirty=true;
-                    local.mat->_m=local.mat->_m.get()*model::localMeshMatrix(asset.frame.world[group.bone],meshes[i]->origin);
-                    try {
-                        meshes[i]->mesh->renderMesh(screen,*material,texture,0,meshes[i]->count,OffscreenCaptureDescription{},nullptr);
+                    if (!meshes[i]->mesh->isValid()) continue;
+                    if (drawRigidGroup(screen, asset.frame, group.bone, *meshes[i], *material, texture, &asset, twoSided, false)) {
                         ++calls; ++counters.draws;
-                    } catch (...) { pop(local); throw; }
-                    pop(local);
+                    }
                 }
             }
         } catch (...) { pop(matrix); throw; }
@@ -1809,13 +3652,25 @@ struct LaserDraw {
             ActorShaderManager::setupShaderParameters(screen, actor.getDimensionBlockSource(), full, glm::vec4(1),
                 1.f, additive, *light, Vec2{1, 1}, Vec4{0, 0, 0, 0});
         }
-        auto const& mesh = laserMesh(screen, color, true);
+        auto const& mesh = laserMesh(screen, color, enableLaserFadeOutAtomic.load(std::memory_order_relaxed));
         auto vertexCount = static_cast<uint>(mesh.mMeshData->mPositions->size());
         auto matrix = screen.camera.worldMatrixStack->push(false);
         matrix.stack->_isDirty = true;
         matrix.mat->_m = matrix.mat->_m.get() * glm::scale(anchor, glm::vec3(dimensions.width, dimensions.width, dimensions.length));
+        struct RestoreFirstPersonScope {
+            bool& flag;
+            bool  previous;
+            explicit RestoreFirstPersonScope(bool& f, bool clear) : flag(f), previous(f) {
+                if (clear) flag = false;
+            }
+            ~RestoreFirstPersonScope() { flag = previous; }
+            RestoreFirstPersonScope(RestoreFirstPersonScope const&)            = delete;
+            RestoreFirstPersonScope& operator=(RestoreFirstPersonScope const&) = delete;
+        };
         try {
             if (additive) {
+                bool const clearFp = resourceKey && resourceKey->lighting == 1;
+                RestoreFirstPersonScope fpGuard(screen.isDrawingFirstPersonObjects, clearFp);
                 mesh.renderMesh(screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
             } else {
                 model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
@@ -1879,19 +3734,9 @@ struct MuzzleSmoke {
 std::optional<MuzzleSmoke> resolveMuzzleSmoke(pack::GunPackRegistry const& packs, pack::GunData const& gunData,
     gun::InstalledAttachments const& installed, pack::MuzzleFlash const& settings) {
     constexpr size_t muzzleSlot = 1;
-    std::string_view muzzleId = installed[muzzleSlot];
-    auto const* muzzle = pack::attachmentEffectData(packs, gunData, installed, muzzleSlot);
-    if (muzzleId.empty()) {
-        auto const* builtin = gun::effectField(gunData.builtinAttachments, gun::AttachmentTypes[muzzleSlot].serialized);
-        // Java uses the display attachment for an empty slot. String shorthand names that same attachment.
-        auto const* display = builtin && builtin->is_object() ? gun::effectField(*builtin, "display_attachment") : builtin;
-        if (display && display->is_string()) {
-            gun::InstalledAttachments builtinMuzzle{};
-            muzzleId = display->get_ref<std::string const&>();
-            builtinMuzzle[muzzleSlot] = muzzleId;
-            muzzle = pack::attachmentEffectData(packs, gunData, builtinMuzzle, muzzleSlot);
-        }
-    }
+    auto const effective = pack::effectiveAttachments(gunData, installed);
+    std::string_view const muzzleId = effective[muzzleSlot];
+    auto const* muzzle = pack::attachmentEffectData(packs, gunData, effective, muzzleSlot);
 
     auto multiplier = [&](std::string_view key) {
         auto value = static_cast<float>(muzzle ? gun::effectNumber(gun::effectField(*muzzle, key), 1.) : 1.);
@@ -1922,6 +3767,7 @@ std::optional<MuzzleSmoke> resolveMuzzleSmoke(pack::GunPackRegistry const& packs
 
 void emitFirstPersonSmoke(BaseActorRenderContext& context, LocalPlayer& player, GunVisual const& visual,
     anim::Snapshot const& pose, float fov) {
+    if (!renderMuzzleSmokeAtomic.load(std::memory_order_relaxed)) return;
     auto& client = context.mClientInstance;
     auto const& settings = visual.muzzleSettings;
     if (!settings || settings->type != pack::MuzzleFlash::Type::Renew || !settings->firstPersonSmoke
@@ -2010,6 +3856,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     int requestedSampler=debug::gunSampler.load();
     auto packGeneration=TaczMod::getInstance().gunPacks().generation();
     bindGunVisuals(key, requestedSampler, packGeneration);
+    ++dynamicMeshFrame;
+    pruneRetiredDynamicMeshes();
     if (firstPersonResourceSerial != resourceSerial) {
         if (firstPersonResourceSerial) anim::discardShellRequests();
         releaseFirstPersonResources(resourceChange);
@@ -2030,11 +3878,23 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     if (lastFovGun!=gunId) visual->modelFovAt.reset();
     if (lastFovGun!=gunId || lastWindowAttachments!=pose.attachments || lastWindowSlotAdapters!=pose.slotAdapters) {
+        auto retireAllWindowMeshes = [](GunVisual& v) {
+            for (auto& wm : v.windowMeshes) {
+                if (!wm) continue;
+                retireDynamicMesh(wm->outside);
+                retireDynamicMesh(wm->changing);
+            }
+            v.windowMeshes.clear();
+            if (v.windowBatch) {
+                retireDynamicMesh(v.windowBatch->gpu);
+                v.windowBatch.reset();
+            }
+        };
         for (auto& [id,v]:cache) {
-            v.windowMeshes.clear(); v.windowBatch.reset();
-            if (v.muzzleAsset) v.muzzleAsset->windowMeshes.clear();
+            retireAllWindowMeshes(v);
+            if (v.muzzleAsset) retireAllWindowMeshes(*v.muzzleAsset);
         }
-        for (auto& [id,v]:attachmentCache) { v.windowMeshes.clear(); v.windowBatch.reset(); }
+        for (auto& [id,v]:attachmentCache) retireAllWindowMeshes(v);
     }
     lastWindowAttachments=pose.attachments;
     lastWindowSlotAdapters=pose.slotAdapters;
@@ -2068,21 +3928,26 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         visual->frameRevision=pose.revision;
         visual->frameTurn=rootTurn;
     }
+    auto aiming = aim::snapshot();
+    bool sameAimGun = !pose.puttingAway && aiming.world == session && aiming.gun == gunId
+        && aiming.resources==packGeneration;
+    int const zoomNumber = sameAimGun ? aiming.scopeZoomNumber : pose.scopeZoomNumber;
     GunVisual* scopeAsset=nullptr;
     GunVisual* scopeAdapter=nullptr;
     GunVisual* aimAsset=nullptr;
-    if (pose.attachments[0] && (pose.slotAdapters[0] || *pose.attachments[0]==pack::ResourceId{"tacz","scope_acog_ta31"})) {
+    if (pose.attachments[0]) {
         int locator=visual->model.find("scope_pos");
         if (locator>=0 && visual->frame.parentVisible[locator]) {
-            auto* asset=attachmentVisualFor(client,*pose.attachments[0]);
-            if (asset && asset->acog) scopeAsset=asset;
+            auto* asset=attachmentVisualFor(client,*pose.attachments[0],false);
+            if (asset && asset->opticModel) scopeAsset=asset;
             if (pose.slotAdapters[0]) scopeAdapter=slotAdapterVisualFor(client,*pose.slotAdapters[0]);
-            if (scopeAsset || scopeAdapter) aimAsset=asset;
+            if (asset && model::scope::scopeViewBone(asset->model, asset->scopeViews, zoomNumber)>=0) aimAsset=asset;
         }
     }
+    bool const clipGunAndMuzzle = scopeAsset && scopeAsset->isScope;
     auto scopeMountOffset=scopeAdapter ? scopeAdapter->mountOffset : std::nullopt;
     bool twoSided = debug::gunTwoSided;
-    if (!scopeAsset && path==0 && (!visual->mesh || pose.revision != visual->animationRevision || visual->meshTurn!=rootTurn || twoSided != visual->meshTwoSided)) {
+    if (!clipGunAndMuzzle && path==0 && (!visual->mesh || pose.revision != visual->animationRevision || visual->meshTurn!=rootTurn || twoSided != visual->meshTwoSided)) {
         auto start = std::chrono::steady_clock::now();
         visual->vertices = model::bake(visual->model,visit,effectivePose,true);
         buildMesh(screen, *visual, twoSided);
@@ -2101,8 +3966,9 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             );
         }
     }
-    if (path==1) ensureRigidMeshes(screen,*visual,twoSided);
-    auto valid=scopeAsset || (path==0 ? visual->mesh && visual->mesh->isValid()
+    if (path==1 || clipGunAndMuzzle) ensureRigidMeshes(screen,*visual,twoSided);
+    if (scopeAsset) ensureRigidMeshes(screen,*scopeAsset,twoSided);
+    auto valid=clipGunAndMuzzle || (path==0 ? visual->mesh && visual->mesh->isValid()
         : std::all_of(visual->rigidMeshes[twoSided ? 1 : 0].begin(),visual->rigidMeshes[twoSided ? 1 : 0].end(),
             [](auto const& group) { return group->mesh && group->mesh->isValid(); }));
     if (!valid) {
@@ -2188,12 +4054,34 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     // rotation (logged in 0.2.2: it equals the camera basis), so multiplying onto it places the
     // gun in view space. push() copies the top. Bind the ref directly: a temporary
     // MatrixStackRef would pop in its destructor, and the manual pop below would then underflow.
-    auto aiming = aim::snapshot();
-    bool sameAimGun = !pose.puttingAway && aiming.world == session && aiming.gun == gunId
-        && aiming.resources==packGeneration;
     auto progress = sameAimGun ? aiming.progress : 0.f;
     auto viewProgress = sameAimGun ? aiming.viewProgress : 0.f;
-    auto aimView=aimAsset ? model::scope::aimInverse(visual->model,aimAsset->model,scopeMountOffset) : visual->ironView;
+    glm::mat4 aimView = visual->ironView;
+    if (aimAsset && pose.attachments[0]) {
+        int desired1Based = 1;
+        if (aimAsset->scopeViews && !aimAsset->scopeViews->empty()) {
+            int const safeZoom = zoomNumber >= 0 ? zoomNumber : 0;
+            desired1Based = std::max(1, (*aimAsset->scopeViews)[static_cast<size_t>(safeZoom) % aimAsset->scopeViews->size()]);
+        }
+        int const targetViewIndex = desired1Based - 1;
+        auto const nowView = std::chrono::steady_clock::now();
+        if (!sameAimGun || visual->lastScopeViewAttachment != *pose.attachments[0]
+            || !visual->scopeViewAt || nowView - *visual->scopeViewAt > std::chrono::seconds(1)) {
+            visual->scopeViewSwitcher.reset();
+            visual->lastScopeViewAttachment = *pose.attachments[0];
+        }
+        int const evalView = visual->scopeViewSwitcher.activeViewIndex(targetViewIndex);
+        glm::mat4 const targetAimView = model::scope::aimInverseForView(
+            visual->model, aimAsset->model, scopeMountOffset, evalView + 1);
+        double const dt = visual->scopeViewAt
+            ? std::chrono::duration<double>(nowView - *visual->scopeViewAt).count()
+            : 0.0;
+        aimView = visual->scopeViewSwitcher.update(targetViewIndex, targetAimView, dt);
+        visual->scopeViewAt = nowView;
+    } else {
+        visual->scopeViewSwitcher.reset();
+        visual->scopeViewAt.reset();
+    }
     auto placement = model::firstPersonAimTransform(visual->idleView, aimView, viewProgress,visual->ads.path);
     if (refit.active()) {
         auto viewOf=[&](int type) -> glm::mat4 const& {
@@ -2202,12 +4090,9 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         placement=model::refitPlacement(placement,{visual->idleView,aimView,viewOf(refit.state.from),viewOf(refit.state.to),
             viewProgress,visual->ads.path,refit.opening,model::refitview::easeOutCubic(refit.state.transition)});
     }
-    if (scopeAsset) {
-        auto const& packs=TaczMod::getInstance().gunPacks();
-        auto* attachment=packs.attachment(*pose.attachments[0]);
-        auto* display=attachment && attachment->index.display ? packs.attachmentDisplay(*attachment->index.display) : nullptr;
+    if (aimAsset) {
         float heightProgress=visual->ads.path ? visual->ads.path->y.evaluate(viewProgress) : viewProgress;
-        if (display) placement[3].y-=display->idleScopeHeightAdjust/16.f*(1-heightProgress);
+        placement[3].y-=aimAsset->idleScopeHeightAdjust/16.f*(1-heightProgress);
     }
     placement = model::applyConstraint(placement,model::constraintTransform(visual->model,effectivePose),
         model::refitConstraintWeight(viewProgress,refit.opening));
@@ -2252,7 +4137,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             {pose.world,pose.shellEpoch,resourceSerial,pose.dimension},pose.frame,*gunId,
             visual->modelView*visual->frame.world[visual->muzzleBone],fov,*worldFov);
     }
-    if (debug::meshDiagnostics && path==0 && !scopeAsset) {
+    if (debug::meshDiagnostics && path==0 && !clipGunAndMuzzle) {
         auto& d=visual->diagnostics;
         auto clip=nativeProjection*camera.viewMatrixStack->top()._m.get()*selectedBase*visual->transform;
         auto now=std::chrono::steady_clock::now();
@@ -2281,7 +4166,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             d.at=now; d.frames=d.changes=d.topologyChanges=0; d.maxDelta=d.maxClipDelta=0;
         }
     }
-    if (debug::meshDiagnostics && path==1 && !scopeAsset) {
+    if (debug::meshDiagnostics && path==1 && !clipGunAndMuzzle) {
         auto& d=visual->diagnostics;
         auto now=std::chrono::steady_clock::now();
         if (d.revision!=revision) { d.previousBones.clear(); d.maxDelta=0; d.revision=revision; d.at=now; }
@@ -2321,11 +4206,13 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,refit.active() ? 0.f : progress,scopeMountOffset); // no sight window while the gun is shown in the refit view
         if (scope) {
             gunCalls+=drawScope(renderer,context,*scopeAsset,*scope,twoSided,materialIndex,alphaCompatibility);
+        }
+        if (lighting != 1 && scope && (!scope->gunSubtractMask.empty() || (clipGunAndMuzzle && path == 0))) {
             model::scope::Batch batch;
             std::vector<WindowDraw> draws;
             auto drawGroup=[&](size_t i) {
-                if (scope->merged) appendWindowGroup(*visual,i,scope->clipFromGun,scope->window,*scope,batch,draws);
-                else gunCalls+=drawWindowGroup(screen,*visual,i,scope->clipFromGun,scope->window,twoSided,*mat,texture,*scope);
+                if (scope->merged) appendWindowGroup(*visual,i,scope->clipFromGun,scope->gunSubtractMask,*scope,batch,draws);
+                else gunCalls+=drawWindowGroupMode(screen,*visual,i,scope->clipFromGun,scope->gunSubtractMask,twoSided,false,*mat,texture,*scope);
             };
             if (blended) {
                 for (auto i:visual->opaqueGroups) drawGroup(i);
@@ -2336,10 +4223,22 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             visual->mesh->renderMesh(screen, *mat, texture, 0, visual->vertexCount, OffscreenCaptureDescription{}, nullptr);
             ++gunCalls; ++counters.draws;
         } else {
-            auto const& meshes=visual->rigidMeshes[twoSided ? 1 : 0];
+            auto const& meshes = visual->rigidMeshes[twoSided ? 1 : 0];
+            GunVisual::RtxGunAdsCutCache const* gunCut = nullptr;
+            if (lighting == 1 && scope && scope->rtxAnyMagnifiedOpen && scopeAsset && pose.attachments[0]) {
+                ensureRtxGunAdsCutCache(screen, *visual, *scopeAsset, *pose.attachments[0], scopeMountOffset, twoSided);
+                gunCut = &visual->rtxGunAdsCut[twoSided ? 1 : 0];
+            }
             auto drawGroup=[&](size_t i) {
                 auto const& group=visual->rigid.groups[i];
-                if (drawRigidGroup(screen,visual->frame,group.bone,*meshes[i],*mat,texture)) {
+                if (gunCut && i < gunCut->modified.size() && gunCut->modified[i]) {
+                    if (i < gunCut->cutMeshes.size()
+                        && drawDynamicRigidGroup(screen, visual->frame, group.bone, gunCut->cutMeshes[i], *mat, texture)) {
+                        ++gunCalls; ++counters.draws;
+                    }
+                    return;
+                }
+                if (drawRigidGroup(screen,visual->frame,group.bone,*meshes[i],*mat,texture,visual,twoSided,blended)) {
                     ++gunCalls; ++counters.draws;
                 }
             };
@@ -2353,11 +4252,26 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         // Empty installations take the original draw path without asset work or draws.
         if (std::any_of(pose.attachments.begin(),pose.attachments.end(),[](auto const& id) { return id.has_value(); }))
             gunCalls+=drawAttachments(renderer,context,*visual,pose,path,twoSided,materialIndex,alphaCompatibility,scope.has_value());
+        if (auto const* gunEntry = TaczMod::getInstance().gunPacks().gun(*gunId)) {
+            auto const heldGunState = nbt::readGun(player->getSelectedItem());
+            drawTextShowsAndPrediction(renderer, context, *player, *visual, glm::mat4(1), pose, gunEntry->data,
+                heldGunState ? &*heldGunState : nullptr, progress, materialIndex, nullptr);
+            if (pose.attachments[0]) {
+                if (auto* attVisual = attachmentVisualFor(client, *pose.attachments[0], false)) {
+                    int const scopeLoc = visual->model.find("scope_pos");
+                    if (scopeLoc >= 0 && visual->frame.parentVisible[scopeLoc]) {
+                        glm::mat4 const attMount = model::attachmentPlacement(visual->frame.world[scopeLoc], scopeMountOffset);
+                        drawTextShowsAndPrediction(renderer, context, *player, *attVisual, attMount, pose, gunEntry->data,
+                            heldGunState ? &*heldGunState : nullptr, progress, materialIndex, scope ? &*scope : nullptr);
+                    }
+                }
+            }
+        }
         // TACZ delegates skin draws until AFTER the gun's draw, on the same captured pose
         // stack. Arms keep their own texture/material and append only their bone matrices.
         if (pose.dimension==static_cast<int>(player->getDimensionId())) {
             drawShells(renderer,context,*visual,pose,selectedBase,projectionCorrection,materialIndex);
-            drawMuzzle(renderer,context,*visual,pose,selectedBase,projectionCorrection,scope ? &*scope : nullptr);
+            drawMuzzle(renderer,context,*visual,pose,selectedBase,projectionCorrection,(scope && !scope->gunSubtractMask.empty()) ? &*scope : nullptr);
         }
         auto skinBefore = skinEvaluationMetrics();
         // Java GunItemRendererWrapper: setRenderHand(false) while the raw opening progress is not 0.
@@ -2414,13 +4328,18 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     auto elapsed=std::chrono::duration<double>(now-counters.start).count();
     if (elapsed>=1) {
-        if (scope) logger().info("[scope-window] world={} client={} gun={} attachment=tacz:scope_acog_ta31 packGeneration={} frame={} backend={} path={} perf={} p={} O={} W={} groups={} triangles={} affectedTriangles={} outputTriangles={} uploads={} reusedBuffers={} timedFrames={} uploadsMean={:.2f} uploadsMax={} boundsMean={:.4f} boundsMax={:.4f} clipMean={:.4f} clipMax={:.4f} uploadMean={:.4f} uploadMax={:.4f} submitMean={:.4f} submitMax={:.4f} bufferedEndMean={:.4f} bufferedEndMax={:.4f} batchMean={:.4f} batchMax={:.4f} ms geometry=current-frame timings=interval-per-frame GPU-not-timed",
-            pose.world,pose.client,gunId->toString(),packGeneration,pose.frame,lighting,path,scope->merged ? 1 : 0,progress,scope->ocular.size(),scope->window.size(),
-            scope->groups,scope->stats.triangles,scope->stats.intersecting,scope->stats.output,scope->uploads,scope->reused,
-            counters.scopeFrames,double(counters.scopeUploads)/counters.scopeFrames,counters.scopeMaxUploads,
-            counters.scopeMs[0]/counters.scopeFrames,counters.scopeMaxMs[0],counters.scopeMs[1]/counters.scopeFrames,counters.scopeMaxMs[1],
-            counters.scopeMs[2]/counters.scopeFrames,counters.scopeMaxMs[2],counters.scopeMs[3]/counters.scopeFrames,counters.scopeMaxMs[3],
-            counters.scopeMs[4]/counters.scopeFrames,counters.scopeMaxMs[4],counters.scopeMs[5]/counters.scopeFrames,counters.scopeMaxMs[5]);
+        if (scope) {
+            size_t ocularCount = 0;
+            for (auto const& w : scope->ocularPolys) ocularCount += w.size();
+            logger().info("[scope-window] world={} client={} gun={} attachment={} packGeneration={} frame={} backend={} path={} perf={} p={} O={} W={} groups={} triangles={} affectedTriangles={} outputTriangles={} uploads={} reusedBuffers={} timedFrames={} uploadsMean={:.2f} uploadsMax={} boundsMean={:.4f} boundsMax={:.4f} clipMean={:.4f} clipMax={:.4f} uploadMean={:.4f} uploadMax={:.4f} submitMean={:.4f} submitMax={:.4f} bufferedEndMean={:.4f} bufferedEndMax={:.4f} batchMean={:.4f} batchMax={:.4f} ms geometry=current-frame timings=interval-per-frame GPU-not-timed",
+                pose.world,pose.client,gunId->toString(),pose.attachments[0] ? pose.attachments[0]->toString() : "none",
+                packGeneration,pose.frame,lighting,path,scope->merged ? 1 : 0,progress,ocularCount,scope->gunSubtractMask.size(),
+                scope->groups,scope->stats.triangles,scope->stats.intersecting,scope->stats.output,scope->uploads,scope->reused,
+                counters.scopeFrames,double(counters.scopeUploads)/counters.scopeFrames,counters.scopeMaxUploads,
+                counters.scopeMs[0]/counters.scopeFrames,counters.scopeMaxMs[0],counters.scopeMs[1]/counters.scopeFrames,counters.scopeMaxMs[1],
+                counters.scopeMs[2]/counters.scopeFrames,counters.scopeMaxMs[2],counters.scopeMs[3]/counters.scopeFrames,counters.scopeMaxMs[3],
+                counters.scopeMs[4]/counters.scopeFrames,counters.scopeMaxMs[4],counters.scopeMs[5]/counters.scopeFrames,counters.scopeMaxMs[5]);
+        }
         logger().info("[gun-render] path={} rtx={} deferred={} seconds={:.2f} frames={} hooks={} builds={} gunDrawCalls={} armDrawCalls={} gunCallsPerFrame={:.2f} lastGunCalls={} cacheHits={} cacheMisses={} CPUmean={:.3f} CPUmax={:.3f} prepareMean={:.3f} gunAndArmDrawMean={:.3f} ms poseChanges={} animFrame={} poseRev={} matrixRev={} invalidMeshes={} groups={} firstPerson={} meshDiagnostics={} skinEvalMean={:.6f} skinEvalCalls={} skinLookupMean={:.6f} skinMetadataMean={:.6f} skinProtectedReadMean={:.6f} skinDiagnosticMean={:.6f} skinFormatMean={:.6f} skinLockMean={:.6f} skinFullEvals={} skinCacheHits={} skinNativeChecks={} skinFormats={} skinReadCalls={} skinVQCalls={} skinLockAttempts={} skinLockBusy={} skinPixelCopies={} skinPixelBytes={} skinTiming=nested-ms-per-frame trace=call-site-only GPU-not-timed",
             path,lighting==1,lighting==2,elapsed,counters.frames,counters.hooks,counters.builds,counters.draws,counters.armDraws,
             double(counters.draws)/counters.frames,gunCalls,counters.cacheHits,counters.cacheMisses,counters.totalMs/counters.frames,counters.maxMs,
@@ -2565,20 +4484,34 @@ struct ItemFramePlacement {
     BlockPos const& worldPos;
     Vec3 const& renderPos;
     LightTexture& lightTexture;
+    std::weak_ptr<LightPropagation::LightVolumeManager> lightVolumeManager;
+    float frameAlpha;
+    bool ignoreLighting;
     int facing;
     float rotation;
     bool fullbright;
 
     void setupLighting(ScreenContext& screen) const {
-        BrightnessPair brightness;
         if (fullbright) {
+            BrightnessPair brightness;
             brightness.sky->mValue = 15;
             brightness.block->mValue = 15;
-        } else {
-            brightness = renderSource.getBrightnessPair(worldPos);
+            ActorShaderManager::setupShaderParameters(screen, renderSource, brightness, glm::vec4(1.f),
+                1.f, true, lightTexture, Vec2{1, 1}, Vec4{0, 0, 0, 0});
+            return;
         }
-        ActorShaderManager::setupShaderParameters(screen, renderSource, brightness, glm::vec4(1),
-            1.f, fullbright, lightTexture, Vec2{1, 1}, Vec4{0, 0, 0, 0});
+        ActorShaderManager::setupShaderParameters(
+            screen,
+            renderSource,
+            worldPos,
+            frameAlpha,
+            ignoreLighting,
+            lightTexture,
+            lightVolumeManager,
+            Vec2{1, 1},
+            Vec4{0, 0, 0, 0},
+            shaderpacking::BlockLightingFlags{}
+        );
     }
 };
 
@@ -2624,7 +4557,8 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     ItemStackBase const& item, bool posAndRotSetByJSON, ItemContextFlags itemFlags, bool useMatrixAsIs,
     bool renderingMainHand, nbt::GunItemState const& gunState, uint64_t world,
     DroppedPlacement const* dropped = nullptr, ItemFramePlacement const* frame = nullptr,
-    std::optional<int> hotbarSlot = std::nullopt, PaperDollSlungPlacement const* paperDollSlung = nullptr) {
+    std::optional<int> hotbarSlot = std::nullopt, PaperDollSlungPlacement const* paperDollSlung = nullptr,
+    float alpha = 1.0f) {
     auto& client = context.mClientInstance;
     if (!shooter::ownsClient(&client)) return false;
     bool uiPass = !frame && !dropped
@@ -2662,8 +4596,8 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
     auto const* gunEntry = packs.gun(gunState.gunId);
     if (!visual || !gunEntry) return fallback("gun visual unavailable");
 
-    // readGun resolves the raw installed slots from this stack's mUserData.
-    auto attachments = pack::resolveRenderAttachments(packs, gunState.attachments);
+    // readGun resolves installed slots; gunEntry->data fills display_attachment fallbacks for empty slots.
+    auto attachments = pack::resolveRenderAttachments(packs, gunEntry->data, gunState.attachments);
     model::GunRenderState renderState;
     renderState.bulletInBarrel = gunEntry->data.bolt != pack::Bolt::OpenBolt && gunState.barrel;
     renderState.ammoCount = gunState.ammo;
@@ -2681,11 +4615,26 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
         auto const& mat = blended ? renderer.mMatBlendBlock.get() : renderer.mMatAlphaBlock.get();
         return mat.mRenderMaterialInfoPtr ? &mat : nullptr;
     };
+    float const clampedAlpha = std::clamp(alpha, 0.f, 1.f);
+    bool const isRtx       = resourceKey && resourceKey->lighting == 1;
+    bool const translucent = clampedAlpha < 0.999f;
     auto const* cutout = uiPass ? uiMaterial(false) : gunMaterial(6, renderer, client);
     if (!cutout) return fallback("held cutout material unavailable");
-    auto const* blend = debug::gunBlend && visual->enableTransparency
+    auto const* moving = (translucent && !uiPass) ? movingBlockRenderer(client) : nullptr;
+    mce::MaterialPtr const* previewMat =
+        (moving && isMaterialResolved(moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerBlend)]))
+            ? &moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerBlend)].get()
+            : nullptr;
+    auto const* blendMat = (translucent && previewMat)
+        ? previewMat
+        : ((!isRtx && (translucent || (debug::gunBlend && visual->enableTransparency)))
+            ? (uiPass ? uiMaterial(true) : gunMaterial(7, renderer, client))
+            : nullptr);
+    auto const* blend = (!isRtx && debug::gunBlend && visual->enableTransparency)
         ? (uiPass ? uiMaterial(true) : gunMaterial(7, renderer, client))
         : nullptr;
+    auto const* translucentMat = translucent ? (blendMat ? blendMat : cutout) : nullptr;
+    bool const previewTranslucent = (translucent && previewMat != nullptr && translucentMat == previewMat);
 
     MountedAttachments mounted{};
     auto const& tag = item.mUserData;
@@ -2698,8 +4647,11 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
         if (bone < 0 || !tpFrame.parentVisible[bone]) continue;
         auto& assets = mounted[slot];
         assets.bone = bone;
-        assets.attachment = attachmentVisualFor(client, *attachments[slot], false);
-        if (!assets.attachment || !prepareThirdPersonMeshes(screen, *assets.attachment, twoSided)) {
+        bool attachmentNoModel = false;
+        assets.attachment = attachmentVisualFor(client, *attachments[slot], false, &attachmentNoModel);
+        if (!assets.attachment) {
+            if (!attachmentNoModel) return fallback("attachment rigid meshes unavailable");
+        } else if (!prepareThirdPersonMeshes(screen, *assets.attachment, twoSided)) {
             return fallback("attachment rigid meshes unavailable");
         }
         auto effective = gun::adapter::effective(gunId, type.constant, attachments[slot]->toString(), read,
@@ -2744,6 +4696,23 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
                 * model::thirdPersonPlacement(visual->model, visual->thirdPersonScale);
         }
     }
+    struct RestoreShaderColor {
+        ShaderColor& shader;
+        mce::Color   previous;
+        bool         active = false;
+        ~RestoreShaderColor() {
+            if (active) {
+                shader.color = previous;
+                shader.dirty = true;
+            }
+        }
+    } const restoreColor{screen.currentShaderColor, screen.currentShaderColor.color, translucent};
+    if (translucent) {
+        auto const& prev = restoreColor.previous;
+        screen.currentShaderColor.color =
+            previewTranslucent ? mce::Color{1.f, 1.f, 1.f, 1.f} : mce::Color{prev.r, prev.g, prev.b, prev.a * clampedAlpha};
+        screen.currentShaderColor.dirty = true;
+    }
     auto worldMatrix = screen.camera.worldMatrixStack->push(false);
     worldMatrix.stack->_isDirty = true;
     size_t gunDraws = 0, attachmentDraws = 0, adapterDraws = 0;
@@ -2751,24 +4720,33 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
         worldMatrix.mat->_m = placement;
         auto const& meshes = visual->rigidMeshes[variant];
         auto drawGroup = [&](size_t i) {
-            gunDraws += drawRigidGroup(screen, tpFrame, visual->rigid.groups[i].bone, *meshes[i],
-                blend ? *blend : *cutout, blend ? visual->texture : visual->cutoutTexture);
+            auto const& mat = translucentMat ? *translucentMat : (blend ? *blend : *cutout);
+            auto const& tex = (translucentMat || blend) ? visual->texture : visual->cutoutTexture;
+            gunDraws += drawRigidGroup(
+                screen, tpFrame, visual->rigid.groups[i].bone, *meshes[i], mat, tex,
+                uiPass ? nullptr : visual, twoSided, blend || translucentMat, previewTranslucent
+            );
         };
-        if (blend) {
+        if (blend || translucentMat) {
             for (size_t i : visual->opaqueGroups) drawGroup(i);
             for (size_t i : visual->alphaGroups) drawGroup(i);
         } else {
             for (size_t i = 0; i < meshes.size(); ++i) drawGroup(i);
         }
-        auto drawMounted = [&](GunVisual const& asset, glm::mat4 const& placement) {
+        auto drawMounted = [&](GunVisual& asset, glm::mat4 const& placement) {
             auto matrix = screen.camera.worldMatrixStack->push(false);
             matrix.stack->_isDirty = true;
             matrix.mat->_m = matrix.mat->_m.get() * placement;
             bool drawn = false;
             try {
-                auto const& groups = asset.rigidMeshes[variant];
+                auto& groups = asset.rigidMeshes[variant];
+                auto const& mat = translucentMat ? *translucentMat : *cutout;
+                auto const& tex = translucentMat ? asset.texture : asset.cutoutTexture;
                 for (size_t i = 0; i < groups.size(); ++i) {
-                    if (drawRigidGroup(screen, asset.frame, asset.rigid.groups[i].bone, *groups[i], *cutout, asset.cutoutTexture)) drawn = true;
+                    if (drawRigidGroup(
+                            screen, asset.frame, asset.rigid.groups[i].bone, *groups[i], mat, tex,
+                            uiPass ? nullptr : &asset, twoSided, translucentMat != nullptr, previewTranslucent
+                        )) drawn = true;
                 }
             } catch (...) { pop(matrix); throw; }
             pop(matrix);
@@ -2778,7 +4756,7 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             if (assets.bone < 0) continue;
             auto const& locator = tpFrame.world[assets.bone];
             if (assets.adapter) adapterDraws += drawMounted(*assets.adapter, model::attachmentPlacement(locator));
-            if (!assets.attachment->vertices.empty()) {
+            if (assets.attachment && !assets.attachment->vertices.empty()) {
                 attachmentDraws += drawMounted(*assets.attachment,
                     model::attachmentPlacement(locator, assets.adapter ? assets.adapter->mountOffset : std::nullopt));
             }
@@ -2804,7 +4782,7 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             Vec3 pos{camera.x + origin.x, camera.y + origin.y, camera.z + origin.z};
             auto smoke = resolveMuzzleSmoke(packs, gunEntry->data, gunState.attachments, *settings);
             std::optional<pack::WorldSmokeDirections> directions;
-            if (settings->thirdPersonSmoke && smoke) {
+            if (renderMuzzleSmokeAtomic.load(std::memory_order_relaxed) && settings->thirdPersonSmoke && smoke) {
                 auto basis = model::normalizeMatrixBasisScale(muzzle);
                 directions = pack::resolveWorldSmokeDirections(smoke->direction,
                     glm::vec3(basis[0]), glm::vec3(basis[1]), glm::vec3(basis[2]));
@@ -2868,6 +4846,7 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
 
 void drawThirdPersonHotbar(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Player& player,
     bool renderingMainHand, uint64_t world) {
+    if (disableThirdPersonOffhandAndHotbarAtomic.load(std::memory_order_relaxed)) return;
     // The offhand pass supplies the draw when the selected main-hand stack is empty.
     bool mainHandEmpty = player.getSelectedItem().isNull();
     if (renderingMainHand == mainHandEmpty) return;
@@ -2887,16 +4866,54 @@ void drawThirdPersonHotbar(ItemInHandRenderer& renderer, BaseActorRenderContext&
 
 // Caller holds cacheMutex. The rest frame is shared with mounted attachments or owned by the ammo cache.
 bool drawWorldItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, GunVisual& visual,
-    glm::mat4 const& worldMatrix, auto const& setupLighting, bool uiPass = false) {
+    glm::mat4 const& worldMatrix, auto const& setupLighting, bool uiPass = false, float alpha = 1.0f) {
     auto& client = context.mClientInstance;
     auto& screen = context.mScreenContext;
+    float const clampedAlpha = std::clamp(alpha, 0.f, 1.f);
+    bool const translucent = clampedAlpha < 0.999f;
     auto const* cutout = uiPass
         ? (renderer.mMatAlphaBlock.get().mRenderMaterialInfoPtr ? &renderer.mMatAlphaBlock.get() : nullptr)
         : gunMaterial(6, renderer, client);
+    auto const* mat = cutout;
+    bool previewTranslucent = false;
+    if (translucent) {
+        auto const* moving = !uiPass ? movingBlockRenderer(client) : nullptr;
+        mce::MaterialPtr const* previewMat =
+            (moving && isMaterialResolved(moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerBlend)]))
+                ? &moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerBlend)].get()
+                : nullptr;
+        auto const* blendMat = previewMat
+            ? previewMat
+            : (uiPass
+                ? (renderer.mMatBlendBlock.get().mRenderMaterialInfoPtr ? &renderer.mMatBlendBlock.get() : nullptr)
+                : gunMaterial(7, renderer, client));
+        if (blendMat) {
+            mat = blendMat;
+            previewTranslucent = (previewMat != nullptr && blendMat == previewMat);
+        }
+    }
     bool twoSided = debug::gunTwoSided;
-    if (!cutout || !prepareThirdPersonMeshes(screen, visual, twoSided)) return false;
+    if (!mat || !prepareThirdPersonMeshes(screen, visual, twoSided)) return false;
 
     setupLighting(screen);
+    struct RestoreShaderColor {
+        ShaderColor& shader;
+        mce::Color   previous;
+        bool         active = false;
+        ~RestoreShaderColor() {
+            if (active) {
+                shader.color = previous;
+                shader.dirty = true;
+            }
+        }
+    } const restoreColor{screen.currentShaderColor, screen.currentShaderColor.color, translucent};
+    if (translucent) {
+        auto const& prev = restoreColor.previous;
+        screen.currentShaderColor.color =
+            previewTranslucent ? mce::Color{1.f, 1.f, 1.f, 1.f} : mce::Color{prev.r, prev.g, prev.b, prev.a * clampedAlpha};
+        screen.currentShaderColor.dirty = true;
+    }
+    auto const& tex = translucent ? visual.texture : visual.cutoutTexture;
     auto matrix = screen.camera.worldMatrixStack->push(false);
     matrix.stack->_isDirty = true;
     bool drawn = false;
@@ -2904,7 +4921,10 @@ bool drawWorldItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context
         matrix.mat->_m = worldMatrix;
         auto const& meshes = visual.rigidMeshes[twoSided ? 1 : 0];
         for (size_t i = 0; i < meshes.size(); ++i) {
-            if (drawRigidGroup(screen, visual.frame, visual.rigid.groups[i].bone, *meshes[i], *cutout, visual.cutoutTexture)) {
+            if (drawRigidGroup(
+                    screen, visual.frame, visual.rigid.groups[i].bone, *meshes[i], *mat, tex,
+                    uiPass ? nullptr : &visual, twoSided, translucent, previewTranslucent
+                )) {
                 drawn = true;
             }
         }
@@ -2938,9 +4958,13 @@ bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContex
     }
     if (identity.kind == pack::ItemKind::Gun) return false;
 
-    auto* visual = attachment ? attachmentVisualFor(client, identity.id, false) : ammoVisualFor(client, packs, identity.id);
-    if (!visual || (attachment && visual->vertices.empty())) return false;
-    auto placement = attachment ? model::firstPersonAttachmentPlacement() : model::firstPersonAmmoPlacement();
+    auto* visual = attachment
+        ? standaloneAttachmentVisualFor(client, packs, identity.id)
+        : ammoVisualFor(client, packs, identity.id);
+    if (!visual || visual->rigid.groups.empty()) return false;
+    auto placement = attachment
+        ? (visual->is2dIcon ? model::firstPersonAttachmentIconPlacement() : model::firstPersonAttachmentPlacement())
+        : (visual->is2dIcon ? model::firstPersonAmmoIconPlacement() : model::firstPersonAmmoPlacement());
     if (offhand) {
         auto mirror = glm::scale(glm::mat4(1.f), {-1.f, 1.f, 1.f});
         placement = mirror * placement * mirror;
@@ -2969,22 +4993,29 @@ void logFirstPersonOffhandFailure(std::string_view reason) {
 bool handleFirstPersonOffhand(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
     ItemStack const& item, FirstPersonHand hand, uint64_t world) {
     try {
-        if (workbenchrender::isWorkbenchItem(item)) {
+        if (workbenchrender::isWorkbenchItem(item) || blockrender::isTaczDecorationItem(item)
+            || blockrender::isCustomBlockGuiItem(item)) {
+            bool const isDeco = blockrender::isTaczDecorationItem(item) || blockrender::isCustomBlockGuiItem(item);
+            auto renderHeld   = [&](workbenchrender::ItemPose pose) {
+                return isDeco ? blockrender::renderItem(context, item, pose, true)
+                              : workbenchrender::renderItem(context, item, pose, true);
+            };
             auto& screen = context.mScreenContext;
-            auto& stack = screen.camera.worldMatrixStack.get();
+            auto& stack  = screen.camera.worldMatrixStack.get();
             if (hand == FirstPersonHand::NativeOffhand && nativeFirstPersonBase && !stack.stack->empty()) {
                 auto matrix = stack.push(false);
                 matrix.stack->_isDirty = true;
                 matrix.mat->_m = *nativeFirstPersonBase;
                 bool drawn = false;
                 try {
-                    drawn = workbenchrender::renderItem(context, item, workbenchrender::ItemPose::FirstPersonLeft, true);
+                    drawn = renderHeld(workbenchrender::ItemPose::FirstPersonLeft);
                 } catch (...) { pop(matrix); throw; }
                 pop(matrix);
                 return drawn;
             }
-            return workbenchrender::renderItem(context, item, workbenchrender::ItemPose::FirstPersonLeft, true);
+            return renderHeld(workbenchrender::ItemPose::FirstPersonLeft);
         }
+        if (nbt::isAmmoBoxItem(item)) return false;
         auto identity = nbt::readItemIdentity(item);
         if (!identity) return false;
         if (hand == FirstPersonHand::NativeOffhand && identity->kind == pack::ItemKind::Gun) return true;
@@ -3016,19 +5047,27 @@ bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& c
 }
 
 bool drawThirdPersonAttachment(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
-    ItemContextFlags flags, bool mainHand, pack::ResourceId const& id) {
-    auto* visual = attachmentVisualFor(context.mClientInstance, id, false);
-    return visual && !visual->vertices.empty() && drawThirdPersonItem(renderer, context, entity, flags, mainHand, id,
-        *visual, model::thirdPersonAttachmentPlacement(model::defaultThirdPersonHandAlignment()),
-        "attachment", thirdPersonAttachmentDrawSerial);
+    ItemContextFlags flags, bool mainHand, pack::ResourceId const& id, pack::GunPackRegistry const& packs) {
+    auto* visual = standaloneAttachmentVisualFor(context.mClientInstance, packs, id);
+    if (!visual || visual->rigid.groups.empty()) return false;
+    auto const align = model::defaultThirdPersonHandAlignment();
+    auto const placement = visual->is2dIcon
+        ? model::thirdPersonAttachmentIconPlacement(align)
+        : model::thirdPersonAttachmentPlacement(align);
+    return drawThirdPersonItem(renderer, context, entity, flags, mainHand, id,
+        *visual, placement, "attachment", thirdPersonAttachmentDrawSerial);
 }
 
 bool drawThirdPersonAmmo(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
     ItemContextFlags flags, bool mainHand, pack::ResourceId const& id, pack::GunPackRegistry const& packs) {
     auto* visual = ammoVisualFor(context.mClientInstance, packs, id);
-    return visual && drawThirdPersonItem(renderer, context, entity, flags, mainHand, id,
-        *visual, model::thirdPersonPlacement(visual->model, visual->thirdPersonScale, model::defaultThirdPersonHandAlignment()),
-        "ammo", thirdPersonAmmoDrawSerial);
+    if (!visual) return false;
+    auto const align = model::defaultThirdPersonHandAlignment();
+    auto const placement = visual->is2dIcon
+        ? model::thirdPersonAmmoIconPlacement(visual->thirdPersonScale, align)
+        : model::thirdPersonPlacement(visual->model, visual->thirdPersonScale, align);
+    return drawThirdPersonItem(renderer, context, entity, flags, mainHand, id,
+        *visual, placement, "ammo", thirdPersonAmmoDrawSerial);
 }
 
 bool drawThirdPersonStandaloneItem(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Actor& entity,
@@ -3043,7 +5082,7 @@ bool drawThirdPersonStandaloneItem(ItemInHandRenderer& renderer, BaseActorRender
     auto const& packs = TaczMod::getInstance().gunPacks();
     if (!ensureRenderResourceScope(key, packs)) return false;
     if (identity.kind == pack::ItemKind::Attachment) {
-        return drawThirdPersonAttachment(renderer, context, entity, flags, mainHand, identity.id);
+        return drawThirdPersonAttachment(renderer, context, entity, flags, mainHand, identity.id, packs);
     }
     return drawThirdPersonAmmo(renderer, context, entity, flags, mainHand, identity.id, packs);
 }
@@ -3060,9 +5099,15 @@ bool drawDroppedStandaloneItem(BaseActorRenderContext& context, ItemActor& actor
     if (!ensureRenderResourceScope(key, packs)) return droppedItemFallback("world render resources unavailable");
 
     bool attachment = identity.kind == pack::ItemKind::Attachment;
-    auto* visual = attachment ? attachmentVisualFor(client, identity.id, false) : ammoVisualFor(client, packs, identity.id);
+    auto* visual = attachment
+        ? standaloneAttachmentVisualFor(client, packs, identity.id)
+        : ammoVisualFor(client, packs, identity.id);
     if (!visual || visual->rigid.groups.empty()) return false;
-    auto placement = attachment ? model::groundAttachmentPlacement() : model::groundPlacement(visual->model, visual->groundScale);
+    auto placement = attachment
+        ? (visual->is2dIcon ? model::groundAttachmentIconPlacement() : model::groundAttachmentPlacement())
+        : (visual->is2dIcon
+            ? model::groundAmmoIconPlacement(visual->groundScale)
+            : model::groundPlacement(visual->model, visual->groundScale));
     auto& renderer = context.mItemInHandRenderer;
     if (!drawWorldItem(renderer, context, *visual, dropped.worldMatrix * placement, [&](ScreenContext& screen) {
         model::setupHeldLighting(renderer, screen, context, actor);
@@ -3083,9 +5128,13 @@ bool drawItemFrameStandaloneItem(BaseActorRenderContext& context, pack::ItemIden
     if (!ensureRenderResourceScope(key, packs)) return itemFrameFallback("world render resources unavailable");
 
     bool attachment = identity.kind == pack::ItemKind::Attachment;
-    auto* visual = attachment ? attachmentVisualFor(client, identity.id, false) : ammoVisualFor(client, packs, identity.id);
+    auto* visual = attachment
+        ? standaloneAttachmentVisualFor(client, packs, identity.id)
+        : ammoVisualFor(client, packs, identity.id);
     if (!visual || visual->rigid.groups.empty()) return false;
-    auto placement = attachment ? model::fixedAttachmentPlacement() : model::fixedPlacement(visual->model, visual->fixedScale);
+    auto placement = visual->is2dIcon
+        ? model::fixedSlotIconPlacement()
+        : (attachment ? model::fixedAttachmentPlacement() : model::fixedPlacement(visual->model, visual->fixedScale));
     if (!drawWorldItem(context.mItemInHandRenderer, context, *visual, frame.worldMatrix * placement,
         [&](ScreenContext& screen) { frame.setupLighting(screen); })) return false;
     logItemFrameDraw(attachment ? "attachment" : "ammo", identity.id.toString(), frame);
@@ -3158,11 +5207,15 @@ LL_TYPE_INSTANCE_HOOK(
     if (!item) item = &static_cast<ItemActor const&>(itemActor).mItem.get();
 
     try {
-        auto gunState = nbt::readGun(*item);
-        auto identity = gunState ? std::nullopt : nbt::readItemIdentity(*item);
-        bool const isWorkbench = !gunState && !identity && workbenchrender::isWorkbenchItem(*item);
+        auto gunState          = nbt::readGun(*item);
+        bool const isWorkbench = !gunState && workbenchrender::isWorkbenchItem(*item);
+        bool const isDeco      = !gunState && !isWorkbench
+                              && (blockrender::isTaczDecorationItem(*item) || blockrender::isCustomBlockGuiItem(*item));
+        auto identity = (gunState || isWorkbench || isDeco || nbt::isAmmoBoxItem(*item))
+                          ? std::nullopt
+                          : nbt::readItemIdentity(*item);
         auto& stack = context.mScreenContext.camera.worldMatrixStack.get();
-        if ((gunState || identity || isWorkbench) && !stack.stack->empty()) {
+        if ((gunState || identity || isWorkbench || isDeco) && !stack.stack->empty()) {
             // Bedrock supplies the camera-relative render position, including pickup motion.
             auto const& position = entityRenderData.position.get();
             auto bobSpin = model::droppedItemBobSpin(static_cast<float>(itemActor.mAge) + context.mFrameAlpha,
@@ -3176,14 +5229,16 @@ LL_TYPE_INSTANCE_HOOK(
             if (gunState) {
                 if (drawWorldGun(context.mItemInHandRenderer, context, actor, *item, false, ItemContextFlags::None,
                     false, false, *gunState, world, &dropped)) return;
-            } else if (isWorkbench) {
+            } else if (isWorkbench || isDeco) {
                 model::setupHeldLighting(context.mItemInHandRenderer, context.mScreenContext, context, itemActor);
                 auto matrix = stack.push(false);
                 matrix.stack->_isDirty = true;
                 matrix.mat->_m = dropped.worldMatrix;
                 bool drawn = false;
                 try {
-                    drawn = workbenchrender::renderItem(context, *item, workbenchrender::ItemPose::Ground, false);
+                    drawn = isDeco
+                              ? blockrender::renderItem(context, *item, workbenchrender::ItemPose::Ground, false)
+                              : workbenchrender::renderItem(context, *item, workbenchrender::ItemPose::Ground, false);
                 } catch (...) { pop(matrix); throw; }
                 pop(matrix);
                 if (drawn) return;
@@ -3217,20 +5272,40 @@ LL_TYPE_INSTANCE_HOOK(
     int                                   breakingAmount,
     std::optional<dragon::RenderMetadata> renderMetadata
 ) {
+    if (renderMetadata) pbr::captureRenderMetadata(*renderMetadata);
     auto nativeDraw = [&] {
         origin(entityRenderContext, renderSource, renderComponent, block, renderPos, worldPos,
             renderAlphaLayer, forcedMat, forceTex, breakingAmount, std::move(renderMetadata));
     };
     auto world = shooter::worldToken();
-    if (!world || renderAlphaLayer) return nativeDraw();
     auto const& name = block.getBlockType().mNameInfo->mFullName->getString();
     auto& context = entityRenderContext;
-    if (gun::workbench::isWorkbenchBlockName(name)) {
-        if (!context.mImpl || !shooter::ownsClient(&context.mClientInstance)) return nativeDraw();
+    bool const isCustomBlock = model::blocks::isTaczDecorationBlockName(name)
+                            || model::blocks::isPegboardBlockName(name)
+                            || model::blocks::isDisplayCaseBlockName(name)
+                            || model::blocks::isAmmoStorageBlockName(name);
+    if (gun::workbench::isWorkbenchBlockName(name) || isCustomBlock) {
+        bool const isCrackPass = (forceTex != nullptr);
+        if (!world || (renderAlphaLayer && !isCrackPass) || !context.mImpl
+            || !shooter::ownsClient(&context.mClientInstance)) {
+            return;
+        }
+        workbenchrender::CrackOverlayParam const crack{
+            (isCrackPass && forcedMat.mRenderMaterialInfoPtr) ? &forcedMat : nullptr,
+            forceTex,
+            isCrackPass ? breakingAmount : -1
+        };
         try {
             if (auto const* blockActor = renderSource.getBlockEntity(worldPos)) {
-                if (workbenchrender::renderWorldBlockActor(context, const_cast<BlockActor&>(*blockActor), renderSource)) {
-                    return;
+                dragon::RenderMetadata const* metaPtr = renderMetadata ? &*renderMetadata : nullptr;
+                if (isCustomBlock) {
+                    blockrender::renderWorldBlockActor(
+                        context, const_cast<BlockActor&>(*blockActor), renderSource, renderPos, crack, metaPtr
+                    );
+                } else {
+                    workbenchrender::renderWorldBlockActor(
+                        context, const_cast<BlockActor&>(*blockActor), renderSource, crack, metaPtr
+                    );
                 }
             }
         } catch (std::exception const& e) {
@@ -3240,8 +5315,9 @@ LL_TYPE_INSTANCE_HOOK(
             std::lock_guard lock(cacheMutex);
             itemFrameFallback("unknown render exception");
         }
-        return nativeDraw();
+        return;
     }
+    if (!world || renderAlphaLayer) return nativeDraw();
     if (!gun::isItemFrameBlockName(name)) return nativeDraw();
 
     if (!context.mImpl || !shooter::ownsClient(&context.mClientInstance)) return nativeDraw();
@@ -3252,30 +5328,38 @@ LL_TYPE_INSTANCE_HOOK(
             || blockActor->isTypeOrDerived(BlockActorType::GlowItemFrame))) {
             auto const& frameActor = static_cast<ItemFrameBlockActor const&>(*blockActor);
             ItemInstance const& framedItem = frameActor.mItem.get();
-            auto gunState = nbt::readGun(framedItem);
-            auto identity = gunState ? std::nullopt : nbt::readItemIdentity(framedItem);
-            bool const isWorkbench = !gunState && !identity && workbenchrender::isWorkbenchItem(framedItem);
+            auto gunState          = nbt::readGun(framedItem);
+            bool const isWorkbench = !gunState && workbenchrender::isWorkbenchItem(framedItem);
+            bool const isDeco      = !gunState && !isWorkbench
+                                  && (blockrender::isTaczDecorationItem(framedItem)
+                                      || blockrender::isCustomBlockGuiItem(framedItem));
+            auto identity = (gunState || isWorkbench || isDeco || nbt::isAmmoBoxItem(framedItem))
+                              ? std::nullopt
+                              : nbt::readItemIdentity(framedItem);
             auto& stack = context.mScreenContext.camera.worldMatrixStack.get();
             auto* light = context.mClientInstance.getLightTexture();
-            if ((gunState || identity || isWorkbench) && light && !stack.stack->empty()) {
+            if ((gunState || identity || isWorkbench || isDeco) && light && !stack.stack->empty()) {
                 auto facing = block.getState<int>(VanillaStates::FacingDirection()).value_or(2);
                 float rotation = frameActor.mRotation;
                 bool fullbright = frameActor.mIgnoreLighting || name == "minecraft:glow_frame" || name == "glow_frame";
                 auto base = glm::translate(stack.top()._m.get(), {renderPos.x, renderPos.y, renderPos.z});
                 ItemFramePlacement frame{base * model::itemFrameSurfaceTransform(facing, rotation), renderSource,
-                    worldPos, renderPos, *light, facing, rotation, fullbright};
+                    worldPos, renderPos, *light, context.mLightVolumeManager, context.mFrameAlpha,
+                    context.mIgnoresLighting && !context.mForceLightingOn, facing, rotation, fullbright};
                 // The chunk mesh already contains the frame. A successful draw replaces its item pass.
                 if (gunState) {
                     if (drawWorldGun(context.mItemInHandRenderer, context, nullptr, framedItem, false,
                         ItemContextFlags::None, false, false, *gunState, world, nullptr, &frame)) return;
-                } else if (isWorkbench) {
+                } else if (isWorkbench || isDeco) {
                     frame.setupLighting(context.mScreenContext);
                     auto matrix = stack.push(false);
                     matrix.stack->_isDirty = true;
                     matrix.mat->_m = frame.worldMatrix;
                     bool drawn = false;
                     try {
-                        drawn = workbenchrender::renderItem(context, framedItem, workbenchrender::ItemPose::Fixed, false);
+                        drawn = isDeco
+                                  ? blockrender::renderItem(context, framedItem, workbenchrender::ItemPose::Fixed, false)
+                                  : workbenchrender::renderItem(context, framedItem, workbenchrender::ItemPose::Fixed, false);
                     } catch (...) { pop(matrix); throw; }
                     pop(matrix);
                     if (drawn) return;
@@ -3311,7 +5395,95 @@ LL_TYPE_INSTANCE_HOOK(
     };
     auto flags = static_cast<uint8_t>(itemFlags);
     auto world = shooter::worldToken();
-    if (inNativeFirstPersonRender) probeNativeFirstPersonItem(renderContext, item, flags, renderingMainHand, world);
+    if (inNativeFirstPersonRender) {
+        probeNativeFirstPersonItem(renderContext, item, flags, renderingMainHand, world);
+        if (renderingMainHand && world && renderContext.mImpl
+            && shooter::ownsClient(&renderContext.mClientInstance)) {
+            if (!item.isNull()) {
+                bool const isGun = nbt::readGun(item).has_value();
+                bool const isWb  = !isGun && workbenchrender::isWorkbenchItem(item);
+                bool const isDec = !isGun && !isWb
+                                && (blockrender::isTaczDecorationItem(item)
+                                    || blockrender::isCustomBlockGuiItem(item));
+                auto identity = (isGun || isWb || isDec || nbt::isAmmoBoxItem(item))
+                                  ? std::nullopt
+                                  : nbt::readItemIdentity(item);
+                if (isGun || isWb || isDec || identity) {
+                    if (isGun || (identity && identity->kind == pack::ItemKind::Gun)) {
+                        return;
+                    }
+                    auto& stack = renderContext.mScreenContext.camera.worldMatrixStack.get();
+                    if (!stack.stack->empty()) {
+                        auto const& mainState = this->mHandAnimationState->at(HandSlot::Mainhand);
+                        float const curH   = mainState.mHeight;
+                        float const oldH   = mainState.mPreviousHeight;
+                        float const alpha  = std::clamp(renderContext.mFrameAlpha, 0.f, 1.f);
+                        float const height = std::clamp(oldH + (curH - oldH) * alpha, 0.f, 1.f);
+                        float const equipDropY = (1.0f - height) * -1.2f;
+
+                        float swing = 0.0f;
+                        if (auto const* mob = Mob::tryGetFromEntity(const_cast<EntityContext&>(entity.getEntityContext()), false)) {
+                            int const st = mob->mSwingTime;
+                            swing = st > 0
+                                      ? std::clamp((static_cast<float>(st) - 1.0f + alpha) / 6.0f, 0.0f, 1.0f)
+                                      : std::clamp(static_cast<float>(mob->mAttackAnim), 0.0f, 1.0f);
+                        }
+
+                        glm::mat4 cleanHand = nativeFirstPersonBase.value_or(stack.top()._m.get());
+                        if (swing > 1e-4f) {
+                            constexpr float kPi       = 3.14159265358979323846f;
+                            float const     sqrtSwing = std::sqrt(swing);
+                            float const     tx        = -0.4f * std::sin(sqrtSwing * kPi);
+                            float const     ty        = 0.2f * std::sin(sqrtSwing * 2.0f * kPi);
+                            float const     tz        = -0.2f * std::sin(swing * kPi);
+                            cleanHand                 = glm::translate(cleanHand, {tx, ty + equipDropY, tz});
+
+                            glm::vec3 const anchor = model::workbench::firstPersonHandAnchor(true);
+                            cleanHand              = glm::translate(cleanHand, anchor);
+                            cleanHand = glm::rotate(
+                                cleanHand, glm::radians(-std::sin(swing * swing * kPi) * 20.0f), {0.f, 1.f, 0.f}
+                            );
+                            cleanHand = glm::rotate(
+                                cleanHand, glm::radians(-std::sin(sqrtSwing * kPi) * 20.0f), {0.f, 0.f, 1.f}
+                            );
+                            cleanHand = glm::rotate(
+                                cleanHand, glm::radians(-std::sin(sqrtSwing * kPi) * 80.0f), {1.f, 0.f, 0.f}
+                            );
+                            cleanHand = glm::translate(cleanHand, -anchor);
+                        } else if (std::abs(equipDropY) > 1e-5f) {
+                            cleanHand = glm::translate(cleanHand, {0.f, equipDropY, 0.f});
+                        }
+
+                        auto matrix = stack.push(false);
+                        matrix.stack->_isDirty = true;
+                        matrix.mat->_m = cleanHand;
+                        try {
+                            if (isWb) {
+                                workbenchrender::renderItem(
+                                    renderContext, item, workbenchrender::ItemPose::FirstPersonRight, true);
+                            } else if (isDec) {
+                                blockrender::renderItem(
+                                    renderContext, item, workbenchrender::ItemPose::FirstPersonRight, true);
+                            } else if (identity) {
+                                drawFirstPersonPackItem(
+                                    *this, renderContext, entity, *identity, FirstPersonHand::Main, world);
+                            }
+                        } catch (std::exception const& e) {
+                            pop(matrix);
+                            logger().error("[fp-item] render failed: {}", e.what());
+                            return;
+                        } catch (...) {
+                            pop(matrix);
+                            logger().error("[fp-item] render failed");
+                            return;
+                        }
+                        pop(matrix);
+                    }
+                    return;
+                }
+            }
+        }
+    }
     if ((flags & static_cast<uint8_t>(ItemContextFlags::FirstPersonPass)) && !renderingMainHand) {
         if (handleFirstPersonOffhand(*this, renderContext, entity, item, FirstPersonHand::NativeOffhand, world)) return;
     }
@@ -3336,22 +5508,27 @@ LL_TYPE_INSTANCE_HOOK(
         if (!inHand) {
             probeThirdPersonNonHand(renderContext, item, flags, posAndRotSetByJSON, useMatrixAsIs, world);
         } else if (auto gunState = nbt::readGun(item)) {
-            if (paperDollPass && !renderingMainHand) return;
+            if ((paperDollPass || disableThirdPersonOffhandAndHotbarAtomic.load(std::memory_order_relaxed)) && !renderingMainHand) return;
             slungGun = !renderingMainHand;
             if (drawWorldGun(*this, renderContext, &entity, item, posAndRotSetByJSON, itemFlags, useMatrixAsIs,
                 renderingMainHand, *gunState, world)) return;
-        } else if (auto identity = nbt::readItemIdentity(item)) {
-            if (!renderingMainHand && entity.isPlayer()
-                && nbt::readGun(static_cast<Player const&>(entity).getSelectedItem()).has_value()) return;
-            if (drawThirdPersonStandaloneItem(*this, renderContext, entity, itemFlags, renderingMainHand, *identity, world)) return;
-        } else if (workbenchrender::isWorkbenchItem(item)) {
+        } else if (workbenchrender::isWorkbenchItem(item) || blockrender::isTaczDecorationItem(item)
+                   || blockrender::isCustomBlockGuiItem(item)) {
             if (!renderingMainHand && entity.isPlayer()
                 && nbt::readGun(static_cast<Player const&>(entity).getSelectedItem()).has_value()) return;
             model::setupHeldLighting(*this, renderContext.mScreenContext, renderContext, entity);
             auto const pose = renderingMainHand
                                 ? workbenchrender::ItemPose::ThirdPersonRight
                                 : workbenchrender::ItemPose::ThirdPersonLeft;
-            if (workbenchrender::renderItem(renderContext, item, pose, false)) return;
+            if (blockrender::isTaczDecorationItem(item) || blockrender::isCustomBlockGuiItem(item)) {
+                if (blockrender::renderItem(renderContext, item, pose, false)) return;
+            } else if (workbenchrender::renderItem(renderContext, item, pose, false)) return;
+        } else if (!nbt::isAmmoBoxItem(item)) {
+            if (auto identity = nbt::readItemIdentity(item)) {
+                if (!renderingMainHand && entity.isPlayer()
+                    && nbt::readGun(static_cast<Player const&>(entity).getSelectedItem()).has_value()) return;
+                if (drawThirdPersonStandaloneItem(*this, renderContext, entity, itemFlags, renderingMainHand, *identity, world)) return;
+            }
         }
     } catch (std::exception const& e) {
         std::lock_guard lock(cacheMutex);
@@ -3381,6 +5558,7 @@ float compareWithPreviousRenderTransform(Player const& player, glm::mat4 const& 
 
 void drawPaperDollSlungGuns(BaseActorRenderContext& renderContext, ActorRenderData const& actorRenderData,
     Player& player, uint64_t world) {
+    if (disableThirdPersonOffhandAndHotbarAtomic.load(std::memory_order_relaxed)) return;
     auto& screen = renderContext.mScreenContext;
     auto& stack = screen.camera.worldMatrixStack.get();
     if (stack.stack->empty()) return;
@@ -3425,6 +5603,96 @@ void drawPaperDollSlungGuns(BaseActorRenderContext& renderContext, ActorRenderDa
     }
 }
 
+void applyTargetMinecartHitbox(Actor& actor) {
+    auto& ctx = actor.getEntityContext();
+    if (auto off = ctx.tryGetComponent<OffsetsComponent>()) {
+        off->mHeightOffset = 0.35f;
+    }
+    if (auto box = ctx.tryGetComponent<AABBShapeComponent>()) {
+        auto const& bb  = box->mAABB.get();
+        float const h   = bb.max.y - bb.min.y;
+        auto const& dim = box->mBBDim.get();
+        if (std::abs(dim.x - 0.75f) > 1e-3f || std::abs(dim.y - 2.4f) > 1e-3f || std::abs(h - 2.4f) > 1e-2f) {
+            box->mBBDim     = Vec2{0.75f, 2.4f};
+            Vec3 const& pos = actor.getPosition();
+            box->mAABB      = AABB{
+                Vec3{pos.x - 0.375f, pos.y - 0.35f, pos.z - 0.375f},
+                Vec3{pos.x + 0.375f, pos.y - 0.35f + 2.4f, pos.z + 0.375f}
+            };
+        }
+    }
+}
+
+void updateTargetMinecartClientState(
+    BlockSource const* region,
+    Actor&             actor,
+    ActorRenderData*   optionalRenderData,
+    float              frameAlpha
+) {
+    applyTargetMinecartHitbox(actor);
+
+    auto& minecart = static_cast<Minecart&>(actor);
+    float yaw      = actor.getInterpolatedBodyRot(frameAlpha);
+    if (!std::isfinite(yaw)) yaw = actor.getRotation().y;
+    if (!std::isfinite(yaw)) yaw = 0.0f;
+
+    float railSlope = 0.0f;
+    float offLocalX = 0.0f;
+    float offLocalY = 0.0f;
+    float offLocalZ = 0.0f;
+
+    Vec3 const interpPos = actor.getInterpolatedPosition(frameAlpha);
+    Vec3       snapped{};
+    if (region && RailMovementUtility::getPos(*region, snapped, interpPos)) {
+        Vec3 pPlus{};
+        if (!RailMovementUtility::getPosOffs(*region, pPlus, interpPos, 0.3f)) {
+            pPlus = snapped;
+        }
+        Vec3 pMinus{};
+        if (!RailMovementUtility::getPosOffs(*region, pMinus, interpPos, -0.3f)) {
+            pMinus = snapped;
+        }
+        Vec3 const  tang{pMinus.x - pPlus.x, pMinus.y - pPlus.y, pMinus.z - pPlus.z};
+        float const len = std::sqrt(tang.x * tang.x + tang.y * tang.y + tang.z * tang.z);
+        if (len > 0.0001f) {
+            float const nx = tang.x / len;
+            float const ny = tang.y / len;
+            float const nz = tang.z / len;
+            yaw            = std::atan2(nz, nx) * 57.2957795f;
+            railSlope      = std::atan(ny) * 73.0f;
+        }
+        // Vanilla MinecartAdditionalRendering::preRender (0x145a2256e..0x145a2279e):
+        // Flat resting railPos.y is by + 0.5 while Minecart interpPos.y is by + 0.4125 (delta +0.0875).
+        float const wx  = snapped.x - interpPos.x;
+        float const wy  = (pPlus.y + pMinus.y) * 0.5f - interpPos.y - 0.0875f;
+        float const wz  = snapped.z - interpPos.z;
+        float const rad = glm::radians(180.0f - yaw);
+        float const cs  = std::cos(rad);
+        float const sn  = std::sin(rad);
+        offLocalX       = wz * sn - wx * cs;
+        offLocalY       = wy;
+        offLocalZ       = wx * sn + wz * cs;
+    }
+
+    minecart.mRailRenderRot = yaw;
+    if (optionalRenderData) {
+        optionalRenderData->rotation.get().y = yaw;
+    }
+
+    auto setMolang = [&](char const* name, float val) {
+        HashedString const    hs{name};
+        MolangScriptArg const arg{val};
+        actor.mMolangVariables->setMolangVariable(hs.getHash(), hs.c_str(), arg);
+        if (optionalRenderData) {
+            optionalRenderData->mVariables.setMolangVariable(hs.getHash(), hs.c_str(), arg);
+        }
+    };
+    setMolang("variable.rail_rotation", railSlope);
+    setMolang("variable.rail_offset_x", offLocalX);
+    setMolang("variable.rail_offset_y", offLocalY);
+    setMolang("variable.rail_offset_z", offLocalZ);
+}
+
 LL_TYPE_INSTANCE_HOOK(
     PaperDollSlungGunHook,
     ll::memory::HookPriority::Normal,
@@ -3440,10 +5708,35 @@ LL_TYPE_INSTANCE_HOOK(
         explicit DepthGuard(int& v) : value(v) { ++value; }
         ~DepthGuard() { --value; }
     } depthGuard{paperDollSlungDepth};
+
+    Actor*     actor = actorRenderData.mActor;
+    auto const world = shooter::worldToken();
+    if (!this->mIsAttachable && depth == 0 && actorRenderData.mItemStack == nullptr
+        && actor && actor->getTypeName() == "tacz:target_minecart"
+        && shooter::ownsClient(&renderContext.mClientInstance)) {
+        if (!renderContext.mScreenContext.isDrawingUI) {
+            int const maxDist = config::clientConfig().targetRenderDistance;
+            if (maxDist <= 0) return;
+            if (auto* lp = renderContext.mClientInstance.getLocalPlayer()) {
+                Vec3 const& lpPos = lp->getPosition();
+                Vec3 const& tp    = actor->getPosition();
+                double const dx   = static_cast<double>(tp.x) - static_cast<double>(lpPos.x);
+                double const dy   = static_cast<double>(tp.y) - static_cast<double>(lpPos.y);
+                double const dz   = static_cast<double>(tp.z) - static_cast<double>(lpPos.z);
+                if (dx * dx + dy * dy + dz * dz > static_cast<double>(maxDist) * static_cast<double>(maxDist)) {
+                    return;
+                }
+            }
+        }
+        try {
+            updateTargetMinecartClientState(
+                &actor->getDimensionBlockSource(), *actor, &actorRenderData, renderContext.mFrameAlpha
+            );
+        } catch (...) {}
+    }
+
     origin(renderContext, actorRenderData);
 
-    Actor* actor = actorRenderData.mActor;
-    auto const world = shooter::worldToken();
     if (this->mIsAttachable || depth != 0 || actorRenderData.mItemStack != nullptr
         || !actor || !actor->isPlayer() || !renderContext.mScreenContext.isDrawingUI
         || !actor->mIsRenderingInUI || world == 0
@@ -3463,6 +5756,46 @@ LL_TYPE_INSTANCE_HOOK(
 }
 
 LL_TYPE_INSTANCE_HOOK(
+    TargetMinecartRenderV2Hook,
+    ll::memory::HookPriority::Normal,
+    DataDrivenRendererV2,
+    &DataDrivenRendererV2::generateFrame,
+    uint,
+    GameplayRelatedRenderData const& renderData
+) {
+    BaseActorRenderContext* ctx = renderData.mContext;
+    if (ctx && shooter::worldToken() != 0 && shooter::ownsClient(&ctx->mClientInstance)) {
+        int const maxDist = config::clientConfig().targetRenderDistance;
+        double const maxDistSq = static_cast<double>(std::max(0, maxDist)) * static_cast<double>(std::max(0, maxDist));
+        LocalPlayer* lp = !ctx->mScreenContext.isDrawingUI ? ctx->mClientInstance.getLocalPlayer() : nullptr;
+        auto& reqs = const_cast<std::vector<RequestedDataDrivenRender>&>(this->mRequestedActors.get());
+        if (lp) {
+            Vec3 const& lpPos = lp->getPosition();
+            std::erase_if(reqs, [&](RequestedDataDrivenRender const& req) {
+                Actor* actor = req.mActor;
+                if (!actor || actor->getTypeName() != "tacz:target_minecart") return false;
+                if (maxDist <= 0) return true;
+                Vec3 const&  tp = actor->getPosition();
+                double const dx = static_cast<double>(tp.x) - static_cast<double>(lpPos.x);
+                double const dy = static_cast<double>(tp.y) - static_cast<double>(lpPos.y);
+                double const dz = static_cast<double>(tp.z) - static_cast<double>(lpPos.z);
+                return (dx * dx + dy * dy + dz * dz) > maxDistSq;
+            });
+        }
+        for (auto const& req : reqs) {
+            Actor* actor = req.mActor;
+            if (!actor || actor->getTypeName() != "tacz:target_minecart") continue;
+            try {
+                updateTargetMinecartClientState(
+                    &actor->getDimensionBlockSource(), *actor, nullptr, ctx->mFrameAlpha
+                );
+            } catch (...) {}
+        }
+    }
+    return origin(renderData);
+}
+
+LL_TYPE_INSTANCE_HOOK(
     FirstPersonObjectHook,
     ll::memory::HookPriority::Normal,
     ItemInHandRenderer,
@@ -3473,16 +5806,20 @@ LL_TYPE_INSTANCE_HOOK(
     dragon::RenderMetadata const& renderMetadata,
     ItemContextFlags              itemFlags
 ) {
-    auto interceptOffhand = [&] {
+    pbr::captureRenderMetadata(renderMetadata);
+    auto isTaczCustomItem = [](ItemStack const& stack) -> bool {
+        if (stack.isNull()) return false;
+        if (nbt::readGun(stack).has_value()) return true;
+        if (workbenchrender::isWorkbenchItem(stack)) return true;
+        if (blockrender::isTaczDecorationItem(stack) || blockrender::isCustomBlockGuiItem(stack)) return true;
+        if (nbt::isAmmoBoxItem(stack)) return true;
+        return nbt::readItemIdentity(stack).has_value();
+    };
+    auto interceptFirstPerson = [&] {
         auto world = shooter::worldToken();
         if (!world || !renderContext.mImpl || !shooter::ownsClient(&renderContext.mClientInstance)) return false;
         auto* player = renderContext.mClientInstance.getLocalPlayer();
         if (!player) return false;
-
-        auto const& offhand = player->getOffhandSlot();
-        auto identity = nbt::readItemIdentity(offhand);
-        bool const isWorkbench = !identity && workbenchrender::isWorkbenchItem(offhand);
-        if (!identity && !isWorkbench) return false;
 
         bool mainNull = player->getSelectedItem().isNull();
         auto& stack = renderContext.mScreenContext.camera.worldMatrixStack.get();
@@ -3493,9 +5830,23 @@ LL_TYPE_INSTANCE_HOOK(
             localX = local[3].x;
         }
         bool isOffhand = mainNull || (hasLocal && localX < 0.f);
+        if (!isOffhand) {
+            auto const& mainState = this->mHandAnimationState->at(HandSlot::Mainhand);
+            auto const& stateItem = mainState.mItem.get();
+            ItemStack const& mainCandidate = stateItem.isNull() ? player->getSelectedItem() : stateItem;
+            return isTaczCustomItem(mainCandidate);
+        }
+
+        auto const& offhand = player->getOffhandSlot();
+        bool const isWorkbench = workbenchrender::isWorkbenchItem(offhand);
+        bool const isDeco      = !isWorkbench
+                              && (blockrender::isTaczDecorationItem(offhand) || blockrender::isCustomBlockGuiItem(offhand));
+        auto identity = (isWorkbench || isDeco || nbt::isAmmoBoxItem(offhand))
+                          ? std::nullopt
+                          : nbt::readItemIdentity(offhand);
+        if (!identity && !isWorkbench && !isDeco) return false;
         if (identity) probeNativeFirstPersonObject(renderContext, *identity, mainNull, localX, isOffhand, itemFlags, world);
-        if (!isOffhand) return false;
-        if (isWorkbench) {
+        if (isWorkbench || isDeco) {
             return handleFirstPersonOffhand(*this, renderContext, *player, offhand, FirstPersonHand::NativeOffhand, world);
         }
         if (identity->kind == pack::ItemKind::Gun) return true;
@@ -3506,7 +5857,7 @@ LL_TYPE_INSTANCE_HOOK(
     };
     if (inNativeFirstPersonRender) {
         try {
-            if (interceptOffhand()) return;
+            if (interceptFirstPerson()) return;
         } catch (std::exception const& e) {
             logFirstPersonOffhandFailure(e.what());
         } catch (...) {
@@ -3529,61 +5880,74 @@ LL_TYPE_INSTANCE_HOOK(
     Matrix const&           previousProjection,
     ItemContextFlags        flags
 ) {
+    static std::unordered_map<uintptr_t, bool> gunBypassedByClient;
+
     auto world = shooter::worldToken();
     bool mainHandGun = false;
-    bool replacesMainHand = false;
     try {
-        auto handBase=consumeHandTurn(context.mClientInstance,context.mScreenContext); // validate PRE-push, once
+        auto handBase = consumeHandTurn(context.mClientInstance, context.mScreenContext); // validate PRE-push, once
         mainHandGun = drawGun(*this, context, handBase);
-        replacesMainHand = mainHandGun;
-        if (!replacesMainHand && world && shooter::ownsClient(&context.mClientInstance)) {
-            if (auto* player = context.mClientInstance.getLocalPlayer()) {
-                auto const& selected = player->getSelectedItem();
-                if (workbenchrender::isWorkbenchItem(selected)) {
-                    replacesMainHand = workbenchrender::renderItem(
-                        context, selected, workbenchrender::ItemPose::FirstPersonRight, true);
-                } else {
-                    auto identity = nbt::readItemIdentity(selected);
-                    if (identity && identity->kind != pack::ItemKind::Gun) {
-                        replacesMainHand = drawFirstPersonPackItem(*this, context, *player, *identity, FirstPersonHand::Main, world);
-                    }
-                }
-            }
-        }
     } catch (std::exception const& e) {
         logger().error("First-person gun render failed: {}", e.what());
     } catch (...) {
         logger().error("First-person gun render failed");
     }
-    if (!replacesMainHand) {
-        auto pose = anim::snapshot();
-        // A gun draw may already have succeeded before a skin draw fails.
-        if (!model::canUseGunRenderResources(world, pose.world, pose.gun.has_value())) {
-            struct NativeFirstPersonScope {
-                bool previous = std::exchange(inNativeFirstPersonRender, true);
-                std::optional<glm::mat4> previousBase = std::exchange(nativeFirstPersonBase, std::nullopt);
-                std::optional<glm::mat4> previousBaseInv = std::exchange(nativeFirstPersonBaseInv, std::nullopt);
-                ~NativeFirstPersonScope() {
-                    nativeFirstPersonBase = previousBase;
-                    nativeFirstPersonBaseInv = previousBaseInv;
-                    inNativeFirstPersonRender = previous;
-                }
-            } nativeFirstPersonScope;
-            auto& stack = context.mScreenContext.camera.worldMatrixStack.get();
-            if (!stack.stack->empty()) {
-                nativeFirstPersonBase = stack.top()._m.get();
-                nativeFirstPersonBaseInv = glm::inverse(*nativeFirstPersonBase);
-            }
-            return origin(context, previousProjection, flags);
-        }
+
+    bool const   ownsClient    = world && shooter::ownsClient(&context.mClientInstance);
+    LocalPlayer* localPlayer   = ownsClient ? context.mClientInstance.getLocalPlayer() : nullptr;
+    bool const   selectedIsGun = localPlayer && nbt::readGun(localPlayer->getSelectedItem()).has_value();
+    auto const   pose          = anim::snapshot();
+    bool const   hasGunResources = model::canUseGunRenderResources(world, pose.world, pose.gun.has_value());
+    bool const   bypassOrigin  = mainHandGun || selectedIsGun || hasGunResources;
+
+    uintptr_t const clientKey = reinterpret_cast<uintptr_t>(&context.mClientInstance);
+    if (bypassOrigin) {
+        gunBypassedByClient[clientKey] = true;
+        if (ownsClient) scopeprobe::drawFirstPersonStencilTest(context, resourceKey ? resourceKey->lighting : 0);
         return;
     }
-    // Replacing the native first-person pass also bypasses its offhand draw.
-    if (!mainHandGun && world && shooter::ownsClient(&context.mClientInstance)) {
-        if (auto* player = context.mClientInstance.getLocalPlayer()) {
-            handleFirstPersonOffhand(*this, context, *player, player->getOffhandSlot(), FirstPersonHand::Offhand, world);
-        }
+
+    bool& wasGunBypassedLastFrame = gunBypassedByClient[clientKey];
+    if (wasGunBypassedLastFrame && localPlayer) {
+        // Verified HandAnimationState layout from Minecraft.Windows.exe 0x531625c / 0x5317368:
+        // +0x00 ItemStack (152B), +0x98 int mSlot, +0x9c float mHeight, +0xa0 float mOldHeight.
+        static_assert(sizeof(ItemStack) == 152);
+        static_assert(sizeof(ItemInHandRenderer::HandAnimationState) == 168);
+        static_assert(offsetof(ItemInHandRenderer::HandAnimationState, mItem) == 0);
+        static_assert(offsetof(ItemInHandRenderer::HandAnimationState, mSlot) == 152);
+        static_assert(offsetof(ItemInHandRenderer::HandAnimationState, mHeight) == 156);
+        static_assert(offsetof(ItemInHandRenderer::HandAnimationState, mPreviousHeight) == 160);
+
+        auto& mainState = this->mHandAnimationState->at(HandSlot::Mainhand);
+        mainState.mItem.get()     = localPlayer->getSelectedItem();
+        mainState.mSlot           = localPlayer->getSelectedItemSlot();
+        mainState.mHeight         = 0.0f;
+        mainState.mPreviousHeight = 0.0f;
     }
+    wasGunBypassedLastFrame = false;
+
+    struct NativeFirstPersonScope {
+        bool previous = std::exchange(inNativeFirstPersonRender, true);
+        std::optional<glm::mat4> previousBase = std::exchange(nativeFirstPersonBase, std::nullopt);
+        std::optional<glm::mat4> previousBaseInv = std::exchange(nativeFirstPersonBaseInv, std::nullopt);
+        ~NativeFirstPersonScope() {
+            nativeFirstPersonBase = previousBase;
+            nativeFirstPersonBaseInv = previousBaseInv;
+            inNativeFirstPersonRender = previous;
+        }
+    } nativeFirstPersonScope;
+    auto& stack = context.mScreenContext.camera.worldMatrixStack.get();
+    if (!stack.stack->empty()) {
+        nativeFirstPersonBase = stack.top()._m.get();
+        nativeFirstPersonBaseInv = glm::inverse(*nativeFirstPersonBase);
+    }
+    origin(context, previousProjection, flags);
+    if (ownsClient) {
+        auto* fb       = renderDragonFrameBuilder();
+        int   lighting = fb && fb->isRayTracingEnabled() ? 1 : (fb && fb->isDeferredEnabled() ? 2 : 0);
+        scopeprobe::drawFirstPersonStencilTest(context, lighting);
+    }
+    return;
 }
 
 // Native hand-pass bobView bobs the world matrix our gun draws on; Java TACZ cancels only this hand-pass bob.
@@ -3620,18 +5984,110 @@ bool firstPersonObjectHookOk = false;
 bool bobHooked = false;
 bool thirdPersonHooked = false;
 bool paperDollSlungHooked = false;
+bool targetMinecartV2Hooked = false;
 bool droppedItemHooked = false;
 bool itemFrameHooked = false;
 
 } // namespace
 
+bool drawFixedWorldGun(
+    BaseActorRenderContext&  context,
+    BlockSource&             region,
+    BlockPos const&          worldPos,
+    Vec3 const&              renderPos,
+    ItemStackBase const&     gunStack,
+    nbt::GunItemState const& gunState,
+    glm::mat4 const&         worldMatrix,
+    bool                     fullbright,
+    float                    alpha
+) {
+    auto const world = shooter::worldToken();
+    auto*      light = context.mClientInstance.getLightTexture();
+    if (!world || !light || !context.mImpl || !shooter::ownsClient(&context.mClientInstance)) return false;
+    ItemFramePlacement frame{worldMatrix, region, worldPos, renderPos, *light,
+        context.mLightVolumeManager, context.mFrameAlpha, context.mIgnoresLighting && !context.mForceLightingOn,
+        2, 0.f, fullbright};
+    return drawWorldGun(
+        context.mItemInHandRenderer,
+        context,
+        nullptr,
+        gunStack,
+        false,
+        ItemContextFlags::None,
+        false,
+        false,
+        gunState,
+        world,
+        nullptr,
+        &frame,
+        std::nullopt,
+        nullptr,
+        alpha
+    );
+}
+
+bool drawFixedWorldPackItem(
+    BaseActorRenderContext& context,
+    BlockSource&            region,
+    BlockPos const&         worldPos,
+    Vec3 const&             renderPos,
+    ItemStackBase const&    item,
+    glm::mat4 const&        worldMatrix,
+    bool                    fullbright,
+    float                   alpha
+) {
+    if (item.isNull()) return false;
+    if (auto gunState = nbt::readGun(item)) {
+        return drawFixedWorldGun(context, region, worldPos, renderPos, item, *gunState, worldMatrix, fullbright, alpha);
+    }
+    if (blockrender::isCustomBlockGuiItem(item) || nbt::isAmmoBoxItem(item)) return false;
+    auto identity = nbt::readItemIdentity(item);
+    if (!identity || identity->kind == pack::ItemKind::Gun) return false;
+    auto const world  = shooter::worldToken();
+    auto&      client = context.mClientInstance;
+    auto*      light  = client.getLightTexture();
+    if (!world || !light || !context.mImpl || !shooter::ownsClient(&client)) return false;
+
+    auto textures = client.getTextureGroup();
+    auto buffers  = context.mScreenContext.tessellator.mBufferResourceService.lock();
+    auto key      = gunResourceKey(client, world, textures.get(), buffers.get());
+
+    std::lock_guard lock(cacheMutex);
+    auto const&     packs = TaczMod::getInstance().gunPacks();
+    if (!ensureRenderResourceScope(key, packs)) return false;
+
+    bool const attachment = identity->kind == pack::ItemKind::Attachment;
+    auto*      visual     = attachment ? standaloneAttachmentVisualFor(client, packs, identity->id)
+                                       : ammoVisualFor(client, packs, identity->id);
+    if (!visual || visual->rigid.groups.empty()) return false;
+    auto const placement = visual->is2dIcon
+        ? model::fixedSlotIconPlacement()
+        : (attachment ? model::fixedAttachmentPlacement() : model::fixedPlacement(visual->model, visual->fixedScale));
+    ItemFramePlacement frame{worldMatrix, region, worldPos, renderPos, *light,
+        context.mLightVolumeManager, context.mFrameAlpha, context.mIgnoresLighting && !context.mForceLightingOn,
+        2, 0.f, fullbright};
+    return drawWorldItem(
+        context.mItemInHandRenderer,
+        context,
+        *visual,
+        worldMatrix * placement,
+        [&](ScreenContext& screen) { frame.setupLighting(screen); },
+        false,
+        alpha
+    );
+}
+
 void enable() {
+    configureOcularInflate();
+    if (!renderConfigListenerId) renderConfigListenerId = config::addClientListener(applyRenderConfig);
     enableCameraBones();
     enableSkinTextureSource(); // idempotent, including mod re-enable
     if (!thirdPersonHooked) thirdPersonHooked = ThirdPersonGunHook::hook() == 0;
     logger().info("[3p-gun] ItemInHandRenderer::renderItem hook={}", thirdPersonHooked);
     if (!paperDollSlungHooked) paperDollSlungHooked = PaperDollSlungGunHook::hook() == 0;
     logger().info("[3p-paperdoll-slung] DataDrivenRenderer::$render hook={}", paperDollSlungHooked);
+    if (!targetMinecartV2Hooked) targetMinecartV2Hooked = TargetMinecartRenderV2Hook::hook() == 0;
+    logger().info("[target-minecart-v2] DataDrivenRendererV2::generateFrame hook={}", targetMinecartV2Hooked);
     enableThirdPersonPose();
     if (!droppedItemHooked) droppedItemHooked = DroppedItemHook::hook() == 0;
     logger().info("[drop-render] ItemRenderer::$render hook={}", droppedItemHooked);
@@ -3646,9 +6102,17 @@ void enable() {
 }
 
 void disable() {
+    if (renderConfigListenerId) {
+        config::removeClientListener(renderConfigListenerId);
+        renderConfigListenerId = 0;
+    }
     workbenchrender::releaseWorld();
+    blockrender::releaseWorld();
+    scopeprobe::releaseWorld();
     disableCameraBones();
     disableThirdPersonPose();
+    if (targetMinecartV2Hooked) TargetMinecartRenderV2Hook::unhook();
+    targetMinecartV2Hooked = false;
     if (paperDollSlungHooked) PaperDollSlungGunHook::unhook();
     paperDollSlungHooked = false;
     if (thirdPersonHooked) ThirdPersonGunHook::unhook();
@@ -3673,6 +6137,8 @@ void disable() {
 
 void releaseWorld(IClientInstance const* client) {
     workbenchrender::releaseWorld();
+    blockrender::releaseWorld();
+    scopeprobe::releaseWorld();
     std::lock_guard lock(cacheMutex);
     releaseRuntimeParticles(client);
     // endWorld validates the owning client before calling, even if no gun was drawn.
@@ -3682,7 +6148,19 @@ void releaseWorld(IClientInstance const* client) {
     if (resourceKey && resourceKey->client == reinterpret_cast<uintptr_t>(client)) releaseResources("world exit");
 }
 
+void tickTargetMinecarts(ClientLevel& level) {
+    auto client = ll::service::getClientInstance();
+    if (!client || !shooter::ownsClient(&*client) || client->getLevel() != &level) return;
+    for (Actor* actor : level.getRuntimeActorList()) {
+        if (!actor || actor->mRemoved || actor->getTypeName() != "tacz:target_minecart") continue;
+        try {
+            applyTargetMinecartHitbox(*actor);
+        } catch (...) {}
+    }
+}
+
 void onPackReload() {
+    configureOcularInflate();
     std::lock_guard lock(cacheMutex);
     releaseRuntimeParticles();
     boundPackGeneration = 0;
@@ -3710,9 +6188,13 @@ void diagnoseFrame() {
     auto now = std::chrono::steady_clock::now();
     auto seconds = std::chrono::duration<double>(now - start).count();
     if (seconds < 1) return;
+    auto* builder = renderDragonFrameBuilder();
+    if (builder) {
+        int const diagLighting = builder->isRayTracingEnabled() ? 1 : (builder->isDeferredEnabled() ? 2 : 0);
+        scopeprobe::onLightingMode(diagLighting);
+    }
     auto pose = anim::snapshot();
     if (model::canUseGunRenderResources(session, pose.world, pose.gun.has_value())) {
-        auto* builder = renderDragonFrameBuilder();
         logger().info("[anim-frame] world={} frames={} seconds={:.2f} animFrame={} poseRev={} pipelinePresent={} rtx={} deferred={}",
             pose.world, frames, seconds, pose.frame, pose.revision,
             builder != nullptr, builder && builder->isRayTracingEnabled(), builder && builder->isDeferredEnabled());

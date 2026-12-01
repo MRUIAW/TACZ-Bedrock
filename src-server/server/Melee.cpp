@@ -1,5 +1,6 @@
 #include "server/Melee.h"
 #include "server/BulletKnockback.h"
+#include "debug/RenderDebug.h"
 #include "gun/BulletKnockback.h"
 #include "gun/HitInput.h"
 #include "net/HitFeedbackPacket.h"
@@ -147,13 +148,21 @@ void resolve(Level& level,Strike const& s,std::function<bool()> const& current) 
             target=level.fetchEntity(ActorUniqueID{id},false);
             attacker=level.fetchEntity(ActorUniqueID{s.attacker},false);
         }
-        bool killed=target && (target->isDead() || !target->isAlive());
-        if (current() && attacker && attacker->isPlayer())
-            net::HitFeedbackPacket{s.scope.gunId,false,killed}.sendTo(*static_cast<Player*>(attacker));
+        (void)target;
     }
     if (diagnostic && trace.summary()) TaczMod::getInstance().getSelf().getLogger().info(
         "[meleediag] resolve sequence={} tick={} player={} gun={} targets={} hit={} damaged={} overflow={} "
         "attackerPitchRaw_x={:.3f} attackerYawRaw_y={:.3f} attackerYawRaw_z={:.3f}",
         s.sequence,s.tick,s.attacker,s.scope.gunId,targets.size(),hits,damaged,overflow,rotation.x,rotation.y,rotation.z);
+    if (debug::debugMode.load(std::memory_order_relaxed) && current()) {
+        attacker = level.fetchEntity(ActorUniqueID{s.attacker}, false);
+        if (attacker && attacker->isAlive() && !attacker->isDead()) {
+            Dimension& dim = attacker->getDimension();
+            auto const pts = gun::melee::debugRangePoints(eye, pitch, yaw, s.action.distance, s.action.values.rangeAngle);
+            for (auto const& pt : pts) {
+                level.spawnParticleEffect("minecraft:basic_flame_particle", vec(pt), &dim);
+            }
+        }
+    }
 }
 } // namespace tacz::server::melee

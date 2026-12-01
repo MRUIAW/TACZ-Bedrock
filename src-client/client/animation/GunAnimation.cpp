@@ -74,6 +74,8 @@ struct Session {
     uint64_t poseWorld = 0;
     bool cameraAllowed = false;
     float cameraZoom = 1;
+    int scopeZoomNumber = 0;
+    int ammoCount = 0;
     std::string measuredTrack;
     double measuredPhase = 0, measuredAt = 0;
     float measuredWalk = 0;
@@ -143,9 +145,10 @@ void refresh() {
     session->cameraAllowed = client->getScreenName().starts_with("hud_screen") && player->isAlive() && !player->isSpectator();
     if (session->entry->index.display) {
         auto const* display = TaczMod::getInstance().gunPacks().gunDisplay(*session->entry->index.display);
-        session->cameraZoom = gun::scopeView(pack::installedScope(TaczMod::getInstance().gunPacks(),gun->attachments),
-            display ? display->ironZoom : 1.f,display ? display->zoomModelFov : 70.f).zoom;
+        session->cameraZoom = gun::scopeView(pack::installedScope(TaczMod::getInstance().gunPacks(),session->entry->data,gun->attachments),
+            display ? display->ironZoom : 1.f,display ? display->zoomModelFov : 70.f, gun->scopeZoomNumber).zoom;
     }
+    session->scopeZoomNumber = gun->scopeZoomNumber;
     auto& c = session->context;
     auto const& data = session->entry->data;
     c.allowedAttachmentTypes = &data.allowAttachmentTypes;
@@ -157,6 +160,7 @@ void refresh() {
     if (data.reload.type == pack::FeedType::Inventory)
         c.ammo = nbt::gunReserve(*player, *gun, data, !player->isCreative());
     c.barrel = data.bolt != pack::Bolt::OpenBolt && gun->barrel;
+    session->ammoCount = c.ammo + (c.barrel ? 1 : 0);
     c.maxAmmo = nbt::maxAmmoCount(*gun,data);
     c.magExtent = nbt::magazineLevel(*gun,data);
     c.ammoToConsume = player->isCreative() || data.reload.infinite || nbt::gunReserve(*player, *gun, data, true) > 0;
@@ -181,7 +185,7 @@ void refresh() {
         }
         if (changed) {
             auto installed=gun::readInstalledAttachments(&data.allowAttachmentTypes,read);
-            session->attachments=pack::resolveRenderAttachments(packs,installed);
+            session->attachments=pack::resolveRenderAttachments(packs,data,installed);
             session->slotAdapters={};
             auto gunId=gun->gunId.toString();
             static std::set<std::string> warned;
@@ -341,7 +345,10 @@ void reveal() {
     };
     session->machine->initialize(nowSeconds());
     session->machine->trigger("draw");
-    sound::playGunSound(*gun, "draw", 1.f, 1.f, true);
+    if (auto client = ll::service::getClientInstance(); !client || !client->getLocalPlayer() || !client->getLocalPlayer()->isSilent()) {
+        auto displayId = session->itemState ? session->itemState->displayId : std::nullopt;
+        sound::playGunSound(*gun, displayId, "draw", 1.f, 1.f, true);
+    }
     logger().info("[anim] {}: Lua {}, {} clips", gun->toString(), script.toString(), session->clips->size());
 }
 
@@ -359,13 +366,19 @@ bool held(std::optional<pack::ResourceId> const& gun, int slot) {
         next ? gun::animationMillis(next->data.drawTime) : 0);
     if (event == gun::HandSwitch::Event::PutAway) {
         sound::stopTemporary(); // LocalPlayerDraw:84 / renderer.triggerPutAway:382
+        std::optional<pack::ResourceId> oldDisplayId;
         if (session && session->machine) {
             refresh(); // uses the immutable old item, not the incoming selected slot
+            if (session->itemState) oldDisplayId = session->itemState->displayId;
             session->machine->setTime(nowSeconds());
             session->machine->trigger("put_away");
             session->machine->exit(); // controller continues updating after states exit
         }
-        if (currentGun) sound::playGunSound(*currentGun, "put_away", 1.f, 1.f, true);
+        if (currentGun) {
+            if (auto client = ll::service::getClientInstance(); !client || !client->getLocalPlayer() || !client->getLocalPlayer()->isSilent()) {
+                sound::playGunSound(*currentGun, oldDisplayId, "put_away", 1.f, 1.f, true);
+            }
+        }
         logger().info("[hand] put-away {}: {} ms + 50 ms guard; vanilla hidden",
             currentGun ? currentGun->toString() : "none", hand.putAwayEnd - now);
     }
@@ -420,6 +433,8 @@ void update() {
     published.cameraAllowed = session && session->cameraAllowed;
     published.cameraAim = session ? session->context.aimingProgress : 0;
     published.cameraZoom = session ? session->cameraZoom : 1;
+    published.scopeZoomNumber = session ? session->scopeZoomNumber : 0;
+    published.ammoCount = session ? session->ammoCount : 0;
     published.muzzleFlashScale=session && session->itemState
         ? pack::attachmentFlashScale(TaczMod::getInstance().gunPacks(),session->entry->data,session->itemState->attachments) : 1.f;
     if (debug::freezePose && currentGun == publishedGun && published.world == world) return;

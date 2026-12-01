@@ -51,4 +51,33 @@ bool holeEnabled(GunPackRegistry const& packs,model::hole::Message const& m) {
     if (auto ammo=loadAmmoDisplay(packs,m)) if (auto enabled=parse(*ammo)) return *enabled;
     return true;
 }
+std::optional<int> holeBlockParticleCount(GunPackRegistry const& packs,model::hole::Message const& m) {
+    if (auto ammo=loadAmmoDisplay(packs,m); ammo && ammo->is_object()) {
+        auto it=ammo->find("hit_block_particle_count");
+        if (it!=ammo->end() && !it->is_null() && it->is_number()) {
+            double const v=it->get<double>();
+            if (std::isfinite(v)) return std::max(0,static_cast<int>(v));
+        }
+    }
+    return {};
+}
+std::optional<std::vector<model::hitparticle::HitSurfaceParticle>>
+holeSurfaceParticles(GunPackRegistry const& packs,model::hole::Message const& m) {
+    if (auto* display=resolveGunDisplay(packs,m)) {
+        auto ammo=display->raw.find("ammo");
+        if (ammo!=display->raw.end() && ammo->is_object()) {
+            auto it=ammo->find("hit_surface_particles");
+            if (it!=ammo->end() && !it->is_null() && it->is_array()) {
+                return model::hitparticle::parseList(*it);
+            }
+        }
+    }
+    if (auto ammo=loadAmmoDisplay(packs,m); ammo && ammo->is_object()) {
+        auto it=ammo->find("hit_surface_particles");
+        if (it!=ammo->end() && !it->is_null() && it->is_array()) {
+            return model::hitparticle::parseList(*it);
+        }
+    }
+    return {};
+}
 }

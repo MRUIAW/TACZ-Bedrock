@@ -179,20 +179,24 @@ struct InventoryEntry {
     std::string type;
     bool allowed = false;
     int sort = 0;
+    bool virtualOem = false;
+    bool builtinOem = false;
     std::string id; // attachment resource id, e.g. "tacz:scope_acog_ta31"
     std::string name;
     std::string icon; // flat slot PNG asset path, empty when the attachment has none
 };
 
 inline bool installable(InventoryEntry const& e, std::string_view selectedType, int gunSlot) {
-    return e.isAttachment && e.count == 1 && e.allowed && e.slot >= 0 && e.slot != gunSlot && e.type == selectedType;
+    if (!e.isAttachment || !e.allowed || e.type != selectedType) return false;
+    return e.virtualOem || (e.count == 1 && e.slot >= 0 && e.slot != gunSlot);
 }
 
-// Ordered by AttachmentIndexData::sort, then name; equal keys keep inventory order.
+// Ordered by builtin OEM first, then AttachmentIndexData::sort, then name; equal keys keep inventory order.
 inline std::vector<InventoryEntry> installableList(std::vector<InventoryEntry> const& all, std::string_view selectedType, int gunSlot) {
     std::vector<InventoryEntry> out;
     for (auto const& e : all) if (installable(e, selectedType, gunSlot)) out.push_back(e);
     std::stable_sort(out.begin(), out.end(), [](InventoryEntry const& a, InventoryEntry const& b) {
+        if (a.builtinOem != b.builtinOem) return a.builtinOem;
         return a.sort != b.sort ? a.sort < b.sort : a.name < b.name;
     });
     return out;

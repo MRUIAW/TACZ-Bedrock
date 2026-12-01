@@ -18,6 +18,10 @@ inline glm::mat4 fixedAttachmentPlacement() {
     return glm::rotate(display * thirdPersonHandBasis(), glm::radians(-90.f), {0, 1, 0});
 }
 
+inline glm::mat4 fixedSlotIconPlacement() {
+    return glm::rotate(glm::mat4(1.f), glm::radians(180.f), {0, 1, 0}) * slotIconBasis();
+}
+
 // Relative to the block corner. Local -Z points outward from the backing surface.
 inline glm::mat4 itemFrameSurfaceTransform(int facingDirection, float itemRotationDeg) {
     constexpr std::array<glm::vec3, 6> normals{{

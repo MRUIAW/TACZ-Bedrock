@@ -26,10 +26,36 @@ struct TooltipState {
     std::optional<int> capacity; // effective attachment capacity, excluding chamber
     bool attachmentShift=false; // existing client input path; false for static callers
     std::optional<int> laserColor; // attachment stack's "LaserColor" IntTag; absent = display default
+    double damageMultiplier=1.0;
+    double armorIgnoreMultiplier=1.0;
+    double headShotMultiplier=1.0;
+    double weightSpeedMultiplier=0.015;
+    std::string refitKey="Z";
+};
+struct TooltipLine {
+    std::string text;
+    float       gapBefore = 0.f;
+    float       indentX   = 0.f;
+    bool operator==(TooltipLine const&) const = default;
+};
+struct TooltipIconEntry {
+    std::string path;
+    size_t      anchorLine = 0;
+    float       offsetX    = 0.f;
+    float       offsetY    = 2.f;
+    float       size       = 16.f;
+    bool operator==(TooltipIconEntry const&) const = default;
+};
+struct RichTooltip {
+    std::vector<TooltipLine>      lines;
+    std::vector<TooltipIconEntry> icons;
+    bool empty() const { return lines.empty(); }
+    bool operator==(RichTooltip const&) const = default;
 };
 struct ItemTooltip {
     std::vector<std::string> lines;
     std::optional<std::string> ammoIcon;
+    RichTooltip rich{};
     std::string text() const;
 };
 // Java lays out 16 gun icons per row, with no total cap. Bedrock's text
@@ -56,6 +82,7 @@ struct AttachmentRichTooltip {
     bool operator==(AttachmentRichTooltip const&) const = default;
 };
 std::vector<std::string> tooltipLines(std::string_view text);
+std::optional<std::vector<std::string>> matchTooltipPrefix(std::string_view content, std::string_view cachedKey);
 std::string tooltipIdentityMarker(std::string_view id);
 std::optional<ResourceId> decodeTooltipIdentityMarker(std::string_view text);
 ItemTooltip buildItemTooltip(GunPackRegistry const&,ItemIdentity const&,std::string const& locale,
@@ -65,4 +92,65 @@ AttachmentRichTooltip buildAttachmentTooltip(GunPackRegistry const&,ResourceId c
     TooltipState const& state={},std::string const& customName={},std::span<std::string const> lore={},
     bool includeSupportedGuns=true);
 std::optional<int> tooltipAmmoIconLine(std::string_view drawn,std::string_view built);
+std::vector<int> tooltipAmmoIconLines(std::string_view drawn,std::string_view built);
+struct CustomBlockTooltipInput {
+    std::optional<int>         pegboardColor;
+    std::string_view           ammoStorageJson;
+    std::string                customName;
+    std::span<std::string const> lore;
+    bool                       showAdvancedColorHex = false;
+};
+struct CustomBlockTooltipResult {
+    std::string              text;
+    std::vector<std::string> ammoIcons;
+    RichTooltip              rich{};
+};
+std::optional<std::string_view> customBlockTitlePrefix(std::string_view blockTypeName);
+std::optional<std::string_view> customBlockNameKey(std::string_view blockTypeName);
+std::optional<CustomBlockTooltipResult> buildCustomBlockTooltip(
+    GunPackRegistry const&         packs,
+    std::string_view               blockTypeName,
+    std::string const&             locale,
+    CustomBlockTooltipInput const& input
+);
+std::optional<std::string> buildCustomBlockTooltipText(
+    GunPackRegistry const&         packs,
+    std::string_view               blockTypeName,
+    std::string const&             locale,
+    CustomBlockTooltipInput const& input
+);
+RichTooltip buildPackBlockRichTooltip(
+    GunPackRegistry const&       packs,
+    ResourceId const&            blockId,
+    std::string const&           locale,
+    std::string const&           customName = {},
+    std::span<std::string const> lore       = {}
+);
+std::string packBlockTooltipText(RichTooltip const& rich);
+struct AmmoBoxTooltipInput {
+    int                          level                = 0;
+    bool                         creative             = false;
+    bool                         allTypeCreative      = false;
+    std::optional<ResourceId>    ammoId;
+    int                          ammoCount            = 0;
+    std::optional<int>           color;
+    std::string                  customName;
+    std::span<std::string const> lore;
+    bool                         showAdvancedColorHex = false;
+};
+struct AmmoBoxTooltipResult {
+    std::string                text;
+    std::optional<std::string> ammoIcon;
+    RichTooltip                rich{};
+};
+AmmoBoxTooltipResult buildAmmoBoxTooltip(
+    GunPackRegistry const&     packs,
+    std::string const&         locale,
+    AmmoBoxTooltipInput const& input
+);
+std::string buildAmmoBoxTooltipText(
+    GunPackRegistry const&     packs,
+    std::string const&         locale,
+    AmmoBoxTooltipInput const& input
+);
 }

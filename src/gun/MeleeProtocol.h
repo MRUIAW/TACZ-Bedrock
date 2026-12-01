@@ -180,6 +180,11 @@ inline std::optional<Binding> parseBinding(std::string_view text,unload::KeyBind
         || (key->key==unloadKey.key && key->modifiers==unloadKey.modifiers)) return {};
     return Binding{true,*key};
 }
+inline std::optional<Binding> parseConfigurableBinding(std::string_view text) {
+    if (text=="Disabled") return Binding{false};
+    auto key=unload::parseKey(text); if (!key) return {};
+    return Binding{true,*key};
+}
 inline bool localGate(bool locked,bool charging,bool mainHand,bool display,bool aiming) {
     return !locked && !charging && mainHand && display && !aiming;
 }

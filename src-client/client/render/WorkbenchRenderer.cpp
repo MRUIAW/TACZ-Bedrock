@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <limits>
@@ -10,9 +12,11 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -35,7 +39,11 @@
 #include "mc/client/renderer/TextureGroup.h"
 #include "mc/client/renderer/blockactor/BlockActorRenderDispatcher.h"
 #include "mc/client/renderer/blockactor/MovingBlockActorRenderer.h"
+#include "mc/client/renderer/game/BlockDestructInfo.h"
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
+#include "mc/client/renderer/game/LevelRenderer.h"
+#include "mc/client/renderer/game/LevelRendererPlayer.h"
+#include "mc/client/renderer/helpers/shaderpacking/BlockLightingFlags.h"
 #include "mc/client/renderer/ptexture/LightTexture.h"
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
 #include "mc/common/Globals.h"
@@ -72,9 +80,11 @@
 #include "mc/deps/renderer/Camera.h"
 #include "mc/deps/renderer/MatrixStack.h"
 #include "mc/deps/renderer/ShaderColor.h"
+#include "mc/world/gamemode/GameMode.h"
 #include "mc/world/item/ItemStackBase.h"
 #include "mc/world/level/BlockPos.h"
 #include "mc/world/level/BlockSource.h"
+#include "mc/world/level/Tick.h"
 #include "mc/world/level/block/Block.h"
 #include "mc/world/level/block/BlockRenderLayer.h"
 #include "mc/world/level/block/BrightnessPair.h"
@@ -82,7 +92,9 @@
 #include "mc/world/level/block/actor/BlockActorRendererId.h"
 #include "mc/world/level/block/actor/VanillaBlockActor.h"
 
+#include "block/WorkbenchBlock.h"
 #include "client/gameplay/ClientShooter.h"
+#include "client/render/SkinnedPbrDraw.h"
 #include "debug/RenderDebug.h"
 #include "gun/WorkbenchCraft.h"
 #include "mod/TaczMod.h"
@@ -175,12 +187,18 @@ struct WorkbenchVisual {
     model::workbench::IconBitmap                cpuIcon;
     std::optional<mce::Mesh>                    mesh;
     uint                                        vertexCount = 0;
+    std::optional<mce::Mesh>                    crackMesh;
+    uint                                        crackVertexCount = 0;
     std::weak_ptr<mce::TextureGroup>            textureOwner;
     std::unique_ptr<ResourceLocation>           textureLocation;
     std::unique_ptr<ResourceLocation>           cutoutLocation;
     std::unique_ptr<ResourceLocation>           guiLocation;
     std::vector<std::unique_ptr<ResourceLocation>> pbrLocations;
-    TextureVariant                              texture;
+    std::shared_ptr<BedrockTextureData>            normalData;
+    std::shared_ptr<BedrockTextureData>            mersData;
+    std::unique_ptr<pbr::SkinnedMeshBox>           pbrMesh;
+    bool                                           pbrAttempted = false;
+    TextureVariant                                 texture;
     TextureVariant                              cutoutTexture;
     std::optional<mce::TexturePtr>              guiTexture;
 };
@@ -193,6 +211,27 @@ uint64_t                                    resourceSerial      = 0;
 uint64_t                                    textureSerial       = 0;
 std::map<pack::ResourceId, WorkbenchVisual> cache;
 std::optional<mce::MaterialPtr>             cachedWorldMaterial;
+std::optional<mce::MaterialPtr>             cachedRtxCrackMaterial;
+
+struct CrackFrameKey {
+    uint64_t world     = 0;
+    uint64_t tick      = 0;
+    uint32_t alphaBits = 0;
+    uint32_t frameBits = 0;
+    bool     operator==(CrackFrameKey const&) const = default;
+};
+
+CrackFrameKey                        lastCrackFrameKey;
+std::set<std::tuple<int, int, int, int>> drawnCrackRootsThisFrame;
+
+struct RestoreShaderColor {
+    ShaderColor& shader;
+    mce::Color   previous;
+    ~RestoreShaderColor() {
+        shader.color = previous;
+        shader.dirty = true;
+    }
+};
 
 ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 
@@ -209,6 +248,12 @@ void popMatrix(MatrixStack::MatrixStackRef& ref) {
 void releaseVisual(WorkbenchVisual& v) {
     v.mesh.reset();
     v.vertexCount = 0;
+    v.pbrMesh.reset();
+    v.pbrAttempted = false;
+    v.normalData.reset();
+    v.mersData.reset();
+    v.crackMesh.reset();
+    v.crackVertexCount = 0;
     v.texture     = {};
     v.cutoutTexture = {};
     v.guiTexture.reset();
@@ -234,6 +279,9 @@ void releaseAllLocked(char const* reason) {
     }
     cache.clear();
     cachedWorldMaterial.reset();
+    cachedRtxCrackMaterial.reset();
+    drawnCrackRootsThisFrame.clear();
+    lastCrackFrameKey = {};
     resourceKey.reset();
 }
 
@@ -348,12 +396,11 @@ pack::ResourceId resolveWorldWorkbenchBlockId(
     pack::GunPackRegistry const& packs
 ) {
     auto const fallback = gun::workbench::defaultPackBlockIdForBlockName(block.getTypeName());
-    if (auto const* vanilla = dynamic_cast<VanillaBlockActor const*>(&actor)) {
-        if (vanilla->hasCustomName()) {
-            if (auto parsed = pack::ResourceId::parse(vanilla->getCustomName().mUnredactedString)) {
-                if (packs.block(*parsed)) return *parsed;
-            }
-        }
+    if (auto parsed = block::workbench::readPackIdFromWorkbenchActor(actor)) {
+        if (packs.block(*parsed)) return *parsed;
+    }
+    if (auto pending = block::workbench::lookupPendingWorkbenchActorPackId(actor.getPosition(), block.getTypeName())) {
+        if (packs.block(*pending)) return *pending;
     }
     return fallback;
 }
@@ -483,10 +530,12 @@ WorkbenchVisual* ensureVisualLocked(
                 group, packs, visual, display->texture, runtimeName, "_s", "_mer", model::convertLabPbrSpecularToMers
             );
             if (normal) {
+                visual.normalData = normal;
                 colorTex.mBedrockNormalTextureData = normal;
                 if (masked) masked->mBedrockNormalTextureData = normal;
             }
             if (mers) {
+                visual.mersData = mers;
                 colorTex.mBedrockMERSTextureData = mers;
                 if (masked) masked->mBedrockMERSTextureData = mers;
             }
@@ -531,29 +580,40 @@ WorkbenchVisual* ensureVisualLocked(
     return &visual;
 }
 
+bool isMaterialResolved(mce::MaterialPtr const& mat) {
+    auto const* info = mat.mRenderMaterialInfoPtr.get();
+    return info && info->mPtr.get() != nullptr;
+}
+
 mce::MaterialPtr const* workbenchMaterialLocked(ItemInHandRenderer& renderer, IClientInstance& client) {
     if (!cachedWorldMaterial) {
-        auto* selected = model::heldMaterial(
-            renderer,
-            resourceKey ? resourceKey->lighting : 0,
-            false,
-            [&](bool blend) -> mce::MaterialPtr const* {
-                auto& dispatcher = client.getBlockEntityRenderDispatcher();
-                auto* moving = static_cast<MovingBlockActorRenderer*>(
-                    dispatcher.mRenderers.get()[BlockActorRendererId::MovingBlock].get()
-                );
-                if (!moving) return nullptr;
-                auto layer = blend ? BlockRenderLayer::RenderlayerBlend : BlockRenderLayer::RenderlayerAlphatest;
-                return &moving->mBlockMaterials[static_cast<int>(layer)].get();
+        int const lighting = resourceKey ? resourceKey->lighting : 0;
+        if (lighting == 1 || lighting == 2) {
+            cachedWorldMaterial.emplace(mce::RenderMaterialGroup::switchable(), HashedString{"entity_alphatest"});
+        }
+        if (!cachedWorldMaterial || !isMaterialResolved(*cachedWorldMaterial)) {
+            auto* selected = model::heldMaterial(
+                renderer,
+                lighting,
+                false,
+                [&](bool blend) -> mce::MaterialPtr const* {
+                    auto& dispatcher = client.getBlockEntityRenderDispatcher();
+                    auto* moving = static_cast<MovingBlockActorRenderer*>(
+                        dispatcher.mRenderers.get()[BlockActorRendererId::MovingBlock].get()
+                    );
+                    if (!moving) return nullptr;
+                    auto layer = blend ? BlockRenderLayer::RenderlayerBlend : BlockRenderLayer::RenderlayerAlphatest;
+                    return &moving->mBlockMaterials[static_cast<int>(layer)].get();
+                }
+            );
+            if (selected && isMaterialResolved(*selected)) {
+                cachedWorldMaterial.emplace(*selected);
+            } else if (!cachedWorldMaterial || !isMaterialResolved(*cachedWorldMaterial)) {
+                cachedWorldMaterial.emplace(mce::RenderMaterialGroup::common(), HashedString{"entity_alphatest"});
             }
-        );
-        if (selected) {
-            cachedWorldMaterial.emplace(*selected);
-        } else {
-            cachedWorldMaterial.emplace(mce::RenderMaterialGroup::common(), HashedString{"entity_alphatest"});
         }
     }
-    return cachedWorldMaterial->mRenderMaterialInfoPtr ? &*cachedWorldMaterial : nullptr;
+    return isMaterialResolved(*cachedWorldMaterial) ? &*cachedWorldMaterial : nullptr;
 }
 
 struct TableBlockState {
@@ -589,14 +649,167 @@ char const* poseTransformKey(ItemPose pose) {
     return "thirdperson_righthand";
 }
 
+std::vector<model::Vertex> buildCrackVertices(std::span<model::Vertex const> src) {
+    std::vector<model::Vertex> out;
+    out.reserve(src.size());
+    for (size_t i = 0; i + 3 < src.size(); i += 4) {
+        model::Vertex q[4] = {src[i], src[i + 1], src[i + 2], src[i + 3]};
+        float const lenU = std::clamp(glm::length(q[1].pos - q[0].pos), 1e-4f, 64.f);
+        float const lenV = std::clamp(glm::length(q[3].pos - q[0].pos), 1e-4f, 64.f);
+        q[0].uv = {0.f,  0.f};
+        q[1].uv = {lenU, 0.f};
+        q[2].uv = {lenU, lenV};
+        q[3].uv = {0.f,  lenV};
+        for (int k = 0; k < 4; ++k) {
+            float const lenSq = glm::dot(q[k].normal, q[k].normal);
+            if (lenSq > 1e-12f) {
+                q[k].pos += (q[k].normal / std::sqrt(lenSq)) * 0.002f;
+            }
+            out.push_back(q[k]);
+        }
+    }
+    return model::packedRepeatUVQuads(out);
+}
+
+void ensureCrackMeshUploadedLocked(ScreenContext& screen, WorkbenchVisual& visual) {
+    if (visual.crackMesh || visual.cpuVertices.empty()) return;
+    auto crackVertices = buildCrackVertices(visual.cpuVertices);
+    if (crackVertices.empty()) return;
+    visual.crackVertexCount = static_cast<uint>(crackVertices.size());
+    Tessellator batch(screen.tessellator.mBufferResourceService);
+    batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(crackVertices.size()), false);
+    if (resourceKey && resourceKey->lighting == 1) {
+        batch.color(0.18f, 0.18f, 0.18f, 0.85f);
+    } else {
+        batch.color(1.f, 1.f, 1.f, 1.f);
+    }
+    for (auto const& v : crackVertices) {
+        batch.mNextUV[0]  = v.uv;
+        batch.mNextNormal = glm::vec4(v.normal, 0.f);
+        batch.vertex(v.pos.x, v.pos.y, v.pos.z);
+    }
+    visual.crackMesh.emplace(
+        batch.end(Tessellator::UploadMode::Buffered, "tacz workbench crack", SupplementaryFieldAutoGenerationMode{})
+    );
+}
+
+float queryDestroyProgressForPos(IClientInstance& client, BlockPos const& targetPos) {
+    float progress = 0.f;
+    if (auto* player = client.getLocalPlayer(); player && player->mGameMode) {
+        auto const& gm = *player->mGameMode;
+        if (gm.getDestroyBlockPos() == targetPos && gm.mDestroyProgress > 0.f) {
+            progress = std::max(progress, gm.mDestroyProgress);
+        }
+    }
+    if (auto* lr = client.getLevelRenderer()) {
+        if (auto* lrp = lr->mLevelRendererPlayer.get()) {
+            for (auto const& kv : lrp->mDestroyingBlockList.get()) {
+                if (kv.first == targetPos) {
+                    // Verified against Minecraft.Windows.exe 0x539944c / 0x539dd8c: +0x20 is float progress.
+                    float const p =
+                        *reinterpret_cast<float const*>(reinterpret_cast<std::byte const*>(&kv.second) + 4);
+                    if (p > 0.f && p <= 1.0f) {
+                        progress = std::max(progress, p);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return progress;
+}
+
+bool tryClaimCrackFrameDrawLocked(
+    IClientInstance&        client,
+    BaseActorRenderContext& context,
+    uint64_t                world,
+    int                     dimId,
+    BlockPos const&         rootPos
+) {
+    auto*         lr       = client.getLevelRenderer();
+    uint64_t const tickVal = lr ? lr->mTicks.get().tickID : 0;
+    CrackFrameKey const frameKey{
+        world,
+        tickVal,
+        std::bit_cast<uint32_t>(context.mFrameAlpha),
+        std::bit_cast<uint32_t>(context.mLastFrameTime),
+    };
+    if (frameKey != lastCrackFrameKey) {
+        drawnCrackRootsThisFrame.clear();
+        lastCrackFrameKey = frameKey;
+    }
+    return drawnCrackRootsThisFrame.emplace(dimId, rootPos.x, rootPos.y, rootPos.z).second;
+}
+
+bool resolveCrackMaterialAndTex(
+    IClientInstance&         client,
+    CrackOverlayParam const& crack,
+    int                      stage,
+    mce::MaterialPtr const*& outMat,
+    TextureVariant&          outTex
+) {
+    auto* lr  = client.getLevelRenderer();
+    auto* lrp = lr ? lr->mLevelRendererPlayer.get() : nullptr;
+
+    int const lighting = resourceKey ? resourceKey->lighting : 0;
+    outMat             = nullptr;
+    if (lighting == 1) {
+        if (!cachedRtxCrackMaterial) {
+            cachedRtxCrackMaterial.emplace(mce::RenderMaterialGroup::switchable(), HashedString{"entity_alphablend"});
+            if (!isMaterialResolved(*cachedRtxCrackMaterial)) {
+                auto& dispatch = client.getBlockEntityRenderDispatcher();
+                if (auto* moving = static_cast<MovingBlockActorRenderer*>(
+                        dispatch.mRenderers.get()[BlockActorRendererId::MovingBlock].get()
+                    )) {
+                    auto const& mb = moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerBlend)].get();
+                    if (isMaterialResolved(mb)) cachedRtxCrackMaterial.emplace(mb);
+                }
+            }
+        }
+        if (isMaterialResolved(*cachedRtxCrackMaterial)) outMat = &*cachedRtxCrackMaterial;
+    } else {
+        if (lrp) {
+            auto const& alphaTestMat = lrp->cracksOverlayAlphaTestMaterial.get();
+            if (isMaterialResolved(alphaTestMat)) outMat = &alphaTestMat;
+        }
+        if (!outMat && crack.forcedMat && isMaterialResolved(*crack.forcedMat)) {
+            outMat = crack.forcedMat;
+        }
+        if (!outMat && lrp) {
+            auto const& fallbackMat = lrp->cracksOverlayBlockEntityMaterial.get();
+            if (isMaterialResolved(fallbackMat)) outMat = &fallbackMat;
+        }
+    }
+    if (!outMat) return false;
+
+    if (crack.forceTex && static_cast<bool>(*crack.forceTex)) {
+        outTex = *crack.forceTex;
+        return true;
+    }
+    if (!lr) return false;
+    auto const& frames = lr->mCrackFrames.get();
+    if (stage < 0 || static_cast<size_t>(stage) >= frames.size()) return false;
+    auto const& ptr  = frames[static_cast<size_t>(stage)];
+    auto const* data = ptr.mClientTexture.get();
+    if (!data || !data->mClientTexture.get() || data->mIsMissingTexture == IsMissingTexture::Yes) return false;
+    outTex = ptr;
+    return true;
+}
+
 } // namespace
 
 bool isWorkbenchItem(ItemStackBase const& item) {
     return resolveWorkbenchBlockId(item).has_value();
 }
 
-bool renderWorldBlockActor(BaseActorRenderContext& context, BlockActor& actor, BlockSource& region) {
-    auto const world = shooter::worldToken();
+bool renderWorldBlockActor(
+    BaseActorRenderContext&       context,
+    BlockActor&                   actor,
+    BlockSource&                  region,
+    CrackOverlayParam const&      crack,
+    dragon::RenderMetadata const* renderMetadata
+) {
+    auto const world  = shooter::worldToken();
     auto&      client = context.mClientInstance;
     if (!world || !context.mImpl || !shooter::ownsClient(&client)) return false;
 
@@ -604,9 +817,40 @@ bool renderWorldBlockActor(BaseActorRenderContext& context, BlockActor& actor, B
     Block const&   block = region.getBlock(pos);
     if (!gun::workbench::isWorkbenchBlockName(block.getTypeName())) return false;
 
-    auto const state = readTableState(block);
-    if (state.part != 0) {
+    auto const       state       = readTableState(block);
+    bool const       isCrackPass = (crack.forceTex != nullptr);
+    if (state.part != 0 && !isCrackPass) {
         return true; // Head/upper part is covered by the root part's GeoModel.
+    }
+
+    auto const headOff = gun::workbench::footToHeadOffset(state.cardinal);
+    BlockPos const rootPos =
+        (state.part != 0) ? BlockPos{pos.x - headOff.dx, pos.y, pos.z - headOff.dz} : pos;
+    BlockPos const headPos = {rootPos.x + headOff.dx, rootPos.y, rootPos.z + headOff.dz};
+
+    Block const*      rootBlockPtr = &block;
+    BlockActor const* rootActorPtr = &actor;
+    if (state.part != 0) {
+        Block const& candidateRoot = region.getBlock(rootPos);
+        if (!gun::workbench::isWorkbenchBlockName(candidateRoot.getTypeName())) return true;
+        if (readTableState(candidateRoot).part != 0) return true;
+        rootBlockPtr = &candidateRoot;
+        if (auto const* ent = region.getBlockEntity(rootPos)) {
+            rootActorPtr = ent;
+        }
+    }
+
+    int crackStage = -1;
+    if (isCrackPass) {
+        crackStage = std::clamp(crack.breakingAmount, 0, 9);
+    } else {
+        float const progress = std::max(
+            queryDestroyProgressForPos(client, rootPos),
+            queryDestroyProgressForPos(client, headPos)
+        );
+        if (progress > 0.f) {
+            crackStage = std::clamp(static_cast<int>(progress * 10.0f), 0, 9);
+        }
     }
 
     auto& screen   = context.mScreenContext;
@@ -622,31 +866,45 @@ bool renderWorldBlockActor(BaseActorRenderContext& context, BlockActor& actor, B
     auto const      packs = TaczMod::getInstance().gunPacksSnapshot();
     if (!ensureScopeLocked(key, *packs)) return false;
 
-    auto const blockId = resolveWorldWorkbenchBlockId(actor, block, *packs);
+    auto const blockId = resolveWorldWorkbenchBlockId(*rootActorPtr, *rootBlockPtr, *packs);
     auto*      visual  = ensureVisualLocked(client, screen, *textures, *packs, blockId, true);
     if (!visual || !visual->mesh || visual->vertexCount == 0) return false;
 
-    auto const* material = workbenchMaterialLocked(context.mItemInHandRenderer, client);
+    mce::MaterialPtr const* crackMat = nullptr;
+    TextureVariant          crackTex;
+    bool                    drawCrack = false;
+    if (crackStage >= 0) {
+        ensureCrackMeshUploadedLocked(screen, *visual);
+        if (visual->crackMesh && visual->crackVertexCount > 0
+            && resolveCrackMaterialAndTex(client, crack, crackStage, crackMat, crackTex)
+            && tryClaimCrackFrameDrawLocked(client, context, world, static_cast<int>(region.getDimensionId()), rootPos)) {
+            drawCrack = true;
+        }
+    }
+
+    if (isCrackPass && !drawCrack) return true;
+
+    auto const* material = isCrackPass ? crackMat : workbenchMaterialLocked(context.mItemInHandRenderer, client);
     if (!material) return false;
 
-    BrightnessPair const brightness = region.getBrightnessPair(pos);
     ActorShaderManager::setupShaderParameters(
         screen,
         region,
-        brightness,
-        glm::vec4(1.f),
-        1.f,
-        false,
+        rootPos,
+        context.mFrameAlpha,
+        context.mIgnoresLighting && !context.mForceLightingOn,
         *light,
+        context.mLightVolumeManager,
         Vec2{1.f, 1.f},
-        Vec4{0.f, 0.f, 0.f, 0.f}
+        Vec4{0.f, 0.f, 0.f, 0.f},
+        shaderpacking::BlockLightingFlags{}
     );
 
     auto const      camera = context.mImpl->mCameraPosition.get();
     glm::vec3 const relative{
-        static_cast<float>(pos.x) - camera.x,
-        static_cast<float>(pos.y) - camera.y,
-        static_cast<float>(pos.z) - camera.z
+        static_cast<float>(rootPos.x) - camera.x,
+        static_cast<float>(rootPos.y) - camera.y,
+        static_cast<float>(rootPos.z) - camera.z
     };
     glm::mat4 const worldMatrix = glm::translate(stack.top()._m.get(), relative)
                                 * model::workbench::blockModelTransform(state.cardinal);
@@ -655,30 +913,72 @@ bool renderWorldBlockActor(BaseActorRenderContext& context, BlockActor& actor, B
     matrix.stack->_isDirty = true;
     matrix.mat->_m         = worldMatrix;
     try {
-        visual->mesh->renderMesh(
-            screen,
-            *material,
-            visual->cutoutTexture,
-            0,
-            visual->vertexCount,
-            OffscreenCaptureDescription{},
-            nullptr
-        );
+        if (!isCrackPass) {
+            bool pbrDrawn = false;
+            if (resourceKey && resourceKey->lighting == 2 && (visual->mersData || visual->normalData)
+                && !visual->cpuVertices.empty()) {
+                if (!visual->pbrAttempted) {
+                    visual->pbrAttempted = true;
+                    auto box = std::make_unique<pbr::SkinnedMeshBox>();
+                    if (box->build(screen, visual->cpuVertices, false, "tacz workbench pbr")) {
+                        visual->pbrMesh = std::move(box);
+                    }
+                }
+                if (visual->pbrMesh) {
+                    pbrDrawn = pbr::draw(
+                        screen,
+                        *visual->pbrMesh,
+                        visual->cutoutTexture,
+                        visual->mersData,
+                        visual->normalData,
+                        false,
+                        renderMetadata
+                    );
+                }
+            }
+            if (!pbrDrawn) {
+                visual->mesh->renderMesh(
+                    screen,
+                    *material,
+                    visual->cutoutTexture,
+                    0,
+                    visual->vertexCount,
+                    OffscreenCaptureDescription{},
+                    nullptr
+                );
+            }
+        }
+        if (drawCrack && crackMat) {
+            RestoreShaderColor const restoreColor{screen.currentShaderColor, screen.currentShaderColor.color};
+            screen.currentShaderColor.color = mce::Color{1.f, 1.f, 1.f, 1.f};
+            screen.currentShaderColor.dirty = true;
+            visual->crackMesh->renderMesh(
+                screen,
+                *crackMat,
+                crackTex,
+                0,
+                visual->crackVertexCount,
+                OffscreenCaptureDescription{},
+                nullptr
+            );
+        }
     } catch (...) {
         popMatrix(matrix);
         throw;
     }
     popMatrix(matrix);
 
-    static std::atomic<bool> loggedOnce{false};
-    if (!loggedOnce.exchange(true)) {
-        logger().info(
-            "[wb-render] first world block actor draw pos=({},{},{}) dir={}",
-            pos.x,
-            pos.y,
-            pos.z,
-            state.cardinal
-        );
+    if (!isCrackPass) {
+        static std::atomic<bool> loggedOnce{false};
+        if (!loggedOnce.exchange(true)) {
+            logger().info(
+                "[wb-render] first world block actor draw pos=({},{},{}) dir={}",
+                rootPos.x,
+                rootPos.y,
+                rootPos.z,
+                state.cardinal
+            );
+        }
     }
     return true;
 }
@@ -782,14 +1082,11 @@ bool ensureGuiTextureLocked(mce::TextureGroup& group, pack::ResourceId const& bl
 
 bool drawGuiIcon(
     MinecraftUIRenderContext& context,
-    ItemStackBase const&      item,
+    pack::ResourceId const&   blockId,
     glm::vec2                 pos,
     glm::vec2                 size,
     float                     alpha
 ) {
-    auto const blockId = resolveWorkbenchBlockId(item);
-    if (!blockId) return false;
-
     auto const world  = shooter::worldToken();
     auto&      client = context.mClient;
     if (!world || !shooter::ownsClient(&client) || !context.mTextureGroup) return false;
@@ -802,17 +1099,28 @@ bool drawGuiIcon(
     auto const      packs = TaczMod::getInstance().gunPacksSnapshot();
     if (!ensureScopeLocked(key, *packs)) return false;
 
-    auto* visual = ensureVisualLocked(client, screen, *context.mTextureGroup, *packs, *blockId, false);
+    auto* visual = ensureVisualLocked(client, screen, *context.mTextureGroup, *packs, blockId, false);
     if (!visual || visual->cpuIcon.rgba.empty() || visual->cpuIcon.width <= 0 || visual->cpuIcon.height <= 0) {
         return false;
     }
 
-    if (!ensureGuiTextureLocked(*context.mTextureGroup, *blockId, *visual)) return false;
+    if (!ensureGuiTextureLocked(*context.mTextureGroup, blockId, *visual)) return false;
     auto const* data = visual->guiTexture->mClientTexture.get();
 
     context.drawImage(*data->mClientTexture, pos, size, {0.f, 0.f}, {1.f, 1.f}, false);
     context.flushImages(mce::Color{1.f, 1.f, 1.f, 1.f}, alpha, HashedString{"ui_textured_and_glcolor"});
     return true;
+}
+
+bool drawGuiIcon(
+    MinecraftUIRenderContext& context,
+    ItemStackBase const&      item,
+    glm::vec2                 pos,
+    glm::vec2                 size,
+    float                     alpha
+) {
+    auto const blockId = resolveWorkbenchBlockId(item);
+    return blockId && drawGuiIcon(context, *blockId, pos, size, alpha);
 }
 
 bool drawGuiQuad(

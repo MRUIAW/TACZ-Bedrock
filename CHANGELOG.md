@@ -8,6 +8,387 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versioning rule for this project: the patch number goes up by 1 for each small item or test
 round, the minor number goes up by 1 for each finished feature or phase.
 
+## [0.4.182] - 2026-11-30
+
+### Fixed
+- **AmmoStorage Hybrid Duplicate Cursor Icon & Snap-Back (`packs/resource_packs/tacz_rp/ui/tacz_ammo_storage_screen.json`, `src-client/client/ui/AmmoStorageScreen.cpp`, `src-server/server/TaczBlocks.cpp`)**:
+  - Moved custom top-half cell/bar/count overlay rendering into a `GradientRenderer::$render` (`MCAPI`) hook attached to `tacz_ammo_storage_top_overlay` (`layer: 10`), drawing strictly below vanilla's `flying_item_renderer` and `inventory_selected_icon`, and deleted the duplicate self-drawn cursor item icon.
+  - Added `ItemStack::serverInitNetId()` (`MCAPI`) on `makeAmmoStack`, `handleAmmoStorageClick` cursor updates (with `hasSameUserData` diffing), `insertStackMainInvFirst`, `setPlayerSlot`, and `handleAmmoBoxSlotAction`, fixing Bedrock server-authoritative `ItemStackRequestActionHandler::_validateRequestSlot` rejections that caused withdrawn ammo to bounce back from inventory/drops.
+- **Target Hit Sound `>= 16`-Block Cutoff (`packs/resource_packs/tacz_rp/sounds/sound_definitions.json`, `src/sound/SoundConcurrency.h`, `src-server/server/TaczBlocks.cpp`)**:
+  - Updated `tacz.target_block_hit` to pure directional range (`min_distance: 10000`, `max_distance: 20000`) and computed per-player Java linear attenuation (`targetHitLinearGain`) with `mBypassListenerRangeCheck = true` in `broadcastTargetHitSound` (and `maxDist > 16.0f` in `broadcastSound`), restoring full audible range across `targetSoundDistance` (`0..256`) for both `tacz:target` and `tacz:target_minecart`.
+- **Settings Menu Full Wiring Audit & Fixes (`src-client/client/ui/SettingsScreen.cpp`, `src/model/TaczConfig.cpp`, `src/gun/MeleeProtocol.h`, `src-client/client/gameplay/*`, `src-client/client/render/*`, `src-client/client/ui/*`, `src-server/server/*`, `src/pack/*`, `src/nbt/*`)**:
+  - Fixed critical survival infinite-ammo bug when `creativePlayerConsumeAmmo = false` and offhand refill on respawn (`Shooter.cpp`, `GunItem.h/.cpp`).
+  - Fixed `"Disabled"` optional keybind preservation (`meleeKey`, `interactKey`, `crawlKey`), unrestricted `melee_key` bindings (`G`/`R`/`H`), `melee_key`/`zoom_key` conflict exemption, and `debugMode` persistence across restarts.
+  - Eliminated 4x server config write amplification and slider drag packet spam, added corrective read-only sync on non-OP rejection (`ServerProbe.cpp`), checked `!canSendToServer()` & `ShellExecuteW` status, fixed empty-handed crawl pitch clamping, `interactKeyDown` modifier leak, and `RefitScreen` thread dispatch.
+  - Wired remaining live settings end-to-end: `destroy_glass` + `destroy_hardness`, `ignite_block`, `neutral_anger_dist` + `hostile_anger_dist`, `damage_counter_reset_time`, `target_render_distance` for `tacz:target_minecart`, `disable_tp_offhand_hotbar` on paperdolls, live `ocularInflate` cache rebuild under `cacheMutex`, `server_hitbox_offset` on explosions, `ammo_box_stack_size` client durability bar, `global_speed_modifier` on rangefinder, and damage/headshot/armor-ignore/weight multipliers + `refit_key` on Gun Tooltips and Refit Diagrams; hid 13 unimplemented/Java-only controls from UI (`71/71` remaining settings wired end-to-end).
+
+## [0.4.181] - 2026-11-30
+
+### Fixed
+- **AmmoStorage Hybrid Open Race (`src-client/client/ui/AmmoStorageScreen.cpp`)**:
+  - Armed `hybridPending` + `pendingHybridOpen` synchronously inside `AmmoStorageOpenHandler::handlePacket` instead of deferring to `ClientThreadExecutor`, fixing the race where `LegacyClientNetworkHandler::$handle(ContainerOpenPacket)` arrived before `hybridPending` and opened the player's vanilla inventory instead of `tacz_ammo_storage.tacz_ammo_storage_screen`.
+  - Added `hydratePendingHybridOpenLocked`, flexible `inventory_screen` substring matching in `CreateAmmoStorageSceneHook`, `modal::sceneStack` top-scene matching, `hybridSeenOnTop` startup grace (`600ms`), and `-2` fallback guards on failed scene redirect.
+- **Settings Screen Rewrite to Match Lamium (`src/model/SettingsLayout.h`, `src-client/client/ui/SettingsWidgets.*`, `src-client/client/ui/SettingsScreen.cpp`, `src-client/client/ui/ModalScene.*`)**:
+  - Rebuilt UI visuals and widget primitives (`panel`, `toggleSwitch`, `slider`, `stepper`, 3D `keycaps`, `scrollbar`, `drawTipBox`, danger reset button) directly from Lamium `v0.9.0`'s palette (`0.063/0.067/0.075` @ `0.80` alpha, `#6CC349` green accent, `1.0f` crisp shadowed text, compact `14px` rows, `44px` wrapped 2-line footer, `全部`/`快捷键`/`枪包目录` sidebar).
+  - Fixed all mouse/scroll/keyboard interaction bugs: added `UIScene::$render` active-view tracking in `ModalScene` (eliminating multi-view double renders), unified `displayedInverseScale / screenScale` input scaling, stopped cancelling `ActionMove`/`DataUp` and key-ups, added `PressOrder` drag/click ordering, scrollbar drag tracking, inline `NumberInput` typing/clamping, and `UIScene::$handleTextChar` + `KeyboardManager` UTF-8/IME support.
+
+## [0.4.180] - 2026-11-30
+
+### Fixed
+- **AmmoStorage Hybrid Native Bottom Inventory & Cursor Desync (`src-server/server/TaczBlocks.cpp`, `src-client/client/ui/AmmoStorageScreen.cpp`)**:
+  - Replaced `HudContainerManagerModel` / `ContainerType::Container` with `ServerPlayer::openInventory()` (`ContainerType::Inventory (-1)`) + `LegacyClientNetworkHandler::$handle(ContainerOpenPacket const&)` + `SceneFactory::createUIScene` redirecting `crafting.inventory_screen` / `crafting_pocket.inventory_screen_pocket` to `tacz_ammo_storage.tacz_ammo_storage_screen`, preventing early client container drops so native 36-slot drag-split and cursor hovered icons work natively.
+  - Fixed session fallback tracking (`ammoStorageHybridFallbackPlayers`), sending `-2` fallback and closing stale server containers properly on fallback/distance/destroy/disconnect so custom `AmmoStorageScreen` fallback keeps its cursor in sync.
+- **Java TaCZ 1.2.0 Full Sound Parity (`src/sound/SoundConcurrency.h`, `src/pack/GunDisplay.h`, `src/pack/GunPackParser.cpp`, `src-client/client/sound/GunSound.cpp`, `src-client/client/gameplay/ClientShooter.cpp`, `src-client/client/animation/GunAnimation.cpp`, `src-client/client/ui/GunHud.cpp`, `src-server/server/Shooter.cpp`, `src-server/server/BulletSystem.cpp`, `src-server/server/Melee.cpp`, `src-server/server/TaczBlocks.cpp`)**:
+  - Switched local 1P gunshots (`shoot` / `silence` with Java quadratic `(vol)^2`) and local actions (`draw`, `put_away`, `reload_*`, `bolt`, `melee_*`, `fire_select`, `inspect*`, `dry_fire`, `flesh_hit`/`head_hit`/`kill`) to pure 2D playback via Bedrock `SoundSystemBase::playAt` with `"player"` category routing (bound to Bedrock's `Players` volume slider), removed non-Java zoom/melee-hit feedback sounds and `3p -> 1p` fallback, and handled `""`/`null` explicit sound muting in `GunDisplay` (e.g. `hk_mk23`, `spas_12` `fire_select`).
+  - Kept remote players' 3P gunfire (`shoot_3p` / `silence_3p`) 3D directional via pure directional FMOD (`minDistance = 10000`, `maxDistance = 20000`) + explicit Java quadratic distance attenuation `(vol)^2 * (1 - dist / R)^2` + live head-position tracking (`Players` channel group), added server-side `enableGunSoundAnger` (`Mob::setTarget` on nearby untargeted monsters within `soundDist <= 64`), updated `targetSoundDistance` volume to `1.0f`, and aligned `BulletHolePacket` broadcast range with live config (`128` blocks).
+
+### Added
+- **Lamium-Style Standalone Settings Menu & Unified TaCZ 1.2.0 Config System (`src/model/TaczConfig.*`, `src/config/RuntimeConfig.*`, `src-client/client/ui/SettingsScreen.*`, `src/net/GunPackets.h`, `src-server/server/ServerProbe.cpp`)**:
+  - Added `Alt+T` (rebindable) Lamium-style dark-slate modal Settings screen with live search, gunpack directory opener, per-tab reset, 7 categorized client & server tabs, inline Crosshair PNG previews, interactive sliders/steppers/toggles, live keybind recorder, hover tooltips, legacy config JSON migration (`aim/render/hud/crawl/workbench/server_config/preload.json`), immediate client persistence (`client_config.json`), and OP Server <-> Client live config sync (`ServerConfigSyncPacket` v2 & `ServerConfigUpdatePacket`).
+
+## [0.4.179] - 2026-11-30
+
+### Fixed
+- **AmmoStorage Thread-Safety Crash (`src-client/client/ui/AmmoStorageScreen.cpp`, `src-server/server/TaczBlocks.cpp`)**:
+  - Moved custom `AmmoStorageScreen` mouse-click/drag/shift-drag evaluation (`compatibleWithCursor`, `maxStackLimitFor`, `openedPlayer->getInventory()`) out of `MouseInputEvent` (Win32 input thread) into main-thread `processQueuedMouseEvents` inside `render()`, preventing Bedrock's `0xDEADC0DE` off-thread `ItemDescriptor` crash.
+  - Added hybrid native container screen-name diagnostics (`CreateAmmoStorageSceneHook` matching both `"chest.small_chest_screen"` and `"small_chest_screen"` + server open / `-2` fallback logs).
+- **Java-Style Tooltip Section Spacing, Prefix Matching & Scope Trait Lines (`src/model/TooltipStyle.h`, `src/pack/ItemTooltip.*`, `src-client/client/ui/GunHud.cpp`)**:
+  - Tuned exact Java TaCZ 1.2.0 gaps: `CollapsedFooterGap = 3.f`, `ExpandedFooterGap = 6.f`, Gun first-section `+2px` (`4.f` desc / `6.f` non-desc) + icon `offsetY = 0.f`, AmmoBox (`6.f`, icon `offsetY = 1.f`, count `1.f`, usage `3.f`/`2.f`), and AmmoStorage (`4.f`/`7.f`, icon `offsetY = 1.f`, count `1.f`, more `3.f`).
+  - Added `pack::matchTooltipPrefix` for `HoverTextRenderer::$render` so native inventory tooltips with normalized `§r`/trailing Bedrock or Lamium lines still hit `richTooltips` instead of falling back to unspaced native text.
+  - Added missing Java scope/attachment trait lines (`+ Rangefinder`, `+ Fire Control`, thermal imaging vision modes, and `%ammo_count%` ammo counter) in `ItemTooltip.cpp`.
+
+## [0.4.178] - 2026-11-30
+
+### Fixed
+- **XM157 Fire-Control Scope Distance Text in Deferred (`灵动视效`) & RTX (`src-client/client/render/GunRenderer.cpp`)**:
+  - Removed `UVBias` (bit 2) from `buildColoredMesh(...)`, using `SupplementaryFieldAutoGenerationMode::NormalsAndTangents` (`1`) instead of `3` under `lighting != 0`. Neither `entity_alphatest` (RTX) nor `MeshFallbackForwardPBR` (Deferred without `isDrawingMovingBlock`) decodes `UVBias`, so `UVBias` had been shifting quad-minimum UVs by `+0.5` and halving quad-maximum UVs, compressing half the font atlas backwards into every glyph quad.
+
+### Added
+- **Java-Style Item Tooltip Section Spacing (`src/model/TooltipStyle.h`, `src/pack/ItemTooltip.*`, `src/nbt/PackItem.cpp`, `src-client/client/ui/GunHud.*`, `AmmoStorageScreen.cpp`, `GunSmithTableScreen.cpp`)**:
+  - Added structured `RichTooltip` layouts (`TooltipLine` with per-line `gapBefore` and `indentX`, plus `TooltipIconEntry`) matching Java TaCZ 1.2.0 pixel gaps (`+2px` title/description, `+4px` gun/ammo-box/ammo-storage sections, `+5px`/`+8px` attachment collapsed & expanded sections, `+6px` pack block footer) with UTF-8 + `§` formatting-aware 300px word wrapping across both native inventory hover tooltips (`HoverTextRenderer::$render`) and custom screens (`AmmoStorageScreen`, `GunSmithTableScreen`, `RefitScreen`), replacing the 5-space icon indentation workaround.
+- **Collab Painting (`blood_strike_1`) as a Vanilla Bedrock Painting (`src/model/CollabPainting.h`, `src-server/server/CollabPainting.*`, `src-client/client/render/CollabPainting.*`, `packs/resource_packs/tacz_rp/textures/painting/blood_strike_1.png`)**:
+  - Registered non-public 2×2 split-mesh `Motif` `"blood_strike_1"` via `LeviLamina 26.60.10` `MCAPI` `Motif::Registry` hooks (`Motif::Registry::init`, `ItemStack::useOn`, `Painting::$placeHangingEntity`, `Painting::$dropItem`, and client `Painting::clientInitialize`), with `tacz:blood_strike_1` variant placement and localized item drop preservation.
+- **AmmoStorage Hybrid Native Container UI Prototype (`packs/resource_packs/tacz_rp/ui/`, `src-server/server/TaczBlocks.cpp`, `src-client/client/ui/AmmoStorageScreen.cpp`)**:
+  - Added zero-`MCNAPI` hybrid native container UI (`tacz_ammo_storage_screen.json` + server `HudContainerManagerModel` / `ContainerOpenPacket` / `PlayerUISlot::CursorSelected` sync + client `ChestContainerManagerModel::$isValid`, `LevelContainerManagerModel::$isValid`, `SceneFactory::createUIScene`, `ContainerScreenController::_handleAutoPlace` hooks) driving the 36 real player slots + native cursor natively while rendering/handling the 27 virtual bulk ammo cells + capacity header via overlay, with automatic watchdog fallback (`containerId = -2`) back to the custom `AmmoStorageScreen` if Bedrock closes the container early.
+
+## [0.4.177] - 2026-11-30
+
+### Fixed
+- **`tacz:target_minecart` Emissive Red Bullseye in `arke`, Deferred (`灵动视效`), and Normal Mode (`packs/resource_packs/tacz_rp/`)**:
+  - Generated `target_minecart_mers.png` (from Java TaCZ `target_minecart_s.png` via the LabPBR-to-MERS pipeline, preserving the 17 emissive red bullseye pixels + 1622 metallic pixels), preserved opaque `target_minecart_pbr.png`, added `target_minecart.texture_set.json`, and enabled `"capabilities": ["pbr"]` in `tacz_rp/manifest.json`.
+  - Assigned `entity_emissive` to `center_illuminated` / `center2_illuminated` in `target_minecart.entity.json` & `target_minecart.render_controllers.json` with `alpha = 0` on those 17 red bullseye pixels in fallback `target_minecart.png`, so the red bullseye glows cleanly across normal mode, `arke`, and Deferred (`灵动视效`).
+
+### Reverted
+- **`tacz:target_minecart` Custom Elastic Collision Solver (`src/model/TaczBlocks.h`, `src-server/server/TaczBlocks.cpp`)**:
+  - Reverted `0.4.176`'s custom pairwise collision solver back to pure vanilla Bedrock `push_mode: "legacy_minecart"` (`0.4.175`) so cart-vs-cart physics stay consistent with vanilla Bedrock minecarts.
+
+## [0.4.176] - 2026-11-30
+
+### Fixed
+- **`tacz:target_minecart` Two-Cart Overlap on Rails (`src/model/TaczBlocks.h`, `src-server/server/TaczBlocks.cpp`, `tests/TaczBlocksTests.cpp`)**:
+  - Added server-side pairwise 0.75-wide hard AABB collision solver (`resolveTargetMinecartPair` / `resolveTargetMinecartCollisions`) matching Java `TargetMinecart` + `AbstractMinecart.canCollideWith` behavior so two target minecarts bounce/separate cleanly on straight, curved, and sloped rails without entering each other or stuck dead-zones unless genuinely wall-crammed on both ends.
+- **RTX (`lighting == 1`) Holographic Reticle Black Box (`src-client/client/render/GunRenderer.cpp`)**:
+  - Cleanly reverted `rtxReticleBlendMat` / `rtxReticleBlendMaterial` (`switchable/entity_alphablend`) back to `entity_alphatest` (`material`), eliminating the opaque black square around the `sight_552` reticle under RTX (following user decision to drop further RTX-specific support).
+
+### Notes
+- **Rejoin Disconnect Error (`PacketPeers`)**: Verified in `LeviLamina.dll` / `LeviLamina.pdb` (`26.60.10`) that `PacketPeers::removeServer()` is only invoked in `ClientDisconnectHook` (`ClientNetworkHandler::$onDisconnect`) and failed `ClientStartGameHook` — not on voluntary world exit (`ClientInstance::$onLevelExit` / `_requestLeaveGameImpl`). Consequently `impl->registered` stays `true` until the first rejoin kick clears it, making the second rejoin succeed. Tracked as an upstream LeviLamina `26.60.10` client bug (fixable upstream in `ClientPacketPeers.cpp`).
+
+## [0.4.175] - 2026-11-30
+
+### Fixed
+- **RTX (`lighting == 1`) 1P Optical Scopes, Red-Dot/Holo Sights & Residual BLAS Leaks (`src-client/client/render/GunRenderer.cpp`)**:
+  - Added persistent zero-leak ADS pre-cut caches (`ensureRtxScopeStaticCache`, `ensureRtxGunAdsCutCache`) built once per scope / gun+scope combo so magnified scopes show sealed `Part::Ocular` rear caps in hipfire and cleanly punch through interior lenses (`lens_illuminated`), `scope_body` baffles, and gun rails/iron sights when ADS opens (`rtxMagnifiedOpen`).
+  - Enabled non-illuminated black scope crosshairs alongside illuminated reticles (`Part::Division`), added glass-window containment checks (`clipInside` area ratio) for reflex/holo sights so reticles never float outside the lens in hipfire, and rendered RTX reticles with `switchable/entity_alphablend` (`rtxReticleBlendMaterial`) so transparent reticle texels no longer write solid depth in `DepthOnlyPass2`/`DepthOnlyPass3` and occlude muzzle smoke or tracers.
+  - Guarded `drawMuzzle` CPU clipping and added persistent RTX static mesh caches for `textShows` / `impactPrediction` (`renderColoredVertices` never allocates stack `mce::Mesh` under RTX); raised `retiredDynamicMeshes` retention age to `2100` frames in RTX.
+- **Deferred (`灵动视效`) Block Lighting & `/time` Lag (`src/model/LabPbrConverter.h`, `src-client/client/render/SkinnedPbrDraw.h`, `TaczBlockRenderer.cpp`, `WorkbenchRenderer.cpp`, `GunRenderer.cpp`)**:
+  - Remapped LabPBR metalness (`G >= 231 -> 204`, `G == 230 -> 166`) instead of binary `255` so `(1.0 - metalness)` remains non-zero for real-time diffuse point/block/sky light in `DeferredShading` instead of relying 100% on temporally-crossfaded `s_SpecularIBLRecordsTexture` cubemaps (fixing abnormally dark night pegboards and `/time` brightness lag).
+  - Switched world block renderers (`gun_pegboard`, `gun_display_case`, `workbench`, `target`, `statue`, `ammo_storage`, and mounted `ItemFramePlacement` items) from passing `blockLightColor = vec4(0)` to vanilla `BlockPos` + `LightVolumeManager` `ActorShaderManager::setupShaderParameters` (using `sampleBrightestNeighborPos` for opaque `ammo_storage`).
+  - Split `SkinnedPbrDraw` `RenderMetadata` fallback into separate world vs item slots and forwarded per-block-actor `dragon::RenderMetadata` from `ItemFrameGunHook`.
+- **`tacz:target_minecart` High-Speed Cart Collision & Derailed Yaw (`packs/behavior_packs/tacz_bp/entities/target_minecart.json`, `src-client/client/render/GunRenderer.cpp`)**:
+  - Updated `target_minecart.json` to `"format_version": "1.26.30"` with vanilla `"minecraft:pushable_by_entity"` (`push_mode: "legacy_minecart"`) and `"minecraft:pushable_by_block": {}`, enabling momentum exchange & velocity damping (`mRequireCollisionOverlap = false`) so fast-approaching carts bounce apart cleanly instead of passing through.
+  - Seeded `updateTargetMinecartClientState` base yaw from live `actor.getInterpolatedBodyRot(frameAlpha)` instead of stale `minecart.mRailRenderRot` so derailed target minecarts rotate smoothly when pushed.
+
+## [0.4.174] - 2026-11-30
+
+### Added
+- **Deferred (`灵动视效`) Zero-`MCNAPI` LabPBR -> Bedrock MERS/Normal PBR Rendering (`src-client/client/render/SkinnedPbrDraw.h`, `GunRenderer.cpp`, `WorkbenchRenderer.cpp`, `TaczBlockRenderer.cpp`)**:
+  - Routed world-lit gunpacks (guns, attachments, 3D ammo), custom workbenches, and built-in custom blocks (`target`, `statue`, `gun_pegboard`, `glow_gun_pegboard`, `gun_display_case`, `ammo_storage*`) through `MCAPI SkinnedMesh::draw` (`ActorPrepass` / `ActorForwardPBR`) when `lighting == 2` and converted `_s` / `_n` textures exist, uploading `NormalsAndTangents` and `boneId` streams alongside `ClientPBRTextureData` (`MERSTextureMode::Mers`, `NormalTextureMode::NormalMap`), with transparent fallback to `Mesh::renderMesh` prior to `RenderMetadata` capture or when assets lack PBR maps.
+
+### Changed
+- **LabPBR 1.3 Converter Enhancements (`src/model/LabPbrConverter.h`, `tests/LabPbrConverterTests.cpp`)**:
+  - Added 3×3 Sobel heightmap normal synthesis from `_n.A` (including Whiteout normal blending when combined with `_n.RG`) so height-only LabPBR maps (e.g. `aa12_n.png`, `m249_n.png`, `scope_standard_8x_n.png`, and built-in block textures) generate tangent-space relief normals.
+  - Mapped LabPBR emissive `0..254` to full-range `0..255` (`255 -> 0`) and renormalized out-of-circle `(nx, ny)` pairs.
+
+### Fixed
+- **RTX (`lighting == 1`) 1P Optical Scope Explosion (`src-client/client/render/GunRenderer.cpp`)**:
+  - Disassembly of `Minecraft.Windows.exe` 1.26.60.05 confirmed that RTX `RenderMeshFallback` caches DXR BLAS by raw `mce::Mesh const*` for `2001` frames with a `32,768` global handle cap, causing per-frame `uploadWindowMesh` allocations (`25–43` uploads/frame) to poison recycled heap addresses in `retireDynamicMesh` (`1024`-entry cap).
+  - Rendered scopes (`drawScope`) and gun bodies cleanly via persistent static `rigidMeshes` (`drawRigidGroup`) whenever `lighting == 1`, retired `windowMeshes` safely on attachment switch, and gated gun body CPU clipping off under RTX.
+
+## [0.4.173] - 2026-11-30
+
+### Fixed
+- **`tacz:target_minecart` Cart-vs-Cart Collision & First-Frame Spawn Height (`packs/behavior_packs/tacz_bp/entities/target_minecart.json`, `src-server/server/TaczBlocks.cpp`)**:
+  - Added `"minecraft:is_stackable": {}` (setting `ActorFlags::Stackable` so `MoveCollisionSystem::fetchStackableCollisionShapes` blocks cart-vs-cart pass-through just like vanilla minecarts) and removed dead `"minecraft:rail_physics": {}`.
+  - Updated `spawnPos.y` from `by + 0.0625f + yOffset` to `by + 0.5f + yOffset` matching vanilla `MinecartItem::_useOn` and `RailMovementUtility::getPos` with `mHeightOffset = 0.35f`, eliminating the Frame-1 underground hitbox before Server Tick 1 sync.
+- **Pegboard & DisplayCase East/West Selection Box Inversion (`src/model/TaczBlocks.h`, `src/block/WorkbenchBlock.cpp`)**:
+  - Kept unmirrored `box3ToBedrockBox` for `minecraft:collision_box` and added X-mirrored `box3ToBedrockSelectionBox` (`origin.x = 8.0 - max.x * 16.0`) for `minecraft:selection_box`, matching Bedrock `BlockSelectionBoxDescription::initializeComponent`.
+- **RTX 1P Scope Mesh Explosion (`src-client/client/render/GunRenderer.cpp`)**:
+  - Switched `uploadWindowMesh` from `mce::PrimitiveMode::TriangleList` to `mce::PrimitiveMode::QuadList` (emitting valid quads and `{v0, v1, v2, v2}` degenerate quads for clipped triangles) because Bedrock RTX `RenderMeshFallback` ignores `mPrimitiveMode` on non-indexed meshes and binds `QuadIndexBuffer` in 4-vertex strides.
+- **Deferred (`灵动视效`) Self-Lit World Blocks & Entities (`src-client/client/render/WorkbenchRenderer.cpp`, `TaczBlockRenderer.cpp`, `GunRenderer.cpp`, `AmmoEffects.cpp`, `BulletHoles.cpp`)**:
+  - Passed `glm::vec4(0.f)` instead of `glm::vec4(1.f)` for `blockLightColor` in world-lit `ActorShaderManager::setupShaderParameters(..., BrightnessPair, ...)` calls so Deferred `MeshFallbackPrepass` evaluates `TileLightIntensity.x` rather than overriding block light with `(1, 1, 1)`.
+
+## [0.4.172] - 2026-11-29
+
+### Fixed
+- **Target Minecart Slope/Curve Pitch & Offset in 1.26.60 World Renderer (`src-client/client/render/GunRenderer.cpp`)**:
+  - Hooked `DataDrivenRendererV2::generateFrame` (`TargetMinecartRenderV2Hook`) alongside `DataDrivenRenderer::$render`, updating `mRailRenderRot`, `variable.rail_rotation`, and `variable.rail_offset_{x,y,z}` for every `tacz:target_minecart` in `mRequestedActors` per rendered frame.
+  - Fixed the swapped `wx`/`wz` terms in the `(180 - yaw)` local rail offset transform (`offLocalX = wz * sn - wx * cs`, `offLocalZ = wx * sn + wz * cs`).
+- **Gun Pegboard Right-Extension Orientation, East/West Collision Boxes, Instant Placement Tint & Lamium Tooltip Toggle (`src/model/TaczBlocks.h`, `src/block/WorkbenchBlock.h/.cpp`, `src-server/server/TaczBlocks.cpp`, `src-client/client/render/TaczBlockRenderer.cpp`, `src/model/HitboxDebug.h`, `src-client/client/render/HitboxDebug.cpp`)**:
+  - Replaced stack-bound `targetSt.cardinal` `std::string_view` in `WorkbenchGetPlacementBlockHook` and `PlayerPlacingBlockEvent` with static-lifetime `computePegboardPlacementFacing(...)` matching Java `GunPegboardBlock.getStateForPlacement`, eliminating dangling `std::string_view` corruption during pegboard extension.
+  - Removed the bogus X-mirror from `box3ToBedrockBox` (`b.min.x * 16 - 8`), aligning East/West selection and collision boxes with block geometry for pegboards and display cases.
+  - Added client-side predicted RGB pegboard tint caching on placement (`registerPredictedPegboardColor` / `lookupPredictedPegboardColor`) until `DecoratedPotBlockActor` sherd data syncs, removing the single-frame undyed flash.
+  - Required both `inspection.itemDetails` and `inspection.itemTooltip` in `parseLamiumSettingsJson`, and switched `pollLamiumLocked` from tick-modulus throttling to a `200ms` steady-clock interval.
+- **RTX & Deferred Rendering of 1P/World Guns, Lasers & Custom Blocks (`src-client/client/render/GunRenderer.cpp`, `src/model/LaserBeam.h`, `src-client/client/render/TaczBlockRenderer.cpp`, `src-client/client/render/WorkbenchRenderer.cpp`)**:
+  - Switched `"entity_alphatest"` / `"entity_alphablend"` lookups from `mce::RenderMaterialGroup::common()` to `switchable()`, validated `info->mPtr != nullptr` via `isMaterialResolved`, and extended `switchable()` usage to Deferred (`lighting == 2`) world blocks so RTX guns/blocks/drops render and Deferred blocks receive shading instead of appearing self-lit.
+  - Re-enabled `usesAdditiveMaterial(1)` (`entity_beam_additive`) under RTX and cleared `screen.isDrawingFirstPersonObjects` around additive 1P laser draws in `LaserDraw::emit` so RTX 1P beams render in the additive overlay instead of dark/unlit BLAS.
+
+## [0.4.171] - 2026-11-29
+
+### Fixed
+- **BDS Crash on Middle-Click Pick of `tacz:target_minecart` (`src-server/server/TaczBlocks.cpp`)**:
+  - Adjusted `ServerNetworkHandler::$handle(ActorPickRequestPacket)` secondary-subobject pointer using `thisFor<NetEventCallback>()->_getServerPlayer(...)`, fixing the null/offset crash when middle-clicking a target minecart on a dedicated server.
+- **AmmoBox Enchantment Glint 2D Whiteout & Missing 3D Hand Glint (`src-client/client/render/TaczBlockRenderer.cpp`)**:
+  - Removed `model::packedRepeatUVQuads` calls on rotated glint quads (which threw `ModelError("packed repeat requires parser rectangular UVs")`, breaking 3D hand glint and throwing out of 2D enchanted AmmoBox icon rendering).
+  - Replaced raw grayscale glint sampling under `One/One` additive blend with a cached seamless `4×4` pre-tiled `256×256` purple wave texture (`ensureGlintTileTextureLocked`) and strictly in-`[0.001, 0.999]` UV scroll mapping (`glintTileUV`), plus `try/catch` UI glint guards and full 1P/RTX 3D glint support.
+- **`tacz:target_minecart` Vanilla Rail Alignment & Smooth Slope Transitions (`src-client/client/render/GunRenderer.cpp`)**:
+  - Replaced the custom rail solver and competing 20 Hz tick update with direct calls to vanilla Bedrock's `MCAPI` `RailMovementUtility::getPos` and `RailMovementUtility::getPosOffs`, mirroring `DataDrivenRenderer_tempComponent_MinecartAdditionalRendering::preRender`'s `(180 - yaw)` local-offset transform matrix and reading `&actor->getDimensionBlockSource()` per rendered frame.
+
+## [0.4.170] - 2026-11-29
+
+### Fixed
+- **Custom Block Mining Cracks in Vanilla & RTX (`src-client/client/render/TaczBlockRenderer.cpp`, `WorkbenchRenderer.cpp`)**:
+  - Vanilla & Deferred: Switched crack overlay draws from `cracks_overlay_tile_entity.skinning` (which lacks `ALPHA_TEST` and turned Vanilla surfaces solid black under `Mesh::renderMesh` + `DST_COLOR, ZERO`) to `lrp->cracksOverlayAlphaTestMaterial` (`cracks_overlay_alpha_test`).
+  - RTX: Switched crack overlay material to alpha-blended `entity_alphablend` with darkened vertex color `(0.18, 0.18, 0.18, 0.85)` and `+0.002` normal offset, preventing `DST_COLOR, ZERO` from zeroing base alpha inside `RasterizedObjects` RT and rendering cracks cleanly over ray-traced base blocks.
+- **RTX Scope BLAS Corruption, Fullbright Blocks/Item-Frame/3P Guns & Black Arm Sleeves (`src-client/client/render/GunRenderer.cpp`, `TaczBlockRenderer.cpp`, `WorkbenchRenderer.cpp`, `PlayerArms.cpp`)**:
+  - Replaced in-place `std::optional<mce::Mesh>` scope rebuilds with heap-allocated `std::unique_ptr<mce::Mesh>` + deferred retirement (`120` frames) and non-degenerate `TriangleList` uploads (`uploadWindowMesh`), and rendered untouched/static scope groups directly from cached `rigidMeshes`, eliminating `getOrCreateRTXMesh` pointer-keyed stale DXR BLAS collisions (`P4` & `P7`).
+  - Selected `entity_alphatest` for non-1P custom blocks and Item-Frame / 3P / slung / dropped guns under RTX (`lighting == 1`) so geometry enters RTX BLAS lighting instead of falling back to unlit fullbright `RasterizedObjects` (`P5` & `P6`).
+  - Switched 1P arm `sleeve` layer (`layer == 1`) under RTX to alpha-tested cutout (`matKind = 1`) instead of translucent `moving_block_blend` (`matKind = 2`), fixing solid-black transparent sleeve pixels (`P7`).
+- **AmmoBox 2D & 3D Enchantment Glint (`src-client/client/render/TaczBlockRenderer.cpp`)**:
+  - Replaced non-functional `ui_item_glint` / `mMatAlphaBlockGlint` multi-texture calls (dropped by `Mesh::_renderMesh` `FallbackMaterialTranslator`) with counter-scrolling slot-0 additive glint passes (`ui_texture_and_color_blur_additive` over greedy-merged opaque icon silhouette quads for 2D UI; `charged_creeper` over `+0.002 * normal` inflated mesh for 3D items).
+- **1P Rapid-Fire 3D Gunfire Stuttering (`src-client/client/sound/GunSound.cpp`)**:
+  - Switched `playMemory3D` to cache-first `sys->playAt` with disjoint `"tacz_3d/"` alias paths, avoiding main-thread full Vorbis re-decoding per shot; handled `UINT64_MAX` cache-miss return; bound FMOD `Channel*` once on spawn to eliminate per-frame FMOD channel-graph scans; and added `FMOD_Channel_Set3DSpread(180°)` + listener-distance-blended `FMOD_Channel_Set3DLevel` to remove 20 Hz stereo-3D panning jitter while preserving free-cam 3D attenuation.
+- **`tacz:target_minecart` Geometry, Slopes, Placement & Middle-Click Pick (`target_minecart.geo.json`, `target_minecart.render_controllers.json`, `target_minecart.animation.json`, `GunRenderer.cpp`, `TaczBlocks.cpp`, `WorkbenchBlock.cpp`)**:
+  - Parented `"target"` bone to `"root"` and hid player-skull overlay bones `"head"`/`"head2"` (`part_visibility`), removing the phantom top cube (`P1`) and keeping the target board aligned with sloped minecart tilt (`P2`/`P3`).
+  - Ported Bedrock's 10-entry `EXITS` interpolated `getRailPos`/`getRailPosOffs` tangent + `73 * atan(vec.y)` smooth pitch & `variable.rail_offset_{x,y,z}` onto `updateTargetMinecartClientState`.
+  - Fixed the `+0.35` double/triple spawn Y offset (`createSpawnedActor` with feet `spawnPos` & rail-aligned `initRot` prior to `addEntity`), aligned rail placement checks with vanilla `MinecartItem::$_useOn` (blocking occupied rails via 1×1×1 non-item `AABB` fetch, Adventure `canPlaceOn` & Spectator guards, 50ms same-block dedupe), and added `TargetMinecartPickActorHook` on `ServerNetworkHandler::$handle(ActorPickRequestPacket)` using `ServerPlayer::selectItem`.
+- **Pegboard / AmmoBox Shapeless Dye Recipes (`src/block/TaczCraftingRecipes.cpp`)**:
+  - Added `MCAPI` hooks on `ItemDescriptor::$ctor(ItemTag const&)` and `ItemRegistryRef::lookupByTag` so `registerDyeTags()` runs synchronously during `CraftingDataPacket::_read()` before `ItemDescriptor(ItemTag)` permanently leaves `mImpl == nullptr`; fixed per-slot dye count weighting and `ItemStack{base}` visual preview cloning, plus added recipe validity logging.
+
+## [0.4.169] - 2026-11-29
+
+### Changed
+- **Upgraded SDK & Mod Dependency to LeviLamina `26.60.10` (`xmake.lua`, `tooth.json`, `packs/*/manifest.json`)**:
+  - Updated build toolchain requirement, overlay package assertion, `tooth.json` dependencies, and pack manifests to version `0.4.169` / LeviLamina `26.60.10`.
+
+### Fixed
+- **1P/3P Moving Shooter 3D Gunfire Audio Tracking (`src-client/client/sound/GunSound.*`, `src-client/client/gameplay/ClientShooter.cpp`)**:
+  - Dynamically tracks active 3D FMOD gunfire channels via `fmod.dll` C API and updates their 3D attributes to the shooter's live head position with zero Doppler each frame while preserving true `is3D = true` playback for Playback free-cam replay.
+- **`tacz:target_minecart` Wobble, Spawn Spam, Offset, Hitbox & Initial Yaw (`packs/resource_packs/tacz_rp/...`, `src-server/server/BulletSystem.cpp`, `src-server/server/TaczBlocks.*`, `src/block/WorkbenchBlock.cpp`, `src-client/client/render/GunRenderer.*`, `src-client/client/sound/GunSound.cpp`)**:
+  - Added server tick healing of `StructuralIntegrity` from `20` to `40` at `+1/tick` so gunshot wobble matches Java `sin(t) * t^2 / 10` (peak `6.33°`) instead of excessive bedrock deflection.
+  - Prevented placement spam on rails via client `WorkbenchClientUseItemOnHook` interception and server 200ms cooldown with live held-slot validation/consumption.
+  - Removed erroneous `+3.42 px` baked geo offset and extra `variable.tacz_y_offset`, synchronized `0.75 × 2.4` hitbox (`mHeightOffset = 0.35f`) symmetrically on server and client, and enabled `should_update_bones_and_effects_offscreen` + client `tickTargetMinecarts` with initial `mRailRenderRot` seeded from `actor.getRotation().y`.
+- **AmmoBox 2D Icon & Lamium Batched Item Rendering (`packs/resource_packs/tacz_rp/textures/items/tacz_ammo_box.png`, `src-client/client/ui/GunHud.cpp`)**:
+  - Replaced the unwrapped 3D UV sheet texture with a 64×64 isometric iron ammo box icon and extended `PackGuiItemChunk`/`PackGuiBatchEnd` to intercept `isCustomBlockItem` and `workbenchrender::isWorkbenchItem`.
+- **AmmoBox Loaded Inner Ammo Icon (`src/pack/ItemTooltip.*`, `src/nbt/PackItem.cpp`, `src-client/client/ui/AmmoStorageScreen.cpp`, `tests/ItemTooltipTests.cpp`)**:
+  - Added `buildAmmoBoxTooltip` + `AmmoIconMarker` + `rememberTooltip` and anchored `tooltipAmmoIconLines` to the first line before `\n` so trailing wrapped lines never suppress the icon.
+- **AmmoBox Native Vanilla Enchantment Glint (`src-client/client/render/TaczBlockRenderer.cpp`, `src-client/client/ui/AmmoStorageScreen.cpp`)**:
+  - Replaced 16-frame synthetic CPU alpha-blend textures with native Bedrock `ui_item_glint` (2D UI) and `mMatAlphaBlockGlint` / `entity_alphatest_glint` (3D single-pass) driven by `ItemInHandRenderer::mGlintTexture`, `ActorShaderManager::setupShaderParameters`, and `Mesh::renderMesh(gsl::span)`, and fixed `AmmoStorageScreen` `foil` ordering.
+- **GunDisplayCase Flying Shift+RightClick (`src/block/WorkbenchBlock.*`, `src-server/server/TaczBlocks.cpp`, `src-client/client/gameplay/ClientShooter.cpp`, `src-client/client/render/TaczBlockRenderer.cpp`)**:
+  - Added unified `isShiftInputHeld(Actor const&)` reading ECS movement input components (`MoveInputComponent`, `RawMoveInputComponent`, `ServerPlayerCurrentMovementComponent`) so Shift+RightClick and Shift+Space+RightClick open/close display cases while flying.
+- **GunPegboard Dyeing (`src/block/TaczCraftingRecipes.*`, `src/block/WorkbenchBlock.cpp`)**:
+  - Moved `RecipesInitHook`/`RecipesClearHook`/`ClientAddItemRecipeHook` into `load()` so BDS `Recipes::init` is captured before `enable()`, removed `#ifdef TACZ_CLIENT` around `registerDyeTags()`, replaced raw-pointer registry caching with live `"tacz:dye"` tag verification, preserved multi-dye `mCount`, added server post-craft NBT inventory resync, and stopped pegboard right-click from swallowing non-displayable items.
+- **GunPegboard & GunDisplayCase Left-Click Weapon Removal (`src/net/AmmoStoragePackets.h`, `src/net/PacketContract.cpp`, `src/block/WorkbenchBlock.cpp`, `src-server/server/TaczBlocks.cpp`)**:
+  - Added C2S `DisplaySlotRemovePacket` dispatched from `tryHandleSlotStartDestroy` (with 200ms debounce and 250ms post-removal hold-break guard) for both Survival retrieval and Creative removal.
+
+## [0.4.168] - 2026-11-28
+
+### Added
+- **True 3D Positioned Gunfire Audio & Multiplayer `shoot_3p`/`silence_3p` Broadcast (`src/sound/SoundConcurrency.h`, `src/gun/AttachmentEffects.h`, `src/pack/AttachmentEffects.h`, `src/net/GunPackets.h`, `src-client/client/sound/GunSound.*`, `src-client/client/gameplay/ClientShooter.cpp`, `src-server/server/Shooter.cpp`)**:
+  - Routed first-person and remote gunfire (`shoot`/`silence`/`shoot_3p`/`silence_3p`) through `SoundSystemBase::loadFromMemory` + `SoundSystemBase::playAt` with `is3D = true`, world head coordinates, and Java-parity sound distances (`64` default, `16` silenced, `fire_multiplier`/`silence_multiplier`, and `SilenceModifier` distance evaluation), while keeping local handling/UI/animation sounds 2D relative.
+  - Added `ServerSoundPacket` so the server broadcasts 3P gunfire sounds to nearby players on each shot, isolated sound alias pools per `SoundKey{owner, soundId}` so local and remote shooters never collide, and added client-side `remoteInbox` draining on the frame thread with live entity head tracking.
+- **Multiplayer `StartTracking` Sync & Remote Third-Person ADS (`src/gun/SyncedShooterData.h`, `src/net/GunPackets.h`, `src-server/server/Shooter.cpp`, `src-client/client/gameplay/ClientShooter.*`, `src-client/client/render/ThirdPersonPose.cpp`)**:
+  - Added `RequestShooterSyncPacket` + server/client `StartTracking` catch-up so joining, respawning, or entering tracking range receives full shooter snapshots (`SyncedShooterDataPacket`) and drives remote third-person aiming pose (`syncedAimingProgress(runtimeId)`).
+- **Bullet Hole 3-Backend Emissive Birth Glow (`src-client/client/render/BulletHoles.cpp`)**:
+  - Added a dedicated 15-level cooling emissive glow quad alongside the `SingleBlock` bullet-hole base scorch: additive `charged_creeper` for Vanilla & Deferred/Arke (eliminating dark-room dimming and grey IBL halos) and 1×1 `mBedrockMERSTextureData` emissive progression (`254 -> 0`) under RTX.
+
+### Fixed
+- **Win32 SEH & Build Safety (`src-client/client/render/SkinBindingMemory.h`, `SkinBindingSnapshot.h`, `xmake.lua`)**:
+  - Replaced C++ `std::shared_ptr` assignment/`memset` and `Json::Value::empty()/size()` inside `__try` with pure-POD SEH leaves (`InterlockedCompareExchange` CAS on `_Ref_count_base::_Uses` and POD `VectorHeader`/`MapHeader` reads), removed dead `retainTexture`, eliminated `-Wnontrivial-memcall`, and unified `xmake.lua` flags cleanly to `/EHs` without `/EHa`.
+- **Typed `OptionID::CameraShake` (`src-client/client/render/CameraBones.cpp`)**:
+  - Replaced hardcoded `static_cast<OptionID>(0x23a)` with `OptionID::CameraShake` while keeping `mSaveTag == "camera_shake"` verification.
+- **Symmetric `TaczMod::unload()` Lifecycle (`src/mod/TaczMod.*`)**:
+  - Added `TaczMod::unload()` (auto-bound by `LL_REGISTER_MOD`) to symmetrically tear down `load()`-stage hooks (`disableSkinTextureSource`, `client::refit`, `client::hud`, `block::workbench`, `server::creative`, `server::probe`, Lua modifier callbacks) even if `enable()`/`disable()` never ran.
+- **Clean Compiler Warnings & Project Metadata (`src-client/client/ui/GunHud.cpp`, `README.md`)**:
+  - Suppressed `-Wcast-function-type-mismatch` specifically around `PackFlyingIcon` (`FlyingItemRenderer::_renderGuiIcon` 7-arg live ABI vs 8-arg SDK header) and updated `README.md` from LeviLamina template text to `TaCZ-Bedrock`.
+
+## [0.4.167] - 2026-11-28
+- 修复所有工作台、石像、标靶模型不显示，以及挂板、枪械展示柜、弹药库变成纯黑的问题：修正 `WorkbenchRenderer`、`TaczBlockRenderer` 与 `ItemFrameGunHook` 对正常渲染通道误判 `breakingAmount == 0` 为破坏通道，并重构 `buildCrackVertices` 生成严格矩形对齐的 UV 以通过 `packedRepeatUVQuads`
+- 修复第一人称手持自定义物品切换动画启用后模型方向与位置错误的问题：`ThirdPersonGunHook` 改为在原版第一人称矩阵上仅叠加 `mHandAnimationState[Mainhand]` 下沉与 `Mob::mSwingTime`/`mAttackAnim` 挥动变换，保留原始物品朝向与摆放位姿
+- 修复 `tacz:target_minecart` 在铁轨上及脱轨后下陷地面的问题：恢复 `target_minecart.json` 原版 `0.98 x 0.7` 碰撞箱、移除客户端/服务端失步的 `OffsetsComponent` 修改、以 `variable.tacz_y_offset` 补偿模型坐标、修正 `math.sin(variable.hurt * 57.29578)` 角度换算，并维持子弹与 XM157 的 Java `0.75 x 2.4` 命中判定
+- 优化弹药库 UI 交互：移除格子点击音效、修复手持物品双击聚合失效、完善满格拒绝与拖拽均分实时预览、新增 Shift+拖拽扫掠快捷存取、为玩家槽与光标添加附魔光效及原版耐久度条，并补充服务端手持弹药盒右键存取一致逻辑
+- 更正 `docs/ROADMAP.md` 阶段 7 状态：将光学瞄具（含部分尚未实现特效）、其余 TaCZ 方块及其余 TaCZ 物品调整回 `🟡`
+
+## [0.4.166] - 2026-11-28
+
+### Fixed
+- **Shapeless Dye Recipes & Crafting NBT Transfer (`src/block/TaczCraftingRecipes.*`, `src/block/WorkbenchBlock.cpp`, 24 `*_dye_{1..8}.json`)**:
+  - Dynamically registered `"tacz:dye"` on the 16 standard dye items (`minecraft:white_dye`..`minecraft:black_dye`) via `MCAPI` `ItemRegistryRef::allowTagUpdate`/`Item::addTag`/`addItemToTagMap` (`Recipes::init` + client block hooks) and updated all 24 pegboard/ammo-box shapeless dye recipes from `"minecraft:dye"` to `"tacz:dye"`.
+  - Fixed `CreatedOutputContainer` slot index from `0` to `50` (`0x32`) and added `ItemStackRequestActionHandler::_handleTransfer` / `_handleRemove` hooks (`MCAPI`) so both manual and Recipe Book (`CraftRecipeAuto`) crafting retain `TaczAmmoStorage`, `TaczPegboardColor`, and `TaczAmmoBoxColor` NBT.
+- **Gun Display Case Placement & Pick-Block (`src/block/WorkbenchBlock.cpp`, `src-server/server/Workbench.cpp`, `src-server/server/TaczBlocks.cpp`)**:
+  - Removed premature `region.setBlock` in `PlayerPlacedBlockEvent` so connected placement plays vanilla place sound, consumes survival items, and plays swing animation; added `(held.isNull() || !held.mBlock)` sneak guard in `WorkbenchBlockUseHook`.
+  - Normalized Molang boolean state checks (`q.block_state('tacz:locked')` / `!q.block_state('tacz:locked')`), preferred `tacz_bp` in `injectJson`, and aligned fallback `locked = true`.
+- **Ammo Storage UI, Multi-Icon Tooltips, Pick-Block, Particles & Creative Drops (`src-client/client/ui/AmmoStorageScreen.cpp`, `src-client/client/ui/GunHud.*`, `src/pack/ItemTooltip.*`, `src/nbt/PackItem.cpp`, `src/block/WorkbenchBlock.cpp`, `src-server/server/TaczBlocks.cpp`)**:
+  - Fixed `cell_image` 9-slice UV cuts (`0.2` / `0.8`, 1px border), kept `TexturePtr` alive past `flushImages`, restored Mojangles default font and `0.4` backdrop alpha while preserving strict Java UI layout.
+  - Added multi-icon AmmoStorage tooltips (up to 5 bullet icons + 2-line gold/gray layout) and removed trailing `"§r"` resetting `(+DATA)` lore styling.
+  - Gated `WorkbenchAsItemInstanceHook` NBT copy on `withData` and stripped raw `DecoratedPot` tags on Ctrl+middle-click; switched all 3 tiers to `iron_block` break particles via `BlockGraphics` + `BlockGraphics::reloadBlockTextures` hook; removed creative filled-block drop.
+- **Ammo Box Icons, Glint, `"AmmoId"` Collision & Creative Deduplication (`src/nbt/{PackItem,AmmoItem}.cpp`, `src-server/server/CreativeCatalog.cpp`, `src-client/client/ui/GunHud.cpp`, `src-client/client/render/TaczBlockRenderer.cpp`)**:
+  - Excluded `tacz:ammo_box` from `readItemIdentity` and `readAmmoId` so loaded ammo boxes retain their box name/model and are not consumed as single rounds.
+  - Cached full-NBT `ItemStack`s for custom block slots in `GunHud.cpp` (fixing 2D tier icons, 2D creative glint, 2D fill bar, and dyed pegboards), added 3D creative glint overlay in `TaczBlockRenderer.cpp`, and removed duplicate `BuiltinBoxes` injection in `TACZ | 弹药`.
+- **Target Minecart (`packs/{behavior,resource}_packs/...`, `src-server/server/{TaczBlocks,BulletSystem}.cpp`, `src-client/client/render/GunRenderer.cpp`)**:
+  - Added 2000ms sliding-window accumulated bullet damage readout, Java survival multi-punch wobble/durability vs instant creative break, `mHeightOffset = 0.35f` on rails (no sinking), rail tangent yaw (`mRailRenderRot`) & slope pitch, `root` bone hierarchy + wobble animation JSON, and corrected `StructuralIntegrity` (`30`) wobble amplitude.
+- **HUD, XM157, Hotbar Switch Animation & Block Mining Cracks (`GunHud.cpp`, `GunRenderer.cpp`, `TaczBlockRenderer.*`, `WorkbenchRenderer.*`, `TextShow.cpp`)**:
+  - Added scaled manual shadows (`0.5f * scale`) for `unicodeFont` Heat Bar / KillAmount / HudToast labels; reset `currentShaderColor` to `{1,1,1,1}` and trimmed corner overlap on XM157 additive prediction box; delegated non-gun hotbar switch/bob/swing & post-gun pull-out to native `renderFirstPerson` while intercepting main-hand custom draws; and rendered world-proportional-UV `destroy_stage_0..9` crack overlays across all custom blocks including 2-block partners.
+
+## [0.4.165] - 2026-11-28
+
+### Added
+- **`tacz:ammo_box` (Iron / Gold / Diamond / Creative / All-Type Creative) (`src/model/AmmoBox.h`, `src/nbt/AmmoBoxItem.*`, `src/nbt/AmmoItem.cpp`, `src/nbt/PackItem.cpp`, `src/block/TaczCraftingRecipes.*`, `src-client/client/gameplay/AmmoBoxContainerHook.cpp`, `src-client/client/render/TaczBlockRenderer.cpp`)**:
+  - Added 3/6/9-stack iron/gold/diamond ammo boxes plus single-type and all-type creative boxes with Java 9-model & texture parity (open/closed lid state, dynamic fill bar, 16-frame creative glint, and CPU dye tinting + LabPBR maps).
+  - Integrated ammo box reload/extract scanning (`countAmmo`/`extractAmmo`), crafting-table level upgrades and dye mixing, cauldron dye washing, inventory/chest/crafting/furnace right-click deposit/withdraw (`AmmoBoxSlotActionPacket` across `ContainerScreenController`, `CraftingScreenController`, `FurnaceScreenController`), Ammo Storage world refill/unload, `TACZ | Ammo` creative entries, and localized hover tooltips.
+- **`tacz:target_minecart` (Target Minecart / 标靶车) (`packs/behavior_packs/tacz_bp/{entities,items}/target_minecart.json`, `packs/resource_packs/tacz_rp/{entity,render_controllers,models/entity,textures}/target_minecart*`, `src-server/server/TaczBlocks.cpp`, `src-server/server/BulletSystem.cpp`)**:
+  - Added pure BP/RP + `MCAPI` entity/item implementation (zero `MCNAPI`), crafting recipe, `TACZ | Blocks` creative entry, rail placement & break/drop preserving anvil custom names, chest/head bullseye multiplier (`2.0x`), tick-based wobble decay, and range-checked hit sound + localized HUD toast readout.
+- **Kill Streak Counter (`KillAmountOverlay`) & HUD Toast System (`HudToastPacket`, `src/model/KillAmount.h`, `src-client/client/ui/GunHud.*`)**:
+  - Added Java-parity `☠ x NN` kill-streak badge driven by `HitFeedbackPacket` kill confirmations, and replaced all 5 client/server ActionBar calls with an independent fade-out `HudToastOverlay`.
+- **Vanilla Hopper Support & Hopper Protection (`src-server/server/TaczBlocks.cpp`)**:
+  - Added `Hopper::_pushOutItems` and `Hopper::_tryPullInItemsFromAboveContainer` (`MCAPI`) hooks supporting 6-face hopper insertion and bottom-face extraction for `tacz:ammo_storage*`, while preventing vanilla hoppers from mis-interacting with other TaCZ custom `DecoratedPot` blocks.
+
+### Changed
+- **Ammo Storage Container UI & Container Behavior (`src/net/AmmoStoragePackets.h`, `src-client/client/ui/AmmoStorageScreen.cpp`, `src-server/server/TaczBlocks.cpp`)**:
+  - Rebuilt `AmmoStorageScreen` with vanilla nine-slice container frames, dynamic rows, hover highlights, cursor-carried stack rendering, drag-split, double-click gather, shift quick-move, hotbar swap (`1`–`9`), `Q`/`Ctrl+Q` drop, ceiling half-stack handling, live multi-viewer broadcast sync, and crafting-table gold/diamond upgrade NBT preservation (`TaczAmmoStorage`).
+- **Overheat Bar Font & Cooldown Tremble (`src/model/HeatHud.h`, `src-client/client/ui/GunHud.cpp`)**:
+  - Switched overheat readout text to `unicodeFont`, added `0.1f` overheat frame tint floor, and replicated Java integer-truncated cooldown tremble on the heat bar center position.
+- **Crafting-Only Pegboard Dyeing & Color Hex Gating (`src/block/TaczCraftingRecipes.*`, `src/pack/ItemTooltip.*`, `src/nbt/PackItem.cpp`, `src-client/client/render/HitboxDebug.*`)**:
+  - Removed placed-pegboard right-click dyeing in favor of crafting-table dye mixing recipes matching Java, and gated `#XXXXXX` hex tooltips behind Lamium `"物品详情"` (`inspection.itemDetails`).
+
+### Fixed
+- **Gun Pegboard Wireframe & Tinted Shading (`src-client/client/render/TaczBlockRenderer.cpp`)**:
+  - Switched pegboard slot/corner selection wireframes to `RenderlayerBlend` with `+0.004f` outward normal offset and `isPegboardSlotActive` occlusion gating; replaced runtime shader color modulation with CPU-tinted texture variants that preserve LabPBR `_n` / `_mer` maps.
+- **Gun Display Case Box Mirroring, Placement Sync & Lock Hints (`src/model/TaczBlocks.h`, `src/block/WorkbenchBlock.cpp`, `src-server/server/TaczBlocks.cpp`, `src-client/client/gameplay/ClientShooter.cpp`)**:
+  - Fixed East/West `box3ToJson` X-mirror formula (`origin.x = 8.0 - b.max.x * 16.0`), added synchronous `BlockType::$getPlacementBlock` placement & `BlockChangedEvent` neighbor orientation sync, localized lock/unlock key hints via `RemappingLayout` + keyboard `key.use`, and allowed placing guns on unlocked display cases even while aiming/holding items.
+- **Ammo Storage Brightness (`src-client/client/render/TaczBlockRenderer.cpp`)**:
+  - Sampled max brightness across all 6 adjacent air/non-occluding blocks so `tacz:ammo_storage*` no longer renders black in Vanilla lighting.
+
+## [0.4.164] - 2026-11-28
+
+### Fixed
+- **Client Join Crash (`MCFOLD` `BlockType::$hasComparatorSignal` ICF Collision) (`src/block/WorkbenchBlock.cpp`)**:
+  - Removed `BlockTypeHasComparatorSignalHook` and `BlockTypeGetComparatorSignalHook` (`MCFOLD`), because MSVC ICF folded `&BlockType::$hasComparatorSignal` together with `&BlockType::$isSlabBlock` (`vtable[29]`), causing `tacz:ammo_storage*` to be treated as `SlabBlock*` during `StartGamePacket` `BlockItem` creation and crash (`0xC0000005` in `SlabBlockItem`).
+  - Replaced with `AmmoStorageCircuitEvaluateHook` on `CircuitSystem::evaluate` (`MCAPI`), driving `ComparatorCapacitor::mRearAnalogStrength` (`0..15`) and `mHasAnalogBeenSet` directly for comparators reading `tacz:ammo_storage*` blocks (or through 1 opaque solid block).
+
+## [0.4.163] - 2026-11-27
+
+### Added
+- **Remaining 6 TaCZ Blocks (`src/model/JavaBlockModel.h`, `src/model/AmmoStorage.h`, `src/net/AmmoStoragePackets.h`, `src/block/WorkbenchBlock.*`, `src-server/server/TaczBlocks.*`, `src-server/server/ServerProbe.cpp`, `src-client/client/render/TaczBlockRenderer.*`, `src-client/client/ui/AmmoStorageScreen.*`)**:
+  - **`tacz:gun_pegboard` & `tacz:glow_gun_pegboard`**: Wall/floor 4×4 (32 corner-slot) gun/attachment/ammo display boards with Java `straight`/`corner_left`/`corner_right` auto-connection, item ejection on shape changes, crafting & in-world dye mixing (`minecraft:*_dye`), adjacent color inheritance, cauldron washing, pick-block color copy, left-click single-slot pop-off (`startDestroyBlock` hook), fullbright LED strips & fullbright mounted items on `glow_gun_pegboard`, slot red/yellow highlight wireframes + L-corner outline (`LevelRendererPlayer::renderHitSelect`), 0.65-alpha ghost placement preview, and live `/tacz debug pegboard <count> <same|different> [<pos>]` stress placement.
+  - **`tacz:gun_display_case`**: 16-slot secure glass-front display case with 1200 explosion resistance, multipart connected rim & glass panes, sneak-place isolation, BFS connected lock-group toggling up to 512 blocks (`Shift + Right Click`), hollow U-frame unlocked collision box vs back-panel raycast outline, fullbright item rendering, 0.65-alpha preview, slot highlights when unlocked, and `DisplayCaseLockHintOverlay` prompt in `GunHud`.
+  - **`tacz:ammo_storage`, `tacz:ammo_storage_gold`, `tacz:ammo_storage_diamond`**: 216 / 432 / 864-stack portable bulk ammo storages (27 distinct ammo+NBT variants) with block entity persistence + portable `TaczAmmoStorage` break/place/upgrade (`minecraft:gold_ingot` / `minecraft:diamond` recipes & sneak-right-click in world), 0–15 redstone comparator output (`hasComparatorSignal`/`getComparatorSignal`), ammo box refill/unload, holding-gun `[O]` quick 1-stack pickup with 20-tick actionbar accumulation (`AmmoStorageInteractPacket`), rich hover tooltips (`ItemTooltip` / `PackItem`), and `176×194` `AmmoStorageScreen` container UI (`AmmoStorageOpenPacket` / `AmmoStorageContentsPacket` / `AmmoStorageClickPacket`).
+- **HUD Paperdoll Clipping Diagnostic Document (`docs/HUD-PAPERDOLL-CLIPPING.md`)**: Detailed root-cause write-up (`proj[2][2]=-0.002`, `HudPlayerRenderer` `15×` isotropic scale vs `LivePlayerRenderer`, LeviLamina `26.60.9` `MCAPI` hook declarations, and `-Z` translation fix guidance for external mod authors) plus `docs/TACZ-BLOCKS-HOOKS-0.4.163.md`.
+- **Separate `tacz_blocks` Creative Group (`src/pack/CreativeCatalog.h`, `src-server/server/CreativeCatalog.cpp`, 16 `.lang` files)**: Moved `tacz:target`, `tacz:statue`, and the 6 new blocks into their own `TACZ | 装饰与功能方块` (`itemGroup.name.tacz_blocks`) creative tab group outside `TACZ | 工作台`.
+
+### Fixed
+- **Target Vertical Stacking & True T-Shape Ray/Outline**: Removed `belowDeco` vertical-stacking ban on `tacz:target`/`tacz:statue` (keeping occupied-cell overlap prevention), added `Block::clip` hook (`tacz:target` lower stand no longer stops crosshairs or bullets on empty bottom corners), and added `LevelRendererPlayer::renderHitSelect` T-shape outline rendering.
+- **Interact Key Subtitle `§k` Garbage (`src-client/client/ui/GunHud.cpp`)**: Fixed dangling `std::string_view` passed to `MinecraftUIRenderContext::drawText` before `flushText` in `drawCentered` by transferring string ownership (`std::string&&`).
+- **Interact Key Whitelist**: Added `tacz:ammo_storage_gold` and `tacz:ammo_storage_diamond` directly to `DefaultInteractBlockIds` (`src/gun/InteractKey.h`) and added the gray `ammo_storage_pickup` subtitle to `GunHud`.
+
+## [0.4.162] - 2026-11-27
+
+### Added
+- **Java-Parity Interact Key (`O`) + Crosshair Prompt (`src/gun/InteractKey.h`, `src-client/client/gameplay/ClientInputHandoff.*`, `ClientAim.cpp`, `ClientShooter.*`, `GunHud.cpp`)**:
+  - Added configurable `interactKey` (default `"O"`) and `disableInteractHudText` plus whitelist/blacklist overrides in `config/aim.json`.
+  - Holding a gun and pressing `O` emits a synthetic vanilla right-click past `ClientShooter`'s right-click ADS gate to interact with whitelisted blocks (`tacz:statue`, TaCZ workbenches, chests, doors, trapdoors, buttons, levers, shulker boxes, item frames, etc.) and entities (`villager`, `villager_v2`, `wandering_trader`, `horse`, `mule`, `camel`, `boat`, `chest_boat`, `minecart`, `chest_minecart`, item frames).
+  - Updated gun-held mouse right-click exemption to Java `ClientPreventGunClick` parity (only native item frames exempt; `tacz:statue` and workbenches use the Interact Key while holding a gun), and added Java yellow/gray HUD prompt overlay (`gui.tacz.interact_key.text.desc` / `.gun_smith_table_filter`) above the crosshair.
+
+### Fixed
+- **Hit-Surface Smoke Scale & Block Debris Spawning (`src/model/HitSurfaceParticles.h`, `src-client/client/render/AmmoEffects.cpp`)**:
+  - Updated `resolveCloudSize` to Java `PlayerCloudParticle` (`2.5x`, `[0.25, 0.50]` base) vs `Smoke` (`[0.10, 0.20]`) scale.
+  - Fixed `spawnTerrainHitParticles` aborting on iteration 0 (`blockSpawned=0`) when `addTerrainParticleEffect` didn't increment `AmmoInitialize`'s `req.consumed`: tries legacy `ParticleType::Terrain` first and otherwise iterates all `blockCount` debris specs cleanly.
+- **Workbench Misc Tab Icon Visibility (`src-client/client/ui/GunSmithTableScreen.cpp`)**:
+  - Kept custom TaCZ flat-quad icons (`WorkbenchRenderer::drawGuiQuad`, `TaczBlockRenderer::drawGuiQuad`, `PackGuiItem` direct quads) at `worldBefore` (`z = 0`) while keeping the `+150.f` depth offset strictly on vanilla native `ItemRenderer::renderGuiItemNew` items, restoring the Misc tab's `tacz:gun_smith_table` icon without re-introducing 3D block clipping.
+- **`tacz:target` & `tacz:statue` Multi-Block Permutations, Boxes & Target Bullseye (`src/block/WorkbenchBlock.cpp`, `src-server/server/TaczBlocks.cpp`, `src/model/GeoModel.cpp`, `src-client/client/render/TaczBlockRenderer.cpp`)**:
+  - Replaced `Block::tryGetFromRegistry(HashedString, BlockStatesType)` lookup with direct `forEachBlockPermutation` matching on `tacz:target` and `tacz:statue` so `part=1` and `stand=true` resolve deterministically without `stand=false` turning off the upper block's `selection_box`/`collision_box`.
+  - Added `1.21.130` multi-box T-shaped `minecraft:collision_box` for `tacz:target` lower stand (with clean `1.21.120`/`1.21.80` fallback) and tightened client/server placement checks against stacking `tacz:target`/`tacz:statue` onto/above existing decoration blocks.
+  - Fixed `TaczBlockRenderer::isBoneUnder` to walk `bone.parent` on unnamed rotated-cube helper bones and propagated `illuminated` to helper children in `GeoModel.cpp`, restoring `tacz:target` bevels, bolt, and full-bright red bullseye (`center_illuminated`).
+
+## [0.4.161] - 2026-11-27
+
+### Added
+- Implemented Milestone 2 Batch 1 custom blocks using pure-C++ registration (`src/block/WorkbenchBlock.*`, `src/model/TaczBlocks.h`, `src-server/server/TaczBlocks.*`, `src-client/client/render/TaczBlockRenderer.*`) with crafting recipes, creative catalog entries, LabPBR textures (`_n`/`_s`), extruded 2D held/dropped/frame item meshes, and GUI icons:
+  - **`tacz:target` (Humanoid Target / 人形标靶)**: 1×2 vertical multi-block, Java-matched collision/selection boxes (stand & knocked-down), front-face bullet hit detection with bullseye 1–15 redstone strength (`minecraft:redstone_producer` + 5-second/100-tick auto-reset), smooth `+45°`/`-18°` per-tick `target_upper` hinge animation, actionbar damage/distance readout (`message.tacz.target_minecart.hit`), `tacz.target_block_hit` sound broadcast, anvil custom name preservation, and bullet-hole suppression.
+  - **`tacz:statue` (Stone Statue / 石像)**: 1×2 vertical multi-block, right-click with any gun to mount/swap (shrinking 1 in survival) or empty-hand / break to drop, client 3D floating/bobbing full-bright gun display synced across clients, and periodic `END_ROD` particles every 100 ticks.
+
+### Fixed
+- Fixed bullet block-hit `minecraft:cloud` / `smoke` / `large_smoke` / `white_smoke` / `dust_plume` particles rendering pure white regardless of gunpack hex color by introducing a Molang-tinted Snowstorm effect (`tacz:hit_surface_cloud`), and added per-tick deduplicated block-hit step sounds matching Java `HitBlockEffectHandler`.
+- Fixed Gun Smith Table (`GunSmithTableScreen`) material list item icons disappearing in `0.4.160` by correcting the `worldMatrixStack` `depthOffset` sign under `proj22 = -0.002` (`+150.f`), preserving visibility while preventing near-plane corner clipping on 3D block icons.
+
+## [0.4.160] - 2026-11-27
+
+### Added
+- Implemented Java TaCZ 1.2.0 `HitBlockEffectHandler` / `HitSurfaceParticleSpawner` bullet block-hit particles (`src/model/HitSurfaceParticles.h`, `src/pack/HoleAssets.cpp`, `src-client/client/render/AmmoEffects.cpp`, `src-client/client/render/BulletHoles.cpp`):
+  - Propagated `incendiary` (`b.igniteEntity`) through `model::hole::Message` without changing v1 byte layout when false.
+  - Spawns block-breaking terrain debris (`hit_block_particle_count`, default 3, max 32) or `ParticleType::Lava` sparks for incendiary rounds via `Level::addTerrainParticleEffect` / `Level::addParticle` with cone-spread velocities along the hit face normal, respecting `render.json` (`hit_particle_enable`, `hit_extra_particle_enable`, `hit_particle_max_distance`).
+  - Supports gun/ammo display `hit_surface_particles` overrides (`count` / `count_min` / `count_max` / `count_range`, `life_time`, `color`, `scale`, `surface_offset`, `random_offset`, `normal_speed`, `random_speed`, `spread_angle`) even when `enable_bullet_hole` is `false`.
+
+### Fixed
+- Fixed 3D block icons in the Gun Smith Table (`GunSmithTableScreen`) material list having their front-facing isometric corner clipped by the near plane by pushing a safe Z depth offset onto `worldMatrixStack` around `ItemRenderer::renderGuiItemNew`.
+
+### Changed
+- Updated `docs/ROADMAP.md` to mark verified `0.4.158–0.4.159` optical sight and admin command items complete and outline the three Milestone 2 remaining block/item batches.
+
+## [0.4.159] - 2026-11-27
+
+### Added
+- Embedded Java's built-in `tacz:misc/blood_strike_1` commemorative painting recipe (`resources/tacz/data/recipes/misc/blood_strike_1.json`) in `TaczBuiltinAssets.h`, loaded before gunpack recipes in `GunPackRegistry::load` so `tacz:misc` remains populated even under `/tacz config defaultTableLimit true`, with localized Java `nbt.display.Name` resolution in workbench UI and item tooltips.
+- Registered `/tacz debug pegboard <count> <same|different> [pos]` overload with Java `.lang` localization keys across all 16 Bedrock languages (`tacz:gun_pegboard` block itself arrives in Milestone 2 Batch 2).
+- Expanded `bedrockParticle()` and `ParticleType` mappings in `AmmoVisual.h` / `AmmoEffects.cpp` (`end_rod`, `crit`, `flame`, `lava`, `cloud`, `poof`, `campfire_cosy_smoke`, `large_smoke`, `portal`, `dragon_breath`).
+
+### Changed
+- Matched `/tacz debug <enable>` chat/console output verbatim to Java `DebugCommand` (`"TacZ Debug Mode is Turn On"` / `"TacZ Debug Mode is Turn Off"`), removed non-Java `commands.tacz.debug.on`/`.off` `.lang` keys, and removed `acos` clamping in `gun::melee::debugRangePoints` for exact Java `GunMeleeDebug.showRange` parity.
+- Upgraded `TextShow` procedural bitmap font to `256x96` (`16x16` cells, `0.5` GUI px/texel) thin-stroke Minecraft Unicode glyph proportions, `§0`–`§f`/`§r` color formatting, full-bright unshaded `(0, 1, 0)` normals + `mNextUV[1]` + `ignoreLighting = true` + emissive MERS for crisp `#FFFF00` XM157 readouts.
+
+### Fixed
+- Fixed XM157 ballistic impact prediction box failing to lock onto synced BDS mobs (`ClientLevel::getRuntimeActorList()` + `forEachPlayer()` + inside-AABB clip handling + `entity_beam_additive` blend + Java staleness/aim guard).
+- Fixed AWP (`.338`) and other non-campfire bullet trail particles spawning 29–58m late by emitting `age == 0` trail particles via `client->getLevel()` without waiting for native `AddActorPacket` arrival (while respecting Java's 3m owner exclusion sphere).
+
+## [0.4.158] - 2026-11-27
+
+### Changed
+- Matched Java's `FirstPersonRenderGunEvent` `SecondOrderDynamics(0.35f, 1.2f, 0.3f)` transition curve (`ScopeViewSwitcher`) when switching scope views, and allowed `V` zoom switching during firing/reloading/bolting while aiming.
+- Locked firing sound volume to the calibrated squared scale (`0.64` loud / `0.36` silenced) and removed the temporary `/tacz volume` command.
+- Wired `/tacz debug <enable>` to spawn `minecraft:basic_flame_particle` melee range cones matching Java `GunMeleeDebug::showRange`.
+- Localized `/tacz config`, `/tacz overwrite`, `/tacz debug`, and `/tacz reload` chat outputs across all 16 Bedrock `.lang` tables using native `CommandOutputParameter` translation keys.
+
+### Fixed
+- Fixed giant black `division`/`ocular` mesh rings appearing outside first-person ADS on 3D scopes (such as LPVO/XL50/ACOG) by separating `GunVisual::opticFrame` for first-person `drawScope`/`drawTextShowsAndPrediction` while always evaluating/baking `frame` & `vertices` with `model::attachmentVisibility`.
+
+## [0.4.157] - 2026-11-27
+
+### Added
+- Java TaCZ 1.2.0 complete 20-language port (`ca_es`, `da_dk`, `de_de`, `en_us`, `es_es`, `eu_es`, `fr_fr`, `id_id`, `it_it`, `ja_jp`, `ko_kr`, `pl_pl`, `pt_br`, `ru_ru`, `th_th`, `tr_tr`, `uk_ua`, `vi_vn`, `zh_cn`, `zh_tw`) including Crowdin sync updates and 16 Bedrock RP `.lang` tables.
+- Multi-zoom `V` key cycling (`ZoomPacket`, `AttachmentSCOPE/tag/ZoomNumber`, built-in multi-zoom fallback, `zoom[]`/`views[]`/`views_fov[]` smooth transitions, `"zoom"` audio) mutually exclusive with hip-fire `V` melee.
+- Multi-ocular & combo scope support (`ocular`, `ocular_scope*`, `ocular_sight*`), CPU `clipInside` reticle/division rendering (`division`, `division_2`, illuminated reticles at `(15, 15)` light, true 3D parallax reflex/holographic reticles without blocking opaque lenses).
+- Gun & attachment `text_show` 3D procedural ASCII rendering (`%ammo_count%`, `%player_name%`, `%rangefinder%`), client rangefinder raycast + ballistic drop prediction box (`rangefinder_impact_prediction_pos` / XM157), and `ClientReload` runtime particle release.
+- Authoritative `/tacz config <defaultTableLimit|serverShootNetworkCheck|serverShootCooldownCheck> <state>`, `/tacz overwrite <enable>`, `/tacz debug <enable>`, and temporary A/B `/tacz volume <normal|squared>` (`0.8/0.6` vs `0.64/0.36`) with `ServerConfigSyncPacket`.
+
 ## [0.4.156] - 2026-11-25
 
 ### Added

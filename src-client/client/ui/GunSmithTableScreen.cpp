@@ -1,4 +1,5 @@
 #include "client/ui/GunSmithTableScreen.h"
+#include "config/RuntimeConfig.h"
 
 #include <algorithm>
 #include <array>
@@ -43,12 +44,19 @@
 #include "mc/client/gui/FontRepository.h"
 #include "mc/client/gui/GuiData.h"
 #include "mc/client/gui/TextMeasureData.h"
+#include "mc/client/gui/screens/ScreenContext.h"
 #include "mc/client/gui/screens/ScreenView.h"
 #include "mc/client/gui/screens/UIScene.h"
 #include "mc/client/player/LocalPlayer.h"
+#include "mc/client/renderer/ActorShaderManager.h"
 #include "mc/client/renderer/BaseActorRenderContext.h"
+#include "mc/client/renderer/RenderMaterialGroup.h"
+#include "mc/client/renderer/SupplementaryFieldAutoGenerationMode.h"
+#include "mc/client/renderer/Tessellator.h"
 #include "mc/client/renderer/TextureGroup.h"
 #include "mc/client/renderer/actor/ItemRenderer.h"
+#include "mc/client/renderer/game/ItemInHandRenderer.h"
+#include "mc/client/renderer/ptexture/LightTexture.h"
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
 #include "mc/deps/core/container/Blob.h"
 #include "mc/deps/core/file/PathView.h"
@@ -56,17 +64,30 @@
 #include "mc/deps/core/image/ImageFormat.h"
 #include "mc/deps/core/image/ImageUsage.h"
 #include "mc/deps/core/math/AlphaUsage.h"
+#include "mc/deps/core/math/Color.h"
+#include "mc/deps/core/math/Vec2.h"
+#include "mc/deps/core/math/Vec4.h"
+#include "mc/deps/core/renderer/RenderMaterialInfo.h"
 #include "mc/deps/core/resource/ResourceFileSystem.h"
 #include "mc/deps/core/resource/ResourceLocation.h"
 #include "mc/deps/core/string/HashedString.h"
 #include "mc/deps/core_graphics/ImageBuffer.h"
 #include "mc/deps/core_graphics/TextureSetLayerType.h"
+#include "mc/deps/core_graphics/enums/PrimitiveMode.h"
 #include "mc/deps/input/MouseAction.h"
 #include "mc/deps/input/RectangleArea.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTexture.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
 #include "mc/deps/minecraft_renderer/renderer/IsMissingTexture.h"
+#include "mc/deps/minecraft_renderer/renderer/MaterialPtr.h"
+#include "mc/deps/minecraft_renderer/renderer/Mesh.h"
 #include "mc/deps/minecraft_renderer/renderer/TexturePtr.h"
+#include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
+#include "mc/deps/minecraft_renderer/resources/OffscreenCaptureDescription.h"
+#include "mc/deps/minecraft_renderer/resources/ServerTexture.h"
+#include "mc/deps/renderer/Camera.h"
+#include "mc/deps/renderer/MatrixStack.h"
+#include "mc/deps/renderer/ShaderColor.h"
 #include "mc/locale/I18n.h"
 #include "mc/locale/Localization.h"
 #include "mc/world/actor/player/Inventory.h"
@@ -75,8 +96,12 @@
 #include "mc/world/item/ItemTag.h"
 #include "mc/world/item/registry/ItemRegistryManager.h"
 #include "mc/world/item/registry/ItemRegistryRef.h"
+#include "mc/world/level/block/BrightnessPair.h"
 
+#include "client/gameplay/ClientInputHandoff.h"
 #include "client/gameplay/ClientShooter.h"
+#include "client/render/TaczBlockRenderer.h"
+#include "client/render/WorkbenchRenderer.h"
 #include "client/ui/ActionBar.h"
 #include "client/ui/GunHud.h"
 #include "client/ui/ModalScene.h"
@@ -91,6 +116,8 @@
 #include "model/GeoModel.h"
 #include "model/GunModelRules.h"
 #include "model/ItemFrameTransform.h"
+#include "model/PackedUV.h"
+#include "model/RenderResourceKey.h"
 #include "model/WorkbenchRender.h"
 #include "nbt/GunItem.h"
 #include "nbt/GunNbt.h"
@@ -106,6 +133,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <Windows.h>
+#include <shellapi.h>
 
 namespace tacz::client::workbench {
 namespace {
@@ -123,8 +151,6 @@ constexpr float   GuiHeight   = 186.f;
 constexpr int     TabsPerPage = 7;
 constexpr int     RowsPerPage = 6;
 constexpr int     PackRowsMax = 9;
-constexpr uint32_t PreviewTexW = 256;
-constexpr uint32_t PreviewTexH = 198;
 constexpr auto    CraftTimeout = std::chrono::seconds(3);
 
 struct Rect {
@@ -132,13 +158,25 @@ struct Rect {
     bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
-struct Click {
-    float x = 0, y = 0;
+struct MatrixScope {
+    MatrixStack::MatrixStackRef ref;
+    explicit MatrixScope(MatrixStack& s) : ref(s.push(false)) { ref.stack->_isDirty = true; }
+    ~MatrixScope() {
+        if (ref.stack && !ref.stack->stack->empty()) {
+            ref.stack->_isDirty = true;
+            if (ref.stack->sortOrigin->has_value()
+                && (ref.stack->stack->size() - 1) <= ref.stack->sortOrigin->value()) {
+                ref.stack->sortOrigin->reset();
+            }
+            ref.stack->stack->pop_back();
+        }
+        ref.mat   = nullptr;
+        ref.stack = nullptr;
+    }
 };
 
-struct WheelEvent {
+struct Click {
     float x = 0, y = 0;
-    int   delta = 0; // > 0 up, < 0 down
 };
 
 std::recursive_mutex mutex;
@@ -152,8 +190,47 @@ bool                           openedTableFilterEnabled = true;
 float                          inverseScale = 0.f;
 bool                           closing      = false;
 
-std::optional<Click>      pendingClick;
-std::optional<WheelEvent> pendingWheel;
+std::optional<Click> pendingClick;
+int                  pendingWheelSteps = 0; // > 0 up, < 0 down
+std::string          confirmLinkUrl;
+std::string          linkToastText;
+Clock::time_point    linkToastUntil{};
+
+std::wstring utf8ToWide(std::string_view utf8) {
+    if (utf8.empty()) return {};
+    int const needed = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (needed <= 0) return {};
+    std::wstring out(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), needed);
+    return out;
+}
+
+bool copyTextToClipboard(std::string_view utf8) {
+    std::wstring const wide = utf8ToWide(utf8);
+    if (wide.empty() || !OpenClipboard(nullptr)) return false;
+    EmptyClipboard();
+    size_t const bytes = (wide.size() + 1) * sizeof(wchar_t);
+    HGLOBAL      hMem  = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    bool         ok    = false;
+    if (hMem) {
+        if (void* ptr = GlobalLock(hMem)) {
+            memcpy(ptr, wide.c_str(), bytes);
+            GlobalUnlock(hMem);
+            ok = SetClipboardData(CF_UNICODETEXT, hMem) != nullptr;
+        }
+        if (!ok) GlobalFree(hMem);
+    }
+    CloseClipboard();
+    return ok;
+}
+
+bool openExternalUrlInBrowser(std::string_view url) {
+    if (!wb::isSafeExternalHttpUrl(url)) return false;
+    std::wstring const wide = utf8ToWide(wb::trimExternalUrl(url));
+    if (wide.empty()) return false;
+    HINSTANCE const res = ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<uintptr_t>(res) > 32;
+}
 
 // UI selection & filter state
 int                              typePage        = 0;
@@ -190,36 +267,46 @@ std::vector<MaterialCandidates>     materialCandidates;
 std::map<std::string, ItemStack>    customIconStacks; // keyed by Bedrock item id
 std::map<std::string, glm::vec2>    pngDimensions;    // pack/builtin icon path -> (w, h)
 
-// Cached 3D model layers & dynamic preview texture state
-struct PreviewModelCache {
-    std::optional<pack::ResourceId>              recipeId;
-    uint64_t                                     generation = 0;
-    bool                                         has3dModel = false;
-    std::vector<model::workbench::PreviewLayer>  layers;
+// Cached 3D model layers & GPU mesh/texture state
+struct GpuPreviewLayer {
+    model::workbench::PreviewLayer  cpu;
+    std::optional<mce::Mesh>          mesh;
+    uint                              vertexCount = 0;
+    std::unique_ptr<ResourceLocation> texLoc;
+    std::optional<mce::TexturePtr>    texPtr;
+    bool                              failed = false;
 };
-PreviewModelCache                 previewModelCache;
-std::weak_ptr<mce::TextureGroup>  previewTexOwner;
-std::unique_ptr<ResourceLocation> previewTexLoc;
-std::optional<mce::TexturePtr>    previewTexPtr;
-uint64_t                          previewWorldToken     = 0;
-uint64_t                          previewTexSerial      = 0;
-std::optional<pack::ResourceId>   previewTexRecipeId;
-uint64_t                          previewTexGen         = 0;
-int                               previewTexScale       = -1;
-int                               previewTexAngleBucket = -1;
 
-void clearPreviewTexture() {
-    if (auto owner = previewTexOwner.lock()) {
-        if (previewTexLoc) owner->unloadTexture(*previewTexLoc, false);
+struct PreviewModelCache {
+    std::optional<pack::ResourceId> recipeId;
+    uint64_t                        generation = 0;
+    bool                            has3dModel = false;
+    std::vector<GpuPreviewLayer>    layers;
+};
+PreviewModelCache                previewModelCache;
+std::weak_ptr<mce::TextureGroup> previewTexOwner;
+model::RenderResourceKey         previewGpuKey{};
+uint64_t                         previewTexSerial = 0;
+
+void clearPreviewGpu() {
+    auto owner = previewTexOwner.lock();
+    for (auto& layer : previewModelCache.layers) {
+        layer.mesh.reset();
+        layer.vertexCount = 0;
+        layer.texPtr.reset();
+        if (owner && layer.texLoc) {
+            owner->unloadTexture(*layer.texLoc, false);
+        }
+        layer.texLoc.reset();
+        layer.failed = false;
     }
-    previewTexPtr.reset();
-    previewTexLoc.reset();
     previewTexOwner.reset();
-    previewWorldToken     = 0;
-    previewTexRecipeId.reset();
-    previewTexGen         = 0;
-    previewTexScale       = -1;
-    previewTexAngleBucket = -1;
+    previewGpuKey = {};
+}
+
+void clearPreviewCache() {
+    clearPreviewGpu();
+    previewModelCache = {};
 }
 
 // Craft protocol state
@@ -246,8 +333,7 @@ void clearItemCaches() {
     candidatesRecipeId.reset();
     candidatesGen = 0;
     customIconStacks.clear();
-    previewModelCache = {};
-    clearPreviewTexture();
+    clearPreviewCache();
 }
 
 void clearResultInbox() {
@@ -263,8 +349,11 @@ void clearState() {
     openedTableFilterEnabled = true;
     closing                  = false;
     pendingClick.reset();
-    pendingWheel.reset();
-    typePage      = 0;
+    pendingWheelSteps = 0;
+    confirmLinkUrl.clear();
+    linkToastText.clear();
+    linkToastUntil = {};
+    typePage       = 0;
     indexPage     = 0;
     selectedType.reset();
     selectedRecipeId.reset();
@@ -305,8 +394,10 @@ std::string formatIntPlaceholder(std::string text, int value) {
     return text;
 }
 
-std::shared_ptr<Font> bitmapFont(FontRepository const& repo) {
+std::shared_ptr<Font> unicodeFont(FontRepository const& repo) {
     auto const& originals = repo.mOriginalMinecraftFonts.get();
+    if (auto it = originals.find(repo.mUnicodeFontId); it != originals.end() && it->second) return it->second;
+    if (repo.mUnicodeFontHandle->mDefaultFont) return repo.mUnicodeFontHandle->mDefaultFont;
     if (auto it = originals.find(repo.mDefaultFontId); it != originals.end() && it->second) return it->second;
     return repo.mFontHandle->mDefaultFont;
 }
@@ -713,15 +804,19 @@ void drawTextScaled(
     float                     y,
     std::string               value,
     mce::Color                color,
-    float                     fontScale = 1.f,
-    bool                      shadow    = false
+    float                     fontScale   = 1.f,
+    bool                      shadow      = false,
+    bool                      listCenter  = false,
+    float                     maxBoxWidth = 512.f
 ) {
     if (value.empty()) return;
     TextMeasureData const  measure{fontScale, 0, shadow, false, false, ::ui::TextAlignment::Left};
     CaretMeasureData const caret{-1, false};
+    float const            boxTop    = listCenter ? y : (y - 1.f * fontScale);
+    float const            boxBottom = y + (listCenter ? 10.f : 8.f) * fontScale;
     context.drawText(
         font,
-        RectangleArea{x, x + 512.f, y, y + 10.f * fontScale},
+        RectangleArea{x, x + std::max(512.f, maxBoxWidth), boxTop, boxBottom},
         std::move(value),
         color,
         color.a,
@@ -771,7 +866,7 @@ glm::mat4 boneWorldTransform(model::GeoModel const& geo, int bone) {
 
 void ensurePreviewModel(pack::GunPackRegistry const& packs, pack::WorkbenchRecipe const* recipe) {
     if (!recipe) {
-        previewModelCache = {};
+        clearPreviewCache();
         return;
     }
     if (previewModelCache.recipeId && *previewModelCache.recipeId == recipe->id
@@ -779,9 +874,15 @@ void ensurePreviewModel(pack::GunPackRegistry const& packs, pack::WorkbenchRecip
         return;
     }
 
-    previewModelCache            = {};
+    clearPreviewCache();
     previewModelCache.recipeId   = recipe->id;
     previewModelCache.generation = packs.generation();
+
+    auto pushLayer = [](std::vector<model::Vertex> verts, std::vector<uint8_t> rgba, int w, int h, glm::mat4 const& mat) {
+        GpuPreviewLayer layer;
+        layer.cpu = model::workbench::PreviewLayer{std::move(verts), std::move(rgba), w, h, mat};
+        previewModelCache.layers.push_back(std::move(layer));
+    };
 
     auto const& res = recipe->result;
     try {
@@ -798,6 +899,13 @@ void ensurePreviewModel(pack::GunPackRegistry const& packs, pack::WorkbenchRecip
             if (!decodePackPng(packs, pack::assetPath(*display->texture, "textures", ".png"), rgba, tw, th)) break;
 
             gun::InstalledAttachments installed{};
+            if (gun) {
+                for (size_t i = 0; i < gun->data.builtInAttachments.size(); ++i) {
+                    if (gun->data.builtInAttachments[i] && gun->data.builtInAttachments[i]->defaultAttachment) {
+                        installed[i] = gun->data.builtInAttachments[i]->defaultAttachment->toString();
+                    }
+                }
+            }
             for (auto const& [slotConst, attId] : res.attachments) {
                 for (size_t i = 0; i < gun::AttachmentTypes.size(); ++i) {
                     if (gun::AttachmentTypes[i].constant == slotConst) {
@@ -806,7 +914,9 @@ void ensurePreviewModel(pack::GunPackRegistry const& packs, pack::WorkbenchRecip
                     }
                 }
             }
-            auto const renderAtts = pack::resolveRenderAttachments(packs, installed);
+            auto const renderAtts = gun
+                ? pack::resolveRenderAttachments(packs, gun->data, installed)
+                : pack::resolveRenderAttachments(packs, installed);
             model::GunRenderState state;
             state.ammoCount      = res.ammoCount;
             state.bulletInBarrel = res.ammoCount > 0;
@@ -818,9 +928,7 @@ void ensurePreviewModel(pack::GunPackRegistry const& packs, pack::WorkbenchRecip
             if (gunVerts.empty()) break;
 
             glm::mat4 const fixedMat = model::fixedPlacement(geo, display->transformScale.fixed);
-            previewModelCache.layers.push_back(model::workbench::PreviewLayer{
-                std::move(gunVerts), std::move(rgba), tw, th, fixedMat
-            });
+            pushLayer(std::move(gunVerts), std::move(rgba), tw, th, fixedMat);
 
             gun::NbtReader emptyRead = [](auto const&, auto const&, int) -> std::optional<std::string> {
                 return std::nullopt;
@@ -850,26 +958,25 @@ void ensurePreviewModel(pack::GunPackRegistry const& packs, pack::WorkbenchRecip
                         int                  aw = 0, ah = 0;
                         auto aVerts = model::bake(adapter.model, model::attachmentVisibility);
                         if (!aVerts.empty() && decodeMemoryPng(adapter.png, aRgba, aw, ah)) {
-                            previewModelCache.layers.push_back(model::workbench::PreviewLayer{
-                                std::move(aVerts), std::move(aRgba), aw, ah, model::attachmentPlacement(locator)
-                            });
+                            pushLayer(std::move(aVerts), std::move(aRgba), aw, ah, model::attachmentPlacement(locator));
                         }
                     } catch (...) {
                     }
                 }
                 try {
-                    auto att = pack::loadAttachmentAssets(packs, *renderAtts[slot]);
-                    std::vector<uint8_t> attRgba;
-                    int                  attW = 0, attH = 0;
-                    auto attVerts = model::bake(att.model, model::attachmentVisibility);
-                    if (!attVerts.empty() && decodeMemoryPng(att.png, attRgba, attW, attH)) {
-                        previewModelCache.layers.push_back(model::workbench::PreviewLayer{
-                            std::move(attVerts),
-                            std::move(attRgba),
-                            attW,
-                            attH,
-                            model::attachmentPlacement(locator, mountOffset),
-                        });
+                    if (auto att = pack::loadOptionalAttachmentAssets(packs, *renderAtts[slot])) {
+                        std::vector<uint8_t> attRgba;
+                        int                  attW = 0, attH = 0;
+                        auto attVerts = model::bake(att->model, model::attachmentVisibility);
+                        if (!attVerts.empty() && decodeMemoryPng(att->png, attRgba, attW, attH)) {
+                            pushLayer(
+                                std::move(attVerts),
+                                std::move(attRgba),
+                                attW,
+                                attH,
+                                model::attachmentPlacement(locator, mountOffset)
+                            );
+                        }
                     }
                 } catch (...) {
                 }
@@ -878,15 +985,14 @@ void ensurePreviewModel(pack::GunPackRegistry const& packs, pack::WorkbenchRecip
             break;
         }
         case pack::RecipeResultKind::Attachment: {
-            auto att = pack::loadAttachmentAssets(packs, res.id);
-            std::vector<uint8_t> rgba;
-            int                  w = 0, h = 0;
-            auto verts = model::bake(att.model, model::attachmentVisibility);
-            if (!verts.empty() && decodeMemoryPng(att.png, rgba, w, h)) {
-                previewModelCache.layers.push_back(model::workbench::PreviewLayer{
-                    std::move(verts), std::move(rgba), w, h, model::fixedAttachmentPlacement()
-                });
-                previewModelCache.has3dModel = true;
+            if (auto att = pack::loadOptionalAttachmentAssets(packs, res.id)) {
+                std::vector<uint8_t> rgba;
+                int                  w = 0, h = 0;
+                auto verts = model::bake(att->model, model::attachmentVisibility);
+                if (!verts.empty() && decodeMemoryPng(att->png, rgba, w, h)) {
+                    pushLayer(std::move(verts), std::move(rgba), w, h, model::fixedAttachmentPlacement());
+                    previewModelCache.has3dModel = true;
+                }
             }
             break;
         }
@@ -897,9 +1003,13 @@ void ensurePreviewModel(pack::GunPackRegistry const& packs, pack::WorkbenchRecip
             int                  w = 0, h = 0;
             auto verts = model::bake(ammo->model, [](auto const&, auto const*) { return model::Visit::Draw; });
             if (!verts.empty() && decodeMemoryPng(ammo->png, rgba, w, h)) {
-                previewModelCache.layers.push_back(model::workbench::PreviewLayer{
-                    std::move(verts), std::move(rgba), w, h, model::fixedPlacement(ammo->model, ammo->fixedScale)
-                });
+                pushLayer(
+                    std::move(verts),
+                    std::move(rgba),
+                    w,
+                    h,
+                    model::fixedPlacement(ammo->model, ammo->fixedScale)
+                );
                 previewModelCache.has3dModel = true;
             }
             break;
@@ -925,98 +1035,212 @@ void ensurePreviewModel(pack::GunPackRegistry const& packs, pack::WorkbenchRecip
             int                  w = 0, h = 0;
             if (!verts.empty() && decodePackPng(packs, pack::assetPath(display->texture, "textures", ".png"), rgba, w, h)) {
                 auto const fixedTr = model::workbench::resolveDisplayTransform(*display, "fixed");
-                previewModelCache.layers.push_back(model::workbench::PreviewLayer{
-                    std::move(verts), std::move(rgba), w, h, model::workbench::itemDisplayTransform(fixedTr)
-                });
+                pushLayer(std::move(verts), std::move(rgba), w, h, model::workbench::itemDisplayTransform(fixedTr));
                 previewModelCache.has3dModel = true;
             }
             break;
         }
         }
     } catch (...) {
+        clearPreviewGpu();
         previewModelCache.layers.clear();
         previewModelCache.has3dModel = false;
     }
 }
 
+bool ensurePreviewLayerGpu(
+    ScreenContext&     screen,
+    mce::TextureGroup& group,
+    uint64_t           world,
+    GpuPreviewLayer&   layer
+) {
+    if (layer.failed) return false;
+    if (!layer.texPtr) {
+        if (layer.cpu.rgba.empty() || layer.cpu.texW <= 0 || layer.cpu.texH <= 0) {
+            layer.failed = true;
+            return false;
+        }
+        mce::Image img(
+            static_cast<uint32_t>(layer.cpu.texW),
+            static_cast<uint32_t>(layer.cpu.texH),
+            mce::ImageFormat::RGBA8Unorm,
+            mce::ImageUsage::SRGB
+        );
+        img.mAlphaUsage = mce::AlphaUsage::Transparent;
+        img.setRawImage(mce::Blob(layer.cpu.rgba.data(), layer.cpu.rgba.size()));
+        auto const texName = fmt::format("tacz/workbench-preview-gpu/{}/{}", world, ++previewTexSerial);
+        layer.texLoc       = std::make_unique<ResourceLocation>(Core::PathView(texName), ResourceFileSystem::Raw);
+        auto& uploaded     = group.uploadTexture(*layer.texLoc, cg::ImageBuffer(std::move(img)));
+        layer.texPtr.emplace(uploaded, *layer.texLoc, cg::TextureSetLayerType::Color);
+        auto const* data = layer.texPtr->mClientTexture.get();
+        if (!data || !data->mClientTexture.get() || data->mIsMissingTexture == IsMissingTexture::Yes) {
+            layer.texPtr.reset();
+            group.unloadTexture(*layer.texLoc, false);
+            layer.texLoc.reset();
+            layer.failed = true;
+            return false;
+        }
+    }
+    if (!layer.mesh) {
+        auto safeVertices = model::packedRepeatUVQuads(layer.cpu.vertices);
+        if (safeVertices.empty()) {
+            layer.failed = true;
+            return false;
+        }
+        layer.vertexCount = static_cast<uint>(safeVertices.size());
+        Tessellator batch(screen.tessellator.mBufferResourceService);
+        batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(safeVertices.size()), false);
+        batch.color(1.f, 1.f, 1.f, 1.f);
+        for (auto const& v : safeVertices) {
+            batch.mNextUV[0]  = v.uv;
+            batch.mNextNormal = glm::vec4(v.normal, 0.f);
+            batch.vertex(v.pos.x, v.pos.y, v.pos.z);
+        }
+        layer.mesh.emplace(
+            batch.end(Tessellator::UploadMode::Buffered, "tacz workbench preview", SupplementaryFieldAutoGenerationMode{})
+        );
+        if (!layer.mesh->isValid()) {
+            layer.mesh.reset();
+            layer.failed = true;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool draw3dPreview(
     MinecraftUIRenderContext& context,
-    Rect                      clipRect,
+    float                     leftPos,
+    float                     topPos,
+    float                     k,
     int64_t                   nowMs
 ) {
     if (!previewModelCache.has3dModel || previewModelCache.layers.empty() || !context.mTextureGroup) return false;
     auto const world = shooter::worldToken();
     if (!world) return false;
 
-    auto& group = *context.mTextureGroup;
-    if (previewWorldToken != world || previewTexOwner.lock().get() != &group) {
-        clearPreviewTexture();
-        previewWorldToken = world;
-        previewTexOwner   = context.mTextureGroup;
+    auto&      screen  = context.mScreenContext;
+    auto       buffers = screen.tessellator.mBufferResourceService.lock();
+    auto const key     = model::RenderResourceKey{
+        world,
+        reinterpret_cast<uintptr_t>(&context.mClient),
+        reinterpret_cast<uintptr_t>(context.mTextureGroup.get()),
+        reinterpret_cast<uintptr_t>(buffers.get()),
+        reinterpret_cast<uintptr_t>(screen.frameBuilder.get().get()),
+        0
+    };
+    if (!buffers) return false;
+
+    if (previewGpuKey != key || previewTexOwner.lock().get() != context.mTextureGroup.get()) {
+        clearPreviewGpu();
+        previewGpuKey   = key;
+        previewTexOwner = context.mTextureGroup;
     }
 
-    int const bucket = static_cast<int>((nowMs % 8000) / 33);
-    bool const needRedraw = !previewTexPtr
-                         || previewTexRecipeId != previewModelCache.recipeId
-                         || previewTexGen != previewModelCache.generation
-                         || previewTexScale != previewScale
-                         || previewTexAngleBucket != bucket;
+    auto& stack = screen.camera.worldMatrixStack.get();
+    if (stack.stack->empty()) return false;
 
-    if (needRedraw) {
-        float const rotDeg = static_cast<float>(nowMs % 8000) * (360.f / 8000.f);
-        auto        bitmap = model::workbench::rasterizeModelPreview(
-            previewModelCache.layers,
-            static_cast<int>(PreviewTexW),
-            static_cast<int>(PreviewTexH),
-            static_cast<float>(previewScale) * 2.0f,
-            130.f,
-            84.f,
-            15.f,
-            rotDeg
-        );
-        if (bitmap.rgba.empty()) return false;
-
-        auto makeImage = [&] {
-            mce::Image img(PreviewTexW, PreviewTexH, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
-            img.mAlphaUsage = mce::AlphaUsage::Transparent;
-            img.setRawImage(mce::Blob(bitmap.rgba.data(), bitmap.rgba.size()));
-            return img;
-        };
-
-        bool updated = false;
-        if (previewTexPtr && previewTexLoc) {
-            updated = group.updateTextureInPlace(*previewTexLoc, cg::ImageBuffer(makeImage()));
-            if (!updated) {
-                group.unloadTexture(*previewTexLoc, false);
-                previewTexPtr.reset();
-                previewTexLoc.reset();
-            }
+    bool anyReady = false;
+    for (auto& layer : previewModelCache.layers) {
+        if (ensurePreviewLayerGpu(screen, *context.mTextureGroup, world, layer)) {
+            anyReady = true;
         }
-        if (!updated) {
-            auto texName  = fmt::format("tacz/workbench-preview/{}/{}", world, ++previewTexSerial);
-            previewTexLoc = std::make_unique<ResourceLocation>(Core::PathView(texName), ResourceFileSystem::Raw);
-            auto& uploaded = group.uploadTexture(*previewTexLoc, cg::ImageBuffer(makeImage()));
-            previewTexPtr.emplace(uploaded, *previewTexLoc, cg::TextureSetLayerType::Color);
-        }
-        previewTexRecipeId    = previewModelCache.recipeId;
-        previewTexGen         = previewModelCache.generation;
-        previewTexScale       = previewScale;
-        previewTexAngleBucket = bucket;
     }
+    if (!anyReady) return false;
 
-    if (!previewTexPtr) return false;
-    auto const* data = previewTexPtr->mClientTexture.get();
-    if (!data || !data->mClientTexture.get() || data->mIsMissingTexture == IsMissingTexture::Yes) return false;
-
-    context.drawImage(
-        *data->mClientTexture,
-        {clipRect.x, clipRect.y},
-        {clipRect.w, clipRect.h},
-        {0.f, 0.f},
-        {1.f, 1.f},
-        false
-    );
     context.flushImages(mce::Color{1.f, 1.f, 1.f, 1.f}, 1.f, HashedString{"ui_textured_and_glcolor"});
+
+    BaseActorRenderContext barc(screen, context.mClient, context.mClient.getMinecraftGame_DEPRECATED());
+    mce::MaterialPtr const* material = &barc.mItemInHandRenderer.mMatAlphaBlock.get();
+    std::optional<mce::MaterialPtr> fallbackMat;
+    if (!material->mRenderMaterialInfoPtr || !material->mRenderMaterialInfoPtr->mPtr.get()) {
+        fallbackMat.emplace(mce::RenderMaterialGroup::common(), HashedString{"entity_alphatest"});
+        material = &*fallbackMat;
+        if (!material->mRenderMaterialInfoPtr || !material->mRenderMaterialInfoPtr->mPtr.get()) return false;
+    }
+
+    float zCenter = 0.f;
+    float p22     = 0.f;
+    float p32     = 0.f;
+    if (!screen.camera.projectionMatrixStack->stack->empty()) {
+        auto const proj = screen.camera.projectionMatrixStack->top()._m.get();
+        p22             = proj[2][2];
+        p32             = proj[3][2];
+        if (std::isfinite(p22) && std::abs(p22) > 1e-6f && std::isfinite(p32)) {
+            float const targetNdc = (p32 > 0.1f && p32 <= 1.0f) ? (p32 * 0.5f) : 0.35f;
+            zCenter               = (targetNdc - p32) / p22;
+        }
+    }
+
+    static bool loggedProjOnce = false;
+    if (!loggedProjOnce) {
+        loggedProjOnce = true;
+        logger().info(
+            "[workbench] ui preview rendered layers={} zCenter={:.3f} proj[2][2]={:.6f} proj[3][2]={:.6f} hasClip={}",
+            previewModelCache.layers.size(),
+            zCenter,
+            p22,
+            p32,
+            screen.normalizedClipRegion->has_value()
+        );
+    }
+
+    if (auto* player = context.mClient.getLocalPlayer()) {
+        if (auto* light = context.mClient.getLightTexture()) {
+            BrightnessPair full;
+            full.sky->mValue   = 15;
+            full.block->mValue = 15;
+            ActorShaderManager::setupShaderParameters(
+                screen,
+                player->getDimensionBlockSource(),
+                full,
+                glm::vec4(1.f),
+                1.f,
+                false,
+                *light,
+                Vec2{1.f, 1.f},
+                Vec4{0.f, 0.f, 0.f, 0.f}
+            );
+        }
+    }
+
+    struct RestoreColor {
+        ShaderColor& shader;
+        mce::Color   previous;
+        ~RestoreColor() {
+            shader.color = previous;
+            shader.dirty = true;
+        }
+    } const restoreColor{screen.currentShaderColor, screen.currentShaderColor.color};
+
+    screen.currentShaderColor.color = mce::Color{1.f, 1.f, 1.f, 1.f};
+    screen.currentShaderColor.dirty = true;
+
+    float const cx     = leftPos + 68.f * k;
+    float const cy     = topPos + 58.f * k;
+    float const s      = static_cast<float>(previewScale) * k;
+    float const rotDeg = static_cast<float>(nowMs % 8000) * (360.f / 8000.f);
+
+    glm::mat4 base = stack.top()._m.get();
+    base           = glm::translate(base, {cx, cy, zCenter});
+    base           = glm::scale(base, {s, -s, -s});
+    base           = glm::rotate(base, glm::radians(-15.f), {1.f, 0.f, 0.f});
+    base           = glm::rotate(base, glm::radians(rotDeg), {0.f, 1.f, 0.f});
+
+    for (auto const& layer : previewModelCache.layers) {
+        if (!layer.mesh || !layer.texPtr || !layer.mesh->isValid()) continue;
+        MatrixScope const layerScope(stack);
+        layerScope.ref.mat->_m = base * layer.cpu.modelTransform;
+        layer.mesh->renderMesh(
+            screen,
+            *material,
+            *layer.texPtr,
+            0,
+            layer.vertexCount,
+            OffscreenCaptureDescription{},
+            nullptr
+        );
+    }
     return true;
 }
 
@@ -1063,7 +1287,7 @@ void render(ll::event::UIRenderEvent& event) {
         if (!closing) {
             closing = true;
             pendingClick.reset();
-            pendingWheel.reset();
+            pendingWheelSteps = 0;
             modal::scheduleClose(*client, scene.get());
         }
         return;
@@ -1083,9 +1307,19 @@ void render(ll::event::UIRenderEvent& event) {
     ensurePreviewModel(*packs, selectedRecipe);
 
     auto fontRepo = context.mClient.getMinecraftGame_DEPRECATED().getFontRepository();
-    auto fontPtr  = bitmapFont(*fontRepo);
+    auto fontPtr  = unicodeFont(*fontRepo);
     if (!fontPtr) return;
     auto& font = *fontPtr;
+    static bool loggedFontOnce = false;
+    if (!loggedFontOnce) {
+        loggedFontOnce = true;
+        logger().info(
+            "[workbench] font resolved unicodeId={} defaultId={} alwaysUnicode={}",
+            fontRepo->mUnicodeFontId,
+            fontRepo->mDefaultFontId,
+            font.mAlwaysUnicode
+        );
+    }
 
     float const k       = std::min(1.f, std::min(std::max(100.f, size.x - 24.f) / GuiWidth, std::max(100.f, size.y - 16.f) / GuiHeight));
     float const leftPos = std::floor((size.x - GuiWidth * k) * 0.5f);
@@ -1143,20 +1377,49 @@ void render(ll::event::UIRenderEvent& event) {
     float const emptyMsgY     = topPos + (187.f * k - emptyMsgH - 28.f * k) * 0.5f;
     Rect const  clearHandRect = {leftPos + 190.f * k, emptyMsgY + emptyMsgH + 10.f * k, 100.f * k, 18.f * k};
 
-    // Handle mouse wheel
-    if (auto wheel = std::exchange(pendingWheel, std::nullopt); wheel && !closing) {
-        if (filterEnabled && packListRect.contains(wheel->x, wheel->y)) {
+    // URL confirmation modal layout (active when !confirmLinkUrl.empty())
+    bool const  isZh          = locale.starts_with("zh");
+    Rect const  linkDlgRect   = {std::floor((size.x - 260.f * k) * 0.5f), std::floor((size.y - 98.f * k) * 0.5f), 260.f * k, 98.f * k};
+    float const dlgBtnY       = linkDlgRect.y + linkDlgRect.h - 26.f * k;
+    float const dlgBtnW       = 74.f * k;
+    float const dlgBtnH       = 18.f * k;
+    Rect const  linkOpenBtn   = {linkDlgRect.x + 12.f * k, dlgBtnY, dlgBtnW, dlgBtnH};
+    Rect const  linkCopyBtn   = {linkDlgRect.x + 93.f * k, dlgBtnY, dlgBtnW, dlgBtnH};
+    Rect const  linkCancelBtn = {linkDlgRect.x + 174.f * k, dlgBtnY, dlgBtnW, dlgBtnH};
+
+    // Handle mouse wheel (using ScreenView pointer position, because ActionWheel events carry 0,0)
+    if (int const wheelSteps = std::exchange(pendingWheelSteps, 0); wheelSteps != 0 && !closing && confirmLinkUrl.empty()) {
+        if (filterEnabled && packListRect.contains(pointer.x, pointer.y)) {
             int const maxScroll = std::max(0, static_cast<int>(allNamespaces.size()) - PackRowsMax);
-            packScroll = std::clamp(packScroll + (wheel->delta > 0 ? -1 : 1), 0, maxScroll);
-        } else if (!emptyByHand && activeTab && !activeTab->recipes.empty() && listWheelRect.contains(wheel->x, wheel->y)) {
+            packScroll          = std::clamp(packScroll - wheelSteps, 0, maxScroll);
+        } else if (!emptyByHand && activeTab && !activeTab->recipes.empty() && listWheelRect.contains(pointer.x, pointer.y)) {
             int const maxPage = static_cast<int>((activeTab->recipes.size() - 1) / RowsPerPage);
-            indexPage = std::clamp(indexPage + (wheel->delta > 0 ? -1 : 1), 0, maxPage);
+            indexPage         = std::clamp(indexPage - wheelSteps, 0, maxPage);
         }
     }
 
     // Handle left click
     if (auto click = std::exchange(pendingClick, std::nullopt); click && !closing) {
-        bool handled = false;
+        if (!confirmLinkUrl.empty()) {
+            refit::sounds::click();
+            if (linkOpenBtn.contains(click->x, click->y) && wb::isSafeExternalHttpUrl(confirmLinkUrl)) {
+                if (!openExternalUrlInBrowser(confirmLinkUrl)) {
+                    linkToastText  = isZh ? "无法打开浏览器，请复制链接" : "Could not open browser";
+                    linkToastUntil = Clock::now() + std::chrono::seconds(2);
+                }
+                confirmLinkUrl.clear();
+            } else if (linkCopyBtn.contains(click->x, click->y)) {
+                bool const copied = copyTextToClipboard(confirmLinkUrl);
+                linkToastText     = copied ? (isZh ? "已复制到剪贴板" : "Copied to clipboard")
+                                           : (isZh ? "复制失败" : "Copy failed");
+                linkToastUntil    = Clock::now() + std::chrono::seconds(2);
+                confirmLinkUrl.clear();
+            } else if (linkCancelBtn.contains(click->x, click->y) || !linkDlgRect.contains(click->x, click->y)) {
+                confirmLinkUrl.clear();
+            }
+            click.reset();
+        }
+        bool handled = !click.has_value();
 
         if (filterBtnRect.contains(click->x, click->y)) {
             refit::sounds::click();
@@ -1226,8 +1489,16 @@ void render(ll::event::UIRenderEvent& event) {
                 refit::sounds::click();
                 previewScale = 70;
                 handled      = true;
-            } else if (urlBtnRect.contains(click->x, click->y)) {
-                refit::sounds::click();
+            } else if (urlBtnRect.contains(click->x, click->y) && selectedRecipe) {
+                auto const* info = packs->packInfo(selectedRecipe->result.id.ns);
+                if (!info) info = packs->packInfo(selectedRecipe->id.ns);
+                if (info) {
+                    auto url = wb::trimExternalUrl(info->url);
+                    if (!url.empty()) {
+                        refit::sounds::click();
+                        confirmLinkUrl = std::move(url);
+                    }
+                }
                 handled = true;
             }
         }
@@ -1452,7 +1723,7 @@ void render(ll::event::UIRenderEvent& event) {
             previewClipRect.y,
             previewClipRect.y + previewClipRect.h,
         });
-        if (!draw3dPreview(context, previewClipRect, nowMs)) {
+        if (!draw3dPreview(context, leftPos, topPos, k, nowMs)) {
             float const zoomFactor = static_cast<float>(previewScale) / 70.f;
             float const baseW      = 106.f * k * zoomFactor;
             float const baseH      = 78.f * k * zoomFactor;
@@ -1539,6 +1810,45 @@ void render(ll::event::UIRenderEvent& event) {
 
     // 9. Render all native/TaCZ item icons through MCAPI ItemRenderer::renderGuiItemNew
     if (!guiItems.empty()) {
+        context.flushImages(White, 1.f, HashedString{"ui_textured_and_glcolor"});
+        auto& worldStack = context.mScreenContext.camera.worldMatrixStack.get();
+        std::optional<MatrixScope> depthScope;
+        glm::mat4                  worldBefore(1.f);
+        glm::mat4                  shiftedWorld(1.f);
+        if (!worldStack.stack->empty()) {
+            worldBefore = worldStack.top()._m.get();
+            float           p22         = 0.f;
+            float           p32         = 0.f;
+            if (!context.mScreenContext.camera.projectionMatrixStack->stack->empty()) {
+                auto const proj = context.mScreenContext.camera.projectionMatrixStack->top()._m.get();
+                p22             = proj[2][2];
+                p32             = proj[3][2];
+            }
+            float viewZ = 0.f;
+            if (!context.mScreenContext.camera.viewMatrixStack->stack->empty()) {
+                viewZ = context.mScreenContext.camera.viewMatrixStack->top()._m.get()[3][2];
+            }
+            // proj22 = -0.002, proj32 = -1.0 -> z_ndc = -0.002 * z - 1.0 (visible z in [-1000, 0]).
+            // Positive +150 shifts native 3D blocks nearer away from the far clip plane, while custom TaCZ
+            // flat quads (drawGuiQuad / drawDirectGuiIcon) submit at z=0 and must stay at worldBefore.
+            float const depthOffset = (std::isfinite(p22) && p22 < -1e-6f) ? 150.f : -150.f;
+            shiftedWorld            = glm::translate(worldBefore, {0.f, 0.f, depthOffset});
+            depthScope.emplace(worldStack);
+            depthScope->ref.mat->_m = shiftedWorld;
+            static bool loggedGuiItemsOnce = false;
+            if (!loggedGuiItemsOnce) {
+                loggedGuiItemsOnce = true;
+                logger().info(
+                    "[workbench] gui items rendered count={} worldZBefore={:.3f} viewZ={:.3f} depthOffset={:.1f} proj22={:.6f} proj32={:.6f}",
+                    guiItems.size(),
+                    worldBefore[3][2],
+                    viewZ,
+                    depthOffset,
+                    p22,
+                    p32
+                );
+            }
+        }
         BaseActorRenderContext barc(
             context.mScreenContext,
             context.mClient,
@@ -1546,6 +1856,13 @@ void render(ll::event::UIRenderEvent& event) {
         );
         for (auto const& op : guiItems) {
             if (!op.stack || op.stack->isNull()) continue;
+            if (depthScope) {
+                bool const customQuad = workbenchrender::isWorkbenchItem(*op.stack)
+                                     || blockrender::isTaczDecorationItem(*op.stack)
+                                     || nbt::readItemIdentity(*op.stack).has_value();
+                depthScope->ref.mat->_m = customQuad ? worldBefore : shiftedWorld;
+                worldStack._isDirty     = true;
+            }
             barc.mItemRenderer.renderGuiItemNew(barc, *op.stack, 0, op.x, op.y, false, 1.f, 1.f, op.scale, 0);
         }
     }
@@ -1565,8 +1882,9 @@ void render(ll::event::UIRenderEvent& event) {
 
         if (selectedRecipe) {
             // PackInfo metadata on lower-left panel (strictly DarkGray with drawn underline bars)
-            std::string const ns = selectedRecipe->result.id.ns.empty() ? selectedRecipe->id.ns : selectedRecipe->result.id.ns;
-            if (auto const* info = packs->packInfo(ns)) {
+            auto const* info = packs->packInfo(selectedRecipe->result.id.ns);
+            if (!info) info = packs->packInfo(selectedRecipe->id.ns);
+            if (info) {
                 float const nameScale = 0.75f * k;
                 float const subScale  = 0.5f * k;
                 std::string packName  = pack::stripFormatting(tr(*packs, info->name, locale));
@@ -1579,7 +1897,7 @@ void render(ll::event::UIRenderEvent& event) {
                     float const       verY    = topPos + 123.f * k;
                     float const       verW    = static_cast<float>(context.getLineLength(font, verText, subScale, false));
                     drawTextScaled(context, font, verX, verY, verText, DarkGray, subScale, false);
-                    underlineRects.push_back({verX, verY + 8.5f * subScale, verW, std::max(1.f, 0.5f * k)});
+                    underlineRects.push_back({verX, verY + 9.5f * subScale, verW, 0.5f * k});
                 }
 
                 float curY           = topPos + 130.f * k;
@@ -1615,7 +1933,7 @@ void render(ll::event::UIRenderEvent& event) {
                             float const sw = measureSub(fitted);
                             drawTextScaled(context, font, x, curY, fitted, DarkGray, subScale, false);
                             if (seg.underlined) {
-                                underlineRects.push_back({x, curY + 8.5f * subScale, sw, std::max(1.f, 0.5f * k)});
+                                underlineRects.push_back({x, curY + 9.5f * subScale, sw, 0.5f * k});
                             }
                             x += sw;
                         }
@@ -1682,16 +2000,39 @@ void render(ll::event::UIRenderEvent& event) {
     } else {
         if (activeTab) {
             drawTextScaled(context, font, leftPos + 150.f * k, topPos + 32.f * k, tr(*packs, activeTab->tab.name, locale), DarkGray, k, false);
+            context.flushText(0, std::nullopt);
+            context.saveCurrentClippingRectangle();
+            context.setClippingRectangle(RectangleArea{
+                leftPos + 164.f * k,
+                leftPos + 236.f * k,
+                topPos + 66.f * k,
+                topPos + (66.f + 17.f * RowsPerPage) * k,
+            });
+            double const scrollSec = static_cast<double>(nowMs) / 1000.0;
             for (int i = 0; i < RowsPerPage; ++i) {
                 int const rIdx = indexPage * RowsPerPage + i;
                 if (rIdx >= static_cast<int>(activeTab->recipes.size())) break;
                 auto const* rec  = activeTab->recipes[static_cast<size_t>(rIdx)];
                 Rect const  rowR = S(144.f, 66.f + 17.f * i, 94.f, 16.f);
-                std::string name = wb::recipeResultDisplayName(*packs, rec->result, locale);
-                name             = fitTextWidth(std::move(name), 72.f * k, measureNorm);
-                float const nw   = measureNorm(name);
-                drawTextScaled(context, font, rowR.x + 20.f * k + std::max(0.f, (72.f * k - nw) * 0.5f), rowR.y + 4.f * k, std::move(name), White, k, true);
+                std::string name = wb::recipeResultFormattedName(*packs, rec->result, locale);
+                if (rec->result.kind == pack::RecipeResultKind::Custom) {
+                    if (auto customName = wb::extractCustomNbtDisplayName(*packs, rec->result.nbt, locale);
+                        customName && !customName->empty()) {
+                        name = *customName;
+                    } else if (auto const* st = resolveCustomIconStack(rec->result.id.toString())) {
+                        auto const hover = st->getHoverName();
+                        if (!hover.empty()) name = hover;
+                    }
+                }
+                float const availW = 72.f * k;
+                float const nw     = measureNorm(name);
+                float const drawX  = (nw <= availW)
+                    ? (rowR.x + 20.f * k + (availW - nw) * 0.5f)
+                    : (rowR.x + 20.f * k - wb::scrollingTextOffset(nw / (k > 0.f ? k : 1.f), 72.f, scrollSec) * k);
+                drawTextScaled(context, font, drawX, rowR.y + 4.f * k, std::move(name), White, k, true, true, nw + 32.f);
             }
+            context.flushText(0, std::nullopt);
+            context.restoreSavedClippingRectangle();
         }
 
         drawTextScaled(context, font, leftPos + 254.f * k, topPos + 50.f * k, tr(*packs, "gui.tacz.gun_smith_table.ingredient", locale), DarkGray, k, false);
@@ -1732,52 +2073,158 @@ void render(ll::event::UIRenderEvent& event) {
     }
     context.flushText(0, std::nullopt);
 
-    // 11. Hover tooltips (drawn last, on top of everything)
-    if (filterBtnRect.contains(pointer.x, pointer.y)) {
-        std::vector<std::string> tip{tr(*packs, "gui.tacz.gun_smith_table.filter", locale)};
-        hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
-    } else if (!filterEnabled && selectedRecipe && urlBtnRect.contains(pointer.x, pointer.y)) {
-        std::string const ns = selectedRecipe->result.id.ns.empty() ? selectedRecipe->id.ns : selectedRecipe->result.id.ns;
-        if (auto const* info = packs->packInfo(ns); info && !info->url.empty()) {
-            std::vector<std::string> tip{info->url};
+    // 11. Hover tooltips (drawn last, on top of everything when no confirm dialog is open)
+    if (confirmLinkUrl.empty()) {
+        if (filterBtnRect.contains(pointer.x, pointer.y)) {
+            std::vector<std::string> tip{tr(*packs, "gui.tacz.gun_smith_table.filter", locale)};
             hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
-        }
-    } else if (hoverTabTip) {
-        std::vector<std::string> tip{*hoverTabTip};
-        hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
-    } else if (!hoverMaterialTip.empty()) {
-        hud::drawTooltip(context, font, hoverMaterialTip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
-    } else if (hoverRecipe) {
-        if (hoverRecipe->result.kind == pack::RecipeResultKind::Attachment) {
-            static uint64_t                     cachedGen = 0;
-            static pack::ResourceId             cachedId;
-            static std::string                  cachedLocale;
-            static pack::AttachmentRichTooltip  cachedAttTip;
-            auto const                          gen = packs->generation();
-            if (cachedGen != gen || cachedId != hoverRecipe->result.id || cachedLocale != locale) {
-                cachedAttTip = pack::buildAttachmentTooltip(*packs, hoverRecipe->result.id, locale);
-                cachedGen    = gen;
-                cachedId     = hoverRecipe->result.id;
-                cachedLocale = locale;
+        } else if (!filterEnabled && selectedRecipe && urlBtnRect.contains(pointer.x, pointer.y)) {
+            auto const* info = packs->packInfo(selectedRecipe->result.id.ns);
+            if (!info) info = packs->packInfo(selectedRecipe->id.ns);
+            if (info && !info->url.empty()) {
+                std::vector<std::string> tip{info->url};
+                hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
             }
-            hud::drawAttachmentTooltip(context, font, cachedAttTip, pointer.x, pointer.y, size.x, size.y, 1.f,
-                hoverRecipe->result.id.toString(), shooter::tooltipShiftHeld(), hud::TooltipSurface::Refit);
-        } else if (auto ident = wb::recipeResultIdentity(hoverRecipe->result)) {
-            pack::TooltipState state;
-            if (ident->kind == pack::ItemKind::Gun) {
-                if (auto const* gun = packs->gun(ident->id)) {
-                    state.ammo    = std::max(0, hoverRecipe->result.ammoCount);
-                    state.chamber = false;
-                    state.mode    = gun->data.fireModes.empty() ? std::nullopt : gun->data.fireModes.front();
+        } else if (hoverTabTip) {
+            std::vector<std::string> tip{*hoverTabTip};
+            hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
+        } else if (!hoverMaterialTip.empty()) {
+            hud::drawTooltip(context, font, hoverMaterialTip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
+        } else if (hoverRecipe) {
+            if (hoverRecipe->result.kind == pack::RecipeResultKind::Attachment) {
+                static uint64_t                     cachedGen = 0;
+                static pack::ResourceId             cachedId;
+                static std::string                  cachedLocale;
+                static pack::AttachmentRichTooltip  cachedAttTip;
+                auto const                          gen = packs->generation();
+                if (cachedGen != gen || cachedId != hoverRecipe->result.id || cachedLocale != locale) {
+                    cachedAttTip = pack::buildAttachmentTooltip(*packs, hoverRecipe->result.id, locale);
+                    cachedGen    = gen;
+                    cachedId     = hoverRecipe->result.id;
+                    cachedLocale = locale;
                 }
+                hud::drawAttachmentTooltip(context, font, cachedAttTip, pointer.x, pointer.y, size.x, size.y, 1.f,
+                    hoverRecipe->result.id.toString(), shooter::tooltipShiftHeld(), hud::TooltipSurface::Refit);
+            } else if (auto ident = wb::recipeResultIdentity(hoverRecipe->result)) {
+                pack::TooltipState state;
+                if (ident->kind == pack::ItemKind::Gun) {
+                    if (auto const* gun = packs->gun(ident->id)) {
+                        state.ammo    = std::max(0, hoverRecipe->result.ammoCount);
+                        state.chamber = false;
+                        state.mode    = gun->data.fireModes.empty() ? std::nullopt : gun->data.fireModes.front();
+                    }
+                }
+                auto tip = pack::buildItemTooltip(*packs, *ident, locale, state);
+                hud::drawRichTooltip(context, font, tip.rich, pointer.x, pointer.y, size.x, size.y, 1.f,
+                    ident->id.toString(), hud::TooltipSurface::Refit);
+            } else if (auto customName = wb::extractCustomNbtDisplayName(*packs, hoverRecipe->result.nbt, locale);
+                       customName && !customName->empty()) {
+                std::vector<std::string> tip{*customName};
+                hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
+            } else if (auto const* st = resolveCustomIconStack(hoverRecipe->result.id.toString())) {
+                std::vector<std::string> tip{st->getHoverName()};
+                hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
             }
-            auto tip = pack::buildItemTooltip(*packs, *ident, locale, state);
-            hud::drawTooltip(context, font, tip.lines, pointer.x, pointer.y, size.x, size.y, 1.f,
-                ident->id.toString(), false, hud::TooltipSurface::Refit);
-        } else if (auto const* st = resolveCustomIconStack(hoverRecipe->result.id.toString())) {
-            std::vector<std::string> tip{st->getHoverName()};
-            hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1.f, {}, false, hud::TooltipSurface::Refit);
         }
+    } else {
+        // 12. External link confirmation modal overlay (Open in Browser / Copy to Clipboard / Cancel)
+        fillRect(context, {0, 0, size.x, size.y}, Black, 0.55f);
+        fillRect(context, linkDlgRect, colorHex(0x202020), 0.96f);
+        drawBorder(context, linkDlgRect, 1.f * k, colorHex(0x888888), 1.f);
+
+        bool const safeUrl = wb::isSafeExternalHttpUrl(confirmLinkUrl);
+        auto drawModalBtn  = [&](Rect r, bool enabled) {
+            bool const hov = enabled && r.contains(pointer.x, pointer.y);
+            fillRect(context, r, colorHex(!enabled ? 0x262626 : (hov ? 0x4A4A4A : 0x343434)), 1.f);
+            drawBorder(context, r, 1.f * k, colorHex(!enabled ? 0x555555 : (hov ? 0xF3EFE0 : 0x999999)), 1.f);
+        };
+        drawModalBtn(linkOpenBtn, safeUrl);
+        drawModalBtn(linkCopyBtn, true);
+        drawModalBtn(linkCancelBtn, true);
+        context.flushImages(White, 1.f, HashedString{"ui_fillColor"});
+
+        std::string const titleTxt = isZh ? "打开外部链接？" : "Open External Link?";
+        float const       titleW   = static_cast<float>(context.getLineLength(font, titleTxt, k, false));
+        drawTextScaled(
+            context,
+            font,
+            linkDlgRect.x + (linkDlgRect.w - titleW) * 0.5f,
+            linkDlgRect.y + 8.f * k,
+            titleTxt,
+            White,
+            k,
+            true
+        );
+
+        float const urlScale    = k;
+        auto        measureUrl  = [&](std::string const& s) {
+            return static_cast<float>(context.getLineLength(font, s, urlScale, false));
+        };
+        auto urlLines = wrapLines(confirmLinkUrl, linkDlgRect.w - 20.f * k, measureUrl);
+        for (size_t li = 0; li < std::min<size_t>(urlLines.size(), 3); ++li) {
+            std::string line = (li == 2 && urlLines.size() > 3)
+                                 ? fitTextWidth(urlLines[li], linkDlgRect.w - 20.f * k, measureUrl)
+                                 : urlLines[li];
+            float const lw   = measureUrl(line);
+            drawTextScaled(
+                context,
+                font,
+                linkDlgRect.x + (linkDlgRect.w - lw) * 0.5f,
+                linkDlgRect.y + (26.f + 12.f * static_cast<float>(li)) * k,
+                std::move(line),
+                colorHex(0x55AAFF),
+                urlScale,
+                false
+            );
+        }
+
+        float const btnTextScale = k;
+        auto drawBtnLabel        = [&](Rect r, std::string txt, bool enabled) {
+            float const tw = static_cast<float>(context.getLineLength(font, txt, btnTextScale, false));
+            drawTextScaled(
+                context,
+                font,
+                r.x + (r.w - tw) * 0.5f,
+                r.y + 5.f * k,
+                std::move(txt),
+                enabled ? White : Muted,
+                btnTextScale,
+                false,
+                false
+            );
+        };
+        drawBtnLabel(linkOpenBtn, isZh ? "打开网页" : "Open", safeUrl);
+        drawBtnLabel(linkCopyBtn, isZh ? "复制链接" : "Copy", true);
+        drawBtnLabel(linkCancelBtn, isZh ? "取消" : "Cancel", true);
+        context.flushText(0, std::nullopt);
+    }
+
+    if (!linkToastText.empty() && Clock::now() < linkToastUntil) {
+        float const toastScale = k;
+        float const tw         = static_cast<float>(context.getLineLength(font, linkToastText, toastScale, false));
+        float const padX       = 8.f * k;
+        float const th         = 16.f * k;
+        Rect const  toastRect{
+            leftPos + (GuiWidth * k - (tw + 2.f * padX)) * 0.5f,
+            std::max(4.f * k, topPos - th - 6.f * k),
+            tw + 2.f * padX,
+            th
+        };
+        fillRect(context, toastRect, colorHex(0x181818), 0.90f);
+        drawBorder(context, toastRect, 1.f * k, colorHex(0x66CCFF), 1.f);
+        context.flushImages(White, 1.f, HashedString{"ui_fillColor"});
+        drawTextScaled(
+            context,
+            font,
+            toastRect.x + padX,
+            toastRect.y + 4.f * k,
+            linkToastText,
+            White,
+            toastScale,
+            false,
+            false
+        );
+        context.flushText(0, std::nullopt);
     }
 }
 
@@ -1806,6 +2253,8 @@ void openScreen(wb::wire::OpenMsg const& msg) {
     openedY                  = msg.y;
     openedZ                  = msg.z;
     openedTableFilterEnabled = msg.tableFilterEnabled;
+    byHandFilter             = config::clientConfig().autoSelectGunSmithTableFilter
+                            && nbt::readItemIdentity(player->getSelectedItem()).has_value();
     accepting                = true;
     needsReclassify = true;
 
@@ -1815,6 +2264,8 @@ void openScreen(wb::wire::OpenMsg const& msg) {
         clearState();
         return;
     }
+    inputhandoff::releaseVanilla(MouseAction::ActionRight);
+    player->stopUsingItem();
     logger().info("[workbench] opened block={} pos=({},{},{})", openedBlockId.toString(), openedX, openedY, openedZ);
 }
 
@@ -1895,10 +2346,11 @@ void enable() {
         if (!ownsTop()) return;
         auto const btn = event.actionButtonId();
         if (btn == MouseAction::ActionMove || btn == MouseAction::ActionMoveRelative) return;
-        if (btn == MouseAction::ActionWheel && inverseScale > 0 && std::isfinite(inverseScale)) {
-            int const delta = static_cast<int>(event.buttonData());
+        if (btn == MouseAction::ActionWheel) {
+            int delta = static_cast<int>(event.buttonData());
+            if (delta == 0) delta = static_cast<int>(event.dy());
             if (delta != 0) {
-                pendingWheel = WheelEvent{event.x() * inverseScale, event.y() * inverseScale, delta};
+                pendingWheelSteps += (delta > 0 ? 1 : -1);
             }
             event.cancel();
             return;
@@ -1918,6 +2370,10 @@ void enable() {
         int const key = event.keyCode();
         if (event.isDown() && key == VK_ESCAPE) {
             event.cancel();
+            if (!confirmLinkUrl.empty()) {
+                confirmLinkUrl.clear();
+                return;
+            }
             if (!closing) {
                 closing = true;
                 modal::scheduleClose(*client, scene.get());
@@ -1965,7 +2421,7 @@ void enable() {
     listeners[3] = bus.emplaceListener<ll::event::ClientExitLevelEvent>([](auto&) {
         std::lock_guard lock(mutex);
         modal::clear(scene.get());
-        clearPreviewTexture();
+        clearPreviewCache();
         clearState();
         pngDimensions.clear();
     });
@@ -1980,7 +2436,8 @@ void onPackReload() {
     if (scene && client && !closing) {
         closing = true;
         pendingClick.reset();
-        pendingWheel.reset();
+        pendingWheelSteps = 0;
+        confirmLinkUrl.clear();
         modal::scheduleClose(*client, scene.get());
     }
 }

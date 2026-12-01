@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -17,6 +18,7 @@ namespace tacz::sound {
 inline constexpr unsigned HitSoundConcurrencyLimit = 1;
 inline constexpr unsigned DefaultSoundConcurrencyLimit = 2;
 inline constexpr unsigned HighFrequencySoundConcurrencyLimit = 4;
+inline constexpr unsigned UnlimitedAliasPoolSlots = 64;
 enum class Category { Default, HighFrequency, Hit };
 inline constexpr unsigned concurrencyLimit(Category category) {
     switch (category) {
@@ -24,6 +26,30 @@ inline constexpr unsigned concurrencyLimit(Category category) {
     case Category::Hit: return HitSoundConcurrencyLimit;
     default: return DefaultSoundConcurrencyLimit;
     }
+}
+inline constexpr unsigned concurrencyLimit(Category category, unsigned hitLimit, unsigned defaultLimit, unsigned highFreqLimit) {
+    switch (category) {
+    case Category::HighFrequency: return highFreqLimit;
+    case Category::Hit: return hitLimit;
+    default: return defaultLimit;
+    }
+}
+inline float squareVolume(float volume) {
+    float const v = std::max(0.0f, volume);
+    return v * v;
+}
+inline float javaQuadraticAttenuation(float baseVolume, float distance, float maxDistance) {
+    if (maxDistance <= 0.0f || baseVolume <= 0.0f) return 0.0f;
+    float const ratio = std::clamp(distance / maxDistance, 0.0f, 1.0f);
+    float const lin   = baseVolume * (1.0f - ratio);
+    return lin * lin;
+}
+inline float targetHitLinearGain(double distance, int targetSoundDistance) noexcept {
+    if (targetSoundDistance <= 0 || !std::isfinite(distance) || distance < 0.0) return 0.0f;
+    double const effectiveMax = std::max(16.0, static_cast<double>(targetSoundDistance));
+    if (distance >= effectiveMax) return 0.0f;
+    double const baseGain = std::min(1.0, static_cast<double>(targetSoundDistance) / 16.0);
+    return static_cast<float>(baseGain * (1.0 - distance / effectiveMax));
 }
 inline constexpr Category gunSoundCategory(std::string_view key) {
     if (key == "shoot" || key == "silence" || key == "shoot_3p" || key == "silence_3p") return Category::HighFrequency;
@@ -84,7 +110,17 @@ private:
 class SoundAliasPool {
 public:
     size_t acquire(unsigned limit, IsPlaying const& playing) {
-        if (!limit) throw std::invalid_argument("unlimited is not a bounded alias-pool category");
+        if (!limit) {
+            prune(playing);
+            for (size_t i = 0; i < slots.size(); ++i) if (!slots[i]) return i;
+            if (slots.size() < UnlimitedAliasPoolSlots) {
+                slots.push_back(0);
+                return slots.size() - 1;
+            }
+            size_t const idx = rrCursor % slots.size();
+            rrCursor         = (rrCursor + 1) % slots.size();
+            return idx;
+        }
         maxLimit = std::max(maxLimit, limit);
         prune(playing);
         for (size_t i = 0; i < slots.size(); ++i) if (!slots[i]) return i;
@@ -95,11 +131,13 @@ public:
     void track(size_t slot, uint64_t handle) { slots.at(slot) = handle; }
     void release(uint64_t handle) { for (auto& slot : slots) if (slot == handle) slot = 0; }
     void prune(IsPlaying const& playing) { for (auto& handle : slots) if (handle && !playing(handle)) handle = 0; }
+    bool hasActive() const { return std::ranges::any_of(slots, [](uint64_t handle) { return handle != 0; }); }
     size_t allocated() const { return slots.size(); }
     unsigned capacity() const { return maxLimit; }
 private:
     std::vector<uint64_t> slots;
     unsigned maxLimit = 0;
+    size_t rrCursor = 0;
 };
 
 // Called at END of each real client level tick, not from rendered frames.
@@ -110,7 +148,7 @@ private:
     unsigned ticks = 0;
 };
 
-// Pure local playback adapter. Aliases are per logical id, never per category.
+// Pure local playback adapter. Aliases are per (owner, logical id), never shared across owners.
 // The limiter stops before the name is reused, even if native stop is deferred.
 class SoundPlaybackState {
 public:
@@ -121,11 +159,8 @@ public:
     }
     uint64_t play(uint64_t owner, pack::ResourceId const& id, unsigned limit, bool temporaryBase,
         IsPlaying const& playing, StopSound const& stop, std::function<uint64_t(size_t)> const& playAlias) {
-        // No production category is unlimited. Do not pretend a bounded pool can
-        // implement Java's configurable zero/unlimited mode.
-        if (!limit) throw std::invalid_argument("unlimited playback needs a different native adapter");
         SoundKey key{owner, id};
-        auto& pool = pools[id];
+        auto& pool = pools[key];
         limiter.beforePlay(key, limit, playing, [&](auto handle) { stop(handle); pool.release(handle); });
         auto slot = pool.acquire(limit, playing);
         auto handle = playAlias(slot);
@@ -140,7 +175,11 @@ public:
     }
     void cleanup(IsPlaying const& playing, std::function<bool(uint64_t)> const& ownerValid, StopSound const& stop) {
         limiter.cleanup(playing, ownerValid, stop);
-        for (auto& [id, pool] : pools) pool.prune(playing);
+        for (auto it = pools.begin(); it != pools.end();) {
+            it->second.prune(playing);
+            if (!ownerValid(it->first.owner) && !it->second.hasActive()) it = pools.erase(it);
+            else ++it;
+        }
     }
     void clear(StopSound const& stop) {
         limiter.clear(stop); pools.clear(); temporary.clear();
@@ -149,7 +188,7 @@ public:
     size_t trackedCount() const { return limiter.trackedCount(); }
 private:
     SoundLimiter limiter;
-    std::map<pack::ResourceId, SoundAliasPool> pools;
+    std::map<SoundKey, SoundAliasPool> pools;
     TemporarySound temporary;
     uint64_t currentWorld = 0;
     uintptr_t currentEngine = 0;
