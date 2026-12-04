@@ -1,0 +1,205 @@
+# TaCZ-Bedrock C++ API SDK
+
+TaCZ-Bedrock 对外导出的 C++ API（命名空间 `tacz::api`），接口命名与语义对齐 Java 版 TaCZ 1.2.0 (`com.tacz.guns.api`)，事件直接接入 LeviLamina 的 `ll::event::EventBus`。
+
+---
+
+## 1. SDK 目录结构
+
+```text
+TACZ-Bedrock-sdk-windows-x64/
+├── README.md                  # 本文档
+├── include/
+│   └── tacz/api/              # 全部公开头文件（完全自包含）
+└── lib/
+    ├── server/tacz.lib        # 服务端 Mod 链接用导入库
+    └── client/tacz.lib        # 客户端 Mod 链接用导入库
+```
+
+- **版本兼容**：与 LeviLamina 生态一致，同一 MC 大版本内 LL 小版本升级通常向后兼容；跨 MC 大版本时需要随 LL 重新编译。
+- **客户端 / 服务端**：按你的 Mod 目标选择 `lib/client/tacz.lib` 或 `lib/server/tacz.lib`。
+
+---
+
+## 2. 接入方式
+
+### 方式 A：硬依赖附属 Mod（必须安装 TaCZ）
+
+1. 在你的 `manifest.json` 中声明强制依赖：
+
+```json
+{
+  "dependencies": [
+    {
+      "name": "tacz",
+      "version": ">=1.2.0-beta.1"
+    }
+  ]
+}
+```
+
+2. 在 `xmake.lua` 中配置头文件目录和导入库（假设 SDK 解压到 `third_party/tacz-sdk`）：
+
+```lua
+add_includedirs("third_party/tacz-sdk/include")
+if is_config("target_type", "client") then
+    add_linkdirs("third_party/tacz-sdk/lib/client")
+else
+    add_linkdirs("third_party/tacz-sdk/lib/server")
+end
+add_links("tacz")
+```
+
+### 方式 B：软联动 Mod（如 YSM，未安装 TaCZ 也能正常运行）
+
+软联动与硬依赖使用**完全相同的头文件和 `tacz.lib`**，只需三步：
+
+1. 在你的 `manifest.json` 中将 `tacz` 写为可选依赖（确保安装了 TaCZ 时 LeviLamina 会先加载 `tacz.dll`）：
+
+```json
+{
+  "optionalDependencies": [
+    {
+      "name": "tacz"
+    }
+  ]
+}
+```
+
+2. 在 `xmake.lua` 中加上 Windows 延迟加载标志 `/DELAYLOAD:tacz.dll`：
+
+```lua
+add_includedirs("third_party/tacz-sdk/include")
+add_linkdirs("third_party/tacz-sdk/lib/client") -- 或 server
+add_links("tacz")
+add_shflags("/DELAYLOAD:tacz.dll")
+```
+
+3. 运行时先检查 `tacz` 是否已加载，确认存在后再调用任何 `tacz::api::*` 接口：
+
+```cpp
+#include "ll/api/mod/ModManagerRegistry.h"
+#include "tacz/api/TimelessAPI.h"
+#include "tacz/api/entity/IGunOperator.h"
+#include "tacz/api/item/IGun.h"
+
+void updateThirdPersonGunPose(Actor& actor) {
+    if (!ll::mod::ModManagerRegistry::getInstance().hasMod("tacz")) {
+        return; // 未安装 TaCZ，直接跳过，不会触发加载 tacz.dll
+    }
+
+    auto const& held = actor.getCarriedItem();
+    auto gunId = tacz::api::item::IGun::getGunId(held);
+    if (!gunId) return;
+
+    auto index = tacz::api::TimelessAPI::getCommonGunIndex(*gunId);
+    if (!index) return;
+
+    // 枪种："rifle" / "pistol" / "sniper" / "shotgun" / "smg" / "rpg" / "mg"
+    std::string const& gunType = index->type;
+
+    auto op = tacz::api::entity::IGunOperator::fromLivingEntity(actor);
+    float aimProgress   = op.getSynAimingProgress();                // 0.0 ~ 1.0
+    bool  isAiming      = op.getSynIsAiming();
+    bool  isReloading   = op.getSynReloadState().isReloading();
+    auto  shootCooldown = op.getSynShootCoolDown();                 // ms
+    bool  isBolting     = op.getSynIsBolting();
+    float sprintTime    = op.getSynSprintTime();
+}
+```
+
+> 注意：不要把任何 `tacz::api::*` 的调用放在“未检查 `hasMod("tacz")` 就能执行到的路径”里，否则延迟加载器会在缺失 `tacz.dll` 时抛异常。
+
+---
+
+## 3. 常用接口示例
+
+### 3.1 查询枪包索引与配方（`TimelessAPI`）
+
+```cpp
+#include "tacz/api/TimelessAPI.h"
+
+if (auto id = tacz::api::ResourceLocation::parse("tacz:ak47")) {
+    if (auto gun = tacz::api::TimelessAPI::getCommonGunIndex(*id)) {
+        // gun->name, gun->type, gun->rpm, gun->damage, gun->ammoId, gun->ammoAmount ...
+    }
+}
+
+// 遍历全部已加载枪械
+for (auto const& [id, gun] : tacz::api::TimelessAPI::getAllCommonGunIndex()) {
+    // ...
+}
+```
+
+支持的查询：
+- `getCommonGunIndex` / `getAllCommonGunIndex`
+- `getCommonAmmoIndex` / `getAllCommonAmmoIndex`
+- `getCommonAttachmentIndex` / `getAllCommonAttachmentIndex`
+- `getCommonAttachmentVariantIndex` / `getAllCommonAttachmentVariantIndex`
+- `getCommonSlotAdapterIndex` / `getAllCommonSlotAdapterIndex`
+- `getCommonBlockIndex` / `getAllCommonBlockIndex`
+- `getRecipe` / `getAllRecipes`
+
+### 3.2 读写物品 NBT（`IGun` / `IAmmo` / `IAttachment` / `IAmmoBox` / `IBlock`）
+
+```cpp
+#include "tacz/api/item/IGun.h"
+#include "tacz/api/item/IAmmo.h"
+#include "tacz/api/item/IAttachment.h"
+#include "tacz/api/item/IAmmoBox.h"
+
+using namespace tacz::api::item;
+
+if (IGun::isGun(stack)) {
+    int  ammo     = IGun::getCurrentAmmoCount(stack);
+    auto fireMode = IGun::getFireMode(stack);
+    auto scopeId  = IGun::getAttachmentId(stack, AttachmentType::SCOPE);
+    IGun::setCurrentAmmoCount(stack, ammo + 10);
+}
+```
+
+对应的 NBT 键名常量也同步导出在 `include/tacz/api/item/nbt/*ItemDataAccessor.h`。
+
+### 3.3 监听与取消事件（`ll::event::EventBus`）
+
+所有事件直接发布到 LeviLamina 的全局事件总线：
+
+```cpp
+#include "ll/api/event/EventBus.h"
+#include "tacz/api/event/common/GunShootEvent.h"
+#include "tacz/api/event/common/EntityHurtByGunEvent.h"
+
+auto& bus = ll::event::EventBus::getInstance();
+
+// 1. 拦截开火
+bus.emplaceListener<tacz::api::event::common::GunShootEvent>(
+    [](tacz::api::event::common::GunShootEvent& e) {
+        if (shouldBlock(e.getShooter())) {
+            e.setCanceled(true); // 等价于 e.setCancelled(true) / e.cancel()
+        }
+    }
+);
+
+// 2. 修改子弹伤害或取消受击
+bus.emplaceListener<tacz::api::event::common::EntityHurtByGunEvent::Pre>(
+    [](tacz::api::event::common::EntityHurtByGunEvent::Pre& e) {
+        if (e.isHeadShot()) {
+            e.setHeadshotMultiplier(e.getHeadshotMultiplier() * 1.5f);
+        }
+        e.setBaseAmount(e.getBaseAmount() * 0.8f);
+    }
+);
+```
+
+当前已导出的事件列表：
+- `event/common/GunShootEvent.h`（可取消，拉动扳机时触发）
+- `event/common/GunFireEvent.h`（可取消，每发子弹发射前触发）
+- `event/common/GunFirePostEvent.h`（每发子弹发射后触发）
+- `event/common/GunReloadEvent.h`（可取消，开始换弹时触发）
+- `event/common/GunFinishReloadEvent.h`（换弹完成时触发）
+- `event/common/GunFireSelectEvent.h`（可取消，切换开火模式前触发）
+- `event/common/GunDrawEvent.h`（切枪时触发，含前后物品）
+- `event/common/GunMeleeEvent.h`（可取消，枪械近战时触发）
+- `event/common/EntityHurtByGunEvent.h`（`::Pre` 可取消并修改伤害/爆头/倍率/目标/攻击者；`::Post` 结算后触发）
+- `event/common/EntityKillByGunEvent.h`（子弹击杀实体时触发）
+- `event/server/AmmoHitBlockEvent.h`（可取消，子弹命中方块时触发）
