@@ -22,7 +22,12 @@ feature-complete and playable end to end on Bedrock 1.26.60 / LeviLamina
 - Packaging: migrated from `tooth.json` to `lip.toml` (format 4) and switched
   the release archives to `mcmod` layout, so `lip install
   github.com/MRUIAW/TACZ-Bedrock` installs the complete mod (`tacz.dll`,
-  `manifest.json`, `behavior_packs/`, `resource_packs/`) into `mods/tacz/`.
+  `manifest.json`, `behavior_packs/`, `resource_packs/`, `gunpacks/`) into
+  `mods/tacz/`.
+- Packaging: the TaCZ default gun pack (`tacz_default_gun`: 70 guns, 128
+  attachments, 25 ammo types) now ships in `gunpacks/`. Earlier builds only
+  worked because the pack had been copied in by hand; a fresh install had no
+  guns.
 - Packaging: declared [UtilityRenderDistanceExpansion](https://github.com/MRUIAW/UtilityRenderDistanceExpansion)
   `>= 1.1.0 < 2.0.0` as a dependency for both the server and client packages.
 - README rewritten for players and pack authors: features, requirements,

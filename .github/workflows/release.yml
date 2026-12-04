@@ -41,8 +41,9 @@ jobs:
           xmake -w -y
 
       # The modpacker rule only emits the DLL, PDB and manifest.json under
-      # bin/<target name>/. The behavior/resource packs under packs/ are loaded
-      # by LeviLamina from the mod directory, so they must ship in the archive too.
+      # bin/<target name>/. The behavior/resource packs and the bundled default
+      # gun pack under packs/ are loaded by LeviLamina / the mod from the mod
+      # directory, so they must ship in the archive too.
       # The archive root must BE the mod folder (mcmod: manifest.json at the root).
       - name: Assemble mod folder
         shell: pwsh
@@ -50,11 +51,17 @@ jobs:
           $out = Join-Path $PWD 'staging'
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item -Path 'bin/tacz/*' -Destination $out -Recurse -Force
+          # The PDB (275 MB of debug symbols) is only useful to maintainers; keep it out of
+          # the player-facing archive. It stays available as the workflow's build artifact.
+          Remove-Item -Path (Join-Path $out '*.pdb') -Force -ErrorAction SilentlyContinue
           Copy-Item -Path 'packs/behavior_packs' -Destination $out -Recurse -Force
           Copy-Item -Path 'packs/resource_packs' -Destination $out -Recurse -Force
+          Copy-Item -Path 'packs/gunpacks' -Destination $out -Recurse -Force
           Copy-Item -Path 'CHANGELOG.md','LICENSE','README.md' -Destination $out -Force
           if (-not (Test-Path (Join-Path $out 'manifest.json'))) { throw 'manifest.json missing at archive root' }
+          if (-not (Test-Path (Join-Path $out 'gunpacks/tacz_default_gun/gunpack.meta.json'))) { throw 'default gun pack missing' }
           Get-ChildItem $out | Select-Object -ExpandProperty Name
+          "gun pack files: $((Get-ChildItem (Join-Path $out 'gunpacks') -Recurse -File).Count)"
 
       - uses: actions/upload-artifact@v7
         with:

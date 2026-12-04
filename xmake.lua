@@ -140,6 +140,9 @@ target("tacz")
         os.mkdir(outputdir)
         os.cp(path.join(os.projectdir(), "packs", "behavior_packs"), outputdir, {recursive = true})
         os.cp(path.join(os.projectdir(), "packs", "resource_packs"), outputdir, {recursive = true})
+        -- Bundled default gun pack (TaCZ default pack, redistributed as-is). Loaded from
+        -- <mod dir>/gunpacks/ at runtime; users add further packs next to it.
+        os.cp(path.join(os.projectdir(), "packs", "gunpacks"), outputdir, {recursive = true})
     end)
     add_defines(format('TACZ_VERSION="%s"', tacz_version))
     if is_plat("windows") then

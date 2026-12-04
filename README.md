@@ -61,7 +61,7 @@ Both sides must run the same TaCZ-Bedrock version. A server without the mod will
 
 ### Adding gun packs
 
-Put TaCZ gun packs in `mods/tacz/gunpacks/` on the **server** (and on the client, if the pack ships client-side assets such as models or sounds). The default TaCZ gun pack is bundled with the mod.
+The default TaCZ gun pack (`tacz_default_gun`) ships with the mod in `mods/tacz/gunpacks/`. To add more, drop TaCZ gun packs — a folder or a `.zip` — into that same `gunpacks/` folder on the **server** (and on the client too, if the pack ships client-side assets such as models or sounds). Run `/tacz reload` or restart to load them.
 
 ## Building
 
@@ -82,7 +82,7 @@ xmake f -y -p windows -a x64 -m release --target_type=client
 xmake build tacz
 ```
 
-The assembled mod is written to `bin/tacz/`: `tacz.dll`, `manifest.json`, and the `behavior_packs/` and `resource_packs/` folders that LeviLamina loads automatically. Copy that folder to `mods/tacz/` to install it by hand.
+The assembled mod is written to `bin/tacz/`: `tacz.dll`, `manifest.json`, the `behavior_packs/` and `resource_packs/` folders that LeviLamina loads automatically, and `gunpacks/` with the bundled default gun pack. Copy that folder to `mods/tacz/` to install it by hand.
 
 ## Versioning
 
