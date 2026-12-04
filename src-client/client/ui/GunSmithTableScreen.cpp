@@ -1254,9 +1254,7 @@ void consumeCraftResults() {
         if (craftPending && r.sequence == craftSequence) {
             craftPending = false;
             inventorySig.clear(); // force immediate refresh of material counts
-            if (r.success) {
-                refit::sounds::click();
-            } else if (!r.message.empty()) {
+            if (!r.success && !r.message.empty()) {
                 logger().warn("[workbench] craft rejected: {}", r.message);
             }
         }
@@ -1421,7 +1419,7 @@ void render(ll::event::UIRenderEvent& event) {
         }
         bool handled = !click.has_value();
 
-        if (filterBtnRect.contains(click->x, click->y)) {
+        if (!handled && filterBtnRect.contains(click->x, click->y)) {
             refit::sounds::click();
             filterEnabled = !filterEnabled;
             searchFocused = filterEnabled;
@@ -1564,9 +1562,9 @@ void render(ll::event::UIRenderEvent& event) {
         }
 
         if (!handled && !emptyByHand && selectedRecipe && craftBtnRect.contains(click->x, click->y)) {
-            refit::sounds::click();
             if (!craftPending && (player->isCreative() || craftMaterialsOk)
                 && net::WorkbenchCraftRequestPacket::canSendToServer()) {
+                refit::sounds::click();
                 ++craftSequence;
                 craftPending = true;
                 craftSentAt  = Clock::now();

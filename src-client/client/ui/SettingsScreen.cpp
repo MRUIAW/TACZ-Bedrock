@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -45,13 +46,10 @@
 #include "mc/client/input/KeyboardManager.h"
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
-#include "mc/deps/application/AppPlatform.h"
 #include "mc/deps/core/math/Color.h"
 #include "mc/deps/core/math/Vec2.h"
 #include "mc/deps/input/HIDController.h"
 #include "mc/deps/input/MouseAction.h"
-#include "mc/deps/input/RectangleArea.h"
-#include "mc/deps/input/TextBoxSelection.h"
 #include "mc/deps/input/enums/FocusImpact.h"
 #include "mc/locale/I18n.h"
 #include "mc/locale/Localization.h"
@@ -94,7 +92,7 @@ struct Click {
 struct SettingDef {
     int         tab      = -1; // -1 = hotkeys only, 0..8 category index
     bool        isServer = false;
-    enum class Kind { Bool, Int, Double, Keybind, Crosshair } kind = Kind::Bool;
+    enum class Kind { Bool, Int, Double, Keybind, Crosshair, StringList } kind = Kind::Bool;
     std::string id;
     std::string langKey;
     std::string fallbackLabel;
@@ -106,13 +104,15 @@ struct SettingDef {
     std::string defaultKey;
     bool        allowDisable = false;
 
-    std::function<bool(ClientConfig const&, ServerGameplayConfig const&)>        getBool;
-    std::function<void(ClientConfig&, ServerGameplayConfig&, bool)>              setBool;
-    std::function<double(ClientConfig const&, ServerGameplayConfig const&)>      getNum;
-    std::function<void(ClientConfig&, ServerGameplayConfig&, double)>            setNum;
-    std::function<std::string(ClientConfig const&, ServerGameplayConfig const&)> getStr;
-    std::function<void(ClientConfig&, ServerGameplayConfig&, std::string const&)> setStr;
-    std::function<void(ClientConfig&, ServerGameplayConfig&)>                    resetDefault;
+    std::function<bool(ClientConfig const&, ServerGameplayConfig const&)>                                getBool;
+    std::function<void(ClientConfig&, ServerGameplayConfig&, bool)>                                      setBool;
+    std::function<double(ClientConfig const&, ServerGameplayConfig const&)>                              getNum;
+    std::function<void(ClientConfig&, ServerGameplayConfig&, double)>                                    setNum;
+    std::function<std::string(ClientConfig const&, ServerGameplayConfig const&)>                         getStr;
+    std::function<void(ClientConfig&, ServerGameplayConfig&, std::string const&)>                        setStr;
+    std::function<std::vector<std::string>(ClientConfig const&, ServerGameplayConfig const&)>            getList;
+    std::function<void(ClientConfig&, ServerGameplayConfig&, std::vector<std::string> const&)>           setList;
+    std::function<void(ClientConfig&, ServerGameplayConfig&)>                                            resetDefault;
 };
 
 struct CategoryDef {
@@ -341,6 +341,30 @@ SettingDef clientKeyRow(
     return r;
 }
 
+SettingDef serverStringListRow(
+    int                           tab,
+    std::string                   id,
+    std::string                   langKey,
+    std::string                   fallbackLabel,
+    std::string                   fallbackDesc,
+    std::vector<std::string> ServerGameplayConfig::* member
+) {
+    SettingDef r;
+    r.tab           = tab;
+    r.isServer      = true;
+    r.kind          = SettingDef::Kind::StringList;
+    r.id            = std::move(id);
+    r.langKey       = std::move(langKey);
+    r.fallbackLabel = std::move(fallbackLabel);
+    r.fallbackDesc  = std::move(fallbackDesc);
+    r.getList       = [member](ClientConfig const&, ServerGameplayConfig const& s) { return s.*member; };
+    r.setList       = [member](ClientConfig&, ServerGameplayConfig& s, std::vector<std::string> const& list) {
+        s.*member = list;
+    };
+    r.resetDefault = [member](ClientConfig&, ServerGameplayConfig& s) { s.*member = ServerGameplayConfig{}.*member; };
+    return r;
+}
+
 std::vector<SettingDef> const& allDefs() {
     static std::vector<SettingDef> const rows = [] {
         constexpr int           kIntMax = std::numeric_limits<int>::max();
@@ -429,12 +453,15 @@ std::vector<SettingDef> const& allDefs() {
         v.push_back(serverBoolRow(6, "explosive_ammo_fire", "config.tacz.common.ammo.explosive_ammo_fire", "爆炸弹药引燃方块", "警告：如果开启，那么具有爆炸性的弹药会使周围环境着火", &ServerGameplayConfig::explosiveAmmoFire));
         v.push_back(serverBoolRow(6, "explosive_ammo_knock_back", "config.tacz.common.ammo.explosive_ammo_knock_back", "爆炸弹药击退", "具有爆炸属性的弹药可以施加击退效果", &ServerGameplayConfig::explosiveAmmoKnockBack));
         v.push_back(serverIntRow(6, "explosive_ammo_visible_distance", "config.tacz.common.ammo.explosive_ammo_visible_distance", "爆炸弹药可见距离", "可以看到爆炸物的距离（比如 RPG-7 火箭弹）", &ServerGameplayConfig::explosiveAmmoVisibleDistance, 0, 1024, 8));
+        v.push_back(serverStringListRow(6, "pass_through_blocks", "config.tacz.common.ammo.pass_through_blocks", "穿透方块", "子弹可以穿过的方块 ID 或标签列表（如 #minecraft:leaves）。", &ServerGameplayConfig::passThroughBlocks));
         v.push_back(serverBoolRow(6, "destroy_glass", "config.tacz.common.ammo.destroy_glass", "破坏玻璃", "允许子弹摧毁可破坏方块列表中的方块，不产生掉落物。", &ServerGameplayConfig::destroyGlass));
+        v.push_back(serverStringListRow(6, "destroy_blocks", "config.tacz.common.ammo.destroy_blocks", "可破坏方块列表", "开启“破坏玻璃”时子弹可直接击碎的方块 ID 或标签列表（受硬度阈值限制）。", &ServerGameplayConfig::destroyBlocks));
         v.push_back(serverDoubleRow(6, "destroy_block_hardness_threshold", "config.tacz.common.ammo.destroy_block_hardness_threshold", "方块破坏硬度阈值", "子弹直接破坏方块的最大硬度。", &ServerGameplayConfig::destroyBlockHardnessThreshold, 0.0, 1000.0, 0.5, 2));
         v.push_back(serverBoolRow(6, "ignite_block", "config.tacz.common.ammo.ignite_block", "引燃方块", "燃烧弹是否可以引燃方块", &ServerGameplayConfig::igniteBlock));
         v.push_back(serverBoolRow(6, "ignite_entity", "config.tacz.common.ammo.ignite_entity", "引燃实体", "燃烧弹是否可以引燃实体", &ServerGameplayConfig::igniteEntity));
         v.push_back(serverBoolRow(6, "ignore_team_friendly_fire", "config.tacz.common.ammo.ignore_team_friendly_fire", "子弹穿过队伍友军", "队伍关闭友伤时，子弹穿过同队成员且不消耗穿透次数。", &ServerGameplayConfig::ignoreTeamFriendlyFire));
         v.push_back(serverBoolRow(6, "enable_bullet_damage_ignore_list", "config.tacz.common.ammo.enable_bullet_damage_ignore_list", "启用子弹伤害免疫实体列表", "开启后，子弹穿过列表中的实体且不消耗穿透次数。", &ServerGameplayConfig::enableBulletDamageIgnoreList));
+        v.push_back(serverStringListRow(6, "bullet_damage_ignore_list", "config.tacz.common.ammo.bullet_damage_ignore_list", "子弹伤害免疫实体列表", "开启“启用子弹伤害免疫实体列表”后，子弹穿过且不造成伤害的实体 ID 列表。", &ServerGameplayConfig::bulletDamageIgnoreList));
         v.push_back(serverDoubleRow(6, "global_speed_modifier", "config.tacz.common.ammo.global_speed_modifier", "全局弹速修正", "全局弹速修正系数，所有弹药的弹速都将乘以此系数", &ServerGameplayConfig::globalBulletSpeedModifier, 0.01, 20.0, 0.1, 2));
 
         // Tab 7: Server - Other (Java OtherClothConfig.java exact order)
@@ -479,11 +506,52 @@ std::vector<SettingDef> const& allDefs() {
 }
 
 struct DisplayRow {
+    enum class RowKind : uint8_t { Section, Setting, ListItem, ListAdd };
+    RowKind     rowKind   = RowKind::Setting;
     bool        isSection = false;
     int         defIndex  = -1;
     int         tab       = 0;
+    int         listIndex = -1;
     std::string sectionTitle;
 };
+
+struct ListItemGeom {
+    float barX = 0.f;
+    float idxX = 0.f;
+    float boxX = 0.f;
+    float boxW = 0.f;
+    float delX = 0.f;
+    float delW = 16.f;
+};
+
+ListItemGeom listItemGeometry(SettingsTableLayout const& t) {
+    ListItemGeom g;
+    g.barX = t.nameX + 3.f;
+    g.idxX = t.nameX + 8.f;
+    g.delW = 16.f;
+    g.delX = t.keyX + t.keyWidth - g.delW;
+    g.boxX = g.idxX + 20.f;
+    g.boxW = std::max(40.f, g.delX - 4.f - g.boxX);
+    return g;
+}
+
+struct ListAddGeom {
+    float barX = 0.f;
+    float addX = 0.f;
+    float addW = 58.f;
+    float defX = 0.f;
+    float defW = 50.f;
+};
+
+ListAddGeom listAddGeometry(SettingsTableLayout const& t) {
+    ListAddGeom g;
+    g.barX = t.nameX + 3.f;
+    g.addX = t.nameX + 8.f;
+    g.addW = 58.f;
+    g.defX = g.addX + g.addW + 6.f;
+    g.defW = 50.f;
+    return g;
+}
 
 struct WheelMsg {
     float x         = 0.f;
@@ -518,12 +586,19 @@ bool                 keyboardTip   = false;
 glm::vec2            tipPointer{-1.f, -1.f};
 SettingsTableLayout  displayedLayout;
 
-int                  editingNumberRow = -1;
-NumberInput          numberInput;
-bool                 numberDirty = false;
-int                  captureDefIdx = -1;
-int                  captureVisRow = -1;
-bool                 resetArmed    = false;
+int                     editingNumberRow = -1;
+NumberInput             numberInput;
+bool                    numberDirty = false;
+int                     captureDefIdx = -1;
+int                     captureVisRow = -1;
+bool                    resetArmed    = false;
+std::unordered_set<int> expandedListDefs;
+int                     editingListDefIdx  = -1;
+int                     editingListItemIdx = -1;
+int                     editingListVisRow  = -1;
+TextEdit                listItemEdit;
+std::string             listItemOriginal;
+bool                    listItemIsNew = false;
 
 std::vector<DisplayRow>  visibleRows;
 int                      helpDescRow   = -1;
@@ -547,15 +622,10 @@ std::optional<HeldScroll> heldScroll;
 std::vector<int>  uiHeldKeys;
 std::atomic<bool> openQueued{false};
 
-HIDController* observedHid          = nullptr;
-bool           textKeyboardOwned    = false;
-bool           textKeyboardNumber   = false;
-bool           backendAuthoritative = false;
-bool           imeDiagLogged        = false;
-std::string    lastBackendText;
-RectangleArea  lastImeBox{0.f, 0.f, 0.f, 0.f};
-Vec2           lastImeCaret{0.f, 0.f};
-bool           lastImePosValid = false;
+HIDController* observedHid        = nullptr;
+bool           textKeyboardOwned  = false;
+bool           textKeyboardNumber = false;
+int            textKeyboardRow    = -1;
 
 std::array<ll::event::ListenerPtr, 4> listeners;
 bool                                  textHooked       = false;
@@ -661,28 +731,11 @@ void setStatusInfo(std::string text) {
 
 void clearStatus() { footerStatus.clear(); }
 
-void pushTextToBackend(std::string const& text, size_t caretByte, bool allSelected) {
-    lastBackendText = text;
-    if (auto app = ll::service::getAppPlatform()) {
-        app->setTextBoxBackend(text);
-        int const caretU16 = model::settings_ui::utf8::utf16Length(
-            std::string_view(text).substr(0, std::min(caretByte, text.size()))
-        );
-        app->setCaretPosition(caretU16);
-        if (allSelected) {
-            app->setTextBoxSelection(TextBoxSelection{0, model::settings_ui::utf8::utf16Length(text), true});
-        }
-    }
-}
-
-void releaseTextKeyboard(ScreenView* view = nullptr) {
-    if (view) view->mShouldShowKeyboard = false;
-    lastImePosValid      = false;
-    backendAuthoritative = false;
-    lastBackendText.clear();
+void releaseTextKeyboard() {
     if (!textKeyboardOwned) return;
     textKeyboardOwned  = false;
     textKeyboardNumber = false;
+    textKeyboardRow    = -1;
     if (client) {
         auto& km = client->getKeyboardManager();
         km.disableKeyboard();
@@ -690,64 +743,39 @@ void releaseTextKeyboard(ScreenView* view = nullptr) {
     }
 }
 
-void syncTextKeyboard(
-    ScreenView& view,
-    float       boxX,
-    float       boxY,
-    float       boxW,
-    float       boxH,
-    float       caretOffsetX
-) {
-    bool const wanted = !closing && captureDefIdx < 0 && (searchFocused || editingNumberRow >= 0);
+void syncTextKeyboard(float x, float y) {
+    x *= screenScale;
+    y *= screenScale;
+    bool const wanted = !closing && captureDefIdx < 0
+                     && (searchFocused || editingNumberRow >= 0 || editingListDefIdx >= 0);
     bool const number = (editingNumberRow >= 0);
-    view.mShouldShowKeyboard = wanted;
-    if (textKeyboardOwned && (!wanted || number != textKeyboardNumber)) {
-        releaseTextKeyboard(&view);
+    int const  rowKey = number ? editingNumberRow
+                               : (editingListDefIdx >= 0 ? (10000 + editingListVisRow) : -1);
+    if (textKeyboardOwned && (!wanted || number != textKeyboardNumber || rowKey != textKeyboardRow)) {
+        releaseTextKeyboard();
     }
-    if (!wanted || !client) return;
+    if (!wanted || textKeyboardOwned || !client) return;
 
-    float const guiX      = boxX * screenScale;
-    float const guiY      = boxY * screenScale;
-    float const guiW      = boxW * screenScale;
-    float const guiH      = boxH * screenScale;
-    float const caretXGui = (boxX + std::clamp(caretOffsetX, 0.f, std::max(0.f, boxW))) * screenScale;
-
-    auto&      km         = client->getKeyboardManager();
-    bool const needEnable = !textKeyboardOwned || !km.isKeyboardEnabled();
-    if (needEnable) {
-        if (!textKeyboardOwned && !km.tryClaimKeyboardOwnership()) return;
-        std::string const& initial       = number ? numberInput.value() : searchQuery.value();
-        size_t const       initialCaret  = number ? numberInput.caret : searchQuery.caret;
-        bool const         initialAllSel = number ? numberInput.allSelected : searchQuery.allSelected;
-        bool const         ok = km.tryEnableKeyboard(initial, number ? 24 : 64, false, number, false, Vec2{guiX, guiY}, guiH);
-        if (!ok) {
-            if (!textKeyboardOwned) km.releaseKeyboardOwnership();
-            return;
-        }
-        textKeyboardOwned    = true;
-        textKeyboardNumber   = number;
-        backendAuthoritative = false;
-        imeDiagLogged        = false;
-        lastImePosValid      = false;
-        pushTextToBackend(initial, initialCaret, initialAllSel);
-        logger().info("[settings-ime] tryEnableKeyboard ok=1 number={} initLen={}", number, initial.size());
+    auto& keyboard = client->getKeyboardManager();
+    if (!keyboard.tryClaimKeyboardOwnership()) return;
+    // Match amatouhake/Lamium: empty initial buffer, limitInput=true, numbersOnly=false,
+    // isMultiline=false, position=Vec2{x, y}, controlHeight=20.0f. We own text and selection;
+    // native keyboard supplies UTF-8/IME events (with 0x08 composition rewrites) via $handleTextChar.
+    bool const enabled = keyboard.tryEnableKeyboard({}, number ? 24 : 128, true, false, false, Vec2{x, y}, 20.0f);
+    if (!enabled) {
+        keyboard.releaseKeyboardOwnership();
+        return;
     }
-
-    RectangleArea rect{guiX, guiX + guiW, guiY, guiY + guiH};
-    Vec2 const    caretPos{caretXGui, guiY};
-    if (!lastImePosValid || std::abs(rect._x0 - lastImeBox._x0) > 0.5f || std::abs(rect._y0 - lastImeBox._y0) > 0.5f
-        || std::abs(caretPos.x - lastImeCaret.x) > 0.5f || std::abs(caretPos.y - lastImeCaret.y) > 0.5f) {
-        km.updateTextEditBoxPosition(rect, caretPos, Vec2{1.f, guiH});
-        lastImeBox      = rect;
-        lastImeCaret    = caretPos;
-        lastImePosValid = true;
-    }
+    textKeyboardOwned  = true;
+    textKeyboardNumber = number;
+    textKeyboardRow    = rowKey;
 }
 
 std::optional<char> mapFallbackAscii(int keyCode, bool shift) {
     if (keyCode >= 'A' && keyCode <= 'Z') {
         return static_cast<char>(shift ? keyCode : (keyCode - 'A' + 'a'));
     }
+    if (keyCode == '3' && shift) return '#';
     if (keyCode >= '0' && keyCode <= '9' && !shift) {
         return static_cast<char>(keyCode);
     }
@@ -755,6 +783,9 @@ std::optional<char> mapFallbackAscii(int keyCode, bool shift) {
         return static_cast<char>('0' + (keyCode - VK_NUMPAD0));
     }
     if (keyCode == VK_SPACE) return ' ';
+    if (keyCode == VK_OEM_1) return shift ? ':' : ';';
+    if (keyCode == VK_OEM_2 && !shift) return '/';
+    if (keyCode == VK_OEM_PLUS) return shift ? '+' : '=';
     if (keyCode == VK_OEM_MINUS) return shift ? '_' : '-';
     if (keyCode == VK_OEM_PERIOD || keyCode == VK_DECIMAL) return '.';
     return std::nullopt;
@@ -840,15 +871,30 @@ std::vector<int> conflictingDefIndices(int defIdx) {
 }
 
 void rebuildVisibleRows(pack::GunPackRegistry const& packs, std::string const& locale, bool keepSelection) {
-    int prevDef = -1;
+    int prevDef                              = -1;
+    DisplayRow::RowKind prevRowKind          = DisplayRow::RowKind::Setting;
+    int                 prevListIdx          = -1;
     if (keepSelection && selectedRow >= 0 && selectedRow < static_cast<int>(visibleRows.size())) {
-        prevDef = visibleRows[static_cast<size_t>(selectedRow)].defIndex;
+        prevDef     = visibleRows[static_cast<size_t>(selectedRow)].defIndex;
+        prevRowKind = visibleRows[static_cast<size_t>(selectedRow)].rowKind;
+        prevListIdx = visibleRows[static_cast<size_t>(selectedRow)].listIndex;
     }
 
     auto const& defs     = allDefs();
     bool const  hotkeys  = (activeNav == NavHotkeys);
     bool const  filtering = !searchQuery.empty();
     visibleRows.clear();
+
+    auto appendSettingWithChildren = [&](int i, int tab, SettingDef const& def) {
+        visibleRows.push_back({DisplayRow::RowKind::Setting, false, i, tab, -1, {}});
+        if (def.kind == SettingDef::Kind::StringList && expandedListDefs.count(i) && def.getList) {
+            auto const items = def.getList(editingClient, editingServer);
+            for (int idx = 0; idx < static_cast<int>(items.size()); ++idx) {
+                visibleRows.push_back({DisplayRow::RowKind::ListItem, false, i, tab, idx, {}});
+            }
+            visibleRows.push_back({DisplayRow::RowKind::ListAdd, false, i, tab, -1, {}});
+        }
+    };
 
     if (hotkeys) {
         for (int i = 0; i < static_cast<int>(defs.size()); ++i) {
@@ -864,7 +910,7 @@ void rebuildVisibleRows(pack::GunPackRegistry const& packs, std::string const& l
                     continue;
                 }
             }
-            visibleRows.push_back({false, i, 0, {}});
+            visibleRows.push_back({DisplayRow::RowKind::Setting, false, i, 0, -1, {}});
         }
     } else if (filtering || activeNav == NavAll) {
         int lastTab = -2;
@@ -877,28 +923,52 @@ void rebuildVisibleRows(pack::GunPackRegistry const& packs, std::string const& l
                 if (def.kind == SettingDef::Kind::Keybind && def.getStr) {
                     key = def.getStr(editingClient, editingServer);
                 }
+                bool listHit = false;
+                if (def.kind == SettingDef::Kind::StringList && def.getList) {
+                    for (auto const& item : def.getList(editingClient, editingServer)) {
+                        if (containsCaseInsensitive(item, searchQuery.value())) {
+                            listHit = true;
+                            break;
+                        }
+                    }
+                }
                 if (!containsCaseInsensitive(lbl, searchQuery.value())
                     && !containsCaseInsensitive(def.id, searchQuery.value())
                     && !containsCaseInsensitive(dsc, searchQuery.value())
+                    && !listHit
                     && (key.empty() || !containsCaseInsensitive(key, searchQuery.value()))) {
                     continue;
                 }
-                visibleRows.push_back({false, i, def.tab, {}});
+                appendSettingWithChildren(i, def.tab, def);
                 continue;
             }
             if (def.tab < 0) continue;
             if (def.tab != lastTab) {
                 lastTab         = def.tab;
                 auto const& cat = Categories[static_cast<size_t>(def.tab)];
-                visibleRows.push_back({true, -1, def.tab, resolveLang(packs, locale, cat.langKey, cat.label)});
+                visibleRows.push_back(
+                    {DisplayRow::RowKind::Section, true, -1, def.tab, -1, resolveLang(packs, locale, cat.langKey, cat.label)}
+                );
             }
-            visibleRows.push_back({false, i, def.tab, {}});
+            appendSettingWithChildren(i, def.tab, def);
         }
     } else {
         int const wantTab = activeNav - NavFirstCat;
         for (int i = 0; i < static_cast<int>(defs.size()); ++i) {
             if (defs[static_cast<size_t>(i)].tab == wantTab) {
-                visibleRows.push_back({false, i, wantTab, {}});
+                appendSettingWithChildren(i, wantTab, defs[static_cast<size_t>(i)]);
+            }
+        }
+    }
+
+    if (editingListDefIdx >= 0) {
+        editingListVisRow = -1;
+        for (int i = 0; i < static_cast<int>(visibleRows.size()); ++i) {
+            if (visibleRows[static_cast<size_t>(i)].rowKind == DisplayRow::RowKind::ListItem
+                && visibleRows[static_cast<size_t>(i)].defIndex == editingListDefIdx
+                && visibleRows[static_cast<size_t>(i)].listIndex == editingListItemIdx) {
+                editingListVisRow = i;
+                break;
             }
         }
     }
@@ -906,9 +976,18 @@ void rebuildVisibleRows(pack::GunPackRegistry const& packs, std::string const& l
     selectedRow = -1;
     if (prevDef >= 0) {
         for (int i = 0; i < static_cast<int>(visibleRows.size()); ++i) {
-            if (visibleRows[static_cast<size_t>(i)].defIndex == prevDef) {
+            auto const& r = visibleRows[static_cast<size_t>(i)];
+            if (r.defIndex == prevDef && r.rowKind == prevRowKind && r.listIndex == prevListIdx) {
                 selectedRow = i;
                 break;
+            }
+        }
+        if (selectedRow < 0) {
+            for (int i = 0; i < static_cast<int>(visibleRows.size()); ++i) {
+                if (visibleRows[static_cast<size_t>(i)].defIndex == prevDef) {
+                    selectedRow = i;
+                    break;
+                }
             }
         }
     }
@@ -921,101 +1000,6 @@ void rebuildVisibleRows(pack::GunPackRegistry const& packs, std::string const& l
         }
     }
     listFirst = SettingsTableLayout::clampFirst(listFirst, static_cast<int>(visibleRows.size()), displayedLayout.visible);
-}
-
-bool syncFromBackendIfChanged(
-    ScreenView*                  view,
-    pack::GunPackRegistry const* packs,
-    std::string const*           locale
-) {
-    if (!textKeyboardOwned || captureDefIdx >= 0 || (!searchFocused && editingNumberRow < 0)) {
-        return false;
-    }
-
-    std::optional<std::string> queuedText;
-    if (view) {
-        while (!view->mQueuedTextChange->empty()) {
-            queuedText = std::move(view->mQueuedTextChange->front());
-            view->mQueuedTextChange->pop();
-        }
-    }
-
-    auto        app     = ll::service::getAppPlatform();
-    std::string backend = app ? app->getTextBoxBackend() : std::string{};
-    if (!app) {
-        if (!queuedText) return false;
-        backend = *queuedText;
-    } else if (backend == lastBackendText && queuedText && *queuedText != lastBackendText) {
-        backend = *queuedText;
-    }
-
-    if (backend == lastBackendText) return false;
-
-    backendAuthoritative = true;
-    lastBackendText      = backend;
-    int const caretU16   = app ? app->getCaretPosition() : model::settings_ui::utf8::utf16Length(backend);
-
-    if (!imeDiagLogged) {
-        imeDiagLogged = true;
-        logger().info(
-            "[settings-ime] backend-sync active len={} composing={}",
-            backend.size(),
-            observedHid ? observedHid->mIsComposing : false
-        );
-    }
-
-    if (editingNumberRow >= 0 && editingNumberRow < static_cast<int>(visibleRows.size())) {
-        int const  defIdx   = visibleRows[static_cast<size_t>(editingNumberRow)].defIndex;
-        bool const allowNeg = defIdx >= 0 && allDefs()[static_cast<size_t>(defIdx)].minVal < 0.0;
-        size_t const rawCaretByte = model::settings_ui::utf8::byteOffsetForUtf16Index(backend, caretU16);
-        std::string  filtered;
-        filtered.reserve(std::min<size_t>(backend.size(), 24));
-        size_t filteredCaret = 0;
-        bool   hasDot        = false;
-        for (size_t j = 0; j < backend.size() && filtered.size() < 24; ++j) {
-            if (j == rawCaretByte) filteredCaret = filtered.size();
-            char const ch   = backend[j];
-            bool       keep = false;
-            if (ch >= '0' && ch <= '9') {
-                keep = true;
-            } else if (ch == '.' && !numberInput.integerOnly && !hasDot) {
-                keep   = true;
-                hasDot = true;
-            } else if (ch == '-' && allowNeg && filtered.empty()) {
-                keep = true;
-            }
-            if (keep) filtered.push_back(ch);
-        }
-        if (rawCaretByte >= backend.size()) filteredCaret = filtered.size();
-
-        numberInput.text        = filtered;
-        numberInput.caret       = filteredCaret;
-        numberInput.allSelected = false;
-        numberDirty             = true;
-        if (filtered != backend) {
-            pushTextToBackend(filtered, numberInput.caret, false);
-        }
-        return true;
-    }
-
-    if (searchFocused) {
-        std::string cleaned = model::settings_ui::utf8::sanitizeAndTruncate(backend, 64);
-        searchQuery.text    = cleaned;
-        searchQuery.caret   = model::settings_ui::utf8::byteOffsetForUtf16Index(searchQuery.text, caretU16);
-        searchQuery.allSelected = false;
-        listFirst               = 0;
-        if (packs && locale) {
-            rebuildVisibleRows(*packs, *locale, false);
-        } else if (auto packsPtr = TaczMod::getInstance().gunPacksSnapshot()) {
-            auto const curLocale = getI18n().getCurrentLanguage()->getFullLanguageCode();
-            rebuildVisibleRows(*packsPtr, curLocale, false);
-        }
-        if (cleaned != backend) {
-            pushTextToBackend(cleaned, searchQuery.caret, false);
-        }
-        return true;
-    }
-    return false;
 }
 
 int nextSelectableRow(int from, int step) {
@@ -1129,28 +1113,177 @@ void applyNumberEdit(bool clampOnFinish) {
     }
 }
 
-void finishNumberEdit(ScreenView* view = nullptr) {
+void finishNumberEdit() {
     if (editingNumberRow < 0) return;
     applyNumberEdit(true);
     editingNumberRow = -1;
     numberDirty      = false;
     clearStatus();
-    releaseTextKeyboard(view);
+    releaseTextKeyboard();
 }
 
-void cancelNumberEdit(ScreenView* view = nullptr) {
+void cancelNumberEdit() {
     if (editingNumberRow < 0) return;
     numberInput.restore();
     applyNumberEdit(true);
     editingNumberRow = -1;
     numberDirty      = false;
     clearStatus();
-    releaseTextKeyboard(view);
+    releaseTextKeyboard();
 }
 
 void cancelKeyCapture() {
     captureDefIdx = -1;
     captureVisRow = -1;
+    clearStatus();
+}
+
+void clearListItemEditState() {
+    editingListDefIdx  = -1;
+    editingListItemIdx = -1;
+    editingListVisRow  = -1;
+    listItemEdit.clear();
+    listItemOriginal.clear();
+    listItemIsNew = false;
+}
+
+void beginListItemEdit(int defIdx, int itemIdx, int visRow, bool isNew) {
+    auto const& defs = allDefs();
+    if (defIdx < 0 || defIdx >= static_cast<int>(defs.size())) return;
+    auto const& def = defs[static_cast<size_t>(defIdx)];
+    if (def.kind != SettingDef::Kind::StringList || !def.getList) return;
+    if (def.isServer && !config::clientCanEditServerConfig()) {
+        setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+        return;
+    }
+    auto const items = def.getList(editingClient, editingServer);
+    if (itemIdx < 0 || itemIdx >= static_cast<int>(items.size())) return;
+    editingListDefIdx  = defIdx;
+    editingListItemIdx = itemIdx;
+    editingListVisRow  = visRow;
+    listItemOriginal   = items[static_cast<size_t>(itemIdx)];
+    listItemIsNew      = isNew;
+    listItemEdit.set(listItemOriginal);
+    clearStatus();
+}
+
+void finishListItemEdit(pack::GunPackRegistry const* packs, std::string const* locale) {
+    if (editingListDefIdx < 0) return;
+    int const         defIdx  = editingListDefIdx;
+    int const         itemIdx = editingListItemIdx;
+    std::string const trimmed = model::settings_ui::trimListToken(listItemEdit.value());
+    clearListItemEditState();
+    releaseTextKeyboard();
+
+    auto const& defs = allDefs();
+    if (defIdx >= 0 && defIdx < static_cast<int>(defs.size())) {
+        auto const& def = defs[static_cast<size_t>(defIdx)];
+        if (def.kind == SettingDef::Kind::StringList && def.getList && def.setList
+            && !(def.isServer && !config::clientCanEditServerConfig())) {
+            auto items = def.getList(editingClient, editingServer);
+            if (itemIdx >= 0 && itemIdx < static_cast<int>(items.size())) {
+                bool changed = false;
+                if (trimmed.empty()) {
+                    items.erase(items.begin() + itemIdx);
+                    changed = true;
+                } else if (items[static_cast<size_t>(itemIdx)] != trimmed) {
+                    items[static_cast<size_t>(itemIdx)] = trimmed;
+                    changed                             = true;
+                }
+                if (changed) {
+                    def.setList(editingClient, editingServer, items);
+                    commitDef(def);
+                }
+            }
+        }
+    }
+    if (packs && locale) {
+        rebuildVisibleRows(*packs, *locale, true);
+    }
+}
+
+void cancelListItemEdit(pack::GunPackRegistry const* packs, std::string const* locale) {
+    if (editingListDefIdx < 0) return;
+    int const  defIdx  = editingListDefIdx;
+    int const  itemIdx = editingListItemIdx;
+    bool const wasNew  = listItemIsNew;
+    clearListItemEditState();
+    releaseTextKeyboard();
+
+    if (wasNew) {
+        auto const& defs = allDefs();
+        if (defIdx >= 0 && defIdx < static_cast<int>(defs.size())) {
+            auto const& def = defs[static_cast<size_t>(defIdx)];
+            if (def.kind == SettingDef::Kind::StringList && def.getList && def.setList) {
+                auto items = def.getList(editingClient, editingServer);
+                if (itemIdx >= 0 && itemIdx < static_cast<int>(items.size())) {
+                    items.erase(items.begin() + itemIdx);
+                    def.setList(editingClient, editingServer, items);
+                }
+            }
+        }
+    }
+    if (packs && locale) {
+        rebuildVisibleRows(*packs, *locale, true);
+    }
+}
+
+void deleteListItem(
+    int                          defIdx,
+    int                          itemIdx,
+    pack::GunPackRegistry const& packs,
+    std::string const&           locale
+) {
+    auto const& defs = allDefs();
+    if (defIdx < 0 || defIdx >= static_cast<int>(defs.size())) return;
+    auto const& def = defs[static_cast<size_t>(defIdx)];
+    if (def.isServer && !config::clientCanEditServerConfig()) {
+        setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+        return;
+    }
+    if (editingListDefIdx == defIdx && editingListItemIdx == itemIdx) {
+        clearListItemEditState();
+        releaseTextKeyboard();
+    } else if (editingListDefIdx == defIdx && editingListItemIdx > itemIdx) {
+        --editingListItemIdx;
+    }
+    if (def.kind == SettingDef::Kind::StringList && def.getList && def.setList) {
+        auto items = def.getList(editingClient, editingServer);
+        if (itemIdx >= 0 && itemIdx < static_cast<int>(items.size())) {
+            items.erase(items.begin() + itemIdx);
+            def.setList(editingClient, editingServer, items);
+            commitDef(def);
+        }
+    }
+    rebuildVisibleRows(packs, locale, true);
+}
+
+void addAndEditListItem(int defIdx, pack::GunPackRegistry const& packs, std::string const& locale) {
+    auto const& defs = allDefs();
+    if (defIdx < 0 || defIdx >= static_cast<int>(defs.size())) return;
+    auto const& def = defs[static_cast<size_t>(defIdx)];
+    if (def.isServer && !config::clientCanEditServerConfig()) {
+        setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+        return;
+    }
+    if (def.kind != SettingDef::Kind::StringList || !def.getList || !def.setList) return;
+    finishListItemEdit(&packs, &locale);
+    expandedListDefs.insert(defIdx);
+    auto items = def.getList(editingClient, editingServer);
+    int const newIdx = static_cast<int>(items.size());
+    items.emplace_back();
+    def.setList(editingClient, editingServer, items);
+    editingListDefIdx  = defIdx;
+    editingListItemIdx = newIdx;
+    editingListVisRow  = -1;
+    listItemOriginal.clear();
+    listItemIsNew = true;
+    listItemEdit.clear();
+    rebuildVisibleRows(packs, locale, false);
+    if (editingListVisRow >= 0) {
+        selectedRow = editingListVisRow;
+        listFirst   = SettingsTableLayout::reveal(listFirst, selectedRow, displayedLayout.visible);
+    }
     clearStatus();
 }
 
@@ -1169,6 +1302,8 @@ ResetScope currentResetScope() {
 }
 
 void applyReset(ResetScope scope) {
+    clearListItemEditState();
+    releaseTextKeyboard();
     bool const canSrv = config::clientCanEditServerConfig();
     bool changedClient = false;
     bool changedServer = false;
@@ -1224,6 +1359,8 @@ void clearState() {
     captureDefIdx    = -1;
     captureVisRow    = -1;
     resetArmed       = false;
+    expandedListDefs.clear();
+    clearListItemEditState();
     helpDescRow      = -1;
     helpText.clear();
     helpWrapWidth = -1.f;
@@ -1246,11 +1383,12 @@ void onModalPopped() {
     clearState();
 }
 
-void closeModal(ScreenView* view = nullptr) {
+void closeModal() {
     resetArmed = false;
     cancelKeyCapture();
-    finishNumberEdit(view);
-    releaseTextKeyboard(view);
+    finishNumberEdit();
+    finishListItemEdit(nullptr, nullptr);
+    releaseTextKeyboard();
     if (ownsTop()) {
         closing = true;
         modal::scheduleClose(*client, scene.get());
@@ -1260,8 +1398,7 @@ void closeModal(ScreenView* view = nullptr) {
 void selectNavTab(
     int                          navIdx,
     pack::GunPackRegistry const& packs,
-    std::string const&           locale,
-    ScreenView*                  view = nullptr
+    std::string const&           locale
 ) {
     if (navIdx == NavPackFolder) {
         refit::sounds::click();
@@ -1270,11 +1407,12 @@ void selectNavTab(
     }
     if (navIdx < 0 || navIdx >= NavHotkeys + 1) return;
     refit::sounds::click();
-    finishNumberEdit(view);
+    finishNumberEdit();
+    finishListItemEdit(nullptr, nullptr);
     cancelKeyCapture();
     resetArmed    = false;
     searchFocused = false;
-    releaseTextKeyboard(view);
+    releaseTextKeyboard();
     searchQuery.clear();
     activeNav = navIdx;
     listFirst = 0;
@@ -1312,6 +1450,9 @@ std::string buildDescription(
              );
     } else if (def.kind == SettingDef::Kind::Keybind) {
         out += "\n默认快捷键: " + def.defaultKey + (def.allowDisable ? "（支持清除/禁用）" : "");
+    } else if (def.kind == SettingDef::Kind::StringList && def.getList) {
+        auto const items = def.getList(editingClient, editingServer);
+        out += "\n当前条目 (" + std::to_string(items.size()) + "): " + model::settings_ui::formatListSummary(items);
     }
     if (def.isServer) {
         out += canEditServer ? " | [服务器配置: 管理员实时同步]" : " | [服务器配置: 仅管理员可修改]";
@@ -1324,10 +1465,21 @@ std::string buildHintLine(int visRow) {
     if (captureDefIdx >= 0) return "按键录制中：按下新按键（支持 Ctrl/Alt/Shift），Esc 取消，Delete 清除/还原";
     if (searchFocused) return "输入关键词筛选设置项 | Esc 退出搜索 | Down 选中第一项";
     if (editingNumberRow >= 0) return "输入数字后按 Enter 确认，或 Esc 还原原值";
+    if (editingListDefIdx >= 0) return "输入方块/实体 ID 或 #标签 后按 Enter 保存，留空 Enter 删除，Esc 取消";
     if (visRow >= 0 && visRow < static_cast<int>(visibleRows.size())) {
-        int const defIdx = visibleRows[static_cast<size_t>(visRow)].defIndex;
+        auto const& vrow   = visibleRows[static_cast<size_t>(visRow)];
+        int const   defIdx = vrow.defIndex;
         if (defIdx >= 0) {
             auto const kind = allDefs()[static_cast<size_t>(defIdx)].kind;
+            if (vrow.rowKind == DisplayRow::RowKind::ListItem) {
+                return "点击文本框编辑条目 | 点击右侧 [×] 或按 Delete 删除条目";
+            }
+            if (vrow.rowKind == DisplayRow::RowKind::ListAdd) {
+                return "点击 [+ 添加条目] 新增一项，或点击 [恢复默认] 还原默认列表";
+            }
+            if (kind == SettingDef::Kind::StringList) {
+                return "点击展开或收起列表，在子行内新增、编辑或删除条目";
+            }
             if (kind == SettingDef::Kind::Int || kind == SettingDef::Kind::Double) {
                 return "点击右侧输入框直接输入数值 | 左/右方向键微调（按住 Shift 10 倍）";
             }
@@ -1340,7 +1492,6 @@ std::string buildHintLine(int visRow) {
 }
 
 void processKeyQueue(
-    ScreenView*                  view,
     pack::GunPackRegistry const& packs,
     std::string const&           locale,
     bool                         canEditServer
@@ -1379,33 +1530,53 @@ void processKeyQueue(
         if (editingNumberRow >= 0) {
             if (key == VK_RETURN || key == VK_TAB) {
                 refit::sounds::click();
-                finishNumberEdit(view);
+                finishNumberEdit();
             } else if (key == VK_ESCAPE) {
-                cancelNumberEdit(view);
+                cancelNumberEdit();
             } else if (key == VK_BACK) {
                 if (numberInput.backspace()) {
                     numberDirty = true;
-                    pushTextToBackend(numberInput.value(), numberInput.caret, numberInput.allSelected);
                 }
             } else if (key == VK_DELETE) {
                 if (numberInput.erase()) {
                     numberDirty = true;
-                    pushTextToBackend(numberInput.value(), numberInput.caret, numberInput.allSelected);
                 }
             } else if (key == VK_LEFT) {
                 numberInput.left(heldCtrl());
-                pushTextToBackend(numberInput.value(), numberInput.caret, numberInput.allSelected);
             } else if (key == VK_RIGHT) {
                 numberInput.right(heldCtrl());
-                pushTextToBackend(numberInput.value(), numberInput.caret, numberInput.allSelected);
             } else if (key == VK_HOME) {
                 numberInput.home();
-                pushTextToBackend(numberInput.value(), numberInput.caret, numberInput.allSelected);
             } else if (key == VK_END) {
                 numberInput.end();
-                pushTextToBackend(numberInput.value(), numberInput.caret, numberInput.allSelected);
             } else if (!textKeyboardOwned) {
                 if (numberInput.digitKey(key)) numberDirty = true;
+            }
+            continue;
+        }
+
+        if (editingListDefIdx >= 0) {
+            if (key == VK_RETURN || key == VK_TAB) {
+                refit::sounds::click();
+                finishListItemEdit(&packs, &locale);
+            } else if (key == VK_ESCAPE) {
+                cancelListItemEdit(&packs, &locale);
+            } else if (key == VK_BACK) {
+                listItemEdit.backspace();
+            } else if (key == VK_DELETE) {
+                listItemEdit.erase();
+            } else if (key == VK_LEFT) {
+                listItemEdit.left(heldCtrl());
+            } else if (key == VK_RIGHT) {
+                listItemEdit.right(heldCtrl());
+            } else if (key == VK_HOME) {
+                listItemEdit.home();
+            } else if (key == VK_END) {
+                listItemEdit.end();
+            } else if (!textKeyboardOwned) {
+                if (auto ch = mapFallbackAscii(key, heldShift())) {
+                    listItemEdit.type(std::string_view(&*ch, 1), 128);
+                }
             }
             continue;
         }
@@ -1413,39 +1584,33 @@ void processKeyQueue(
         if (searchFocused) {
             if (key == VK_ESCAPE) {
                 searchFocused = false;
-                releaseTextKeyboard(view);
+                releaseTextKeyboard();
             } else if (key == VK_RETURN || key == VK_TAB || key == VK_DOWN) {
                 searchFocused = false;
-                releaseTextKeyboard(view);
+                releaseTextKeyboard();
                 selectedRow = nextSelectableRow(0, 1);
                 listFirst   = 0;
             } else if (key == VK_BACK) {
                 if (searchQuery.backspace()) {
                     listFirst = 0;
-                    pushTextToBackend(searchQuery.value(), searchQuery.caret, searchQuery.allSelected);
                     rebuildVisibleRows(packs, locale, false);
                 }
             } else if (key == VK_DELETE) {
                 if (searchQuery.erase()) {
                     listFirst = 0;
-                    pushTextToBackend(searchQuery.value(), searchQuery.caret, searchQuery.allSelected);
                     rebuildVisibleRows(packs, locale, false);
                 }
             } else if (key == VK_LEFT) {
                 searchQuery.left(heldCtrl());
-                pushTextToBackend(searchQuery.value(), searchQuery.caret, searchQuery.allSelected);
             } else if (key == VK_RIGHT) {
                 searchQuery.right(heldCtrl());
-                pushTextToBackend(searchQuery.value(), searchQuery.caret, searchQuery.allSelected);
             } else if (key == VK_HOME) {
                 searchQuery.home();
-                pushTextToBackend(searchQuery.value(), searchQuery.caret, searchQuery.allSelected);
             } else if (key == VK_END) {
                 searchQuery.end();
-                pushTextToBackend(searchQuery.value(), searchQuery.caret, searchQuery.allSelected);
             } else if (!textKeyboardOwned) {
                 if (auto ch = mapFallbackAscii(key, heldShift())) {
-                    if (searchQuery.type(std::string_view(&*ch, 1))) {
+                    if (searchQuery.type(std::string_view(&*ch, 1), 128)) {
                         listFirst = 0;
                         rebuildVisibleRows(packs, locale, false);
                     }
@@ -1501,8 +1666,9 @@ void processKeyQueue(
         case VK_LEFT:
         case VK_RIGHT: {
             if (selectedRow >= 0 && selectedRow < static_cast<int>(visibleRows.size())) {
-                int const defIdx = visibleRows[static_cast<size_t>(selectedRow)].defIndex;
-                if (defIdx >= 0) {
+                auto const& vrow   = visibleRows[static_cast<size_t>(selectedRow)];
+                int const   defIdx = vrow.defIndex;
+                if (defIdx >= 0 && vrow.rowKind == DisplayRow::RowKind::Setting) {
                     auto const& def = defs[static_cast<size_t>(defIdx)];
                     int const   dir = (key == VK_RIGHT) ? 1 : -1;
                     if (def.kind == SettingDef::Kind::Int || def.kind == SettingDef::Kind::Double) {
@@ -1515,7 +1681,22 @@ void processKeyQueue(
                         refit::sounds::click();
                         def.setBool(editingClient, editingServer, !def.getBool(editingClient, editingServer));
                         commitDef(def);
+                    } else if (def.kind == SettingDef::Kind::StringList) {
+                        refit::sounds::click();
+                        if (dir > 0) expandedListDefs.insert(defIdx);
+                        else expandedListDefs.erase(defIdx);
+                        rebuildVisibleRows(packs, locale, true);
                     }
+                }
+            }
+            break;
+        }
+        case VK_DELETE: {
+            if (selectedRow >= 0 && selectedRow < static_cast<int>(visibleRows.size())) {
+                auto const& vrow = visibleRows[static_cast<size_t>(selectedRow)];
+                if (vrow.rowKind == DisplayRow::RowKind::ListItem && vrow.defIndex >= 0 && vrow.listIndex >= 0) {
+                    refit::sounds::click();
+                    deleteListItem(vrow.defIndex, vrow.listIndex, packs, locale);
                 }
             }
             break;
@@ -1523,10 +1704,27 @@ void processKeyQueue(
         case VK_RETURN:
         case VK_SPACE: {
             if (selectedRow >= 0 && selectedRow < static_cast<int>(visibleRows.size())) {
-                int const defIdx = visibleRows[static_cast<size_t>(selectedRow)].defIndex;
+                auto const& vrow   = visibleRows[static_cast<size_t>(selectedRow)];
+                int const   defIdx = vrow.defIndex;
                 if (defIdx >= 0) {
                     auto const& def = defs[static_cast<size_t>(defIdx)];
-                    if (def.kind == SettingDef::Kind::Bool) {
+                    if (vrow.rowKind == DisplayRow::RowKind::ListItem) {
+                        if (key == VK_RETURN && vrow.listIndex >= 0) {
+                            refit::sounds::click();
+                            beginListItemEdit(defIdx, vrow.listIndex, selectedRow, false);
+                        }
+                    } else if (vrow.rowKind == DisplayRow::RowKind::ListAdd) {
+                        if (key == VK_RETURN) {
+                            refit::sounds::click();
+                            addAndEditListItem(defIdx, packs, locale);
+                        }
+                    } else if (def.kind == SettingDef::Kind::StringList) {
+                        refit::sounds::click();
+                        if (!expandedListDefs.insert(defIdx).second) {
+                            expandedListDefs.erase(defIdx);
+                        }
+                        rebuildVisibleRows(packs, locale, true);
+                    } else if (def.kind == SettingDef::Kind::Bool) {
                         if (def.isServer && !canEditServer) {
                             setStatusMessage("仅管理员可修改服务器配置（只读模式）");
                         } else {
@@ -1608,9 +1806,20 @@ void handleClick(
         return;
     }
 
-    auto const hit = t.hit(click.x, click.y, NavCount);
+    auto hit = t.hit(click.x, click.y, NavCount);
     if (editingNumberRow >= 0 && (hit.zone != Zone::Row || hit.index != editingNumberRow)) {
         finishNumberEdit();
+    }
+    if (editingListDefIdx >= 0 && (hit.zone != Zone::Row || hit.index != editingListVisRow)) {
+        int const    prevVis   = editingListVisRow;
+        size_t const prevCount = visibleRows.size();
+        finishListItemEdit(&packs, &locale);
+        if (hit.zone == Zone::Row && visibleRows.size() < prevCount && hit.index > prevVis) {
+            --hit.index;
+        }
+        if (hit.zone == Zone::Row && (hit.index < 0 || hit.index >= static_cast<int>(visibleRows.size()))) {
+            return;
+        }
     }
 
     if (captureDefIdx >= 0) {
@@ -1670,6 +1879,54 @@ void handleClick(
     selectedRow     = hit.index;
     auto const& def = defs[static_cast<size_t>(vrow.defIndex)];
     bool const  ro  = def.isServer && !canEditServer;
+
+    if (vrow.rowKind == DisplayRow::RowKind::ListItem) {
+        if (click.right) return;
+        auto const li = listItemGeometry(t);
+        if (click.x >= li.delX && click.x < li.delX + li.delW) {
+            refit::sounds::click();
+            deleteListItem(vrow.defIndex, vrow.listIndex, packs, locale);
+        } else if (click.x >= li.boxX && click.x < li.delX - 2.f && vrow.listIndex >= 0) {
+            if (editingListDefIdx == vrow.defIndex && editingListItemIdx == vrow.listIndex) {
+                // Keep focus inside the item text box.
+            } else {
+                refit::sounds::click();
+                beginListItemEdit(vrow.defIndex, vrow.listIndex, hit.index, false);
+            }
+        }
+        return;
+    }
+
+    if (vrow.rowKind == DisplayRow::RowKind::ListAdd) {
+        if (click.right) return;
+        auto const la = listAddGeometry(t);
+        if (click.x >= la.addX && click.x < la.addX + la.addW) {
+            refit::sounds::click();
+            addAndEditListItem(vrow.defIndex, packs, locale);
+        } else if (click.x >= la.defX && click.x < la.defX + la.defW) {
+            if (ro) {
+                setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+                return;
+            }
+            refit::sounds::click();
+            if (def.resetDefault) {
+                def.resetDefault(editingClient, editingServer);
+                commitDef(def);
+                setStatusInfo("已恢复该列表默认条目");
+                rebuildVisibleRows(packs, locale, true);
+            }
+        }
+        return;
+    }
+
+    if (def.kind == SettingDef::Kind::StringList) {
+        refit::sounds::click();
+        if (!expandedListDefs.insert(vrow.defIndex).second) {
+            expandedListDefs.erase(vrow.defIndex);
+        }
+        rebuildVisibleRows(packs, locale, true);
+        return;
+    }
 
     if (click.right) {
         if (ro) {
@@ -1891,29 +2148,25 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
 
     if (pendingSearch) {
         pendingSearch = false;
-        finishNumberEdit(&event.screenView());
+        finishNumberEdit();
+        finishListItemEdit(&packs, &locale);
         cancelKeyCapture();
         searchFocused = true;
         searchQuery.selectAll();
-        if (textKeyboardOwned && !textKeyboardNumber) {
-            pushTextToBackend(searchQuery.value(), searchQuery.caret, searchQuery.allSelected);
-        }
     }
 
     if (pendingClose) {
         pendingClose = false;
-        closeModal(&event.screenView());
+        closeModal();
         return;
     }
-
-    syncFromBackendIfChanged(&event.screenView(), &packs, &locale);
 
     if (numberDirty && editingNumberRow >= 0) {
         numberDirty = false;
         applyNumberEdit(false);
     }
 
-    processKeyQueue(&event.screenView(), packs, locale, canEditServer);
+    processKeyQueue(packs, locale, canEditServer);
     if (!scene || closing) return;
 
     if (numberDirty && editingNumberRow >= 0) {
@@ -1961,7 +2214,7 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
     ui::fill(ctx, 0.f, 0.f, size.x, size.y, ui::palette::shade, 0.20f);
 
     if (!displayedLayout.usable()) {
-        releaseTextKeyboard(&event.screenView());
+        releaseTextKeyboard();
         ui::label(ctx, 4.f, 4.f, std::max(1.f, size.x - 8.f), "窗口过小，请放大游戏窗口");
         ctx.flushText(0.f, std::nullopt);
         return;
@@ -1999,29 +2252,15 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
 
     if (!closing && captureDefIdx < 0 && editingNumberRow >= 0
         && editingNumberRow < static_cast<int>(visibleRows.size())) {
-        size_t const caretByte = std::min(numberInput.caret, numberInput.value().size());
-        float const  caretOff  = ui::textWidth(ctx, std::string_view(numberInput.value()).substr(0, caretByte));
-        syncTextKeyboard(
-            event.screenView(),
-            displayedLayout.keyX,
-            displayedLayout.rowY(editingNumberRow) + 1.f,
-            displayedLayout.keyWidth,
-            SettingsTableLayout::rowHeight - 2.f,
-            4.f + std::min(caretOff, std::max(0.f, displayedLayout.keyWidth - 8.f))
-        );
+        syncTextKeyboard(displayedLayout.keyX, displayedLayout.rowY(editingNumberRow) + 1.f);
+    } else if (!closing && captureDefIdx < 0 && editingListDefIdx >= 0 && editingListVisRow >= 0
+               && editingListVisRow < static_cast<int>(visibleRows.size())) {
+        auto const li = listItemGeometry(displayedLayout);
+        syncTextKeyboard(li.boxX, displayedLayout.rowY(editingListVisRow) + 1.f);
     } else if (!closing && captureDefIdx < 0 && searchFocused) {
-        size_t const caretByte = std::min(searchQuery.caret, searchQuery.value().size());
-        float const  caretOff  = ui::textWidth(ctx, std::string_view(searchQuery.value()).substr(0, caretByte));
-        syncTextKeyboard(
-            event.screenView(),
-            displayedLayout.searchX,
-            displayedLayout.top + 4.f,
-            displayedLayout.searchWidth,
-            12.f,
-            4.f + std::min(caretOff, std::max(0.f, displayedLayout.searchWidth - 8.f))
-        );
+        syncTextKeyboard(displayedLayout.searchX, displayedLayout.top + 4.f);
     } else {
-        releaseTextKeyboard(&event.screenView());
+        releaseTextKeyboard();
     }
 
     auto const& t = displayedLayout;
@@ -2164,6 +2403,78 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
         bool const  editingCap   = (captureDefIdx == vrow.defIndex && captureVisRow == i);
         ui::DrawOpacity const roDim{ro ? 0.55f : 1.f};
 
+        if (vrow.rowKind == DisplayRow::RowKind::ListItem) {
+            auto const  li            = listItemGeometry(t);
+            float const boxY          = y + 1.f;
+            float const boxH          = SettingsTableLayout::rowHeight - 2.f;
+            bool const  editingItem   = (editingListDefIdx == vrow.defIndex && editingListItemIdx == vrow.listIndex);
+            auto const  items         = def.getList ? def.getList(editingClient, editingServer) : std::vector<std::string>{};
+            std::string itemVal       = (vrow.listIndex >= 0 && vrow.listIndex < static_cast<int>(items.size()))
+                                          ? items[static_cast<size_t>(vrow.listIndex)]
+                                          : std::string{};
+            ui::fill(ctx, li.barX, y, 1.5f, SettingsTableLayout::rowHeight, ui::palette::accent, 0.35f);
+            ui::label(
+                ctx,
+                li.idxX,
+                y + 3.f,
+                18.f,
+                fmt::format("#{}", vrow.listIndex + 1),
+                ui::palette::faint
+            );
+            ui::drawFieldBox(ctx, li.boxX, boxY, li.boxW, boxH, editingItem);
+            if (editingItem) {
+                size_t compStart = 0;
+                size_t compEnd   = 0;
+                if (observedHid && observedHid->mIsComposing) {
+                    compStart = model::settings_ui::utf8::byteOffsetForUtf16Index(
+                        listItemEdit.value(), observedHid->mCompositionStart
+                    );
+                    compEnd = model::settings_ui::utf8::byteOffsetForUtf16Index(
+                        listItemEdit.value(), observedHid->mCompositionEnd
+                    );
+                }
+                ui::drawEditField(
+                    ctx,
+                    li.boxX + 4.f,
+                    boxY,
+                    boxH,
+                    li.boxW - 8.f,
+                    listItemEdit,
+                    ui::Align::Left,
+                    ui::palette::text,
+                    true,
+                    compStart,
+                    compEnd
+                );
+            } else {
+                std::string const shown = itemVal.empty() ? "(空)" : itemVal;
+                ui::label(
+                    ctx,
+                    li.boxX + 4.f,
+                    boxY + (boxH - 10.f) * 0.5f + ui::boxTextInset(),
+                    li.boxW - 8.f,
+                    shown,
+                    itemVal.empty() ? ui::palette::faint : (ro ? ui::palette::dim : ui::palette::text),
+                    ui::Align::Left
+                );
+            }
+            bool const overDel = !ro && isHovered && lastPointer.x >= li.delX && lastPointer.x < li.delX + li.delW;
+            ui::drawDangerButton(ctx, li.delX, boxY, li.delW, boxH, "X", overDel, false);
+            continue;
+        }
+
+        if (vrow.rowKind == DisplayRow::RowKind::ListAdd) {
+            auto const  la   = listAddGeometry(t);
+            float const btnY = y + 1.f;
+            float const btnH = SettingsTableLayout::rowHeight - 2.f;
+            ui::fill(ctx, la.barX, y, 1.5f, SettingsTableLayout::rowHeight - 2.f, ui::palette::accent, 0.35f);
+            bool const overAdd = !ro && isHovered && lastPointer.x >= la.addX && lastPointer.x < la.addX + la.addW;
+            bool const overDef = !ro && isHovered && lastPointer.x >= la.defX && lastPointer.x < la.defX + la.defW;
+            ui::drawButton(ctx, la.addX, btnY, la.addW, btnH, "+ 添加条目", overAdd, ui::ButtonKind::Primary, !ro);
+            ui::drawButton(ctx, la.defX, btnY, la.defW, btnH, "恢复默认", overDef, ui::ButtonKind::Plain, !ro);
+            continue;
+        }
+
         std::string const lbl = resolveLabel(def, packs, locale);
         if (editingCap) {
             int const   btnCount = def.allowDisable ? 3 : 2;
@@ -2269,6 +2580,30 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
                 crossName,
                 look
             );
+        } else if (def.kind == SettingDef::Kind::StringList) {
+            bool const   expanded = expandedListDefs.count(vrow.defIndex) > 0;
+            size_t const count    = def.getList ? def.getList(editingClient, editingServer).size() : 0u;
+            ui::label(
+                ctx,
+                t.nameX,
+                y + 3.f,
+                t.keyX - SettingsTableLayout::gap - t.nameX,
+                std::string(expanded ? "v " : "> ") + lbl,
+                expanded ? ui::palette::accent : ui::palette::text
+            );
+            float const boxY = y + 1.f;
+            float const boxH = SettingsTableLayout::rowHeight - 2.f;
+            ui::drawButton(
+                ctx,
+                t.keyX,
+                boxY,
+                t.keyWidth,
+                boxH,
+                fmt::format("{} 项 · {}", count, expanded ? "收起" : "展开"),
+                isHovered,
+                expanded ? ui::ButtonKind::Primary : ui::ButtonKind::Plain,
+                true
+            );
         } else if (def.kind == SettingDef::Kind::Keybind) {
             ui::label(ctx, t.nameX, y + 3.f, t.keyX - SettingsTableLayout::gap - t.nameX, lbl, ui::palette::text);
             auto const keys = splitKeyChord(def.getStr(editingClient, editingServer));
@@ -2351,6 +2686,20 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
     ctx.flushText(0.f, std::nullopt);
 }
 
+void logControlText(std::string const& text) {
+    static int logged = 0;
+    if (logged >= 12
+        || std::none_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) < 32; })) {
+        return;
+    }
+    ++logged;
+    std::string shown;
+    for (unsigned char c : text) {
+        shown += c < 32 ? fmt::format("\\x{:02x}", static_cast<unsigned>(c)) : std::string(1, c);
+    }
+    logger().info("[settings-ime] text with control chars: {}", shown);
+}
+
 LL_TYPE_INSTANCE_HOOK(
     SettingsTextCharHook,
     ll::memory::HookPriority::Normal,
@@ -2365,29 +2714,26 @@ LL_TYPE_INSTANCE_HOOK(
         if (modal::isActive(reinterpret_cast<AbstractScene const*>(this)) && client
             && modal::isTop(*client, reinterpret_cast<AbstractScene const*>(this))) {
             if (captureDefIdx < 0) {
-                if (syncFromBackendIfChanged(nullptr, nullptr, nullptr) || backendAuthoritative) {
-                    return;
-                }
+                logControlText(text);
                 if (editingNumberRow >= 0 && editingNumberRow < static_cast<int>(visibleRows.size())) {
-                    int const defIdx = visibleRows[static_cast<size_t>(editingNumberRow)].defIndex;
+                    int const  defIdx   = visibleRows[static_cast<size_t>(editingNumberRow)].defIndex;
                     bool const allowNeg = defIdx >= 0 && allDefs()[static_cast<size_t>(defIdx)].minVal < 0.0;
                     if (numberInput.typeNumeric(text, allowNeg)) {
                         numberDirty = true;
-                        if (textKeyboardOwned) {
-                            pushTextToBackend(numberInput.value(), numberInput.caret, numberInput.allSelected);
-                        }
                     }
                     return;
                 }
+                if (editingListDefIdx >= 0) {
+                    listItemEdit.type(text, 128);
+                    return;
+                }
                 if (searchFocused) {
-                    if (searchQuery.type(text)) {
-                        listFirst = 0;
-                        if (textKeyboardOwned) {
-                            pushTextToBackend(searchQuery.value(), searchQuery.caret, searchQuery.allSelected);
+                    if (searchQuery.type(text, 128)) {
+                        listFirst         = 0;
+                        auto const locale = getI18n().getCurrentLanguage()->getFullLanguageCode();
+                        if (auto const packsPtr = TaczMod::getInstance().gunPacksSnapshot()) {
+                            rebuildVisibleRows(*packsPtr, locale, false);
                         }
-                        auto const locale   = getI18n().getCurrentLanguage()->getFullLanguageCode();
-                        auto const packsPtr = TaczMod::getInstance().gunPacksSnapshot();
-                        if (packsPtr) rebuildVisibleRows(*packsPtr, locale, false);
                     }
                     return;
                 }
@@ -2439,7 +2785,7 @@ void enable() {
     });
     serverListenerId = config::addServerListener([](ServerGameplayConfig const& srv) {
         std::lock_guard lock(mutex);
-        if (editingNumberRow < 0) editingServer = srv;
+        if (editingNumberRow < 0 && editingListDefIdx < 0) editingServer = srv;
     });
 
     listeners[0] = bus.emplaceListener<ll::event::BeforeUIRenderEvent>([](ll::event::BeforeUIRenderEvent& event) {
@@ -2522,7 +2868,7 @@ void enable() {
                     return;
                 }
 
-                bool const typingField = (searchFocused || editingNumberRow >= 0);
+                bool const typingField = (searchFocused || editingNumberRow >= 0 || editingListDefIdx >= 0);
                 if (!typingField && !repeat) {
                     auto const openBind = gun::unload::parseKey(config::clientConfig().openConfigKey)
                                               .value_or(gun::unload::KeyBinding{'T', gun::unload::Alt});
@@ -2551,39 +2897,35 @@ void enable() {
                         event.cancel();
                         if (editingNumberRow >= 0) {
                             numberInput.selectAll();
-                            if (textKeyboardOwned) {
-                                pushTextToBackend(numberInput.value(), numberInput.caret, numberInput.allSelected);
-                            }
+                        } else if (editingListDefIdx >= 0) {
+                            listItemEdit.selectAll();
                         } else {
                             searchQuery.selectAll();
-                            if (textKeyboardOwned) {
-                                pushTextToBackend(searchQuery.value(), searchQuery.caret, searchQuery.allSelected);
-                            }
                         }
                         return;
                     }
                     if (copyKey) {
                         event.cancel();
-                        copyClipboardText(editingNumberRow >= 0 ? numberInput.value() : searchQuery.value());
+                        copyClipboardText(
+                            editingNumberRow >= 0 ? numberInput.value()
+                            : editingListDefIdx >= 0 ? listItemEdit.value()
+                                                     : searchQuery.value()
+                        );
                         return;
                     }
                     if (pasteKey) {
                         event.cancel();
                         std::string clip = clipboardText();
                         if (editingNumberRow >= 0) {
-                            int const defIdx = visibleRows[static_cast<size_t>(editingNumberRow)].defIndex;
+                            int const  defIdx   = visibleRows[static_cast<size_t>(editingNumberRow)].defIndex;
                             bool const allowNeg = defIdx >= 0 && allDefs()[static_cast<size_t>(defIdx)].minVal < 0.0;
                             if (numberInput.typeNumeric(clip, allowNeg)) {
                                 numberDirty = true;
-                                if (textKeyboardOwned) {
-                                    pushTextToBackend(numberInput.value(), numberInput.caret, numberInput.allSelected);
-                                }
                             }
-                        } else if (searchQuery.paste(clip)) {
+                        } else if (editingListDefIdx >= 0) {
+                            listItemEdit.paste(clip, 128);
+                        } else if (searchQuery.paste(clip, 128)) {
                             listFirst = 0;
-                            if (textKeyboardOwned) {
-                                pushTextToBackend(searchQuery.value(), searchQuery.caret, searchQuery.allSelected);
-                            }
                             if (auto packs = TaczMod::getInstance().gunPacksSnapshot()) {
                                 rebuildVisibleRows(*packs, getI18n().getCurrentLanguage()->getFullLanguageCode(), false);
                             }

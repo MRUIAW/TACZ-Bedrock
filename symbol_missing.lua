@@ -14,7 +14,13 @@ rule("symbol_missing")
                 break
             end
         end
-        assert(tool, "Cannot find symbol_missing")
+        -- Optional diagnostic only (--no-fail below never blocks the link). It is not
+        -- distributed with the repository, so skip with a warning where it is absent
+        -- (e.g. CI) instead of failing the build.
+        if not tool then
+            cprint("${bright yellow}warn: ${reset}symbol_missing not found; skipping unresolved-symbol report")
+            return
+        end
 
         local linkdirs = {}
         local sysdirs = {}

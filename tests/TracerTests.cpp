@@ -205,4 +205,20 @@ TEST_CASE("tracer back-to-front quad sorting orders halo back, core back, core f
     tacz::model::ammo::tintTracerRgba(tinted,{1.f,.5f,.25f});
     CHECK(tinted[0]==255); CHECK(tinted[1]==128); CHECK(tinted[2]==64); CHECK(tinted[3]==255);
     CHECK(tinted[4]==179); CHECK(tinted[5]==90); CHECK(tinted[6]==45); CHECK(tinted[7]==255);
+
+    // buildTransformedTracerVertices bakes relModel scale/translation cleanly with preserved sortKey order and normals.
+    glm::mat4 const relModel = glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, -1.0f, -20.0f))
+        * glm::scale(glm::mat4(1.0f), glm::vec3(0.01f, 0.01f, 8.5f));
+    uint16_t const  key   = tacz::model::ammo::tracerSortKey({3.f, 3.f, -3.f});
+    auto const      untx  = tacz::model::ammo::buildJavaTracerVertices(key);
+    auto const      baked = tacz::model::ammo::buildTransformedTracerVertices(key, relModel);
+    REQUIRE(baked.size() == 48);
+    for (size_t i = 0; i < baked.size(); ++i) {
+        glm::vec3 const expected = glm::vec3(relModel * glm::vec4(untx[i].pos, 1.0f));
+        CHECK(baked[i].pos.x == doctest::Approx(expected.x));
+        CHECK(baked[i].pos.y == doctest::Approx(expected.y));
+        CHECK(baked[i].pos.z == doctest::Approx(expected.z));
+        CHECK(baked[i].uv == untx[i].uv);
+        CHECK(baked[i].normal == glm::vec3(0.f, 1.f, 0.f));
+    }
 }

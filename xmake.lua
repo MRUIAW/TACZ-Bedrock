@@ -1,9 +1,10 @@
 includes("symbol_missing.lua")
 add_rules("mode.debug", "mode.release")
 
--- Single source of the mod version. Keep tooth.json "version" in sync.
--- Patch +1 per small item / test round; minor +1 per finished feature or phase.
-local tacz_version = "0.4.188"
+-- Single source of the mod version. Keep lip.toml "version" and both pack
+-- manifests (header/modules/dependency versions) in sync.
+-- Scheme: <TaCZ version>-beta.<n> while the port is in testing, then <TaCZ version>.
+local tacz_version = "1.2.0-beta.1"
 set_version(tacz_version)
 
 add_repositories("levimc-repo https://github.com/LiteLDev/xmake-repo.git")
@@ -128,7 +129,18 @@ target("tacz")
     end)
     add_rules("tacz.builtin_assets")
     add_rules("@levibuildscript/linkrule")
+    -- Ship the behavior/resource packs next to the built mod: LeviLamina loads
+    -- them automatically from the mod directory, and the release archive is
+    -- the assembled bin/tacz/ tree.
     add_rules("@levibuildscript/modpacker", {modVersion = tacz_version})
+    after_build(function (target)
+        import("core.project.config")
+        local mod_define = target:extraconf("rules", "@levibuildscript/modpacker")
+        local outputdir = path.join(os.projectdir(), "bin", mod_define.modName)
+        os.mkdir(outputdir)
+        os.cp(path.join(os.projectdir(), "packs", "behavior_packs"), outputdir, {recursive = true})
+        os.cp(path.join(os.projectdir(), "packs", "resource_packs"), outputdir, {recursive = true})
+    end)
     add_defines(format('TACZ_VERSION="%s"', tacz_version))
     if is_plat("windows") then
         add_defines("NOMINMAX", "UNICODE", "_HAS_CXX23=1")
@@ -166,7 +178,7 @@ target("tacz")
     else
         add_defines("TACZ_CLIENT")
         add_packages("stb")
-        add_syslinks("user32", "shell32") -- GetKeyState, clipboard, ShellExecuteW
+        add_syslinks("user32", "shell32", "gdi32") -- GetKeyState, clipboard, ShellExecuteW, GDI text rasterizer
         add_headerfiles("src-client/**.h")
         add_includedirs("src-client")
         add_files("src-client/**.cpp")

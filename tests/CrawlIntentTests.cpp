@@ -56,6 +56,7 @@ TEST_CASE("crawl bbox override registry isolates server client and rewind entiti
     CHECK(reg.match(1, 100, true).kind == c::OverrideMatch::Server);
     CHECK(reg.match(1, 101, true).kind == c::OverrideMatch::None);
     CHECK(reg.match(2, 200, true).kind == c::OverrideMatch::Client);
+    CHECK(reg.match(2, 201, true).kind == c::OverrideMatch::None);
     CHECK(reg.match(2, 200, false).kind == c::OverrideMatch::None);
     auto rewindSp = reg.match(3, 5, true);
     CHECK(rewindSp.kind == c::OverrideMatch::ClientRewind);
@@ -181,6 +182,25 @@ TEST_CASE("crawl input hold releases immediately with cooldown") {
     CHECK_FALSE(s.key(true,true,2));
     CHECK(s.key(true,true,10));
     s.clear(); CHECK_FALSE(s.desired); CHECK_FALSE(s.down);
+}
+
+TEST_CASE("crawl input resetSession clears cross-world cooldown while clear preserves in-world cooldown") {
+    c::Input s;
+    s.hold = true;
+    CHECK(s.key(true, true, 27223));
+    CHECK(s.desired);
+    // In-world clear() keeps the 10-tick cooldown so rapid re-entry stays debounced.
+    s.clear();
+    CHECK_FALSE(s.desired);
+    CHECK_FALSE(s.key(true, true, 27228));
+    CHECK_FALSE(s.key(true, true, 5));
+
+    // World switch resetSession() clears stale hasEnter/lastEnter so tick 5 succeeds.
+    s.resetSession();
+    CHECK_FALSE(s.hasEnter);
+    CHECK(s.lastEnter == 0);
+    CHECK(s.key(true, true, 5));
+    CHECK(s.desired);
 }
 
 TEST_CASE("crawl config defaults migrate legacy json and preserve custom keys") {

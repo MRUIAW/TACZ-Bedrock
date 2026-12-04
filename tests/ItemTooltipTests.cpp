@@ -1,8 +1,11 @@
 #include <doctest/doctest.h>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <numeric>
+#include <ranges>
 #include <set>
+#include <string_view>
 #include "pack/ItemTooltip.h"
 #include "pack/BuiltinAssets.h"
 #include "pack/GunPackParser.h"
@@ -133,21 +136,40 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
         CHECK(readLangKeys(rpTextsDir / (code.get<std::string>() + ".lang")) == enRpKeys);
     }
 }
-TEST_CASE("Release manifests agree on 0.4.188 and category identity stays language neutral") {
+TEST_CASE("Release manifests agree on 1.2.0-beta.1 and category identity stays language neutral") {
     auto root=std::filesystem::path(TACZ_PROJECT_DIR);
-    std::ifstream toothFile(root/"tooth.json"); auto tooth=nlohmann::json::parse(toothFile);
-    CHECK(tooth.at("version")=="0.4.188");
-    CHECK(tooth.at("variants").at(0).at("dependencies").at("github.com/LiteLDev/LeviLamina")=="26.60.12");
-    CHECK(tooth.at("variants").at(1).at("dependencies").at("github.com/LiteLDev/LeviLamina#client")=="26.60.12");
-    for (auto const& variant:tooth.at("variants"))
-        CHECK(variant.at("assets").at(0).at("placements").at(0).at("dest")=="mods/tacz/");
+    // lip.toml is a flat line-oriented file here; a full TOML parser is not a test dependency.
+    std::ifstream lipFile(root/"lip.toml");
+    REQUIRE(lipFile.is_open());
+    std::string lip((std::istreambuf_iterator<char>(lipFile)),std::istreambuf_iterator<char>());
+    auto hasLine=[&](std::string_view line) {
+        for (auto const& raw: std::views::split(lip,'\n')) {
+            auto view=std::string_view(raw.begin(),raw.end());
+            if (!view.empty() && view.back()=='\r') view.remove_suffix(1);
+            if (view==line) return true;
+        }
+        return false;
+    };
+    REQUIRE(hasLine("version = \"1.2.0-beta.1\""));
+    REQUIRE(hasLine("\"github.com/LiteLDev/LeviLamina\" = \">=26.60.12 <26.61.0\""));
+    REQUIRE(hasLine("\"github.com/MRUIAW/UtilityRenderDistanceExpansion\" = \">=1.1.0 <2.0.0\""));
+    // mcmod archives install to mods/<manifest.json name>/; the mod name is "tacz".
+    std::ifstream modManifestFile(root/"manifest.json"); auto modManifest=nlohmann::json::parse(modManifestFile);
+    CHECK(modManifest.at("name")=="${modName}");
+    CHECK_FALSE(hasLine("type = \"zip\""));
     for (auto relative:{"packs/behavior_packs/tacz_bp/manifest.json","packs/resource_packs/tacz_rp/manifest.json"}) {
         std::ifstream file(root/relative); auto manifest=nlohmann::json::parse(file);
-        CHECK(manifest.at("header").at("version")==nlohmann::json::array({0,4,188}));
+        // Bedrock pack manifests take numeric [major, minor, patch] only; the pre-release
+        // tag lives in lip.toml / xmake.lua.
+        CHECK(manifest.at("header").at("version")==nlohmann::json::array({1,2,0}));
         for (auto const& module:manifest.at("modules")) CHECK(module.at("version")==manifest.at("header").at("version"));
         if (manifest.contains("dependencies")) for (auto const& dependency:manifest.at("dependencies"))
             CHECK(dependency.at("version")==manifest.at("header").at("version"));
     }
+    // The single source of truth in xmake.lua must match lip.toml.
+    std::ifstream xmakeFile(root/"xmake.lua"); std::string xmake((std::istreambuf_iterator<char>(xmakeFile)),std::istreambuf_iterator<char>());
+    CHECK(xmake.find("local tacz_version = \"1.2.0-beta.1\"")!=std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(root/"tooth.json"));
     auto tag=pack::itemUserData(ak,&registry().gun(ak.id)->data);
     CHECK_FALSE(tag.contains("display")); CHECK_FALSE(tag.contains("TaczAutoName"));
 }

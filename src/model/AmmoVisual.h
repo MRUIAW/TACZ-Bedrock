@@ -68,6 +68,13 @@ inline std::vector<Vertex> buildJavaTracerVertices(uint16_t frontMask) {
     append(0, 6, true);
     return sorted;
 }
+inline std::vector<Vertex> buildTransformedTracerVertices(uint16_t frontMask, glm::mat4 const& relModel) {
+    auto verts = buildJavaTracerVertices(frontMask);
+    for (auto& v : verts) {
+        v.pos = glm::vec3(relModel * glm::vec4(v.pos, 1.0f));
+    }
+    return verts;
+}
 inline void tintTracerRgba(std::span<uint8_t> rgba, glm::vec3 colour) {
     float cr = std::clamp(colour.r, 0.f, 1.f);
     float cg = std::clamp(colour.g, 0.f, 1.f);

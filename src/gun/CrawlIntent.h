@@ -80,7 +80,7 @@ struct OverrideRegistry {
             if (registryId == clientRegistryId && entityId == clientEntityId) {
                 return {OverrideMatch::Client, clientRegistryId, hasServerRegistry, serverRegistryId};
             }
-            if (!hasServerRegistry || registryId != serverRegistryId) {
+            if (registryId != clientRegistryId && (!hasServerRegistry || registryId != serverRegistryId)) {
                 return {OverrideMatch::ClientRewind, clientRegistryId, hasServerRegistry, serverRegistryId};
             }
         }
@@ -175,6 +175,8 @@ struct Input {
     bool hold=false,desired=false,down=false,hasEnter=false;
     uint64_t lastEnter=0;
     void clear() { desired=down=false; }
+    void resetCooldown() noexcept { hasEnter=false; lastEnter=0; }
+    void resetSession() noexcept { clear(); resetCooldown(); }
     bool key(bool pressed,bool eligible,uint64_t tick) {
         bool previous=desired,edge=pressed&&!down;
         down=pressed;

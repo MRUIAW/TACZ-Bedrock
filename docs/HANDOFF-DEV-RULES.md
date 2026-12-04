@@ -58,9 +58,12 @@
 
 1. **编码与换行**：
    - 源码与文档统一 **UTF-8 without BOM**、工作区 **CRLF**；每次提交前必须执行 `git diff --check` 确保无尾随空格或冲突标记。
-2. **版本递增规范**：
-   - 每轮修复/小迭代递增 patch 版本（如 `0.4.150` → `0.4.151`），需同步更新：`xmake.lua`、`tooth.json`、`packs/behavior_packs/tacz_bp/manifest.json`、`packs/resource_packs/tacz_rp/manifest.json`、`tests/ItemTooltipTests.cpp`、`README.md`、`CHANGELOG.md`、`docs/ROADMAP.md`。
-   - 保留 `xmake.lua` 中针对 LL `26.60.9` 的本地 overlay（`ItemDescriptor` 仍缺少移动构造函数）。
+2. **版本号规范（`1.2.0-beta.1` 起）**：
+   - 版本号跟随所移植的 TaCZ 版本：测试期为 `<TaCZ 版本>-beta.<n>`（如 `1.2.0-beta.1` → `1.2.0-beta.2`），稳定后为 `<TaCZ 版本>`（如 `1.2.0`）。上游 TaCZ 的 hotfix 并入同一版本线，不单独编码进版本号。
+   - 单一来源是 `xmake.lua` 的 `tacz_version`。发新版时同步修改：`lip.toml` 的 `version`、`tests/ItemTooltipTests.cpp` 的版本断言、`CHANGELOG.md` 新增一节、`docs/ROADMAP.md` 版本记录。
+   - `packs/*/manifest.json` 的 `version` 数组只接受 `[major, minor, patch]`（Bedrock 不识别预发布段），只在 `major.minor.patch` 变化时更新（当前 `[1, 2, 0]`），每个 beta 版保持相同。
+   - Git tag 必须是 `v<lip.toml 的 version>`（如 `v1.2.0-beta.1`），否则 `lip`、LeviMC 模组列表和 LeviLauncher 都会跳过该 tag。打 tag 的提交上 `lip.toml` 的 `version` 必须与 tag 完全一致。
+   - 保留 `xmake.lua` 中针对 LL `26.60.12` 的本地 `ItemDescriptor` overlay（`assert` 钉死 SDK 版本；SDK 仍缺少移动构造函数）。升级 LL 时需先复核该 overlay。
 3. **测试硬约束（修改相关文件时注意）**：
    - `tests/GunHudTests.cpp` 断言内嵌 PNG 数量精确等于 `33`；
    - `tests/PackItemTests.cpp` 断言物品定义 `components.size() == 4` 且 `minecraft:allow_off_hand == true`；

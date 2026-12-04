@@ -1,18 +1,24 @@
 #include "client/render/GunRenderer.h"
+#include "client/render/ScopeLensD3D12.h"
 #include "client/render/ScopeTechProbe.h"
 #include "client/render/SkinnedPbrDraw.h"
 #include "client/render/TaczBlockRenderer.h"
 #include "client/render/WorkbenchRenderer.h"
+#include "client/ui/ModalScene.h"
+#include "client/ui/SettingsScreen.h"
 #include "gun/WorkbenchCraft.h"
+#include "model/ScopeLensPass.h"
 #include "model/TaczBlocks.h"
 #include "config/RuntimeConfig.h"
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <exception>
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <filesystem>
 #include <limits>
 #include <list>
 #include <map>
@@ -51,7 +57,11 @@
 #include "mc/client/renderer/SupplementaryFieldAutoGenerationMode.h"
 #include "mc/client/renderer/Tessellator.h"
 #include "mc/client/renderer/TextureGroup.h"
+#include "mc/client/model/Geometry.h"
+#include "mc/client/model/geom/ModelPart.h"
+#include "mc/client/model/models/SkinnedMesh.h"
 #include "mc/client/renderer/actor/ActorRenderData.h"
+#include "mc/client/renderer/actor/ActorRenderDispatcher.h"
 #include "mc/client/renderer/actor/DataDrivenRenderer.h"
 #include "mc/client/renderer/actor/v2/DataDrivenRendererV2.h"
 #include "mc/client/renderer/actor/v2/GameplayRelatedRenderData.h"
@@ -71,6 +81,13 @@
 #include "mc/deps/core/resource/ResourceLocation.h"
 #include "mc/deps/core/renderer/RenderMaterialInfo.h"
 #include "mc/deps/core/string/HashedString.h"
+#include "mc/deps/core_graphics/ImageBuffer.h"
+#include "mc/deps/core_graphics/ImageDescription.h"
+#include "mc/deps/core_graphics/RenderMaterialBase.h"
+#include "mc/deps/core_graphics/enums/TextureFormat.h"
+#include "mc/deps/minecraft_renderer/renderer/BedrockTexture.h"
+#include "mc/deps/minecraft_renderer/renderer/MaterialVariants.h"
+#include "mc/deps/minecraft_renderer/renderer/RenderMaterial.h"
 #include "mc/deps/ecs/gamerefs_entity/EntityContext.h"
 #include "mc/deps/vanilla_components/AABBShapeComponent.h"
 #include "mc/deps/vanilla_components/OffsetsComponent.h"
@@ -78,6 +95,8 @@
 #include "mc/entity/components/SwimAmountComponent.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/world/phys/AABB.h"
+#include "mc/world/actor/ActorCategory.h"
+#include "mc/world/actor/ActorType.h"
 #include "mc/world/actor/Mob.h"
 #include "mc/util/MolangScriptArg.h"
 #include "mc/util/MolangVariableMap.h"
@@ -93,7 +112,9 @@
 #include "mc/deps/minecraft_renderer/renderer/MeshData.h"
 #include "mc/deps/minecraft_renderer/renderer/TexturePtr.h"
 #include "mc/deps/minecraft_renderer/renderer/TextureContainer.h"
+#include "mc/deps/minecraft_renderer/resources/ClientPBRTextureData.h"
 #include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
+#include "mc/deps/minecraft_renderer/resources/MERSUniformData.h"
 #include "mc/deps/minecraft_renderer/resources/OffscreenCaptureDescription.h"
 #include "mc/deps/minecraft_renderer/resources/ServerTexture.h"
 #include "mc/deps/nbt/CompoundTag.h"
@@ -138,6 +159,7 @@
 #include "client/gameplay/ClientAim.h"
 #include "client/render/PlayerArms.h"
 #include "client/render/RuntimeParticles.h"
+#include "client/render/ScopeTechProbe.h"
 #include "client/render/SkinTextureSource.h"
 #include "client/render/ThirdPersonPose.h"
 #include "client/ui/RefitScreen.h"
@@ -204,6 +226,28 @@ using ItemRendererRenderSignature = void (ItemRenderer::*)(BaseActorRenderContex
 static_assert(std::is_same_v<decltype(&ItemRenderer::$render), ItemRendererRenderSignature>);
 using DataDrivenRenderFn = void (DataDrivenRenderer::*)(BaseActorRenderContext&, ActorRenderData&);
 static_assert(std::is_same_v<decltype(&DataDrivenRenderer::$render), DataDrivenRenderFn>);
+using TryAddActorFn = bool (DataDrivenRendererV2::*)(Actor&, std::shared_ptr<ActorRenderer> const&, ShadowContext);
+static_assert(std::is_same_v<decltype(&DataDrivenRendererV2::tryAddActor), TryAddActorFn>);
+using ActorRender3Fn = void (ActorRenderDispatcher::*)(BaseActorRenderContext&, Actor&, bool);
+static_assert(std::is_same_v<decltype(static_cast<ActorRender3Fn>(&ActorRenderDispatcher::render)), ActorRender3Fn>);
+using ActorRender6Fn = void (ActorRenderDispatcher::*)(
+    BaseActorRenderContext&, Actor&, Vec3 const&, Vec3 const&, Vec2 const&, bool
+);
+static_assert(std::is_same_v<decltype(static_cast<ActorRender6Fn>(&ActorRenderDispatcher::render)), ActorRender6Fn>);
+using SkinnedMeshDrawFn = void (SkinnedMesh::*)(
+    ScreenContext&,
+    dragon::RenderMetadata const&,
+    RenderController const*,
+    uint,
+    MaterialVariants const&,
+    ClientPBRTextureData const&,
+    SortedMeshDrawList*,
+    std::optional<glm::mat4x4> const&,
+    std::optional<MERSUniformData> const&,
+    ShadowContext,
+    bool
+);
+static_assert(std::is_same_v<decltype(&SkinnedMesh::draw), SkinnedMeshDrawFn>);
 using DamageOrGlidingXYFn = std::optional<std::pair<float, float>> (*)(Mob const&, float, bool);
 static_assert(std::is_same_v<decltype(&ActorRenderData::getDamageOrGlidingXYRotation), DamageOrGlidingXYFn>);
 using BlockActorRenderSignature = void (BlockActorRenderDispatcher::*)(
@@ -245,7 +289,12 @@ struct GunVisual {
         std::unique_ptr<pbr::SkinnedMeshBox> pbrMesh;
         bool                              pbrAttempted = false;
     };
-    struct DynamicGroupMesh { std::unique_ptr<mce::Mesh> mesh; uint count=0; glm::vec3 origin{0}; };
+    struct DynamicGroupMesh {
+        std::unique_ptr<mce::Mesh>           mesh;
+        uint                                 count = 0;
+        glm::vec3                            origin{0};
+        std::unique_ptr<pbr::SkinnedMeshBox> pbrMesh;
+    };
     struct WindowMesh {
         DynamicGroupMesh outside, changing;
         std::vector<model::Vertex> outsideVertices, changingVertices;
@@ -293,14 +342,24 @@ struct GunVisual {
     std::vector<model::scope::OcularEntry> oculars;
     model::scope::ScopeLensConfig lensConfig{};
     struct ScopeLensSlotVisual {
-        size_t                            slot = 0;
-        std::vector<model::Vertex>        sourceQuad;
-        std::unique_ptr<ResourceLocation> textureLocation;
-        TextureVariant                    texture;
-        DynamicGroupMesh                  gpu;
-        std::vector<model::Vertex>        cachedClipped;
+        size_t                                      slot = 0;
+        std::vector<model::Vertex>                  sourceQuad;
+        std::unique_ptr<ResourceLocation>           multTextureLocation;
+        TextureVariant                              multTexture;
+        DynamicGroupMesh                            gpu;
+        std::vector<model::Vertex>                  cachedClipped;
+        uint64_t                                     d3dTextureKey = 0;
+        uint32_t                                     d3dTexSize    = 0;
+        std::shared_ptr<std::vector<uint8_t> const>  d3dRgba;
+        uint64_t                                     d3dDistTexKey = 0;
+        std::shared_ptr<std::vector<uint16_t> const> d3dDistR16;
     };
-    std::vector<ScopeLensSlotVisual> lensSlots;
+    std::vector<ScopeLensSlotVisual>            lensSlots;
+    uint64_t                                    d3dDiffuseTexKey = 0;
+    uint32_t                                    d3dDiffuseWidth  = 0;
+    uint32_t                                    d3dDiffuseHeight = 0;
+    std::shared_ptr<std::vector<uint8_t> const> d3dDiffuseRgba;
+    std::vector<std::vector<glm::vec3>>         ringAperturePolys;
     std::map<std::string, pack::TextShowConfig> textShows;
     int impactPredictionBone = -1;
     model::ScopeViewSwitcher scopeViewSwitcher;
@@ -424,8 +483,145 @@ std::atomic<bool> enableLaserFadeOutAtomic{true};
 std::atomic<bool> renderMuzzleSmokeAtomic{true};
 std::atomic<bool> disableThirdPersonOffhandAndHotbarAtomic{false};
 std::atomic<bool> enableExperimentalScopeLensAtomic{true};
+std::atomic<bool> enableScopeThermalAtomic{true};
+std::atomic<bool> gHeldGunHasThermalScope{false};
+std::atomic<void*> gThermalLocalPlayer{nullptr};
 std::atomic<bool> ocularInflateDirty{false};
 size_t renderConfigListenerId = 0;
+
+constexpr size_t kMaxThermalVerticesPerFrame = 65536;
+inline bool isThermalMainPass(ShadowContext sc) {
+    return sc != ShadowContext::ShadowOnly && sc != ShadowContext::PlayerShadowMapOnly;
+}
+
+struct ThermalSkinnedMeshCacheEntry {
+    size_t                 partCount     = 0;
+    ModelPart const*       firstPart     = nullptr;
+    int                    vertexCount   = 0;
+    int                    totalVertices = 0;
+    int                    sourceKind    = 0; // 1 = meshData, 2 = parts
+    std::vector<glm::vec3> triPositions;      // flat triangle list (multiple of 3)
+    std::vector<uint16_t>  triBoneIds;        // parallel to triPositions
+    std::vector<glm::vec2> triUVs;            // parallel to triPositions
+};
+
+struct ThermalMatFlags {
+    bool hasAlphaTest  = false;
+    bool isMaskedMulti = false;
+    bool isEmissive    = false;
+};
+
+struct ThermalMaskKey {
+    void const* blk0     = nullptr;
+    void const* blk1     = nullptr;
+    bool        emissive = false;
+    bool operator==(ThermalMaskKey const&) const = default;
+};
+
+struct ThermalMaskKeyHash {
+    size_t operator()(ThermalMaskKey const& k) const noexcept {
+        size_t h = reinterpret_cast<uintptr_t>(k.blk0);
+        h ^= (reinterpret_cast<uintptr_t>(k.blk1) * 0x9e3779b97f4a7c15ull) + 0x9e3779b9u + (h << 6) + (h >> 2);
+        h ^= k.emissive ? 1ull : 0ull;
+        return h;
+    }
+};
+
+struct ThermalAlphaMaskEntry {
+    bool                                        ready     = false;
+    bool                                        allOpaque = true;
+    uint32_t                                    retries   = 0;
+    uint64_t                                    texKey    = 0;
+    uint32_t                                    texWidth  = 0;
+    uint32_t                                    texHeight = 0;
+    std::shared_ptr<std::vector<uint8_t> const> r8;
+};
+
+struct ThermalBatch {
+    uint64_t                                       texKey    = 0;
+    uint32_t                                       texWidth  = 0;
+    uint32_t                                       texHeight = 0;
+    std::shared_ptr<std::vector<uint8_t> const>    r8;
+    std::vector<model::scope::ScopeLensClipVertex> verts;
+};
+
+struct ThermalCaptureState {
+    std::mutex                                     mutex;
+    std::unordered_map<uint64_t, ThermalBatch>     batches;
+    size_t                                         totalVerts         = 0;
+    float                                          entityProjY        = 0.0f;
+    float                                          fallbackProjP22    = 0.0f;
+    float                                          fallbackProjP32    = 0.0f;
+    std::unordered_map<SkinnedMesh const*, std::shared_ptr<ThermalSkinnedMeshCacheEntry const>> meshCache;
+    std::unordered_map<void const*, ThermalMatFlags>                                             matAlphaCache;
+    std::unordered_map<ThermalMaskKey, ThermalAlphaMaskEntry, ThermalMaskKeyHash>              alphaMaskCache;
+    mce::TextureGroup const*                                                                     lastTexGroupPtr    = nullptr;
+    size_t                                                                                       lastLoadedTexCount = 0;
+    std::unordered_map<void const*, std::unique_ptr<ResourceLocation>>                           texBlockToLoc;
+    uint32_t                                       actorCount         = 0;
+    bool                                           loggedFirst        = false;
+    std::atomic<bool>                              loggedFirstAtomic{false};
+    bool                                           loggedAlphaDiag    = false;
+    bool                                           loggedEmptyDiag    = false;
+    bool                                           loggedSteady       = false;
+    uint32_t                                       emptyThermalFrames = 0;
+    uint32_t                                       postFirstFrames    = 0;
+    uint32_t                                       postFirstNonEmpty  = 0;
+    std::string                                    sampleActors;
+    std::string                                    rejectedSamples;
+    std::atomic<uint64_t>                          tryAddSeen{0};
+    std::atomic<uint64_t>                          tryAddRouted{0};
+    std::atomic<uint64_t>                          actorRenderHits{0};
+    std::atomic<uint64_t>                          dataDrivenHits{0};
+    std::atomic<uint64_t>                          skinnedHits{0};
+    std::atomic<uint64_t>                          cacheMisses{0};
+    std::atomic<uint64_t>                          emptyPartMeshes{0};
+    std::atomic<uint32_t>                          shadowCtxMask{0};
+    bool                                           hasSampleDiag   = false;
+    int                                            firstSourceKind = 0;
+    size_t                                         firstPartCount  = 0;
+    int                                            firstPrimMode   = -1;
+    size_t                                         firstPosCount   = 0;
+    size_t                                         firstBoneCount  = 0;
+    uint32_t                                       firstMaxBoneId  = 0;
+    glm::vec3                                      firstBone0Col3{0.0f};
+    glm::vec3                                      firstBone0Row3{0.0f};
+    glm::vec3                                      firstWorldCol3{0.0f};
+    glm::vec4                                      firstSampleClip{0.0f};
+    glm::vec3                                      firstPos0{0.0f};
+    glm::vec3                                      firstPos1{0.0f};
+    glm::vec3                                      firstWorldDiag{0.0f};
+    glm::vec3                                      firstBone0Diag{0.0f};
+    glm::vec3                                      ndcMin{1e9f};
+    glm::vec3                                      ndcMax{-1e9f};
+} thermalCapture;
+
+thread_local int         tlThermalActorDepth = 0;
+thread_local std::string tlThermalActorType;
+
+void clearThermalCapture() {
+    std::lock_guard lock(thermalCapture.mutex);
+    thermalCapture.batches.clear();
+    thermalCapture.totalVerts = 0;
+    thermalCapture.actorCount = 0;
+    thermalCapture.sampleActors.clear();
+}
+
+bool isThermalCaptureWanted() {
+    return enableExperimentalScopeLensAtomic.load(std::memory_order_relaxed)
+        && scopelens::isD3D12Ready()
+        && ((gHeldGunHasThermalScope.load(std::memory_order_relaxed)
+             && enableScopeThermalAtomic.load(std::memory_order_relaxed))
+            || scopelens::isThermalVisionOverride())
+        && aim::snapshot().progress > 0.001f;
+}
+
+bool isActorThermalCandidate(Actor const& actor) {
+    if (&actor == gThermalLocalPlayer.load(std::memory_order_relaxed)) return false;
+    if (!actor.isAlive() || actor.isInvisible() || actor.isSpectator()) return false;
+    bool const isLiving = actor.hasCategory(ActorCategory::Mob) || actor.hasType(ActorType::Mob) || actor.isPlayer();
+    return model::scope::isThermalHeatSource(actor.getTypeName(), isLiving);
+}
 
 float activeOcularInflate() { return enableOcularInflate ? ocularInflateAmount : 0.f; }
 
@@ -434,6 +630,7 @@ void applyRenderConfig(model::config::ClientConfig const& cfg) {
     renderMuzzleSmokeAtomic.store(cfg.renderMuzzleSmoke, std::memory_order_relaxed);
     disableThirdPersonOffhandAndHotbarAtomic.store(cfg.disableThirdPersonOffhandAndHotbarGunRender, std::memory_order_relaxed);
     enableExperimentalScopeLensAtomic.store(cfg.enableExperimentalScopeLens, std::memory_order_relaxed);
+    enableScopeThermalAtomic.store(cfg.enableScopeThermal, std::memory_order_relaxed);
     float const newAmt = (std::isfinite(static_cast<float>(cfg.ocularInflate)) && cfg.ocularInflate >= 0.0)
         ? static_cast<float>(cfg.ocularInflate) : 0.0005f;
     bool changed = false;
@@ -556,6 +753,7 @@ std::optional<pack::ResourceId> lastFovGun;
 pack::RenderAttachments lastWindowAttachments{};
 pack::RenderAttachments lastWindowSlotAdapters{};
 uint64_t textureSerial = 0;
+std::atomic<uint64_t> lensD3dTextureSerial{0};
 int boundSampler=-1;
 struct RenderCounters {
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
@@ -574,21 +772,93 @@ bool waitingForResources = false;
 uint64_t boundPackGeneration=0;
 model::muzzle::OffsetCache muzzleOffsetCache; // guarded by cacheMutex, read-only public accessor
 auto& muzzleMaterials=*new std::array<std::optional<mce::MaterialPtr>,2>;
+enum class ScopeLensPipelineMode : int {
+    Disabled   = 0,
+    NormalMult = 1,
+};
+
 struct ScopeLensMaterialCache {
-    bool                                     built           = false;
-    int                                      lighting        = -1;
-    bool                                     usesMovingBlock = false;
+    bool                                     built    = false;
+    int                                      lighting = -1;
+    ScopeLensPipelineMode                    mode     = ScopeLensPipelineMode::Disabled;
     std::shared_ptr<mce::RenderMaterialInfo> info;
     std::optional<mce::MaterialPtr>          mat;
 
     void reset() {
         mat.reset();
         info.reset();
-        lighting        = -1;
-        usesMovingBlock = false;
-        built           = false;
+        lighting = -1;
+        mode     = ScopeLensPipelineMode::Disabled;
+        built    = false;
     }
 } scopeLensMatCache;
+
+#ifdef _WIN32
+extern "C" __declspec(dllimport) void* __stdcall GetModuleHandleW(wchar_t const* lpModuleName);
+extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(
+    void*         hModule,
+    wchar_t*      lpFilename,
+    unsigned long nSize
+);
+#endif
+
+bool isArkeShadersActive() {
+#ifdef _WIN32
+    static std::mutex                         arkeMutex;
+    static std::chrono::steady_clock::time_point lastPoll{};
+    static bool                               hasStamp = false;
+    static std::filesystem::file_time_type    lastWriteTime{};
+    static bool                               cachedEnabled = false;
+
+    void* const hArke = GetModuleHandleW(L"arke.dll");
+    if (!hArke) {
+        std::lock_guard lk(arkeMutex);
+        cachedEnabled = false;
+        hasStamp      = false;
+        return false;
+    }
+
+    auto const now = std::chrono::steady_clock::now();
+    std::lock_guard lk(arkeMutex);
+    if (lastPoll.time_since_epoch().count() != 0 && (now - lastPoll) < std::chrono::milliseconds(250)) {
+        return cachedEnabled;
+    }
+    lastPoll = now;
+
+    try {
+        wchar_t modBuf[1024]{};
+        unsigned long const len = GetModuleFileNameW(hArke, modBuf, static_cast<unsigned long>(std::size(modBuf)));
+        if (len == 0 || len >= std::size(modBuf)) {
+            return cachedEnabled;
+        }
+        std::filesystem::path const cfgPath = std::filesystem::path(modBuf).parent_path() / "config.json";
+        std::error_code             ec;
+        if (!std::filesystem::exists(cfgPath, ec)) {
+            cachedEnabled = false;
+            hasStamp      = false;
+            return false;
+        }
+        auto const stamp = std::filesystem::last_write_time(cfgPath, ec);
+        if (!ec && (!hasStamp || stamp != lastWriteTime)) {
+            std::ifstream ifs(cfgPath);
+            if (ifs) {
+                auto const j  = nlohmann::json::parse(ifs, nullptr, false);
+                cachedEnabled = j.is_object() && j.value("enabled", false);
+                lastWriteTime = stamp;
+                hasStamp      = true;
+            }
+        }
+    } catch (...) {}
+    return cachedEnabled;
+#else
+    return false;
+#endif
+}
+
+ScopeLensPipelineMode activeScopeLensPipelineMode(int lighting) {
+    if (lighting == 0 && !isArkeShadersActive()) return ScopeLensPipelineMode::NormalMult;
+    return ScopeLensPipelineMode::Disabled;
+}
 model::muzzle::ResolutionDiagnostic muzzleResolutionDiagnostic; // guarded by cacheMutex
 model::muzzle::LayerDiagnostic muzzleLayerDiagnostic; // guarded by cacheMutex; not persisted
 model::muzzle::ResolutionDiagnostic muzzleRtxDrawDiagnostic; // guarded by cacheMutex; once per world
@@ -598,8 +868,17 @@ struct LaserResources {
         std::pair<uint32_t, bool> key;
         mce::Mesh mesh;
     };
+    struct ClippedBeamMesh {
+        GunVisual::DynamicGroupMesh gpu;
+        std::vector<model::Vertex>  vertices;
+        int                         color   = 0;
+        bool                        fadeOut = true;
+        int                         sky     = 15;
+    };
     std::list<MeshEntry> meshes; // most recently drawn first
+    std::vector<ClippedBeamMesh> clippedMeshes;
     std::unique_ptr<ResourceLocation> location;
+    std::unique_ptr<ResourceLocation> mersLocation;
     std::weak_ptr<mce::TextureGroup> owner;
     TextureVariant texture;
     std::optional<mce::MaterialPtr> additiveMaterial;
@@ -616,6 +895,10 @@ struct TextShowResources {
     std::weak_ptr<mce::TextureGroup> owner;
     TextureVariant fontTexture;
     TextureVariant whiteTexture;
+    uint64_t                                    d3dFontTexKey  = 0;
+    std::shared_ptr<std::vector<uint8_t> const> d3dFontRgba;
+    uint64_t                                    d3dWhiteTexKey = 0;
+    std::shared_ptr<std::vector<uint8_t> const> d3dWhiteRgba;
     uint64_t loggedLockSerial = 0;
     bool failed = false;
     std::unordered_map<uint64_t, GunVisual::DynamicGroupMesh> rtxTextMeshes;
@@ -653,12 +936,16 @@ struct RangefinderRuntimeState {
     }
 } rangefinderState;
 
-std::deque<std::pair<uint64_t, std::unique_ptr<mce::Mesh>>> retiredDynamicMeshes;
+std::deque<std::pair<uint64_t, std::unique_ptr<mce::Mesh>>>           retiredDynamicMeshes;
+std::deque<std::pair<uint64_t, std::unique_ptr<pbr::SkinnedMeshBox>>> retiredDynamicPbrMeshes;
 uint64_t dynamicMeshFrame = 0;
 
 void retireDynamicMesh(GunVisual::DynamicGroupMesh& m) {
     if (m.mesh) {
         retiredDynamicMeshes.emplace_back(dynamicMeshFrame, std::move(m.mesh));
+    }
+    if (m.pbrMesh) {
+        retiredDynamicPbrMeshes.emplace_back(dynamicMeshFrame, std::move(m.pbrMesh));
     }
     m.count = 0;
 }
@@ -691,7 +978,7 @@ void releaseVisual(GunVisual& visual) {
     }
     for (auto& ls : visual.lensSlots) {
         retireDynamicMesh(ls.gpu);
-        ls.texture = {};
+        ls.multTexture = {};
     }
     for (auto& variant:visual.rigidMeshes) variant.clear();
     visual.texture={}; visual.cutoutTexture={}; visual.energyTexture={};
@@ -704,10 +991,15 @@ void releaseVisual(GunVisual& visual) {
     if (owner) {
         for (auto const& loc : visual.pbrLocations) owner->unloadTexture(*loc, false);
         for (auto const& ls : visual.lensSlots) {
-            if (ls.textureLocation) owner->unloadTexture(*ls.textureLocation, false);
+            if (ls.multTextureLocation) owner->unloadTexture(*ls.multTextureLocation, false);
         }
     }
     visual.lensSlots.clear();
+    visual.d3dDiffuseTexKey = 0;
+    visual.d3dDiffuseWidth  = 0;
+    visual.d3dDiffuseHeight = 0;
+    visual.d3dDiffuseRgba.reset();
+    visual.ringAperturePolys.clear();
     visual.pbrLocations.clear();
 }
 
@@ -727,11 +1019,15 @@ void releaseFirstPersonResources(char const* reason) {
 // Caller holds cacheMutex. TexturePtr is released before asking its original group to
 // unload the Raw resource.
 void releaseGunVisuals(char const* reason) {
+    scopeLensMatCache.reset();
     laserResources.additiveMaterial.reset();
     laserResources.meshes.clear();
+    for (auto& entry : laserResources.clippedMeshes) retireDynamicMesh(entry.gpu);
+    laserResources.clippedMeshes.clear();
     laserResources.texture = {};
-    if (auto owner = laserResources.owner.lock(); owner && laserResources.location) {
-        owner->unloadTexture(*laserResources.location, false);
+    if (auto owner = laserResources.owner.lock(); owner) {
+        if (laserResources.location) owner->unloadTexture(*laserResources.location, false);
+        if (laserResources.mersLocation) owner->unloadTexture(*laserResources.mersLocation, false);
     }
     laserResources = {};
     textShowResources.fontTexture = {};
@@ -771,13 +1067,58 @@ void pruneRetiredDynamicMeshes() {
            && (dynamicMeshFrame - retiredDynamicMeshes.front().first > maxAge || retiredDynamicMeshes.size() > 1024)) {
         retiredDynamicMeshes.pop_front();
     }
+    while (!retiredDynamicPbrMeshes.empty()
+           && (dynamicMeshFrame - retiredDynamicPbrMeshes.front().first > maxAge || retiredDynamicPbrMeshes.size() > 1024)) {
+        retiredDynamicPbrMeshes.pop_front();
+    }
 }
 
 void releaseResources(char const* reason) {
+    gHeldGunHasThermalScope.store(false, std::memory_order_relaxed);
+    gThermalLocalPlayer.store(nullptr, std::memory_order_relaxed);
+    {
+        std::lock_guard lock(thermalCapture.mutex);
+        thermalCapture.batches.clear();
+        thermalCapture.totalVerts         = 0;
+        thermalCapture.entityProjY        = 0.0f;
+        thermalCapture.fallbackProjP22    = 0.0f;
+        thermalCapture.fallbackProjP32    = 0.0f;
+        thermalCapture.meshCache.clear();
+        thermalCapture.matAlphaCache.clear();
+        thermalCapture.alphaMaskCache.clear();
+        thermalCapture.lastTexGroupPtr    = nullptr;
+        thermalCapture.lastLoadedTexCount = 0;
+        thermalCapture.texBlockToLoc.clear();
+        thermalCapture.actorCount         = 0;
+        thermalCapture.loggedFirst        = false;
+        thermalCapture.loggedAlphaDiag    = false;
+        thermalCapture.loggedFirstAtomic.store(false, std::memory_order_relaxed);
+        thermalCapture.loggedEmptyDiag    = false;
+        thermalCapture.loggedSteady       = false;
+        thermalCapture.emptyThermalFrames = 0;
+        thermalCapture.postFirstFrames    = 0;
+        thermalCapture.postFirstNonEmpty  = 0;
+        thermalCapture.hasSampleDiag      = false;
+        thermalCapture.firstSourceKind    = 0;
+        thermalCapture.firstPartCount     = 0;
+        thermalCapture.ndcMin             = glm::vec3(1e9f);
+        thermalCapture.ndcMax             = glm::vec3(-1e9f);
+        thermalCapture.sampleActors.clear();
+        thermalCapture.rejectedSamples.clear();
+    }
+    thermalCapture.tryAddSeen.store(0, std::memory_order_relaxed);
+    thermalCapture.tryAddRouted.store(0, std::memory_order_relaxed);
+    thermalCapture.actorRenderHits.store(0, std::memory_order_relaxed);
+    thermalCapture.dataDrivenHits.store(0, std::memory_order_relaxed);
+    thermalCapture.skinnedHits.store(0, std::memory_order_relaxed);
+    thermalCapture.cacheMisses.store(0, std::memory_order_relaxed);
+    thermalCapture.emptyPartMeshes.store(0, std::memory_order_relaxed);
+    thermalCapture.shadowCtxMask.store(0, std::memory_order_relaxed);
     releaseFirstPersonResources(reason);
     firstPersonResourceSerial = 0;
     releaseGunVisuals(reason);
     retiredDynamicMeshes.clear();
+    retiredDynamicPbrMeshes.clear();
 }
 
 constexpr auto resourceChange = "world/pipeline/resource-owner/sampling change";
@@ -865,7 +1206,7 @@ std::shared_ptr<BedrockTextureData> uploadPbrCompanion(
 // Decodes a pack PNG and uploads it under a Raw (in-memory) resource location.
 bool uploadTexture(
     IClientInstance& client, std::string const& png, std::string const& name, GunVisual& visual,
-    std::optional<pack::ResourceId> pbrSourceId = std::nullopt
+    std::optional<pack::ResourceId> pbrSourceId = std::nullopt, bool retainCpuRgba = false
 ) {
     int   w = 0, h = 0, channels = 0;
     auto* pixels = stbi_load_from_memory(
@@ -882,6 +1223,12 @@ bool uploadTexture(
     }
     std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> decoded(pixels,stbi_image_free);
     auto rgba=std::span<uint8_t const>(pixels,static_cast<size_t>(w)*h*4);
+    if (retainCpuRgba && w > 0 && h > 0) {
+        visual.d3dDiffuseTexKey = ++lensD3dTextureSerial;
+        visual.d3dDiffuseWidth  = static_cast<uint32_t>(w);
+        visual.d3dDiffuseHeight = static_cast<uint32_t>(h);
+        visual.d3dDiffuseRgba   = std::make_shared<std::vector<uint8_t> const>(rgba.begin(), rgba.end());
+    }
     auto classes=model::rigidGroupAlpha(visual.rigid.groups,rgba,w,h);
     for (size_t i=0;i<visual.rigid.groups.size();++i) {
         auto kind=classes[i];
@@ -1557,7 +1904,7 @@ GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& i
             throw std::runtime_error("empty physical attachment mesh");
         }
         // Attachments use Java entityCutout, independently of gun display transparency.
-        if (!uploadTexture(client,loaded.png,"attachment/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset,loaded.textureId))
+        if (!uploadTexture(client,loaded.png,"attachment/"+loaded.textureId.ns+"/"+loaded.textureId.path,asset,loaded.textureId,true))
             throw std::runtime_error("attachment texture upload failed");
         if (asset.opticModel && asset.isScope && asset.lensConfig.hasOverlay()) {
             auto group = client.getTextureGroup();
@@ -1600,10 +1947,19 @@ GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& i
                         ringVerts.push_back(tv);
                     }
                 }
+                asset.ringAperturePolys.assign(asset.oculars.size(), {});
+                std::vector<glm::vec3> candidateViews;
+                for (size_t b = 0; b < asset.model.bones.size() && b < fullRest.world.size(); ++b) {
+                    std::string_view const bn = asset.model.bones[b].name;
+                    if (bn == "scope_view" || bn.starts_with("scope_view_")) {
+                        candidateViews.emplace_back(fullRest.world[b][3]);
+                    }
+                }
                 for (size_t s = 0; s < asset.oculars.size(); ++s) {
                     bool const isScopeOcular = asset.isScope && (!asset.isSight || asset.oculars[s].isScopeOcular);
                     if (!isScopeOcular) continue;
                     std::vector<model::Vertex> ocularVerts;
+                    glm::vec3                  ocularCenter{0.f};
                     for (auto const& rg : asset.rigid.groups) {
                         if (model::scope::part(asset.model, rg.bone) != model::scope::Part::Ocular) continue;
                         auto slotOpt = model::scope::ocularSlot(asset.model, asset.oculars, rg.bone);
@@ -1615,28 +1971,55 @@ GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& i
                             tv.pos           = glm::vec3(bm * glm::vec4(v.pos, 1.f));
                             float const nl   = glm::length(nm * v.normal);
                             tv.normal        = nl > 1e-6f ? (nm * v.normal) / nl : v.normal;
+                            ocularCenter += tv.pos;
                             ocularVerts.push_back(tv);
                         }
                     }
+                    if (!ocularVerts.empty()) {
+                        ocularCenter /= static_cast<float>(ocularVerts.size());
+                    }
                     int const viewBone = model::scope::scopeViewBoneForIndex(asset.model, asset.oculars[s].order);
-                    glm::vec3 const eyePos = (viewBone >= 0 && static_cast<size_t>(viewBone) < fullRest.world.size())
-                                               ? glm::vec3(fullRest.world[static_cast<size_t>(viewBone)][3])
-                                               : glm::vec3{0.f, 0.f, 10.f};
-                    auto built = model::scope::buildScopeLensSlot(
-                        ocularVerts, eyePos, pngRgba, pw, ph, asset.lensConfig, 512, ringVerts
+                    glm::vec3 const fallbackEyePos =
+                        (viewBone >= 0 && static_cast<size_t>(viewBone) < fullRest.world.size())
+                            ? glm::vec3(fullRest.world[static_cast<size_t>(viewBone)][3])
+                            : glm::vec3{0.f, 0.f, 10.f};
+                    glm::vec3 const eyePos =
+                        model::scope::selectScopeViewEyePos(ocularCenter, candidateViews, fallbackEyePos);
+                    auto builtMult = model::scope::buildScopeLensSlot(
+                        ocularVerts,
+                        eyePos,
+                        pngRgba,
+                        pw,
+                        ph,
+                        asset.lensConfig,
+                        512,
+                        ringVerts,
+                        model::scope::ScopeLensBlendMode::Multiplicative
                     );
-                    if (!built.valid()) continue;
+                    if (!builtMult.valid()) continue;
+                    if (!builtMult.ringAperturePoly.empty()) {
+                        asset.ringAperturePolys[s] = std::move(builtMult.ringAperturePoly);
+                    }
 
-                    mce::Image lensImg(
-                        static_cast<uint32_t>(built.size),
-                        static_cast<uint32_t>(built.size),
+                    GunVisual::ScopeLensSlotVisual slotVis;
+                    slotVis.slot          = s;
+                    slotVis.sourceQuad    = std::move(builtMult.quad);
+                    slotVis.d3dTextureKey = ++lensD3dTextureSerial;
+                    slotVis.d3dTexSize    = static_cast<uint32_t>(builtMult.size);
+                    slotVis.d3dRgba       = std::make_shared<std::vector<uint8_t> const>(std::move(builtMult.rgba));
+                    slotVis.d3dDistTexKey = ++lensD3dTextureSerial;
+                    slotVis.d3dDistR16    = std::make_shared<std::vector<uint16_t> const>(std::move(builtMult.distR16));
+
+                    mce::Image multImg(
+                        static_cast<uint32_t>(builtMult.size),
+                        static_cast<uint32_t>(builtMult.size),
                         mce::ImageFormat::RGBA8Unorm,
                         mce::ImageUsage::SRGB
                     );
-                    lensImg.mAlphaUsage = mce::AlphaUsage::Transparent;
-                    lensImg.setRawImage(mce::Blob(built.rgba.data(), built.rgba.size()));
-                    auto lensPath = fmt::format(
-                        "tacz/runtime/{}/{}/{}/scope-lens/{}/{}/{}",
+                    multImg.mAlphaUsage = mce::AlphaUsage::Transparent;
+                    multImg.setRawImage(mce::Blob(slotVis.d3dRgba->data(), slotVis.d3dRgba->size()));
+                    auto multPath = fmt::format(
+                        "tacz/runtime/{}/{}/{}/scope-lens-mult/{}/{}/{}",
                         resourceKey->world,
                         resourceSerial,
                         ++textureSerial,
@@ -1644,14 +2027,13 @@ GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& i
                         loaded.textureId.path,
                         s
                     );
-                    GunVisual::ScopeLensSlotVisual slotVis;
-                    slotVis.slot            = s;
-                    slotVis.sourceQuad      = std::move(built.quad);
-                    slotVis.textureLocation = std::make_unique<ResourceLocation>(
-                        Core::PathView(lensPath), ResourceFileSystem::Raw
+                    slotVis.multTextureLocation =
+                        std::make_unique<ResourceLocation>(Core::PathView(multPath), ResourceFileSystem::Raw);
+                    auto& multGpuTex = uploadGunImage(*group, *slotVis.multTextureLocation, std::move(multImg));
+                    slotVis.multTexture = mce::TexturePtr(
+                        multGpuTex, *slotVis.multTextureLocation, cg::TextureSetLayerType::Color
                     );
-                    auto& gpuTex    = uploadGunImage(*group, *slotVis.textureLocation, std::move(lensImg));
-                    slotVis.texture = mce::TexturePtr(gpuTex, *slotVis.textureLocation, cg::TextureSetLayerType::Color);
+
                     asset.lensSlots.push_back(std::move(slotVis));
                 }
                 if (!asset.lensSlots.empty()) {
@@ -1819,8 +2201,10 @@ struct ScopeFrame {
     bool merged=false;
     float aimProgress = 0.f;
     std::vector<model::scope::Window> ocularPolys;
-    std::vector<model::scope::Window> windowPolys;
+    std::vector<model::scope::Window> ocularWindowPolys;
+    std::vector<model::scope::Window> lensWindowPolys;
     std::vector<uint8_t> ocularIsScope;
+    std::vector<uint8_t> d3dSlotStencilRef;
     std::vector<uint8_t> rtxMagnifiedOpen;
     bool rtxAnyMagnifiedOpen = false;
     model::scope::Window bodySubtractMask;
@@ -2086,6 +2470,7 @@ size_t drawWindowGroupMode(ScreenContext& screen,GunVisual& asset,size_t index,g
     if (asset.windowMeshes.size()!=asset.rigid.groups.size()) asset.windowMeshes.resize(asset.rigid.groups.size());
     auto& entry=asset.windowMeshes[index];
     if (!entry) entry=std::make_unique<GunVisual::WindowMesh>();
+    bool const useDynamicPbr = (resourceKey && resourceKey->lighting == 2 && (asset.pbrMersData || asset.pbrNormalData));
     auto update=[&](GunVisual::DynamicGroupMesh& mesh,std::vector<model::Vertex>& old,std::vector<model::Vertex> const& vertices) {
         if (entry->twoSided==twoSided && sameVertices(old,vertices) && (vertices.empty() || mesh.mesh)) { ++frame.reused; return; }
         old=vertices;
@@ -2095,6 +2480,12 @@ size_t drawWindowGroupMode(ScreenContext& screen,GunVisual& asset,size_t index,g
         auto local=vertices; for (auto& v:local) v.pos-=mesh.origin;
         auto uploadStart=ScopeClock::now();
         mesh.mesh=uploadWindowMesh(screen,local,twoSided,mesh.count,&frame.ms[4]);
+        if (useDynamicPbr && !local.empty()) {
+            auto box = std::make_unique<pbr::SkinnedMeshBox>();
+            if (box->build(screen, local, twoSided, "tacz scope window pbr")) {
+                mesh.pbrMesh = std::move(box);
+            }
+        }
         if (mesh.mesh) ++frame.uploads;
         frame.ms[2]+=scopeElapsed(uploadStart);
     };
@@ -2109,7 +2500,22 @@ size_t drawWindowGroupMode(ScreenContext& screen,GunVisual& asset,size_t index,g
         matrix.mat->_m=matrix.mat->_m.get()*model::localMeshMatrix(drawFrame.world[group.bone],mesh->origin);
         try {
             auto submitStart=ScopeClock::now();
-            mesh->mesh->renderMesh(screen,material,texture,0,mesh->count,OffscreenCaptureDescription{},nullptr);
+            bool pbrDrawn = false;
+            if (useDynamicPbr && mesh->pbrMesh && mesh->pbrMesh->isValid()) {
+                pbrDrawn = pbr::draw(
+                    screen,
+                    *mesh->pbrMesh,
+                    texture,
+                    asset.pbrMersData,
+                    asset.pbrNormalData,
+                    false,
+                    nullptr,
+                    true
+                );
+            }
+            if (!pbrDrawn) {
+                mesh->mesh->renderMesh(screen,material,texture,0,mesh->count,OffscreenCaptureDescription{},nullptr);
+            }
             frame.ms[3]+=scopeElapsed(submitStart); ++calls; ++counters.draws;
         }
         catch (...) { pop(matrix); throw; }
@@ -2515,6 +2921,29 @@ void ensureRtxGunAdsCutCache(
     }
 }
 
+model::scope::Polygon projectRingAperturePolygon(std::span<glm::vec3 const> pts, glm::mat4 const& clipMat) {
+    model::scope::Polygon poly;
+    if (pts.size() < 3) return poly;
+    poly.reserve(pts.size());
+    glm::dmat4 const m(clipMat);
+    for (auto const& p : pts) {
+        glm::dvec4 const c = m * glm::dvec4(p, 1.0);
+        if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.w) || c.w <= 1e-5) {
+            return {};
+        }
+        poly.emplace_back(c.x / c.w, c.y / c.w);
+    }
+    double area2 = 0.0;
+    for (size_t i = 0; i < poly.size(); ++i) {
+        auto const& a = poly[i];
+        auto const& b = poly[(i + 1) % poly.size()];
+        area2 += a.x * b.y - a.y * b.x;
+    }
+    if (!std::isfinite(area2) || std::abs(area2) < 1e-10) return {};
+    if (area2 < 0.0) std::reverse(poly.begin(), poly.end());
+    return poly;
+}
+
 ScopeFrame scopeFrame(ScreenContext& screen,GunVisual const& gun,GunVisual const& asset,glm::mat4 const& selectedBase,
     float progress,std::optional<std::array<float, 3>> const& mountOffset) {
     ScopeFrame out;
@@ -2528,7 +2957,8 @@ ScopeFrame scopeFrame(ScreenContext& screen,GunVisual const& gun,GunVisual const
     auto clip=out.clipFromGun*out.mount;
     size_t const ocularCount = asset.oculars.size();
     out.ocularPolys.resize(ocularCount);
-    out.windowPolys.resize(ocularCount);
+    out.ocularWindowPolys.resize(ocularCount);
+    out.lensWindowPolys.resize(ocularCount);
     out.ocularIsScope.resize(ocularCount, 0);
     out.rtxMagnifiedOpen.resize(ocularCount, 0);
     auto const& scopeDraw = asset.scopeDrawFrame();
@@ -2551,27 +2981,31 @@ ScopeFrame scopeFrame(ScreenContext& screen,GunVisual const& gun,GunVisual const
         if (isScopeOcular) {
             if (hasCorrection) {
                 auto origin=viewBase*gun.modelView*out.mount*scopeDraw.world[asset.oculars[s].bone]*glm::vec4(0,0,0,1);
-                out.windowPolys[s] = model::scope::intersect(out.ocularPolys[s],
+                out.ocularWindowPolys[s] = model::scope::intersect(out.ocularPolys[s],
                     model::scope::eyeBox(glm::vec3(origin), viewProjection, progress));
+                out.lensWindowPolys[s] = out.ocularWindowPolys[s];
+                if (s < asset.ringAperturePolys.size() && !asset.ringAperturePolys[s].empty()) {
+                    auto ringAp = projectRingAperturePolygon(asset.ringAperturePolys[s], clip);
+                    if (ringAp.size() >= 3) {
+                        out.lensWindowPolys[s] = model::scope::intersect(out.ocularWindowPolys[s], ringAp);
+                    }
+                }
             }
-            if (progress >= 0.65f && windowNearScreenCenter(out.windowPolys[s])) {
+            if (progress >= 0.65f && windowNearScreenCenter(out.ocularWindowPolys[s])) {
                 out.rtxMagnifiedOpen[s] = 1;
                 out.rtxAnyMagnifiedOpen = true;
             }
             out.bodySubtractMask.insert(out.bodySubtractMask.end(), out.ocularPolys[s].begin(), out.ocularPolys[s].end());
-            out.gunSubtractMask.insert(out.gunSubtractMask.end(), out.windowPolys[s].begin(), out.windowPolys[s].end());
+            out.gunSubtractMask.insert(out.gunSubtractMask.end(), out.ocularWindowPolys[s].begin(), out.ocularWindowPolys[s].end());
         } else {
             // Holographic / reflex sights clip their division reticles against the lens polygon directly with no eye-box tunnel.
-            out.windowPolys[s] = out.ocularPolys[s];
+            out.ocularWindowPolys[s] = out.ocularPolys[s];
+            out.lensWindowPolys[s] = out.ocularPolys[s];
         }
     }
     return out;
 }
-std::unique_ptr<mce::Mesh> uploadScopeLensMesh(
-    ScreenContext&                 screen,
-    std::span<model::Vertex const> quads,
-    uint&                          uploadedCount
-) {
+std::vector<model::Vertex> filterNonDegenerateQuads(std::span<model::Vertex const> quads) {
     auto nonDegenerateTri = [](model::Vertex const& a, model::Vertex const& b, model::Vertex const& c) {
         glm::vec3 const cr = glm::cross(b.pos - a.pos, c.pos - a.pos);
         return glm::dot(cr, cr) >= 1e-18f;
@@ -2602,130 +3036,119 @@ std::unique_ptr<mce::Mesh> uploadScopeLensMesh(
             filtered.push_back(v3);
         }
     }
+    return filtered;
+}
+
+std::unique_ptr<mce::Mesh> uploadScopeLensMesh(
+    ScreenContext&                 screen,
+    std::span<model::Vertex const> quads,
+    int                            lighting,
+    uint&                          uploadedCount
+) {
+    auto filtered = filterNonDegenerateQuads(quads);
     uploadedCount = static_cast<uint>(filtered.size());
     if (filtered.empty()) return nullptr;
     Tessellator batch(screen.tessellator.mBufferResourceService);
     batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(filtered.size()), false);
     batch.color(1.f, 1.f, 1.f, 1.f);
-    glm::vec2 const lightUv = model::ammo::lightUV(15);
     for (auto const& v : filtered) {
-        batch.mNextUV[0]         = v.uv;
-        batch.mNextUV[1]         = lightUv;
-        batch.mNextNormal        = glm::vec4(v.normal, 0.f);
-        batch.mNextPBRTextureIdx = 65535;
+        batch.mNextUV[0]  = v.uv;
+        batch.mNextNormal = glm::vec4(v.normal, 0.f);
         batch.vertex(v.pos.x, v.pos.y, v.pos.z);
     }
-    return std::make_unique<mce::Mesh>(batch.end(
-        Tessellator::UploadMode::Buffered,
-        "tacz scope lens",
-        static_cast<SupplementaryFieldAutoGenerationMode>(3)
-    ));
+    // Never pass UVBias (bit 2) unless rendering with moving_block_blend; Entity/overlay shaders do
+    // not decode UVBias, which otherwise shifts quad-min UVs by +0.5 and halves quad-max UVs.
+    auto const fields = (lighting != 0) ? SupplementaryFieldAutoGenerationMode::NormalsAndTangents
+                                        : SupplementaryFieldAutoGenerationMode::None;
+    return std::make_unique<mce::Mesh>(batch.end(Tessellator::UploadMode::Buffered, "tacz scope lens", fields));
 }
 
-std::string formatSamplerHex(mce::SamplerStateDescription const& s) {
-    std::array<uint8_t, sizeof(mce::SamplerStateDescription)> bytes{};
-    std::memcpy(bytes.data(), &s, bytes.size());
+std::string formatSamplerSlot0Hex(mce::RenderMaterial const& rm) {
+    static_assert(sizeof(rm.samplerStateDescriptions) == 96);
+    std::array<uint8_t, 12> bytes{};
+    std::memcpy(bytes.data(), &rm.samplerStateDescriptions.get(), bytes.size());
     std::string out;
     out.reserve(bytes.size() * 2);
     for (uint8_t b : bytes) out += fmt::format("{:02x}", b);
     return out;
 }
 
-mce::MaterialPtr const* scopeLensMaterial(
-    ItemInHandRenderer& renderer,
-    IClientInstance&    client,
-    bool&               usesMovingBlockOut
-) {
+std::optional<mce::MaterialPtr> resolveLensGroupMaterial(char const* name) {
+    mce::MaterialPtr sw(mce::RenderMaterialGroup::switchable(), HashedString{name});
+    if (isMaterialResolved(sw)) return sw;
+    mce::MaterialPtr common(mce::RenderMaterialGroup::common(), HashedString{name});
+    if (isMaterialResolved(common)) return common;
+    return std::nullopt;
+}
+
+mce::MaterialPtr const* scopeLensMaterial(ScopeLensPipelineMode mode) {
+    if (mode != ScopeLensPipelineMode::NormalMult) return nullptr;
     int const lighting = resourceKey ? resourceKey->lighting : 0;
-    if (scopeLensMatCache.built && scopeLensMatCache.lighting == lighting) {
-        usesMovingBlockOut = scopeLensMatCache.usesMovingBlock;
+    if (scopeLensMatCache.built && scopeLensMatCache.lighting == lighting && scopeLensMatCache.mode == mode) {
         return scopeLensMatCache.mat ? &*scopeLensMatCache.mat : nullptr;
     }
     scopeLensMatCache.reset();
     scopeLensMatCache.lighting = lighting;
+    scopeLensMatCache.mode     = mode;
     scopeLensMatCache.built    = true;
 
-    std::optional<mce::MaterialPtr> parentHolder;
-    std::string                     parentName;
-    bool                            movingBlock = false;
-
-    mce::MaterialPtr entityAlphaBlendSw(mce::RenderMaterialGroup::switchable(), HashedString{"entity_alphablend"});
-    if (isMaterialResolved(entityAlphaBlendSw)) {
-        parentHolder = std::move(entityAlphaBlendSw);
-        parentName   = "entity_alphablend(switchable)";
-    } else {
-        mce::MaterialPtr entityAlphaBlendCommon(mce::RenderMaterialGroup::common(), HashedString{"entity_alphablend"});
-        if (isMaterialResolved(entityAlphaBlendCommon)) {
-            parentHolder = std::move(entityAlphaBlendCommon);
-            parentName   = "entity_alphablend(common)";
-        }
-    }
-
-    if (!parentHolder) {
-        auto const* moving = movingBlockRenderer(client);
-        if (moving && isMaterialResolved(moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerBlend)])) {
-            parentHolder = moving->mBlockMaterials[static_cast<int>(BlockRenderLayer::RenderlayerBlend)].get();
-            parentName   = "moving_block_blend";
-            movingBlock  = true;
-        } else if (auto const* gunBlend = gunMaterial(7, renderer, client)) {
-            parentHolder = *gunBlend;
-            parentName   = "gunMaterial(7)";
-        }
-    }
-
-    if (!parentHolder || !isMaterialResolved(*parentHolder)) {
+    auto shadowOverlayOpt = resolveLensGroupMaterial("shadow_overlay");
+    auto overlayTplOpt    = resolveLensGroupMaterial("overlay_quad");
+    auto entityAlphaTest  = resolveLensGroupMaterial("entity_alphatest");
+    if (!shadowOverlayOpt || !overlayTplOpt) {
+        logger().warn("[scope-lens-mat] required vanilla templates (shadow_overlay/overlay_quad) unresolved");
         return nullptr;
     }
 
     try {
-        scopeLensMatCache.info              = std::make_shared<mce::RenderMaterialInfo>();
-        scopeLensMatCache.info->mHashedName = HashedString{"tacz_scope_lens_bilinear"};
+        scopeLensMatCache.info = std::make_shared<mce::RenderMaterialInfo>();
+        scopeLensMatCache.info->mHashedName = HashedString{"tacz_scope_lens_overlay_quad_mult"};
         scopeLensMatCache.info->mPtr =
-            std::make_unique<mce::RenderMaterial>(*parentHolder->mRenderMaterialInfoPtr->mPtr);
+            std::make_unique<mce::RenderMaterial>(*overlayTplOpt->mRenderMaterialInfoPtr->mPtr);
         auto& rm = *scopeLensMatCache.info->mPtr;
 
-        std::string const s0Before = formatSamplerHex(rm.samplerStateDescriptions->at(0));
-        char const*       bilinearTemplate = "sampler1_fallback";
-        mce::MaterialPtr  overlayTpl(mce::RenderMaterialGroup::common(), HashedString{"overlay_quad"});
-        mce::MaterialPtr  cubemapTpl(mce::RenderMaterialGroup::common(), HashedString{"ui_cubemap"});
-        if (isMaterialResolved(overlayTpl)) {
-            rm.samplerStateDescriptions->at(0) =
-                overlayTpl.mRenderMaterialInfoPtr->mPtr->samplerStateDescriptions->at(0);
-            bilinearTemplate = "overlay_quad";
-        } else if (isMaterialResolved(cubemapTpl)) {
-            rm.samplerStateDescriptions->at(0) =
-                cubemapTpl.mRenderMaterialInfoPtr->mPtr->samplerStateDescriptions->at(0);
-            bilinearTemplate = "ui_cubemap";
-        } else {
-            rm.samplerStateDescriptions->at(0) = rm.samplerStateDescriptions->at(1);
-        }
-        std::string const s0After = formatSamplerHex(rm.samplerStateDescriptions->at(0));
+        std::string const s0Hex = formatSamplerSlot0Hex(rm);
+        auto const&       soBlend = shadowOverlayOpt->mRenderMaterialInfoPtr->mPtr->blendStateDescription.get();
+        auto&             dstBlend = rm.blendStateDescription.get();
+        dstBlend.enableBlend      = true;
+        dstBlend.blendSource      = soBlend.blendSource;
+        dstBlend.blendDestination = soBlend.blendDestination;
+        dstBlend.alphaSource      = soBlend.alphaSource;
+        dstBlend.alphaDestination = soBlend.alphaDestination;
+        dstBlend.colorWriteMask   = 0x0Fu;
 
         auto mask = static_cast<uint16_t>(rm.mStateMask);
         mask |= static_cast<uint16_t>(mce::RenderState::Blending)
               | static_cast<uint16_t>(mce::RenderState::DisableCulling)
               | static_cast<uint16_t>(mce::RenderState::DisableDepthWrite);
         mask &= ~(static_cast<uint16_t>(mce::RenderState::DisableDepthTest)
-                  | static_cast<uint16_t>(mce::RenderState::DisableColorWrite));
-        rm.mStateMask                                  = static_cast<mce::RenderState>(mask);
-        rm.blendStateDescription->enableBlend          = true;
-        rm.blendStateDescription->colorWriteMask       = 0x0Fu;
+                  | static_cast<uint16_t>(mce::RenderState::DisableColorWrite)
+                  | static_cast<uint16_t>(mce::RenderState::EnableStencilTest)
+                  | static_cast<uint16_t>(mce::RenderState::StencilWrite));
+        rm.mStateMask                                     = static_cast<mce::RenderState>(mask);
         rm.depthStencilStateDescription->depthTestEnabled = true;
         rm.depthStencilStateDescription->depthWriteMask   = static_cast<mce::DepthWriteMask>(0);
+        if (entityAlphaTest) {
+            rm.depthStencilStateDescription->depthFunc =
+                entityAlphaTest->mRenderMaterialInfoPtr->mPtr->depthStencilStateDescription->depthFunc;
+        }
 
-        mce::MaterialPtr cloned(*parentHolder);
-        cloned.mRenderMaterialInfoPtr       = scopeLensMatCache.info;
-        scopeLensMatCache.mat               = std::move(cloned);
-        scopeLensMatCache.usesMovingBlock   = movingBlock;
-        usesMovingBlockOut                  = movingBlock;
+        mce::MaterialPtr cloned(*overlayTplOpt);
+        cloned.mRenderMaterialInfoPtr = scopeLensMatCache.info;
+        scopeLensMatCache.mat         = std::move(cloned);
         logger().info(
-            "[scope-lens-mat] lighting={} parent=\"{}\" movingBlock={} bilinearTemplate=\"{}\" s0Before={} s0After={}",
+            "[scope-lens-mat] lighting={} mode=NormalMult parent=\"overlay_quad\" "
+            "blend(en={},src={},dst={},aSrc={},aDst={}) depth(test={},func={},wMask={}) s0={}",
             lighting,
-            parentName,
-            movingBlock,
-            bilinearTemplate,
-            s0Before,
-            s0After
+            dstBlend.enableBlend,
+            static_cast<int>(dstBlend.blendSource),
+            static_cast<int>(dstBlend.blendDestination),
+            static_cast<int>(dstBlend.alphaSource),
+            static_cast<int>(dstBlend.alphaDestination),
+            rm.depthStencilStateDescription->depthTestEnabled,
+            static_cast<int>(rm.depthStencilStateDescription->depthFunc),
+            static_cast<int>(rm.depthStencilStateDescription->depthWriteMask),
+            s0Hex
         );
         return &*scopeLensMatCache.mat;
     } catch (std::exception const& e) {
@@ -2735,18 +3158,391 @@ mce::MaterialPtr const* scopeLensMaterial(
     }
 }
 
+void appendScopeLensD3D12Slots(
+    GunVisual const&                  asset,
+    ScopeFrame const&                 frame,
+    glm::mat4 const&                  clip,
+    int                               lighting,
+    std::vector<scopelens::DrawSlot>& outSlots
+) {
+    if (asset.lensSlots.empty() || frame.aimProgress <= 0.01f) return;
+
+    int visionMode = static_cast<int>(asset.lensConfig.visionMode);
+    if (visionMode >= static_cast<int>(model::scope::ScopeVisionMode::ThermalWhiteHot)
+        && !enableScopeThermalAtomic.load(std::memory_order_relaxed)) {
+        visionMode = static_cast<int>(model::scope::ScopeVisionMode::Normal);
+    }
+    switch (scopelens::getVisionOverride()) {
+    case scopelens::VisionOverride::Normal:
+        visionMode = static_cast<int>(model::scope::ScopeVisionMode::Normal);
+        break;
+    case scopelens::VisionOverride::Nvg:
+        visionMode = static_cast<int>(model::scope::ScopeVisionMode::NightVisionGreen);
+        break;
+    case scopelens::VisionOverride::Nvw:
+        visionMode = static_cast<int>(model::scope::ScopeVisionMode::NightVisionWhite);
+        break;
+    case scopelens::VisionOverride::ThermalWhiteHot:
+        visionMode = static_cast<int>(model::scope::ScopeVisionMode::ThermalWhiteHot);
+        break;
+    case scopelens::VisionOverride::ThermalBlackHot:
+        visionMode = static_cast<int>(model::scope::ScopeVisionMode::ThermalBlackHot);
+        break;
+    case scopelens::VisionOverride::ThermalIronbow:
+        visionMode = static_cast<int>(model::scope::ScopeVisionMode::ThermalIronbow);
+        break;
+    case scopelens::VisionOverride::Auto:
+    default:
+        break;
+    }
+
+    uint32_t const tintRgb    = asset.lensConfig.tintRgb;
+    float const    tintStr    = asset.lensConfig.tintStrength;
+    float const    tintR      = 1.0f + (static_cast<float>((tintRgb >> 16) & 0xFFu) / 255.0f - 1.0f) * tintStr;
+    float const    tintG      = 1.0f + (static_cast<float>((tintRgb >> 8) & 0xFFu) / 255.0f - 1.0f) * tintStr;
+    float const    tintB      = 1.0f + (static_cast<float>(tintRgb & 0xFFu) / 255.0f - 1.0f) * tintStr;
+    float const    sensorTime = static_cast<float>(shellWallMillis() % 60000LL) / 1000.0f;
+
+    model::scope::Window const       emptyWin;
+    std::vector<scopelens::DrawSlot> opticalSlots;
+    opticalSlots.reserve(asset.lensSlots.size());
+    for (auto const& slotVis : asset.lensSlots) {
+        uint8_t const sRef = (slotVis.slot < frame.d3dSlotStencilRef.size()) ? frame.d3dSlotStencilRef[slotVis.slot] : 0;
+        auto const&   clipWin = (sRef != 0 && slotVis.slot < frame.ocularWindowPolys.size())
+                                  ? frame.ocularWindowPolys[slotVis.slot]
+                                  : (slotVis.slot < frame.lensWindowPolys.size() ? frame.lensWindowPolys[slotVis.slot] : emptyWin);
+        if (clipWin.empty()) continue;
+        if (lighting == 1 && (slotVis.slot >= frame.rtxMagnifiedOpen.size() || !frame.rtxMagnifiedOpen[slotVis.slot])) {
+            continue;
+        }
+        if (!slotVis.d3dDistR16 || slotVis.d3dTexSize == 0 || slotVis.d3dDistTexKey == 0) continue;
+
+        auto const bounds = model::scope::computeLensScreenBounds(slotVis.sourceQuad, clip);
+        if (!bounds.valid) continue;
+
+        scopelens::DrawSlot ds;
+        ds.mode             = scopelens::DrawMode::OpticalLens;
+        ds.texFormat        = scopelens::TexFormat::R16Unorm;
+        ds.textureKey       = slotVis.d3dDistTexKey;
+        ds.texWidth         = slotVis.d3dTexSize;
+        ds.texHeight        = slotVis.d3dTexSize;
+        ds.distR16          = slotVis.d3dDistR16;
+        ds.stencilRef       = sRef;
+        ds.fullAds          = (frame.aimProgress >= 0.98f);
+        ds.lensCenterU      = bounds.centerU;
+        ds.lensCenterV      = bounds.centerV;
+        ds.distortion       = asset.lensConfig.distortion;
+        ds.aberration       = asset.lensConfig.aberration;
+        ds.edgeWidth        = asset.lensConfig.edgeWidth;
+        ds.vignetteStrength = asset.lensConfig.vignetteStrength;
+        ds.vignetteWidth    = asset.lensConfig.vignetteWidth;
+        ds.tint[0]          = tintR;
+        ds.tint[1]          = tintG;
+        ds.tint[2]          = tintB;
+        ds.visionMode       = visionMode;
+        ds.visionGain       = asset.lensConfig.visionGain;
+        ds.visionNoise      = asset.lensConfig.visionNoise;
+        ds.sensorTime       = sensorTime;
+        if (sRef != 0) {
+            ds.verts.reserve(slotVis.sourceQuad.size() / 4 * 6);
+            model::scope::packScopeLensClipTriangles(slotVis.sourceQuad, clip, ds.verts);
+        } else {
+            auto const cut = model::scope::clipInside(slotVis.sourceQuad, clip, clipWin);
+            ds.verts.reserve((cut.untouched.size() + cut.clipped.size()) / 4 * 6);
+            model::scope::packScopeLensClipTriangles(cut.untouched, clip, ds.verts);
+            model::scope::packScopeLensClipTriangles(cut.clipped, clip, ds.verts);
+        }
+        if (!ds.verts.empty()) {
+            opticalSlots.push_back(std::move(ds));
+        }
+    }
+    if (opticalSlots.empty()) return;
+
+    if (model::scope::isThermalVisionMode(static_cast<model::scope::ScopeVisionMode>(visionMode))) {
+        std::unordered_map<uint64_t, ThermalBatch> batches;
+        size_t                                     totalThermalVerts = 0;
+        float                                      capProjY          = 0.0f;
+        float                                      capFallbackP22    = 0.0f;
+        float                                      capFallbackP32    = 0.0f;
+        uint32_t                                   actors            = 0;
+        std::string                                samples;
+        std::string                                rejected;
+        bool                                       logFirst          = false;
+        bool                                       logEmpty          = false;
+        bool                                       logSteady         = false;
+        bool                                       logAlpha          = false;
+        uint32_t                                   steadyNonEmpty    = 0;
+        bool                                       hasDiag           = false;
+        int                                        srcKindDiag       = 0;
+        size_t                                     partsDiag         = 0;
+        int                                        primModeDiag      = -1;
+        size_t                                     posDiag           = 0;
+        size_t                                     boneDiag          = 0;
+        uint32_t                                   maxBoneDiag       = 0;
+        glm::vec3                                  b0c3Diag{0.0f};
+        glm::vec3                                  b0r3Diag{0.0f};
+        glm::vec3                                  w3Diag{0.0f};
+        glm::vec4                                  clip0Diag{0.0f};
+        glm::vec3                                  pos0Diag{0.0f};
+        glm::vec3                                  pos1Diag{0.0f};
+        glm::vec3                                  wDiag{0.0f};
+        glm::vec3                                  b0Diag{0.0f};
+        glm::vec3                                  ndcMinDiag{1e9f};
+        glm::vec3                                  ndcMaxDiag{-1e9f};
+        {
+            std::lock_guard lock(thermalCapture.mutex);
+            batches.swap(thermalCapture.batches);
+            totalThermalVerts = thermalCapture.totalVerts;
+            capProjY          = thermalCapture.entityProjY;
+            capFallbackP22    = thermalCapture.fallbackProjP22;
+            capFallbackP32    = thermalCapture.fallbackProjP32;
+            thermalCapture.totalVerts = 0;
+            actors  = thermalCapture.actorCount;
+            samples = std::move(thermalCapture.sampleActors);
+            thermalCapture.actorCount = 0;
+            thermalCapture.sampleActors.clear();
+            if (totalThermalVerts > 0) {
+                if (!thermalCapture.loggedAlphaDiag) {
+                    for (auto const& [k, b] : batches) {
+                        if (k != 0 && !b.verts.empty()) {
+                            thermalCapture.loggedAlphaDiag = true;
+                            logAlpha                       = true;
+                            break;
+                        }
+                    }
+                }
+                if (!thermalCapture.loggedFirst) {
+                    thermalCapture.loggedFirst = true;
+                    thermalCapture.loggedFirstAtomic.store(true, std::memory_order_relaxed);
+                    logFirst                   = true;
+                    hasDiag                    = thermalCapture.hasSampleDiag;
+                    srcKindDiag                = thermalCapture.firstSourceKind;
+                    partsDiag                  = thermalCapture.firstPartCount;
+                    primModeDiag               = thermalCapture.firstPrimMode;
+                    posDiag                    = thermalCapture.firstPosCount;
+                    boneDiag                   = thermalCapture.firstBoneCount;
+                    maxBoneDiag                = thermalCapture.firstMaxBoneId;
+                    b0c3Diag                   = thermalCapture.firstBone0Col3;
+                    b0r3Diag                   = thermalCapture.firstBone0Row3;
+                    w3Diag                     = thermalCapture.firstWorldCol3;
+                    clip0Diag                  = thermalCapture.firstSampleClip;
+                    pos0Diag                   = thermalCapture.firstPos0;
+                    pos1Diag                   = thermalCapture.firstPos1;
+                    wDiag                      = thermalCapture.firstWorldDiag;
+                    b0Diag                     = thermalCapture.firstBone0Diag;
+                    ndcMinDiag                 = thermalCapture.ndcMin;
+                    ndcMaxDiag                 = thermalCapture.ndcMax;
+                    rejected                   = thermalCapture.rejectedSamples;
+                }
+            } else if (!thermalCapture.loggedFirst && !thermalCapture.loggedEmptyDiag) {
+                if (++thermalCapture.emptyThermalFrames >= 60u) {
+                    thermalCapture.loggedEmptyDiag = true;
+                    logEmpty                       = true;
+                    rejected                       = thermalCapture.rejectedSamples;
+                }
+            }
+            if (thermalCapture.loggedFirst && !thermalCapture.loggedSteady) {
+                ++thermalCapture.postFirstFrames;
+                if (totalThermalVerts > 0) ++thermalCapture.postFirstNonEmpty;
+                if (thermalCapture.postFirstFrames >= 60u) {
+                    thermalCapture.loggedSteady = true;
+                    logSteady                   = true;
+                    steadyNonEmpty              = thermalCapture.postFirstNonEmpty;
+                }
+            }
+        }
+        if (capProjY != 0.0f || std::abs(capFallbackP32) > 1e-6f) {
+            for (auto& ds : opticalSlots) {
+                ds.entityProjY     = capProjY;
+                ds.fallbackProjP22 = capFallbackP22;
+                ds.fallbackProjP32 = capFallbackP32;
+            }
+        }
+        if (logFirst) {
+            logger().info(
+                "[thermal-capture] first-frame actors={} verts={} batches={} visionMode={} sample=[{}] shadowMask=0x{:x} "
+                "tryAdd={}/{} act={} dd={} skin={} src={} parts={} miss={} diag={} primMode={} pos={} bones={} maxB={} "
+                "b0c3=({:.2f},{:.2f},{:.2f}) b0r3=({:.2f},{:.2f},{:.2f}) w3=({:.2f},{:.2f},{:.2f}) "
+                "clip0=({:.2f},{:.2f},{:.2f},{:.2f}) pos0=({:.2f},{:.2f},{:.2f}) pos1=({:.2f},{:.2f},{:.2f}) "
+                "wDiag=({:.3f},{:.3f},{:.3f}) b0Diag=({:.3f},{:.3f},{:.3f}) "
+                "ndcX=[{:.2f}..{:.2f}] ndcY=[{:.2f}..{:.2f}] ndcZ=[{:.3f}..{:.3f}] rej=[{}]",
+                actors,
+                totalThermalVerts,
+                batches.size(),
+                visionMode,
+                samples,
+                thermalCapture.shadowCtxMask.load(std::memory_order_relaxed),
+                thermalCapture.tryAddRouted.load(std::memory_order_relaxed),
+                thermalCapture.tryAddSeen.load(std::memory_order_relaxed),
+                thermalCapture.actorRenderHits.load(std::memory_order_relaxed),
+                thermalCapture.dataDrivenHits.load(std::memory_order_relaxed),
+                thermalCapture.skinnedHits.load(std::memory_order_relaxed),
+                srcKindDiag,
+                partsDiag,
+                thermalCapture.cacheMisses.load(std::memory_order_relaxed),
+                hasDiag,
+                primModeDiag,
+                posDiag,
+                boneDiag,
+                maxBoneDiag,
+                b0c3Diag.x,
+                b0c3Diag.y,
+                b0c3Diag.z,
+                b0r3Diag.x,
+                b0r3Diag.y,
+                b0r3Diag.z,
+                w3Diag.x,
+                w3Diag.y,
+                w3Diag.z,
+                clip0Diag.x,
+                clip0Diag.y,
+                clip0Diag.z,
+                clip0Diag.w,
+                pos0Diag.x,
+                pos0Diag.y,
+                pos0Diag.z,
+                pos1Diag.x,
+                pos1Diag.y,
+                pos1Diag.z,
+                wDiag.x,
+                wDiag.y,
+                wDiag.z,
+                b0Diag.x,
+                b0Diag.y,
+                b0Diag.z,
+                ndcMinDiag.x,
+                ndcMaxDiag.x,
+                ndcMinDiag.y,
+                ndcMaxDiag.y,
+                ndcMinDiag.z,
+                ndcMaxDiag.z,
+                rejected
+            );
+        } else if (logEmpty) {
+            logger().info(
+                "[thermal-capture] empty-after-60f shadowMask=0x{:x} tryAdd={}/{} act={} dd={} skin={} "
+                "miss={} emptyParts={} heldThermal={} visOverride={} rej=[{}]",
+                thermalCapture.shadowCtxMask.load(std::memory_order_relaxed),
+                thermalCapture.tryAddRouted.load(std::memory_order_relaxed),
+                thermalCapture.tryAddSeen.load(std::memory_order_relaxed),
+                thermalCapture.actorRenderHits.load(std::memory_order_relaxed),
+                thermalCapture.dataDrivenHits.load(std::memory_order_relaxed),
+                thermalCapture.skinnedHits.load(std::memory_order_relaxed),
+                thermalCapture.cacheMisses.load(std::memory_order_relaxed),
+                thermalCapture.emptyPartMeshes.load(std::memory_order_relaxed),
+                gHeldGunHasThermalScope.load(std::memory_order_relaxed),
+                static_cast<int>(scopelens::getVisionOverride()),
+                rejected
+            );
+        }
+        if (logSteady) {
+            logger().info(
+                "[thermal-capture] steady-60f nonEmpty={}/60 lastActors={} lastVerts={} tryAdd={}/{} act={} skin={}",
+                steadyNonEmpty,
+                actors,
+                totalThermalVerts,
+                thermalCapture.tryAddRouted.load(std::memory_order_relaxed),
+                thermalCapture.tryAddSeen.load(std::memory_order_relaxed),
+                thermalCapture.actorRenderHits.load(std::memory_order_relaxed),
+                thermalCapture.skinnedHits.load(std::memory_order_relaxed)
+            );
+        }
+
+        size_t opaqueVerts      = 0;
+        size_t alphaVerts       = 0;
+        size_t alphaBucketCount = 0;
+        std::vector<ThermalBatch> orderedBatches;
+        orderedBatches.reserve(batches.size());
+        if (auto itOpaque = batches.find(0); itOpaque != batches.end() && !itOpaque->second.verts.empty()) {
+            opaqueVerts = itOpaque->second.verts.size();
+            orderedBatches.push_back(std::move(itOpaque->second));
+        }
+        for (auto& [key, batch] : batches) {
+            if (key == 0 || batch.verts.empty()) continue;
+            ++alphaBucketCount;
+            alphaVerts += batch.verts.size();
+            orderedBatches.push_back(std::move(batch));
+        }
+        if (logAlpha) {
+            logger().info(
+                "[thermal-alpha] buckets={} alphaBuckets={} opaqueVerts={} alphaVerts={}",
+                orderedBatches.size(),
+                alphaBucketCount,
+                opaqueVerts,
+                alphaVerts
+            );
+        }
+        for (auto& batch : orderedBatches) {
+            scopelens::DrawSlot ts;
+            ts.mode       = scopelens::DrawMode::ThermalEntityMask;
+            ts.textureKey = batch.texKey;
+            if (batch.texKey != 0 && batch.r8) {
+                ts.texFormat = scopelens::TexFormat::R8Unorm;
+                ts.texWidth  = batch.texWidth;
+                ts.texHeight = batch.texHeight;
+                ts.rgba      = std::move(batch.r8);
+            }
+            ts.verts = std::move(batch.verts);
+            outSlots.push_back(std::move(ts));
+        }
+        if (scopelens::getThermalDebugBox()) {
+            using V = model::scope::ScopeLensClipVertex;
+            float const r = 0.15f;
+            scopelens::DrawSlot dbg;
+            dbg.mode             = scopelens::DrawMode::ThermalEntityMask;
+            dbg.ignoreWorldDepth = true;
+            dbg.verts            = {
+                V{{-r, -r, 0.5f, 1.0f}, {0.0f, 0.0f}},
+                V{{ r, -r, 0.5f, 1.0f}, {0.0f, 0.0f}},
+                V{{ r,  r, 0.5f, 1.0f}, {0.0f, 0.0f}},
+                V{{-r, -r, 0.5f, 1.0f}, {0.0f, 0.0f}},
+                V{{ r,  r, 0.5f, 1.0f}, {0.0f, 0.0f}},
+                V{{-r,  r, 0.5f, 1.0f}, {0.0f, 0.0f}},
+            };
+            outSlots.push_back(std::move(dbg));
+        }
+    }
+
+    outSlots.reserve(outSlots.size() + opticalSlots.size());
+    for (auto& ds : opticalSlots) {
+        outSlots.push_back(std::move(ds));
+    }
+}
+
 size_t drawScopeLensOverlay(
-    ItemInHandRenderer&     renderer,
-    BaseActorRenderContext& context,
-    GunVisual&              asset,
-    ScopeFrame const&       frame,
-    glm::mat4 const&        clip
+    BaseActorRenderContext&          context,
+    GunVisual&                       asset,
+    ScopeFrame const&                frame,
+    glm::mat4 const&                 clip,
+    std::vector<scopelens::DrawSlot> deferredReticles = {}
 ) {
     if (!enableExperimentalScopeLensAtomic.load(std::memory_order_relaxed)) return 0;
-    if (asset.lensSlots.empty() || frame.aimProgress <= 0.01f) return 0;
+    if ((asset.lensSlots.empty() && deferredReticles.empty()) || frame.aimProgress <= 0.01f) return 0;
+    if (scopelens::getBackendOverride() == scopelens::BackendOverride::Off) return 0;
 
-    bool                    usesMovingBlock = false;
-    mce::MaterialPtr const* lensMat         = scopeLensMaterial(renderer, context.mClientInstance, usesMovingBlock);
+    int const lighting = resourceKey ? resourceKey->lighting : 0;
+    if (scopelens::isD3D12Ready()) {
+        bool const hudOnly = context.mClientInstance.getScreenName().starts_with("hud_screen")
+                          && !modal::isOpen()
+                          && !settings::isOpen();
+        if (!hudOnly) return 0;
+
+        std::vector<scopelens::DrawSlot> drawSlots;
+        appendScopeLensD3D12Slots(asset, frame, clip, lighting, drawSlots);
+        for (auto& retSlot : deferredReticles) {
+            if (!retSlot.verts.empty()) {
+                drawSlots.push_back(std::move(retSlot));
+            }
+        }
+        if (!drawSlots.empty()) {
+            size_t const count = drawSlots.size();
+            if (scopelens::submitFrame(std::move(drawSlots))) return count;
+        }
+        return 0;
+    }
+
+    ScopeLensPipelineMode const mode     = activeScopeLensPipelineMode(lighting);
+    mce::MaterialPtr const*     lensMat  = scopeLensMaterial(mode);
     if (!lensMat) return 0;
 
     auto& screen = context.mScreenContext;
@@ -2762,47 +3558,12 @@ size_t drawScopeLensOverlay(
     screen.currentShaderColor.color = mce::Color{1.f, 1.f, 1.f, 1.f};
     screen.currentShaderColor.dirty = true;
 
-    std::optional<model::hole::SingleBlockScope> sbScope;
-    if (usesMovingBlock) sbScope.emplace(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
-
-    struct RestoreHeldLight {
-        ItemInHandRenderer&     renderer;
-        ScreenContext&          screen;
-        BaseActorRenderContext& context;
-        LocalPlayer*            player = nullptr;
-        ~RestoreHeldLight() {
-            if (player) model::setupHeldLighting(renderer, screen, context, *player);
-        }
-    } restoreLight{renderer, screen, context, nullptr};
-
-    if (!usesMovingBlock) {
-        if (auto* player = context.mClientInstance.getLocalPlayer()) {
-            if (auto* light = context.mClientInstance.getLightTexture()) {
-                BrightnessPair full;
-                full.sky->mValue   = 15;
-                full.block->mValue = 15;
-                ActorShaderManager::setupShaderParameters(
-                    screen,
-                    player->getDimensionBlockSource(),
-                    full,
-                    glm::vec4{1.f, 1.f, 1.f, 1.f},
-                    1.f,
-                    false,
-                    *light,
-                    Vec2{1.f, 1.f},
-                    Vec4{0.f, 0.f, 0.f, 0.f}
-                );
-                restoreLight.player = player;
-            }
-        }
-    }
-
     size_t calls = 0;
     for (auto& slotVis : asset.lensSlots) {
-        if (slotVis.slot >= frame.windowPolys.size() || frame.windowPolys[slotVis.slot].empty()) continue;
-        if (std::holds_alternative<std::monostate>(slotVis.texture)) continue;
+        if (slotVis.slot >= frame.lensWindowPolys.size() || frame.lensWindowPolys[slotVis.slot].empty()) continue;
+        if (std::holds_alternative<std::monostate>(slotVis.multTexture)) continue;
 
-        auto const cut = model::scope::clipInside(slotVis.sourceQuad, clip, frame.windowPolys[slotVis.slot]);
+        auto const cut = model::scope::clipInside(slotVis.sourceQuad, clip, frame.lensWindowPolys[slotVis.slot]);
         std::vector<model::Vertex> verts;
         verts.reserve(cut.untouched.size() + cut.clipped.size());
         verts.insert(verts.end(), cut.untouched.begin(), cut.untouched.end());
@@ -2817,7 +3578,7 @@ size_t drawScopeLensOverlay(
             if (slotVis.gpu.origin != glm::vec3(0.f)) {
                 for (auto& v : local) v.pos -= slotVis.gpu.origin;
             }
-            slotVis.gpu.mesh = uploadScopeLensMesh(screen, local, slotVis.gpu.count);
+            slotVis.gpu.mesh = uploadScopeLensMesh(screen, local, lighting, slotVis.gpu.count);
         }
         if (!slotVis.gpu.mesh || !slotVis.gpu.mesh->isValid() || slotVis.gpu.count == 0) continue;
 
@@ -2828,7 +3589,7 @@ size_t drawScopeLensOverlay(
             slotVis.gpu.mesh->renderMesh(
                 screen,
                 *lensMat,
-                slotVis.texture,
+                slotVis.multTexture,
                 0,
                 slotVis.gpu.count,
                 OffscreenCaptureDescription{},
@@ -2846,7 +3607,8 @@ size_t drawScopeLensOverlay(
 }
 
 size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& asset,
-    ScopeFrame& frame,bool twoSided,int materialIndex,bool alphaCompatibility) {
+    ScopeFrame& frame,bool twoSided,int materialIndex,bool alphaCompatibility,
+    std::vector<scopelens::DrawSlot>* deferredOut = nullptr) {
     int cutout=materialIndex==7 ? 6 : materialIndex;
     auto* material=gunMaterial(cutout,renderer,context.mClientInstance);
     if (!material) return 0;
@@ -2906,8 +3668,8 @@ size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gu
 
                     if (phase == model::scope::Part::Division) {
                         auto divSlot = model::scope::divisionSlot(asset.model, asset.rigid.groups[i].bone);
-                        size_t idx = (divSlot && static_cast<size_t>(*divSlot) < frame.windowPolys.size()) ? static_cast<size_t>(*divSlot) : 0;
-                        if (idx >= frame.windowPolys.size()) continue;
+                        size_t idx = (divSlot && static_cast<size_t>(*divSlot) < frame.lensWindowPolys.size()) ? static_cast<size_t>(*divSlot) : 0;
+                        if (idx >= frame.lensWindowPolys.size()) continue;
                         bool const isMagSlot = idx < frame.ocularIsScope.size() && frame.ocularIsScope[idx] != 0;
 
                         GunVisual::DynamicGroupMesh const* preClippedDiv = nullptr;
@@ -2920,9 +3682,9 @@ size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gu
                                 staticDiv = meshes[i].get();
                             }
                         } else {
-                            if (frame.windowPolys[idx].empty()) continue;
+                            if (frame.lensWindowPolys[idx].empty()) continue;
                             glm::mat4 const localClip = clip * drawFrame.world[asset.rigid.groups[i].bone];
-                            auto const cut = model::scope::clipInside(asset.rigid.groups[i].vertices, localClip, frame.windowPolys[idx]);
+                            auto const cut = model::scope::clipInside(asset.rigid.groups[i].vertices, localClip, frame.lensWindowPolys[idx]);
                             if (cut.clipped.empty()) continue;
                             double const origArea    = projectedQuadsArea(asset.rigid.groups[i].vertices, localClip);
                             double const clippedArea = projectedQuadsArea(cut.clipped, localClip);
@@ -2957,42 +3719,177 @@ size_t drawScope(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gu
                     }
                 }
             }
+            calls += drawScopeLensOverlay(context, asset, frame, clip);
             pop(matrix);
             return calls;
         }
+        bool const hudOnly = context.mClientInstance.getScreenName().starts_with("hud_screen")
+                          && !modal::isOpen()
+                          && !settings::isOpen();
+        bool const deferScopeDivision = enableExperimentalScopeLensAtomic.load(std::memory_order_relaxed)
+            && scopelens::isD3D12Ready()
+            && hudOnly
+            && frame.aimProgress > 0.01f
+            && asset.d3dDiffuseRgba != nullptr
+            && asset.d3dDiffuseTexKey != 0;
+        std::vector<scopelens::DrawSlot> deferredReticlesNonIllum;
+        std::vector<scopelens::DrawSlot> deferredReticlesIllum;
+        float ambientDivTint = 1.0f;
+        if (deferScopeDivision && player) {
+            auto const bp  = player->getDimensionBlockSource().getBrightnessPair(BlockPos{player->getHeadPos()});
+            int const  lvl = std::max(int(bp.sky->mValue), int(bp.block->mValue));
+            ambientDivTint = 0.2f + 0.8f * (static_cast<float>(std::clamp(lvl, 0, 15)) / 15.0f);
+        }
+        auto const& drawFrame = asset.scopeDrawFrame();
+        scopelens::DrawSlot              ringDepthSlot;
+        std::vector<scopelens::DrawSlot> ocularMaskSlots;
+        frame.d3dSlotStencilRef.assign(frame.ocularWindowPolys.size(), 0);
+        if (deferredOut && frame.aimProgress > 0.01f && hudOnly) {
+            if (asset.windowSource.size() != asset.rigid.groups.size()) {
+                asset.windowSource.clear();
+                asset.windowSource.reserve(asset.rigid.groups.size());
+                for (auto const& g : asset.rigid.groups) {
+                    asset.windowSource.push_back(model::packedRepeatUVQuads(g.vertices));
+                }
+            }
+            ringDepthSlot.mode      = scopelens::DrawMode::RingDepthMask;
+            ringDepthSlot.texFormat = scopelens::TexFormat::Rgba8;
+            if (asset.d3dDiffuseRgba && asset.d3dDiffuseTexKey != 0) {
+                ringDepthSlot.textureKey  = asset.d3dDiffuseTexKey;
+                ringDepthSlot.texWidth    = asset.d3dDiffuseWidth;
+                ringDepthSlot.texHeight   = asset.d3dDiffuseHeight;
+                ringDepthSlot.rgba        = asset.d3dDiffuseRgba;
+                ringDepthSlot.alphaCutoff = 0.1f;
+            }
+            for (size_t i = 0; i < asset.rigid.groups.size(); ++i) {
+                auto const& g = asset.rigid.groups[i];
+                if (model::scope::part(asset.model, g.bone) != model::scope::Part::Ring || !asset.isScope) continue;
+                if (!model::drawableRigidBone(drawFrame, g.bone)) continue;
+                model::scope::packScopeLensRawClipTriangles(
+                    asset.windowSource[i], clip * drawFrame.world[g.bone], ringDepthSlot.verts);
+            }
+            for (size_t s = 0; s < frame.ocularWindowPolys.size(); ++s) {
+                if (s >= frame.ocularIsScope.size() || !frame.ocularIsScope[s] || frame.ocularWindowPolys[s].empty()) continue;
+                scopelens::DrawSlot maskSlot;
+                maskSlot.mode       = scopelens::DrawMode::OcularStencilMask;
+                uint8_t const ref   = static_cast<uint8_t>((s % 254u) + 1u);
+                maskSlot.stencilRef = ref;
+                for (size_t i = 0; i < asset.rigid.groups.size(); ++i) {
+                    auto const& g = asset.rigid.groups[i];
+                    if (model::scope::part(asset.model, g.bone) != model::scope::Part::Ocular) continue;
+                    auto gSlot = model::scope::ocularSlot(asset.model, asset.oculars, g.bone);
+                    if (!gSlot || static_cast<size_t>(*gSlot) != s || !model::drawableRigidBone(drawFrame, g.bone)) continue;
+                    glm::mat4 const localClip = clip * drawFrame.world[g.bone];
+                    auto const      cut       = model::scope::clipInside(g.vertices, localClip, frame.ocularWindowPolys[s]);
+                    model::scope::packScopeLensRawClipTriangles(cut.untouched, localClip, maskSlot.verts);
+                    model::scope::packScopeLensRawClipTriangles(cut.clipped, localClip, maskSlot.verts);
+                }
+                if (!maskSlot.verts.empty()) {
+                    frame.d3dSlotStencilRef[s] = ref;
+                    ocularMaskSlots.push_back(std::move(maskSlot));
+                }
+            }
+        }
+
         // Ring is physical geometry and is never included in the subtraction mask.
-        for (auto phase:{model::scope::Part::Ring,model::scope::Part::Body,model::scope::Part::Ocular,model::scope::Part::Division,model::scope::Part::Physical})
-            for (size_t i=0;i<asset.rigid.groups.size();++i) if (model::scope::part(asset.model,asset.rigid.groups[i].bone)==phase) {
+        for (auto phase : {model::scope::Part::Ring, model::scope::Part::Body, model::scope::Part::Ocular, model::scope::Part::Division, model::scope::Part::Physical})
+            for (size_t i = 0; i < asset.rigid.groups.size(); ++i) if (model::scope::part(asset.model, asset.rigid.groups[i].bone) == phase) {
                 if (phase == model::scope::Part::Ring && !asset.isScope) continue;
                 if (phase == model::scope::Part::Ocular) {
                     auto slot = model::scope::ocularSlot(asset.model, asset.oculars, asset.rigid.groups[i].bone);
-                    if (!slot || static_cast<size_t>(*slot) >= frame.windowPolys.size()) continue;
+                    if (!slot || static_cast<size_t>(*slot) >= frame.ocularWindowPolys.size()) continue;
                     if (!frame.ocularIsScope[static_cast<size_t>(*slot)]) continue;
-                    calls += drawWindowGroupMode(screen, asset, i, clip, frame.windowPolys[static_cast<size_t>(*slot)], twoSided, false, *material, texture, frame);
+                    calls += drawWindowGroupMode(screen, asset, i, clip, frame.ocularWindowPolys[static_cast<size_t>(*slot)], twoSided, false, *material, texture, frame);
                     continue;
                 }
                 if (phase == model::scope::Part::Division) {
                     auto divSlot = model::scope::divisionSlot(asset.model, asset.rigid.groups[i].bone);
-                    size_t idx = (divSlot && static_cast<size_t>(*divSlot) < frame.windowPolys.size()) ? static_cast<size_t>(*divSlot) : 0;
-                    if (idx >= frame.windowPolys.size() || frame.windowPolys[idx].empty()) continue;
-                    bool const illum = model::scope::isIlluminatedBone(asset.model, asset.rigid.groups[i].bone);
+                    size_t idx = (divSlot && static_cast<size_t>(*divSlot) < frame.lensWindowPolys.size()) ? static_cast<size_t>(*divSlot) : 0;
+                    bool const illum       = model::scope::isIlluminatedBone(asset.model, asset.rigid.groups[i].bone);
+                    bool const isScopeSlot = idx < frame.ocularIsScope.size() && frame.ocularIsScope[idx] != 0;
+                    uint8_t const sRef     = (deferScopeDivision && isScopeSlot && idx < frame.d3dSlotStencilRef.size())
+                                               ? frame.d3dSlotStencilRef[idx]
+                                               : 0;
+                    auto const& divClipWin = (sRef != 0 && idx < frame.ocularWindowPolys.size())
+                                               ? frame.ocularWindowPolys[idx]
+                                               : (idx < frame.lensWindowPolys.size() ? frame.lensWindowPolys[idx] : empty);
+                    if (divClipWin.empty()) continue;
+                    if (deferScopeDivision && isScopeSlot) {
+                        if (!model::drawableRigidBone(drawFrame, asset.rigid.groups[i].bone)) continue;
+                        if (asset.windowSource.size() != asset.rigid.groups.size()) {
+                            asset.windowSource.clear();
+                            asset.windowSource.reserve(asset.rigid.groups.size());
+                            for (auto const& g : asset.rigid.groups) {
+                                asset.windowSource.push_back(model::packedRepeatUVQuads(g.vertices));
+                            }
+                        }
+                        glm::mat4 const localClip = clip * drawFrame.world[asset.rigid.groups[i].bone];
+                        auto const      retWin    = (sRef != 0) ? inflateWindow(divClipWin, 1.03) : divClipWin;
+                        auto const      cut       = model::scope::clipInside(asset.windowSource[i], localClip, retWin);
+                        scopelens::DrawSlot ds;
+                        ds.mode        = scopelens::DrawMode::ReticleAlpha;
+                        ds.texFormat   = scopelens::TexFormat::Rgba8;
+                        ds.textureKey  = asset.d3dDiffuseTexKey;
+                        ds.texWidth    = asset.d3dDiffuseWidth;
+                        ds.texHeight   = asset.d3dDiffuseHeight;
+                        ds.rgba        = asset.d3dDiffuseRgba;
+                        ds.alphaMul    = 1.0f;
+                        ds.alphaCutoff = 0.1f;
+                        ds.stencilRef  = sRef;
+                        float const t  = illum ? 1.0f : ambientDivTint;
+                        ds.tint[0]     = t;
+                        ds.tint[1]     = t;
+                        ds.tint[2]     = t;
+                        ds.verts.reserve((cut.untouched.size() + cut.clipped.size()) / 4 * 6);
+                        model::scope::packScopeLensClipTriangles(cut.untouched, localClip, ds.verts);
+                        model::scope::packScopeLensClipTriangles(cut.clipped, localClip, ds.verts);
+                        if (!ds.verts.empty()) {
+                            (illum ? deferredReticlesIllum : deferredReticlesNonIllum).push_back(std::move(ds));
+                        }
+                        continue;
+                    }
                     if (illum && player && light) {
                         BrightnessPair full; full.sky->mValue = 15; full.block->mValue = 15;
                         ActorShaderManager::setupShaderParameters(screen, player->getDimensionBlockSource(), full,
                             glm::vec4{1,1,1,1}, 1.f, false, *light, Vec2{1,1}, Vec4{0,0,0,0});
                     }
-                    calls += drawWindowGroupMode(screen, asset, i, clip, frame.windowPolys[idx], twoSided, true, *material, texture, frame);
+                    calls += drawWindowGroupMode(screen, asset, i, clip, divClipWin, twoSided, true, *material, texture, frame);
                     if (illum && player) {
                         model::setupHeldLighting(renderer, screen, context, *player);
                     }
                     continue;
                 }
-                auto const& mask = phase==model::scope::Part::Body ? frame.bodySubtractMask : empty;
-                if (frame.merged && !mask.empty()) appendWindowGroup(asset,i,clip,mask,frame,batch,draws);
-                else calls+=drawWindowGroupMode(screen,asset,i,clip,mask,twoSided,false,*material,texture,frame);
+                auto const& mask = phase == model::scope::Part::Body ? frame.bodySubtractMask : empty;
+                if (frame.merged && !mask.empty()) appendWindowGroup(asset, i, clip, mask, frame, batch, draws);
+                else calls += drawWindowGroupMode(screen, asset, i, clip, mask, twoSided, false, *material, texture, frame);
             }
-        if (frame.merged && !draws.empty()) calls+=drawWindowBatch(screen,asset,std::move(batch),draws,twoSided,*material,texture,frame);
-        calls += drawScopeLensOverlay(renderer, context, asset, frame, clip);
+        if (frame.merged && !draws.empty()) calls += drawWindowBatch(screen, asset, std::move(batch), draws, twoSided, *material, texture, frame);
+        if (deferredOut) {
+            if (frame.aimProgress > 0.01f) {
+                if (!ocularMaskSlots.empty()) {
+                    if (!ringDepthSlot.verts.empty()) {
+                        deferredOut->push_back(std::move(ringDepthSlot));
+                    }
+                    for (auto& ms : ocularMaskSlots) {
+                        deferredOut->push_back(std::move(ms));
+                    }
+                }
+                int const lightingMode = resourceKey ? resourceKey->lighting : 0;
+                appendScopeLensD3D12Slots(asset, frame, clip, lightingMode, *deferredOut);
+                for (auto& s : deferredReticlesNonIllum) {
+                    if (!s.verts.empty()) deferredOut->push_back(std::move(s));
+                }
+                for (auto& s : deferredReticlesIllum) {
+                    if (!s.verts.empty()) deferredOut->push_back(std::move(s));
+                }
+            }
+        } else {
+            std::vector<scopelens::DrawSlot> deferredReticles;
+            deferredReticles.reserve(deferredReticlesNonIllum.size() + deferredReticlesIllum.size());
+            for (auto& s : deferredReticlesNonIllum) deferredReticles.push_back(std::move(s));
+            for (auto& s : deferredReticlesIllum) deferredReticles.push_back(std::move(s));
+            calls += drawScopeLensOverlay(context, asset, frame, clip, std::move(deferredReticles));
+        }
     } catch (...) { pop(matrix); throw; }
     pop(matrix); return calls;
 }
@@ -3025,7 +3922,9 @@ bool ensureTextShowResources(IClientInstance& client) {
         textShowResources.fontLocation = std::make_unique<ResourceLocation>(Core::PathView(fontPath), ResourceFileSystem::Raw);
         auto& fontTex = uploadGunImage(*group, *textShowResources.fontLocation, std::move(fontImg));
         attachEmissiveMers(fontTex, fontPath, textShowResources.fontMersLocation);
-        textShowResources.fontTexture = mce::TexturePtr(fontTex, *textShowResources.fontLocation, cg::TextureSetLayerType::Color);
+        textShowResources.fontTexture   = mce::TexturePtr(fontTex, *textShowResources.fontLocation, cg::TextureSetLayerType::Color);
+        textShowResources.d3dFontTexKey = ++lensD3dTextureSerial;
+        textShowResources.d3dFontRgba   = std::make_shared<std::vector<uint8_t> const>(std::move(rgba));
 
         std::array<uint8_t, 4> const whitePx{255, 255, 255, 255};
         mce::Image whiteImg(1, 1, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
@@ -3035,7 +3934,9 @@ bool ensureTextShowResources(IClientInstance& client) {
         textShowResources.whiteLocation = std::make_unique<ResourceLocation>(Core::PathView(whitePath), ResourceFileSystem::Raw);
         auto& whiteTex = uploadGunImage(*group, *textShowResources.whiteLocation, std::move(whiteImg));
         attachEmissiveMers(whiteTex, whitePath, textShowResources.whiteMersLocation);
-        textShowResources.whiteTexture = mce::TexturePtr(whiteTex, *textShowResources.whiteLocation, cg::TextureSetLayerType::Color);
+        textShowResources.whiteTexture   = mce::TexturePtr(whiteTex, *textShowResources.whiteLocation, cg::TextureSetLayerType::Color);
+        textShowResources.d3dWhiteTexKey = ++lensD3dTextureSerial;
+        textShowResources.d3dWhiteRgba   = std::make_shared<std::vector<uint8_t> const>(whitePx.begin(), whitePx.end());
         textShowResources.owner = group;
         return true;
     } catch (std::exception const& e) {
@@ -3267,7 +4168,8 @@ void renderColoredVertices(ScreenContext& screen, mce::MaterialPtr const& materi
 
 void drawTextShowsAndPrediction(ItemInHandRenderer& renderer, BaseActorRenderContext& context, LocalPlayer& player,
     GunVisual const& ownerVisual, glm::mat4 const& ownerMount, anim::Snapshot const& pose, pack::GunData const& gunData,
-    nbt::GunItemState const* heldGunState, float aimProgress, int materialIndex, ScopeFrame const* scope) {
+    nbt::GunItemState const* heldGunState, float aimProgress, int materialIndex, ScopeFrame const* scope,
+    std::vector<scopelens::DrawSlot>* deferredScopeSlots = nullptr) {
     int const lighting = resourceKey ? resourceKey->lighting : 0;
     bool const isRtx = (lighting == 1);
     bool const predictionCandidate = ownerVisual.impactPredictionBone >= 0
@@ -3297,7 +4199,7 @@ void drawTextShowsAndPrediction(ItemInHandRenderer& renderer, BaseActorRenderCon
         pair.sky->mValue = lv;
         pair.block->mValue = lv;
         ActorShaderManager::setupShaderParameters(screen, player.getDimensionBlockSource(), pair,
-            glm::vec4{0,0,0,0}, 1.f, lv >= 15, *light, Vec2{1,1}, Vec4{0,0,0,0});
+            glm::vec4{1,1,1,1}, 1.f, lv >= 15, *light, Vec2{1,1}, Vec4{0,0,0,0});
         changedLighting = true;
     };
 
@@ -3323,12 +4225,52 @@ void drawTextShowsAndPrediction(ItemInHandRenderer& renderer, BaseActorRenderCon
         if (scope) {
             if (auto divSlot = model::scope::divisionSlot(ownerVisual.model, bone)) {
                 size_t const idx = static_cast<size_t>(*divSlot);
-                if (idx >= scope->windowPolys.size() || scope->windowPolys[idx].empty()) continue;
+                if (idx >= scope->lensWindowPolys.size()) continue;
+                bool const    isMag  = idx < scope->ocularIsScope.size() && scope->ocularIsScope[idx] != 0;
+                uint8_t const sRef   = (deferredScopeSlots && !isRtx && isMag && idx < scope->d3dSlotStencilRef.size())
+                                         ? scope->d3dSlotStencilRef[idx]
+                                         : 0;
+                auto const&   divWin = (sRef != 0 && idx < scope->ocularWindowPolys.size())
+                                         ? scope->ocularWindowPolys[idx]
+                                         : scope->lensWindowPolys[idx];
+                if (divWin.empty()) continue;
                 if (isRtx) {
-                    bool const isMag = idx < scope->ocularIsScope.size() && scope->ocularIsScope[idx] != 0;
                     if (isMag && (idx >= scope->rtxMagnifiedOpen.size() || !scope->rtxMagnifiedOpen[idx])) continue;
                 }
                 glm::mat4 const clipFromBone = scope->clipFromGun * boneLocal;
+                if (deferredScopeSlots && !isRtx && isMag
+                    && textShowResources.d3dFontRgba && textShowResources.d3dFontTexKey != 0) {
+                    float const lightMul = 0.06f + 0.94f * (static_cast<float>(std::clamp(cfg.textLight, 0, 15)) / 15.0f);
+                    for (size_t i = 0; i < glyphs.size();) {
+                        glm::vec4 const runColor = glyphs[i].color;
+                        std::vector<model::Vertex> runVerts;
+                        while (i < glyphs.size() && glyphs[i].color == runColor) {
+                            runVerts.push_back(glyphs[i].vertex);
+                            ++i;
+                        }
+                        auto const cut = model::scope::clipInside(runVerts, clipFromBone, divWin);
+                        scopelens::DrawSlot ds;
+                        ds.mode        = scopelens::DrawMode::ReticleAlpha;
+                        ds.texFormat   = scopelens::TexFormat::Rgba8;
+                        ds.textureKey  = textShowResources.d3dFontTexKey;
+                        ds.texWidth    = static_cast<uint32_t>(model::textshow::FontAtlasWidth);
+                        ds.texHeight   = static_cast<uint32_t>(model::textshow::FontAtlasHeight);
+                        ds.rgba        = textShowResources.d3dFontRgba;
+                        ds.tint[0]     = runColor.r * lightMul;
+                        ds.tint[1]     = runColor.g * lightMul;
+                        ds.tint[2]     = runColor.b * lightMul;
+                        ds.alphaMul    = runColor.a;
+                        ds.alphaCutoff = 0.05f;
+                        ds.stencilRef  = sRef;
+                        ds.verts.reserve((cut.untouched.size() + cut.clipped.size()) / 4 * 6);
+                        model::scope::packScopeLensClipTriangles(cut.untouched, clipFromBone, ds.verts);
+                        model::scope::packScopeLensClipTriangles(cut.clipped, clipFromBone, ds.verts);
+                        if (!ds.verts.empty()) {
+                            deferredScopeSlots->push_back(std::move(ds));
+                        }
+                    }
+                    continue;
+                }
                 std::vector<model::textshow::GlyphVertex> clippedGlyphs;
                 // Clip each uniform-color run preserving vertex colors
                 for (size_t i = 0; i < glyphs.size();) {
@@ -3338,17 +4280,89 @@ void drawTextShowsAndPrediction(ItemInHandRenderer& renderer, BaseActorRenderCon
                         runVerts.push_back(glyphs[i].vertex);
                         ++i;
                     }
-                    auto cut = model::scope::clipInside(runVerts, clipFromBone, scope->windowPolys[idx]);
+                    auto cut = model::scope::clipInside(runVerts, clipFromBone, divWin);
                     for (auto const& v : cut.clipped) {
                         clippedGlyphs.push_back({v, runColor});
                     }
                 }
                 if (clippedGlyphs.empty()) continue;
                 if (!isRtx) glyphs = std::move(clippedGlyphs);
+            } else if (deferredScopeSlots && !isRtx && textShowResources.d3dFontRgba && textShowResources.d3dFontTexKey != 0) {
+                // Scope attachment TextShows parented to scope_body that physically sit inside the
+                // ocular opening (e.g. scope_xm157 rangefinder) must be deferred past PSOpticalLens so
+                // lens tint and NVG/NVW do not darken or dye the readout. External turret text stays 3D.
+                glm::mat4 const clipFromBone = scope->clipFromGun * boneLocal;
+                float const     lightMul     = 0.06f + 0.94f * (static_cast<float>(std::clamp(cfg.textLight, 0, 15)) / 15.0f);
+                for (size_t s = 0; s < scope->ocularWindowPolys.size(); ++s) {
+                    if (s >= scope->ocularIsScope.size() || !scope->ocularIsScope[s]) continue;
+                    uint8_t const sRef    = (s < scope->d3dSlotStencilRef.size()) ? scope->d3dSlotStencilRef[s] : 0;
+                    auto const&   clipWin = (sRef != 0)
+                                              ? scope->ocularWindowPolys[s]
+                                              : (s < scope->lensWindowPolys.size() ? scope->lensWindowPolys[s] : scope->ocularWindowPolys[s]);
+                    if (clipWin.empty()) continue;
+                    bool deferredAny = false;
+                    std::vector<model::textshow::GlyphVertex> outsideGlyphs;
+                    for (size_t i = 0; i < glyphs.size();) {
+                        glm::vec4 const runColor = glyphs[i].color;
+                        std::vector<model::Vertex> runVerts;
+                        while (i < glyphs.size() && glyphs[i].color == runColor) {
+                            runVerts.push_back(glyphs[i].vertex);
+                            ++i;
+                        }
+                        bool       deferredThisRun = false;
+                        auto const cut             = model::scope::clipInside(runVerts, clipFromBone, clipWin);
+                        if (!cut.untouched.empty() || !cut.clipped.empty()) {
+                            scopelens::DrawSlot ds;
+                            ds.mode        = scopelens::DrawMode::ReticleAlpha;
+                            ds.texFormat   = scopelens::TexFormat::Rgba8;
+                            ds.textureKey  = textShowResources.d3dFontTexKey;
+                            ds.texWidth    = static_cast<uint32_t>(model::textshow::FontAtlasWidth);
+                            ds.texHeight   = static_cast<uint32_t>(model::textshow::FontAtlasHeight);
+                            ds.rgba        = textShowResources.d3dFontRgba;
+                            ds.tint[0]     = runColor.r * lightMul;
+                            ds.tint[1]     = runColor.g * lightMul;
+                            ds.tint[2]     = runColor.b * lightMul;
+                            ds.alphaMul    = runColor.a;
+                            ds.alphaCutoff = 0.05f;
+                            ds.stencilRef  = sRef;
+                            ds.verts.reserve((cut.untouched.size() + cut.clipped.size()) / 4 * 6);
+                            model::scope::packScopeLensClipTriangles(cut.untouched, clipFromBone, ds.verts);
+                            model::scope::packScopeLensClipTriangles(cut.clipped, clipFromBone, ds.verts);
+                            if (!ds.verts.empty()) {
+                                deferredScopeSlots->push_back(std::move(ds));
+                                deferredThisRun = true;
+                                deferredAny     = true;
+                            }
+                        }
+                        if (deferredThisRun) {
+                            auto const sub = model::scope::subtract(runVerts, clipFromBone, clipWin);
+                            for (auto const& v : sub.untouched) outsideGlyphs.push_back({v, runColor});
+                            for (auto const& v : sub.clipped) outsideGlyphs.push_back({v, runColor});
+                        } else {
+                            for (auto const& v : runVerts) outsideGlyphs.push_back({v, runColor});
+                        }
+                    }
+                    if (deferredAny) {
+                        glyphs = std::move(outsideGlyphs);
+                        if (glyphs.empty()) break;
+                    }
+                }
+                if (glyphs.empty()) continue;
             }
         }
 
         setupTextLight(cfg.textLight);
+        struct RestoreShaderColor {
+            ShaderColor&     target;
+            mce::Color const prev;
+            bool const       prevDirty;
+            ~RestoreShaderColor() {
+                target.color = prev;
+                target.dirty = prevDirty;
+            }
+        } const restoreTextColor{screen.currentShaderColor, screen.currentShaderColor.color, screen.currentShaderColor.dirty};
+        screen.currentShaderColor.color = mce::Color{1.f, 1.f, 1.f, 1.f};
+        screen.currentShaderColor.dirty = true;
         auto m = screen.camera.worldMatrixStack->push(false);
         m.stack->_isDirty = true;
         m.mat->_m = m.mat->_m.get() * boneLocal;
@@ -3405,19 +4419,64 @@ void drawTextShowsAndPrediction(ItemInHandRenderer& renderer, BaseActorRenderCon
                 }
             }
             auto boxQuads = model::textshow::buildImpactPredictionQuads(yOffset, rangefinderState.impactScale);
-            bool skipBox = false;
+            bool          skipBox            = false;
+            bool          deferBoxToD3D12    = false;
+            uint8_t       deferredBoxStencil = 0;
+            std::vector<model::scope::ScopeLensClipVertex> deferredBoxVerts;
             if (scope) {
                 if (auto divSlot = model::scope::divisionSlot(ownerVisual.model, bone)) {
                     size_t const idx = static_cast<size_t>(*divSlot);
-                    if (idx >= scope->windowPolys.size() || scope->windowPolys[idx].empty()) skipBox = true;
-                    else {
-                        auto cut = model::scope::clipInside(boxQuads, scope->clipFromGun * boneLocal, scope->windowPolys[idx]);
-                        if (cut.clipped.empty()) skipBox = true;
-                        else if (!isRtx) boxQuads = std::move(cut.clipped);
+                    if (idx >= scope->lensWindowPolys.size()) {
+                        skipBox = true;
+                    } else {
+                        bool const    isScopeSlot = idx < scope->ocularIsScope.size() && scope->ocularIsScope[idx] != 0;
+                        uint8_t const sRef        = (deferredScopeSlots && !isRtx && isScopeSlot && idx < scope->d3dSlotStencilRef.size())
+                                                      ? scope->d3dSlotStencilRef[idx]
+                                                      : 0;
+                        auto const&   boxWin      = (sRef != 0 && idx < scope->ocularWindowPolys.size())
+                                                      ? scope->ocularWindowPolys[idx]
+                                                      : scope->lensWindowPolys[idx];
+                        if (boxWin.empty()) {
+                            skipBox = true;
+                        } else {
+                            glm::mat4 const clipFromBox = scope->clipFromGun * boneLocal;
+                            auto            cut         = model::scope::clipInside(boxQuads, clipFromBox, boxWin);
+                            if (deferredScopeSlots && !isRtx && isScopeSlot
+                                && textShowResources.d3dWhiteRgba && textShowResources.d3dWhiteTexKey != 0) {
+                                deferBoxToD3D12    = true;
+                                deferredBoxStencil = sRef;
+                                deferredBoxVerts.reserve((cut.untouched.size() + cut.clipped.size()) / 4 * 6);
+                                model::scope::packScopeLensClipTriangles(cut.untouched, clipFromBox, deferredBoxVerts);
+                                model::scope::packScopeLensClipTriangles(cut.clipped, clipFromBox, deferredBoxVerts);
+                            } else if (cut.clipped.empty()) {
+                                skipBox = true;
+                            } else if (!isRtx) {
+                                boxQuads = std::move(cut.clipped);
+                            }
+                        }
                     }
                 }
             }
-            if (!skipBox && !boxQuads.empty()) {
+            if (deferBoxToD3D12) {
+                if (!deferredBoxVerts.empty()) {
+                    uint32_t const c = rangefinderState.impactColor;
+                    scopelens::DrawSlot ds;
+                    ds.mode        = scopelens::DrawMode::ReticleAlpha;
+                    ds.texFormat   = scopelens::TexFormat::Rgba8;
+                    ds.textureKey  = textShowResources.d3dWhiteTexKey;
+                    ds.texWidth    = 1;
+                    ds.texHeight   = 1;
+                    ds.rgba        = textShowResources.d3dWhiteRgba;
+                    ds.tint[0]     = static_cast<float>((c >> 16) & 0xFFu) / 255.0f;
+                    ds.tint[1]     = static_cast<float>((c >> 8) & 0xFFu) / 255.0f;
+                    ds.tint[2]     = static_cast<float>(c & 0xFFu) / 255.0f;
+                    ds.alphaMul    = static_cast<float>((c >> 24) & 0xFFu) / 255.0f;
+                    ds.alphaCutoff = 0.01f;
+                    ds.stencilRef  = deferredBoxStencil;
+                    ds.verts       = std::move(deferredBoxVerts);
+                    deferredScopeSlots->push_back(std::move(ds));
+                }
+            } else if (!skipBox && !boxQuads.empty()) {
                 uint32_t const c = rangefinderState.impactColor;
                 glm::vec4 const col{
                     static_cast<float>((c >> 16) & 0xFFu) / 255.0f,
@@ -3476,7 +4535,8 @@ void drawTextShowsAndPrediction(ItemInHandRenderer& renderer, BaseActorRenderCon
 }
 
 size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& context,GunVisual& gun,
-    anim::Snapshot const& pose,int path,bool twoSided,int materialIndex,bool alphaCompatibility,bool scopeDrawn=false) {
+    anim::Snapshot const& pose,int path,bool twoSided,int materialIndex,bool alphaCompatibility,
+    bool scopeDrawn=false,ScopeFrame* scope=nullptr,int lighting=0) {
     auto& screen=context.mScreenContext;
     size_t calls=0;
     // Same held material resolver and actor-local lighting as the gun on all backends.
@@ -3484,9 +4544,11 @@ size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& cont
     auto cutout=materialIndex==7 ? 6 : materialIndex;
     auto* material=gunMaterial(cutout,renderer,context.mClientInstance);
     if (!material) return 0;
+    bool const clipWithScope = (lighting != 1 && scope && !scope->gunSubtractMask.empty());
+    bool const useRigid = (path != 0 || clipWithScope);
     auto drawMesh=[&](GunVisual& asset,pack::ResourceId const& id,glm::mat4 const& placement) {
         try {
-            if (path==0) {
+            if (!useRigid) {
                 if (!asset.mesh || asset.meshTwoSided!=twoSided) buildMesh(screen,asset,twoSided);
                 if (!asset.mesh->isValid()) throw std::runtime_error("invalid attachment GPU mesh");
             } else {
@@ -3505,9 +4567,16 @@ size_t drawAttachments(ItemInHandRenderer& renderer,BaseActorRenderContext& cont
         matrix.stack->_isDirty=true;
         matrix.mat->_m=matrix.mat->_m.get()*placement;
         try {
-            if (path==0) {
+            if (!useRigid) {
                 asset.mesh->renderMesh(screen,*material,texture,0,asset.vertexCount,OffscreenCaptureDescription{},nullptr);
                 ++calls; ++counters.draws;
+            } else if (clipWithScope) {
+                auto const& meshes=asset.rigidMeshes[twoSided ? 1 : 0];
+                glm::mat4 const attClip=scope->clipFromGun*placement;
+                for (size_t i=0;i<asset.rigid.groups.size();++i) {
+                    if (!meshes[i]->mesh->isValid()) continue;
+                    calls+=drawWindowGroupMode(screen,asset,i,attClip,scope->gunSubtractMask,twoSided,false,*material,texture,*scope);
+                }
             } else {
                 auto const& meshes=asset.rigidMeshes[twoSided ? 1 : 0];
                 for (size_t i=0;i<asset.rigid.groups.size();++i) {
@@ -3582,8 +4651,17 @@ void uploadLaserTexture(IClientInstance& client) {
     auto name = fmt::format("tacz/runtime/{}/{}/laser-beam", resourceKey->world, resourceSerial);
     auto location = std::make_unique<ResourceLocation>(Core::PathView(name), ResourceFileSystem::Raw);
     auto& texture = uploadGunImage(*group, *location, std::move(image));
+    // Deferred / ARKE reads PBR emissiveness from mBedrockMERSTextureData (channel G).
+    std::array<uint8_t, 4> const mersPx{0, 254, 255, 0};
+    mce::Image mers(1, 1, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::Data);
+    mers.mAlphaUsage = mce::AlphaUsage::Data;
+    mers.setRawImage(mce::Blob(mersPx.data(), mersPx.size()));
+    auto mersLocation = std::make_unique<ResourceLocation>(Core::PathView(name + "_mer"), ResourceFileSystem::Raw);
+    auto& mersTex = group->uploadTexture(*mersLocation, cg::ImageBuffer(std::move(mers)));
+    texture.mBedrockMERSTextureData = mersTex.mBedrockTextureData;
     laserResources.owner = group;
     laserResources.location = std::move(location);
+    laserResources.mersLocation = std::move(mersLocation);
     laserResources.texture = mce::TexturePtr(texture, *laserResources.location, cg::TextureSetLayerType::Color);
 }
 
@@ -3624,21 +4702,60 @@ struct LaserPreview {
     std::array<std::optional<int>, gun::RenderAttachmentSlots> attachments{};
 };
 
+std::unique_ptr<mce::Mesh> uploadClippedLaserMesh(
+    ScreenContext&                 screen,
+    std::span<model::Vertex const> quads,
+    int                            color,
+    bool                           fadeOut,
+    uint&                          uploadedCount,
+    int                            sky = 15
+) {
+    auto filtered = filterNonDegenerateQuads(quads);
+    uploadedCount = static_cast<uint>(filtered.size());
+    if (filtered.empty()) return nullptr;
+    auto const      rgb     = model::laser::normalizedRgb(color);
+    glm::vec2 const lightUv = model::ammo::lightUV(sky);
+    Tessellator     batch(screen.tessellator.mBufferResourceService);
+    batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(filtered.size()), false);
+    for (auto const& v : filtered) {
+        float const alpha        = model::laser::beamFadeAlpha(v.uv.x, fadeOut);
+        batch.color(rgb.r, rgb.g, rgb.b, alpha);
+        batch.mNextUV[0]         = v.uv;
+        batch.mNextUV[1]         = lightUv;
+        batch.mNextNormal        = glm::vec4(v.normal, 0.f);
+        batch.mNextPBRTextureIdx = 65535;
+        batch.vertex(v.pos.x, v.pos.y, v.pos.z);
+    }
+    constexpr auto fields = static_cast<SupplementaryFieldAutoGenerationMode>(3);
+    return std::make_unique<mce::Mesh>(batch.end(Tessellator::UploadMode::Buffered, "tacz clipped laser beam", fields));
+}
+
 struct LaserDraw {
-    ItemInHandRenderer& renderer;
+    ItemInHandRenderer&     renderer;
     BaseActorRenderContext& context;
-    Actor& actor;
-    mce::MaterialPtr const* material = nullptr;
-    bool additive = false;
-    size_t submitted = 0;
+    Actor&                  actor;
+    ScopeFrame const*       scope       = nullptr;
+    int                     lighting    = 0;
+    size_t                  clippedSlot = 0;
+    mce::MaterialPtr const* material    = nullptr;
+    bool                    additive    = false;
+    int                     skyLight    = 15;
+    size_t                  submitted   = 0;
 
     void emit(glm::mat4 const& anchor, model::laser::BeamDimensions dimensions, int color) {
-        auto& client = context.mClientInstance;
-        auto& screen = context.mScreenContext;
+        auto&           client    = context.mClientInstance;
+        auto&           screen    = context.mScreenContext;
+        glm::mat4 const beamModel = glm::scale(anchor, glm::vec3(dimensions.width, dimensions.width, dimensions.length));
+        if (lighting == 1 && scope && scope->rtxAnyMagnifiedOpen) return;
+
+        bool const fadeOut = enableLaserFadeOutAtomic.load(std::memory_order_relaxed);
+        mce::Mesh const* drawMeshPtr = nullptr;
+        uint             vertexCount = 0;
+        glm::vec3        localOrigin{0.f};
+
         if (!material) {
             auto* light = client.getLightTexture();
             if (!light) return;
-            int lighting = resourceKey->lighting;
             if (model::laser::usesAdditiveMaterial(lighting)) material = laserAdditiveMaterial(lighting);
             additive = material != nullptr;
             if (!additive) {
@@ -3646,17 +4763,121 @@ struct LaserDraw {
                 if (!material) return;
             }
             if (!laserResources.location) uploadLaserTexture(client);
-            BrightnessPair full;
-            full.sky->mValue = 15;
-            full.block->mValue = 15;
-            ActorShaderManager::setupShaderParameters(screen, actor.getDimensionBlockSource(), full, glm::vec4(1),
-                1.f, additive, *light, Vec2{1, 1}, Vec4{0, 0, 0, 0});
+            BrightnessPair bp;
+            if (lighting == 2) {
+                bp = actor.getDimensionBlockSource().getBrightnessPair(BlockPos{actor.getHeadPos()});
+                bp.block->mValue = 15;
+                skyLight         = std::clamp(int(bp.sky->mValue), 0, 15);
+            } else {
+                bp.sky->mValue   = 15;
+                bp.block->mValue = 15;
+                skyLight         = 15;
+            }
+            ActorShaderManager::setupShaderParameters(
+                screen,
+                actor.getDimensionBlockSource(),
+                bp,
+                glm::vec4(1),
+                1.f,
+                additive,
+                *light,
+                Vec2{1, 1},
+                Vec4{0, 0, 0, 0}
+            );
         }
-        auto const& mesh = laserMesh(screen, color, enableLaserFadeOutAtomic.load(std::memory_order_relaxed));
-        auto vertexCount = static_cast<uint>(mesh.mMeshData->mPositions->size());
-        auto matrix = screen.camera.worldMatrixStack->push(false);
+
+        if (lighting == 2) {
+            static auto const          unitVerts = model::laser::unitBeamQuadVertices();
+            std::vector<model::Vertex> localVerts;
+            std::span<model::Vertex const> sourceVerts(unitVerts.data(), unitVerts.size());
+            if (scope && !scope->gunSubtractMask.empty()) {
+                glm::mat4 const clipFromBeam = scope->clipFromGun * beamModel;
+                if (!model::scope::disjoint(unitVerts, clipFromBeam, scope->gunSubtractMask)) {
+                    auto const cut = model::scope::subtract(unitVerts, clipFromBeam, scope->gunSubtractMask);
+                    localVerts.reserve(cut.untouched.size() + cut.clipped.size());
+                    localVerts.insert(localVerts.end(), cut.untouched.begin(), cut.untouched.end());
+                    localVerts.insert(localVerts.end(), cut.clipped.begin(), cut.clipped.end());
+                    if (localVerts.empty()) return;
+                    sourceVerts = localVerts;
+                }
+            }
+            glm::mat4 const bakeMat = screen.camera.worldMatrixStack->top()._m.get() * beamModel;
+            auto            baked   = model::laser::transformBeamVertices(sourceVerts, bakeMat);
+            if (baked.empty()) return;
+
+            size_t const slotIdx = clippedSlot++;
+            if (laserResources.clippedMeshes.size() <= slotIdx) {
+                laserResources.clippedMeshes.resize(slotIdx + 1);
+            }
+            auto& entry = laserResources.clippedMeshes[slotIdx];
+            if (entry.color != color || entry.fadeOut != fadeOut || entry.sky != skyLight
+                || !sameVertices(entry.vertices, baked) || !entry.gpu.mesh || !entry.gpu.mesh->isValid()) {
+                entry.vertices = baked;
+                entry.color    = color;
+                entry.fadeOut  = fadeOut;
+                entry.sky      = skyLight;
+                retireDynamicMesh(entry.gpu);
+                entry.gpu.origin = glm::vec3(0.f);
+                entry.gpu.mesh   = uploadClippedLaserMesh(screen, baked, color, fadeOut, entry.gpu.count, skyLight);
+            }
+            if (!entry.gpu.mesh || !entry.gpu.mesh->isValid() || entry.gpu.count == 0) return;
+            drawMeshPtr = entry.gpu.mesh.get();
+            vertexCount = entry.gpu.count;
+        } else {
+            if (lighting != 1 && scope && !scope->gunSubtractMask.empty()) {
+                static auto const unitVerts    = model::laser::unitBeamQuadVertices();
+                glm::mat4 const   clipFromBeam = scope->clipFromGun * beamModel;
+                if (!model::scope::disjoint(unitVerts, clipFromBeam, scope->gunSubtractMask)) {
+                    auto const                 cut = model::scope::subtract(unitVerts, clipFromBeam, scope->gunSubtractMask);
+                    std::vector<model::Vertex> clipped;
+                    clipped.reserve(cut.untouched.size() + cut.clipped.size());
+                    clipped.insert(clipped.end(), cut.untouched.begin(), cut.untouched.end());
+                    clipped.insert(clipped.end(), cut.clipped.begin(), cut.clipped.end());
+                    if (clipped.empty()) return;
+
+                    size_t const slotIdx = clippedSlot++;
+                    if (laserResources.clippedMeshes.size() <= slotIdx) {
+                        laserResources.clippedMeshes.resize(slotIdx + 1);
+                    }
+                    auto& entry = laserResources.clippedMeshes[slotIdx];
+                    if (entry.color != color || entry.fadeOut != fadeOut || entry.sky != 15
+                        || !sameVertices(entry.vertices, clipped) || !entry.gpu.mesh || !entry.gpu.mesh->isValid()) {
+                        entry.vertices = clipped;
+                        entry.color    = color;
+                        entry.fadeOut  = fadeOut;
+                        entry.sky      = 15;
+                        retireDynamicMesh(entry.gpu);
+                        entry.gpu.origin = model::localMeshOrigin(clipped);
+                        std::vector<model::Vertex> local = std::move(clipped);
+                        if (entry.gpu.origin != glm::vec3(0.f)) {
+                            for (auto& v : local) v.pos -= entry.gpu.origin;
+                        }
+                        entry.gpu.mesh = uploadClippedLaserMesh(screen, local, color, fadeOut, entry.gpu.count, 15);
+                    }
+                    if (!entry.gpu.mesh || !entry.gpu.mesh->isValid() || entry.gpu.count == 0) return;
+                    drawMeshPtr = entry.gpu.mesh.get();
+                    vertexCount = entry.gpu.count;
+                    localOrigin = entry.gpu.origin;
+                }
+            }
+
+            if (!drawMeshPtr) {
+                auto const& staticMesh = laserMesh(screen, color, fadeOut);
+                drawMeshPtr            = &staticMesh;
+                vertexCount            = static_cast<uint>(staticMesh.mMeshData->mPositions->size());
+            }
+        }
+
+        auto matrix            = screen.camera.worldMatrixStack->push(false);
         matrix.stack->_isDirty = true;
-        matrix.mat->_m = matrix.mat->_m.get() * glm::scale(anchor, glm::vec3(dimensions.width, dimensions.width, dimensions.length));
+        if (lighting == 2) {
+            matrix.mat->_m = glm::mat4(1.0f);
+        } else {
+            matrix.mat->_m = matrix.mat->_m.get() * beamModel;
+            if (localOrigin != glm::vec3(0.f)) {
+                matrix.mat->_m = matrix.mat->_m.get() * glm::translate(glm::mat4(1.f), localOrigin);
+            }
+        }
         struct RestoreFirstPersonScope {
             bool& flag;
             bool  previous;
@@ -3671,22 +4892,37 @@ struct LaserDraw {
             if (additive) {
                 bool const clearFp = resourceKey && resourceKey->lighting == 1;
                 RestoreFirstPersonScope fpGuard(screen.isDrawingFirstPersonObjects, clearFp);
-                mesh.renderMesh(screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
+                drawMeshPtr->renderMesh(
+                    screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr
+                );
             } else {
                 model::hole::SingleBlockScope flags(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
-                mesh.renderMesh(screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr);
+                drawMeshPtr->renderMesh(
+                    screen, *material, laserResources.texture, 0, vertexCount, OffscreenCaptureDescription{}, nullptr
+                );
             }
-        } catch (...) { pop(matrix); throw; }
+        } catch (...) {
+            pop(matrix);
+            throw;
+        }
         pop(matrix);
         ++submitted;
     }
 };
 
-void drawLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderContext& context, LocalPlayer& player,
-    GunVisual const& visual, anim::Snapshot const& pose, LaserPreview const& preview) {
+void drawLaserBeams(
+    ItemInHandRenderer&     renderer,
+    BaseActorRenderContext& context,
+    LocalPlayer&            player,
+    GunVisual const&        visual,
+    anim::Snapshot const&   pose,
+    LaserPreview const&     preview,
+    ScopeFrame const*       scope    = nullptr,
+    int                     lighting = 0
+) {
     if (laserResources.failed) return;
-    auto& client = context.mClientInstance;
-    LaserDraw draw{renderer, context, player};
+    auto&     client = context.mClientInstance;
+    LaserDraw draw{renderer, context, player, scope, lighting};
     try {
         int bone = visual.laserBone;
         if (bone >= 0 && visual.frame.parentVisible[bone]) {
@@ -4204,8 +5440,24 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     std::optional<ScopeFrame> scope;
     try {
         if (scopeAsset) scope=scopeFrame(screen,*visual,*scopeAsset,selectedBase,refit.active() ? 0.f : progress,scopeMountOffset); // no sight window while the gun is shown in the refit view
+        gThermalLocalPlayer.store(player, std::memory_order_relaxed);
+        gHeldGunHasThermalScope.store(
+            scopeAsset && model::scope::isThermalVisionMode(scopeAsset->lensConfig.visionMode),
+            std::memory_order_relaxed
+        );
+        scopeprobe::onRenderFrameState(lighting, isArkeShadersActive(), scope.has_value() && progress >= 0.5f);
+        scopelens::onRenderFrameState(lighting, isArkeShadersActive());
+        bool const deferScopeToD3D12 = scope.has_value()
+            && enableExperimentalScopeLensAtomic.load(std::memory_order_relaxed)
+            && lighting != 1
+            && scopelens::isD3D12Ready()
+            && context.mClientInstance.getScreenName().starts_with("hud_screen")
+            && !modal::isOpen()
+            && !settings::isOpen();
+        std::vector<scopelens::DrawSlot> deferredScopeSlots;
         if (scope) {
-            gunCalls+=drawScope(renderer,context,*scopeAsset,*scope,twoSided,materialIndex,alphaCompatibility);
+            gunCalls+=drawScope(renderer,context,*scopeAsset,*scope,twoSided,materialIndex,alphaCompatibility,
+                deferScopeToD3D12 ? &deferredScopeSlots : nullptr);
         }
         if (lighting != 1 && scope && (!scope->gunSubtractMask.empty() || (clipGunAndMuzzle && path == 0))) {
             model::scope::Batch batch;
@@ -4251,7 +5503,8 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         }
         // Empty installations take the original draw path without asset work or draws.
         if (std::any_of(pose.attachments.begin(),pose.attachments.end(),[](auto const& id) { return id.has_value(); }))
-            gunCalls+=drawAttachments(renderer,context,*visual,pose,path,twoSided,materialIndex,alphaCompatibility,scope.has_value());
+            gunCalls+=drawAttachments(renderer,context,*visual,pose,path,twoSided,materialIndex,alphaCompatibility,
+                scope.has_value(),scope ? &*scope : nullptr,lighting);
         if (auto const* gunEntry = TaczMod::getInstance().gunPacks().gun(*gunId)) {
             auto const heldGunState = nbt::readGun(player->getSelectedItem());
             drawTextShowsAndPrediction(renderer, context, *player, *visual, glm::mat4(1), pose, gunEntry->data,
@@ -4261,11 +5514,16 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
                     int const scopeLoc = visual->model.find("scope_pos");
                     if (scopeLoc >= 0 && visual->frame.parentVisible[scopeLoc]) {
                         glm::mat4 const attMount = model::attachmentPlacement(visual->frame.world[scopeLoc], scopeMountOffset);
+                        bool const deferAttText = deferScopeToD3D12 && scope && scope->aimProgress > 0.01f;
                         drawTextShowsAndPrediction(renderer, context, *player, *attVisual, attMount, pose, gunEntry->data,
-                            heldGunState ? &*heldGunState : nullptr, progress, materialIndex, scope ? &*scope : nullptr);
+                            heldGunState ? &*heldGunState : nullptr, progress, materialIndex, scope ? &*scope : nullptr,
+                            deferAttText ? &deferredScopeSlots : nullptr);
                     }
                 }
             }
+        }
+        if (!deferredScopeSlots.empty()) {
+            if (scopelens::submitFrame(std::move(deferredScopeSlots))) ++gunCalls;
         }
         // TACZ delegates skin draws until AFTER the gun's draw, on the same captured pose
         // stack. Arms keep their own texture/material and append only their bone matrices.
@@ -4296,7 +5554,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         counters.skin.lockBusy += skinAfter.lockBusy - skinBefore.lockBusy;
         counters.skin.pixelCopies += skinAfter.pixelCopies - skinBefore.pixelCopies;
         counters.skin.pixelBytes += skinAfter.pixelBytes - skinBefore.pixelBytes;
-        drawLaserBeams(renderer, context, *player, *visual, pose, laserPreview);
+        drawLaserBeams(renderer, context, *player, *visual, pose, laserPreview, scope ? &*scope : nullptr, lighting);
     } catch (...) {
         pop(world);
         throw;
@@ -4433,7 +5691,7 @@ void drawThirdPersonLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderCont
     GunVisual const& visual, model::BoneFrame const& tpFrame, MountedAttachments const& mounted,
     gun::NbtReader const& read, std::string const& gunId, LaserPreview const& preview) {
     if (thirdPersonLaserFailureSerial == resourceSerial) return;
-    LaserDraw draw{renderer, context, entity};
+    LaserDraw draw{renderer, context, entity, nullptr, resourceKey ? resourceKey->lighting : 0};
     try {
         int bone = visual.laserBone;
         // Functional bones hide their own cubes. Their parents control whether the effect is visible.
@@ -5735,6 +6993,34 @@ LL_TYPE_INSTANCE_HOOK(
         } catch (...) {}
     }
 
+    bool const thermalTrack = !this->mIsAttachable
+                           && !renderContext.mScreenContext.isDrawingUI
+                           && !actorRenderData.mIsInUI
+                           && tlThermalActorDepth == 0
+                           && actor
+                           && isThermalCaptureWanted()
+                           && isActorThermalCandidate(*actor);
+    if (thermalTrack) {
+        thermalCapture.dataDrivenHits.fetch_add(1, std::memory_order_relaxed);
+    }
+    struct ThermalGuard {
+        bool        active = false;
+        std::string prevType;
+        explicit ThermalGuard(bool en, Actor const* a) : active(en) {
+            if (active) {
+                ++tlThermalActorDepth;
+                prevType           = std::move(tlThermalActorType);
+                tlThermalActorType = a ? a->getTypeName() : std::string();
+            }
+        }
+        ~ThermalGuard() {
+            if (active) {
+                --tlThermalActorDepth;
+                tlThermalActorType = std::move(prevType);
+            }
+        }
+    } thermalGuard{thermalTrack, actor};
+
     origin(renderContext, actorRenderData);
 
     if (this->mIsAttachable || depth != 0 || actorRenderData.mItemStack != nullptr
@@ -5770,17 +7056,39 @@ LL_TYPE_INSTANCE_HOOK(
         LocalPlayer* lp = !ctx->mScreenContext.isDrawingUI ? ctx->mClientInstance.getLocalPlayer() : nullptr;
         auto& reqs = const_cast<std::vector<RequestedDataDrivenRender>&>(this->mRequestedActors.get());
         if (lp) {
-            Vec3 const& lpPos = lp->getPosition();
-            std::erase_if(reqs, [&](RequestedDataDrivenRender const& req) {
-                Actor* actor = req.mActor;
-                if (!actor || actor->getTypeName() != "tacz:target_minecart") return false;
-                if (maxDist <= 0) return true;
-                Vec3 const&  tp = actor->getPosition();
-                double const dx = static_cast<double>(tp.x) - static_cast<double>(lpPos.x);
-                double const dy = static_cast<double>(tp.y) - static_cast<double>(lpPos.y);
-                double const dz = static_cast<double>(tp.z) - static_cast<double>(lpPos.z);
-                return (dx * dx + dy * dy + dz * dz) > maxDistSq;
-            });
+            static_assert(sizeof(RequestedDataDrivenRender) == 24);
+            Vec3 const& lpPos    = lp->getPosition();
+            size_t      writeIdx = 0;
+            for (size_t readIdx = 0; readIdx < reqs.size(); ++readIdx) {
+                Actor* actor = reqs[readIdx].mActor;
+                bool   erase = false;
+                if (actor && actor->getTypeName() == "tacz:target_minecart") {
+                    if (maxDist <= 0) {
+                        erase = true;
+                    } else {
+                        Vec3 const&  tp = actor->getPosition();
+                        double const dx = static_cast<double>(tp.x) - static_cast<double>(lpPos.x);
+                        double const dy = static_cast<double>(tp.y) - static_cast<double>(lpPos.y);
+                        double const dz = static_cast<double>(tp.z) - static_cast<double>(lpPos.z);
+                        erase           = (dx * dx + dy * dy + dz * dz) > maxDistSq;
+                    }
+                }
+                if (!erase) {
+                    if (writeIdx != readIdx) {
+                        // RequestedDataDrivenRender::mHandle (+0x00..+0x07) is an empty-stub TypedStorage<8,8>
+                        // in LeviLamina; C++ element assignment skips mHandle and swaps actor models across entities.
+                        std::memcpy(
+                            static_cast<void*>(&reqs[writeIdx]),
+                            static_cast<void const*>(&reqs[readIdx]),
+                            sizeof(RequestedDataDrivenRender)
+                        );
+                    }
+                    ++writeIdx;
+                }
+            }
+            while (reqs.size() > writeIdx) {
+                reqs.pop_back();
+            }
         }
         for (auto const& req : reqs) {
             Actor* actor = req.mActor;
@@ -5984,9 +7292,707 @@ bool firstPersonObjectHookOk = false;
 bool bobHooked = false;
 bool thirdPersonHooked = false;
 bool paperDollSlungHooked = false;
-bool targetMinecartV2Hooked = false;
+bool targetMinecartV2Hooked    = false;
+bool thermalV2TryAddHooked     = false;
+bool thermalActorRenderHooked  = false;
+bool thermalActorRender6Hooked = false;
+bool thermalSkinnedDrawHooked  = false;
 bool droppedItemHooked = false;
 bool itemFrameHooked = false;
+
+LL_TYPE_INSTANCE_HOOK(
+    ThermalV2TryAddActorHook,
+    ll::memory::HookPriority::Normal,
+    DataDrivenRendererV2,
+    &DataDrivenRendererV2::tryAddActor,
+    bool,
+    Actor&                                actor,
+    std::shared_ptr<ActorRenderer> const& renderer,
+    ShadowContext                         shadowContext
+) {
+    if (isThermalCaptureWanted()) {
+        thermalCapture.tryAddSeen.fetch_add(1, std::memory_order_relaxed);
+        thermalCapture.shadowCtxMask.fetch_or(
+            1u << (static_cast<uint32_t>(shadowContext) & 31u),
+            std::memory_order_relaxed
+        );
+        if (isThermalMainPass(shadowContext)) {
+            if (isActorThermalCandidate(actor)) {
+                // Force active thermal candidates to render via ActorRenderDispatcher -> SkinnedMesh::draw for live pose capture.
+                thermalCapture.tryAddRouted.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+            if (!thermalCapture.loggedFirstAtomic.load(std::memory_order_relaxed)) {
+                std::lock_guard lock(thermalCapture.mutex);
+                if (!thermalCapture.loggedFirst && thermalCapture.rejectedSamples.size() < 220) {
+                    std::string const tname = actor.getTypeName();
+                    if (!tname.empty() && thermalCapture.rejectedSamples.find(tname + "(") == std::string::npos) {
+                        if (!thermalCapture.rejectedSamples.empty()) thermalCapture.rejectedSamples += ",";
+                        thermalCapture.rejectedSamples += fmt::format(
+                            "{}({}{}{}{}{})",
+                            tname,
+                            actor.isAlive() ? 1 : 0,
+                            actor.isInvisible() ? 1 : 0,
+                            actor.isSpectator() ? 1 : 0,
+                            actor.hasCategory(ActorCategory::Mob) ? 1 : 0,
+                            actor.hasType(ActorType::Mob) ? 1 : 0
+                        );
+                    }
+                }
+            }
+        }
+    }
+    return origin(actor, renderer, shadowContext);
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    ThermalActorRenderHook,
+    ll::memory::HookPriority::Low,
+    ActorRenderDispatcher,
+    static_cast<ActorRender3Fn>(&ActorRenderDispatcher::render),
+    void,
+    BaseActorRenderContext& entityRenderContext,
+    Actor&                  entity,
+    bool                    ignoreLighting
+) {
+    bool const thermalTrack = !entityRenderContext.mScreenContext.isDrawingUI
+                           && tlThermalActorDepth == 0
+                           && isThermalCaptureWanted()
+                           && isActorThermalCandidate(entity);
+    if (thermalTrack) {
+        thermalCapture.actorRenderHits.fetch_add(1, std::memory_order_relaxed);
+    }
+    struct Guard {
+        bool        active = false;
+        std::string prevType;
+        explicit Guard(bool en, Actor const& a) : active(en) {
+            if (active) {
+                ++tlThermalActorDepth;
+                prevType           = std::move(tlThermalActorType);
+                tlThermalActorType = a.getTypeName();
+            }
+        }
+        ~Guard() {
+            if (active) {
+                --tlThermalActorDepth;
+                tlThermalActorType = std::move(prevType);
+            }
+        }
+    } const guard{thermalTrack, entity};
+
+    origin(entityRenderContext, entity, ignoreLighting);
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    ThermalActorRender6Hook,
+    ll::memory::HookPriority::Low,
+    ActorRenderDispatcher,
+    static_cast<ActorRender6Fn>(&ActorRenderDispatcher::render),
+    void,
+    BaseActorRenderContext& entityRenderContext,
+    Actor&                  entity,
+    Vec3 const&             cameraTargetPos,
+    Vec3 const&             pos,
+    Vec2 const&             rot,
+    bool                    ignoreLighting
+) {
+    bool const thermalTrack = !entityRenderContext.mScreenContext.isDrawingUI
+                           && tlThermalActorDepth == 0
+                           && isThermalCaptureWanted()
+                           && isActorThermalCandidate(entity);
+    if (thermalTrack) {
+        thermalCapture.actorRenderHits.fetch_add(1, std::memory_order_relaxed);
+    }
+    struct Guard {
+        bool        active = false;
+        std::string prevType;
+        explicit Guard(bool en, Actor const& a) : active(en) {
+            if (active) {
+                ++tlThermalActorDepth;
+                prevType           = std::move(tlThermalActorType);
+                tlThermalActorType = a.getTypeName();
+            }
+        }
+        ~Guard() {
+            if (active) {
+                --tlThermalActorDepth;
+                tlThermalActorType = std::move(prevType);
+            }
+        }
+    } const guard{thermalTrack, entity};
+
+    origin(entityRenderContext, entity, cameraTargetPos, pos, rot, ignoreLighting);
+}
+
+void appendPositionsAsFlatTris(
+    std::span<glm::vec3 const> pos,
+    std::span<glm::vec2 const> uvs,
+    std::span<uint16_t const>  boneIds,
+    uint16_t                   fallbackBone,
+    std::span<uint32_t const>  indices,
+    bool                       isQuad,
+    std::vector<glm::vec3>&    outPos,
+    std::vector<uint16_t>&     outBones,
+    std::vector<glm::vec2>&    outUVs
+) {
+    if (pos.empty()) return;
+    auto pushV = [&](uint32_t idx) {
+        outPos.push_back(pos[idx]);
+        outBones.push_back(idx < boneIds.size() ? boneIds[idx] : fallbackBone);
+        outUVs.push_back(idx < uvs.size() ? uvs[idx] : glm::vec2{0.0f, 0.0f});
+    };
+    auto pushTri = [&](uint32_t ia, uint32_t ib, uint32_t ic) {
+        if (ia >= pos.size() || ib >= pos.size() || ic >= pos.size()) return;
+        pushV(ia);
+        pushV(ib);
+        pushV(ic);
+    };
+    if (!indices.empty()) {
+        size_t const step = isQuad ? 4u : 3u;
+        for (size_t i = 0; i + step <= indices.size(); i += step) {
+            uint32_t const i0 = indices[i];
+            uint32_t const i1 = indices[i + 1];
+            uint32_t const i2 = indices[i + 2];
+            pushTri(i0, i1, i2);
+            if (isQuad) {
+                uint32_t const i3 = indices[i + 3];
+                if (i3 != i2 && i3 < pos.size() && i2 < pos.size()) {
+                    glm::vec3 const d32 = pos[i3] - pos[i2];
+                    if (glm::dot(d32, d32) > 1e-12f) {
+                        pushTri(i0, i2, i3);
+                    }
+                }
+            }
+        }
+    } else {
+        uint32_t const total = static_cast<uint32_t>(pos.size());
+        uint32_t const step  = isQuad ? 4u : 3u;
+        for (uint32_t i = 0; i + step <= total; i += step) {
+            pushTri(i, i + 1, i + 2);
+            if (isQuad) {
+                glm::vec3 const d32 = pos[i + 3] - pos[i + 2];
+                if (glm::dot(d32, d32) > 1e-12f) {
+                    pushTri(i, i + 2, i + 3);
+                }
+            }
+        }
+    }
+}
+
+std::shared_ptr<ThermalSkinnedMeshCacheEntry const> buildThermalSkinnedCacheEntry(
+    SkinnedMesh const& skinned,
+    ScreenContext&     screenContext,
+    size_t             boneCount
+) {
+    auto        entry = std::make_shared<ThermalSkinnedMeshCacheEntry>();
+    auto const& parts = skinned.mSkinnedParts.get();
+    entry->partCount     = parts.size();
+    entry->firstPart     = parts.empty() ? nullptr : parts[0];
+    entry->vertexCount   = skinned.mVertexCount;
+    entry->totalVertices = skinned.mTotalVertices;
+
+    auto extractMeshData = [&](mce::Mesh const& mesh, bool defaultIsQuad) {
+        if (!mesh.isValid()) return;
+        auto const& md  = mesh.mMeshData.get();
+        auto const& pos = md.mPositions.get();
+        if (pos.empty()) return;
+        mce::PrimitiveMode const pm     = md.mMode;
+        bool const               isQuad = (pm == mce::PrimitiveMode::QuadList)
+                                       || (pm == mce::PrimitiveMode::None && defaultIsQuad);
+        appendPositionsAsFlatTris(
+            pos,
+            md.mTextureUVs[0].get(),
+            md.mBoneId0s.get(),
+            0,
+            md.mIndices.get(),
+            isQuad,
+            entry->triPositions,
+            entry->triBoneIds,
+            entry->triUVs
+        );
+    };
+    extractMeshData(skinned.mSkinnedMeshQuads.get(), true);
+    extractMeshData(skinned.mSkinnedMeshTris.get(), false);
+    if (!entry->triPositions.empty()) {
+        entry->sourceKind = 1;
+        return entry;
+    }
+
+    if (!parts.empty()) {
+        entry->sourceKind = 2;
+        for (size_t pi = 0; pi < parts.size(); ++pi) {
+            ModelPart* part = parts[pi];
+            if (!part || part->mNeverRender) continue;
+            int const      rawPartIdx = part->mPartIndex;
+            uint16_t const boneIdx =
+                (rawPartIdx >= 0 && (boneCount == 0 || static_cast<size_t>(rawPartIdx) < boneCount))
+                    ? static_cast<uint16_t>(rawPartIdx)
+                    : static_cast<uint16_t>(pi);
+            if (!part->mCubes.get().empty()) {
+                Tessellator batch(screenContext.tessellator.mBufferResourceService);
+                batch.begin(
+                    {},
+                    mce::PrimitiveMode::QuadList,
+                    static_cast<int>(part->mCubes.get().size() * 24u),
+                    false
+                );
+                batch.color(1.f, 1.f, 1.f, 1.f);
+                part->compileCubes(batch);
+                {
+                    auto const& md  = batch.mMeshData.get();
+                    auto const& pos = md.mPositions.get();
+                    if (!pos.empty()) {
+                        mce::PrimitiveMode const pm     = md.mMode;
+                        bool const               isQuad = (pm == mce::PrimitiveMode::QuadList)
+                                                       || (pm == mce::PrimitiveMode::None);
+                        appendPositionsAsFlatTris(
+                            pos,
+                            md.mTextureUVs[0].get(),
+                            {},
+                            boneIdx,
+                            md.mIndices.get(),
+                            isQuad,
+                            entry->triPositions,
+                            entry->triBoneIds,
+                            entry->triUVs
+                        );
+                    }
+                }
+                auto unusedMesh = batch.end(
+                    Tessellator::UploadMode::Never,
+                    "tacz thermal",
+                    SupplementaryFieldAutoGenerationMode{}
+                );
+                (void)unusedMesh;
+            }
+            auto const& poly    = part->mPolyMesh.get();
+            auto const& polyPos = poly.mPositions.get();
+            auto const& polyUVs = poly.mUVs.get();
+            if (!polyPos.empty()) {
+                auto pushPolyV = [&](uint posIdx, uint uvIdx) {
+                    Vec3 const& v = polyPos[posIdx];
+                    entry->triPositions.emplace_back(v.x, v.y, v.z);
+                    entry->triBoneIds.push_back(boneIdx);
+                    if (uvIdx < polyUVs.size()) {
+                        Vec2 const& u = polyUVs[uvIdx];
+                        entry->triUVs.emplace_back(u.x, u.y);
+                    } else {
+                        entry->triUVs.emplace_back(0.0f, 0.0f);
+                    }
+                };
+                for (auto const& tri : poly.mTris.get()) {
+                    uint const i0 = tri[0].mPositionIndex;
+                    uint const i1 = tri[1].mPositionIndex;
+                    uint const i2 = tri[2].mPositionIndex;
+                    if (i0 < polyPos.size() && i1 < polyPos.size() && i2 < polyPos.size()) {
+                        pushPolyV(i0, tri[0].mUVIndex);
+                        pushPolyV(i1, tri[1].mUVIndex);
+                        pushPolyV(i2, tri[2].mUVIndex);
+                    }
+                }
+                for (auto const& q : poly.mQuads.get()) {
+                    uint const i0 = q[0].mPositionIndex;
+                    uint const i1 = q[1].mPositionIndex;
+                    uint const i2 = q[2].mPositionIndex;
+                    uint const i3 = q[3].mPositionIndex;
+                    if (i0 < polyPos.size() && i1 < polyPos.size() && i2 < polyPos.size() && i3 < polyPos.size()) {
+                        pushPolyV(i0, q[0].mUVIndex);
+                        pushPolyV(i1, q[1].mUVIndex);
+                        pushPolyV(i2, q[2].mUVIndex);
+                        pushPolyV(i0, q[0].mUVIndex);
+                        pushPolyV(i2, q[2].mUVIndex);
+                        pushPolyV(i3, q[3].mUVIndex);
+                    }
+                }
+            }
+        }
+    }
+    return entry;
+}
+
+ThermalMatFlags resolveThermalMatFlags(MaterialVariants const& materialVariants) {
+    auto const& matInfo = materialVariants.mSkinningMaterialPtr.get().mRenderMaterialInfoPtr;
+    auto const* rm      = matInfo ? matInfo->mPtr.get() : nullptr;
+    if (!rm) return {};
+    {
+        std::lock_guard lock(thermalCapture.mutex);
+        if (auto it = thermalCapture.matAlphaCache.find(rm); it != thermalCapture.matAlphaCache.end()) {
+            return it->second;
+        }
+    }
+    ThermalMatFlags flags;
+    auto const& defines = rm->mDefines.get();
+    flags.hasAlphaTest  = defines.contains("ALPHA_TEST");
+    flags.isMaskedMulti = defines.contains("MASKED_MULTITEXTURE");
+    flags.isEmissive    = defines.contains("USE_EMISSIVE");
+    {
+        std::lock_guard lock(thermalCapture.mutex);
+        if (thermalCapture.matAlphaCache.size() >= 2048u) {
+            thermalCapture.matAlphaCache.clear();
+        }
+        thermalCapture.matAlphaCache.emplace(rm, flags);
+    }
+    return flags;
+}
+
+bool isRgba4BppFormat(mce::TextureFormat fmt) {
+    return fmt == mce::TextureFormat::R8g8b8a8Unorm || fmt == mce::TextureFormat::R8g8b8a8UnormSrgb
+        || fmt == mce::TextureFormat::B8g8r8a8Unorm || fmt == mce::TextureFormat::B8g8r8a8UnormSrgb;
+}
+
+ThermalAlphaMaskEntry resolveThermalAlphaMask(
+    ClientPBRTextureData const& textureData,
+    ThermalMatFlags const&      flags
+) {
+    ThermalAlphaMaskEntry opaqueResult;
+    opaqueResult.ready     = true;
+    opaqueResult.allOpaque = true;
+    if (!flags.hasAlphaTest) return opaqueResult;
+
+    pbr::ClientPbrTextureDataPod pod;
+    std::memcpy(&pod, &textureData, sizeof(pod));
+    void const* blk0 = (pod.color && pod.color->mResourcePointerBlock) ? pod.color->mResourcePointerBlock.get() : nullptr;
+    if (!blk0) return opaqueResult;
+    void const* blk1 = (flags.isMaskedMulti && pod.matTexture1 && pod.matTexture1->mResourcePointerBlock)
+        ? pod.matTexture1->mResourcePointerBlock.get()
+        : nullptr;
+    ThermalMaskKey const key{blk0, blk1, flags.isEmissive};
+
+    {
+        std::lock_guard lock(thermalCapture.mutex);
+        if (auto it = thermalCapture.alphaMaskCache.find(key); it != thermalCapture.alphaMaskCache.end()) {
+            if (it->second.ready || it->second.retries >= 60u) {
+                return it->second;
+            }
+        }
+    }
+
+    auto client   = ll::service::getClientInstance();
+    auto texGroup = client ? client->getTextureGroup() : nullptr;
+    if (!texGroup) return opaqueResult;
+
+    std::unique_ptr<ResourceLocation> loc0;
+    std::unique_ptr<ResourceLocation> loc1;
+    {
+        std::lock_guard lock(thermalCapture.mutex);
+        auto const&     loaded      = texGroup->mLoadedTextures.get();
+        size_t const    loadedCount = loaded.size();
+        auto findLoc = [&](void const* blk) -> std::unique_ptr<ResourceLocation> {
+            if (!blk) return nullptr;
+            if (auto it = thermalCapture.texBlockToLoc.find(blk); it != thermalCapture.texBlockToLoc.end() && it->second) {
+                return std::make_unique<ResourceLocation>(*it->second);
+            }
+            return nullptr;
+        };
+        bool needRebuild = (texGroup.get() != thermalCapture.lastTexGroupPtr)
+                        || (loadedCount != thermalCapture.lastLoadedTexCount)
+                        || !thermalCapture.texBlockToLoc.contains(blk0)
+                        || (blk1 != nullptr && !thermalCapture.texBlockToLoc.contains(blk1));
+        if (needRebuild) {
+            thermalCapture.texBlockToLoc.clear();
+            thermalCapture.texBlockToLoc.reserve(loadedCount);
+            for (auto const& kv : loaded) {
+                auto const& td = kv.second.mBedrockTextureData;
+                if (td && td->mClientTexture.get().mResourcePointerBlock) {
+                    thermalCapture.texBlockToLoc.emplace(
+                        td->mClientTexture.get().mResourcePointerBlock.get(),
+                        std::make_unique<ResourceLocation>(kv.first)
+                    );
+                }
+            }
+            thermalCapture.lastTexGroupPtr    = texGroup.get();
+            thermalCapture.lastLoadedTexCount = loadedCount;
+        }
+        loc0 = findLoc(blk0);
+        if (blk1) loc1 = findLoc(blk1);
+    }
+
+    if (!loc0) {
+        std::lock_guard lock(thermalCapture.mutex);
+        auto&           e = thermalCapture.alphaMaskCache[key];
+        ++e.retries;
+        return opaqueResult;
+    }
+
+    cg::ImageBuffer* img0 = texGroup->getCachedImageOrLoadAsync(*loc0);
+    cg::ImageBuffer* img1 = (blk1 && loc1) ? texGroup->getCachedImageOrLoadAsync(*loc1) : nullptr;
+    bool const img0Ok     = img0 && img0->mImageDescription.get().mWidth > 0 && img0->mImageDescription.get().mHeight > 0
+                         && !img0->mStorage.get().empty();
+    bool const img1Ok     = img1 && img1->mImageDescription.get().mWidth > 0 && img1->mImageDescription.get().mHeight > 0
+                         && !img1->mStorage.get().empty();
+    if (!img0Ok || (blk1 && loc1 && !img1Ok)) {
+        std::lock_guard lock(thermalCapture.mutex);
+        auto&           e = thermalCapture.alphaMaskCache[key];
+        ++e.retries;
+        return opaqueResult;
+    }
+
+    auto const& desc0 = img0->mImageDescription.get();
+    auto const& blob0 = img0->mStorage.get();
+    uint32_t const w0 = desc0.mWidth;
+    uint32_t const h0 = desc0.mHeight;
+    if (!isRgba4BppFormat(desc0.mTextureFormat)
+        || blob0.size() < static_cast<size_t>(w0) * static_cast<size_t>(h0) * 4u) {
+        std::lock_guard lock(thermalCapture.mutex);
+        thermalCapture.alphaMaskCache[key] = opaqueResult;
+        return opaqueResult;
+    }
+
+    bool           useImg1 = false;
+    uint32_t       w1 = 0, h1 = 0;
+    uint8_t const* px1Base = nullptr;
+    if (flags.isMaskedMulti && img1Ok) {
+        auto const& desc1 = img1->mImageDescription.get();
+        auto const& blob1 = img1->mStorage.get();
+        if (isRgba4BppFormat(desc1.mTextureFormat)
+            && blob1.size() >= static_cast<size_t>(desc1.mWidth) * static_cast<size_t>(desc1.mHeight) * 4u) {
+            useImg1 = true;
+            w1      = desc1.mWidth;
+            h1      = desc1.mHeight;
+            px1Base = blob1.data();
+        }
+    }
+
+    uint32_t const       w       = useImg1 ? std::max(w0, w1) : w0;
+    uint32_t const       h       = useImg1 ? std::max(h0, h1) : h0;
+    uint8_t const* const px0Base = blob0.data();
+    std::vector<uint8_t> mask(static_cast<size_t>(w) * static_cast<size_t>(h), 255u);
+    bool                 anyTransparent = false;
+    for (uint32_t y = 0; y < h; ++y) {
+        uint32_t const y0 = (h == h0) ? y : ((y * h0) / h);
+        uint32_t const y1 = (useImg1 && h != h1) ? ((y * h1) / h) : y;
+        for (uint32_t x = 0; x < w; ++x) {
+            uint32_t const       x0   = (w == w0) ? x : ((x * w0) / w);
+            uint8_t const* const p0   = px0Base + (static_cast<size_t>(y0) * w0 + x0) * 4u;
+            uint8_t              outA = p0[3];
+            if (useImg1) {
+                uint32_t const       x1 = (w == w1) ? x : ((x * w1) / w);
+                uint8_t const* const p1 = px1Base + (static_cast<size_t>(y1) * w1 + x1) * 4u;
+                if (p1[3] >= 128u) {
+                    outA = 255u;
+                } else if ((p1[0] | p1[1] | p1[2]) == 0u) {
+                    outA = 0u;
+                }
+            }
+            uint8_t const val = (flags.isEmissive ? (outA > 0u) : (outA >= 128u)) ? 255u : 0u;
+            mask[static_cast<size_t>(y) * w + x] = val;
+            if (val == 0u) anyTransparent = true;
+        }
+    }
+
+    ThermalAlphaMaskEntry built;
+    built.ready     = true;
+    built.allOpaque = !anyTransparent;
+    if (anyTransparent) {
+        built.texKey    = ++lensD3dTextureSerial;
+        built.texWidth  = w;
+        built.texHeight = h;
+        built.r8        = std::make_shared<std::vector<uint8_t> const>(std::move(mask));
+    }
+
+    std::lock_guard lock(thermalCapture.mutex);
+    if (thermalCapture.alphaMaskCache.size() >= 1024u) {
+        thermalCapture.alphaMaskCache.clear();
+    }
+    thermalCapture.alphaMaskCache[key] = built;
+    return built;
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    ThermalSkinnedMeshDrawHook,
+    ll::memory::HookPriority::Low,
+    SkinnedMesh,
+    &SkinnedMesh::draw,
+    void,
+    ScreenContext&                        screenContext,
+    dragon::RenderMetadata const&         renderMetadata,
+    RenderController const*               renderController,
+    uint                                  subRenderLayerIndex,
+    MaterialVariants const&               materialVariants,
+    ClientPBRTextureData const&           textureData,
+    SortedMeshDrawList*                   sortedMeshDrawList,
+    std::optional<glm::mat4x4> const&     previousActorTransform,
+    std::optional<MERSUniformData> const& mersUniforms,
+    ShadowContext                         shadowContext,
+    bool                                  isDitheringEnabled
+) {
+    if (!this->mShouldDrawThisFrame) {
+        origin(
+            screenContext,
+            renderMetadata,
+            renderController,
+            subRenderLayerIndex,
+            materialVariants,
+            textureData,
+            sortedMeshDrawList,
+            previousActorTransform,
+            mersUniforms,
+            shadowContext,
+            isDitheringEnabled
+        );
+        return;
+    }
+    if (tlThermalActorDepth > 0 && !screenContext.isDrawingUI && isThermalCaptureWanted()) {
+        thermalCapture.shadowCtxMask.fetch_or(
+            1u << (static_cast<uint32_t>(shadowContext) & 31u),
+            std::memory_order_relaxed
+        );
+        if (isThermalMainPass(shadowContext)) {
+            try {
+                auto const&     cam               = screenContext.camera;
+                glm::mat4 const projMat           = cam.getProjectionMatrix();
+                bool const      isPerspectiveProj = std::isfinite(projMat[1][1]) && std::isfinite(projMat[2][2])
+                                                 && std::isfinite(projMat[3][2]) && std::abs(projMat[3][3]) < 1e-4f
+                                                 && std::abs(std::abs(projMat[2][3]) - 1.0f) < 0.01f
+                                                 && std::abs(projMat[3][2]) > 1e-5f;
+                if (isPerspectiveProj) {
+                thermalCapture.skinnedHits.fetch_add(1, std::memory_order_relaxed);
+                glm::mat4 const worldMat      = cam.worldMatrixStack->top()._m.get();
+                glm::mat4 const clipFromActor = projMat * cam.viewMatrixStack->top()._m.get() * worldMat;
+                bool const      useBones      = this->mUseBones;
+                auto const&     boneMats      = this->mBoneMatrices.get();
+                auto const&     parts         = this->mSkinnedParts.get();
+                size_t const    curPartCount  = parts.size();
+                ModelPart const* curFirstPart = parts.empty() ? nullptr : parts[0];
+                int const       curVertCount  = this->mVertexCount;
+                int const       curTotalVerts = this->mTotalVertices;
+
+                std::shared_ptr<ThermalSkinnedMeshCacheEntry const> cached;
+                {
+                    std::lock_guard lock(thermalCapture.mutex);
+                    auto it = thermalCapture.meshCache.find(this);
+                    if (it != thermalCapture.meshCache.end() && it->second
+                        && it->second->partCount == curPartCount
+                        && it->second->firstPart == curFirstPart
+                        && it->second->vertexCount == curVertCount
+                        && it->second->totalVertices == curTotalVerts) {
+                        cached = it->second;
+                    }
+                }
+                if (!cached) {
+                    thermalCapture.cacheMisses.fetch_add(1, std::memory_order_relaxed);
+                    cached = buildThermalSkinnedCacheEntry(*this, screenContext, boneMats.size());
+                    std::lock_guard lock(thermalCapture.mutex);
+                    if (thermalCapture.meshCache.size() >= 2048u) {
+                        thermalCapture.meshCache.clear();
+                    }
+                    thermalCapture.meshCache[this] = cached;
+                }
+
+                if (cached->triPositions.empty()) {
+                    thermalCapture.emptyPartMeshes.fetch_add(1, std::memory_order_relaxed);
+                } else {
+                    std::vector<model::scope::ScopeLensClipVertex> localVerts;
+                    model::scope::packThermalSkinnedTriangles(
+                        cached->triPositions,
+                        cached->triBoneIds,
+                        {},
+                        false,
+                        useBones,
+                        boneMats,
+                        clipFromActor,
+                        localVerts,
+                        kMaxThermalVerticesPerFrame,
+                        cached->triUVs
+                    );
+                    if (!localVerts.empty()) {
+                        ThermalMatFlags const       matFlags  = resolveThermalMatFlags(materialVariants);
+                        ThermalAlphaMaskEntry const alphaMask = resolveThermalAlphaMask(textureData, matFlags);
+                        uint64_t const              batchKey  = (!alphaMask.allOpaque && alphaMask.texKey != 0 && alphaMask.r8)
+                            ? alphaMask.texKey
+                            : 0ull;
+
+                        uint32_t diagMaxBone = 0;
+                        for (uint16_t b : cached->triBoneIds) {
+                            diagMaxBone = std::max(diagMaxBone, static_cast<uint32_t>(b));
+                        }
+                        std::lock_guard lock(thermalCapture.mutex);
+                        thermalCapture.entityProjY     = projMat[1][1];
+                        thermalCapture.fallbackProjP22 = 0.5f * projMat[2][2] - 0.5f;
+                        thermalCapture.fallbackProjP32 = 0.5f * projMat[3][2];
+                        size_t const avail = (kMaxThermalVerticesPerFrame > thermalCapture.totalVerts)
+                            ? (kMaxThermalVerticesPerFrame - thermalCapture.totalVerts)
+                            : 0u;
+                        size_t const take = std::min(avail, localVerts.size());
+                        if (take > 0) {
+                            auto& batch = thermalCapture.batches[batchKey];
+                            if (batchKey != 0 && !batch.r8) {
+                                batch.texKey    = batchKey;
+                                batch.texWidth  = alphaMask.texWidth;
+                                batch.texHeight = alphaMask.texHeight;
+                                batch.r8        = alphaMask.r8;
+                            }
+                            batch.verts.insert(
+                                batch.verts.end(),
+                                localVerts.begin(),
+                                localVerts.begin() + static_cast<ptrdiff_t>(take)
+                            );
+                            thermalCapture.totalVerts += take;
+                        }
+                        ++thermalCapture.actorCount;
+                        if (!tlThermalActorType.empty() && thermalCapture.sampleActors.size() < 96) {
+                            if (!thermalCapture.sampleActors.empty()) thermalCapture.sampleActors += ",";
+                            thermalCapture.sampleActors += tlThermalActorType;
+                        }
+                        for (auto const& lv : localVerts) {
+                            if (lv.clipPos[3] > 1e-4f) {
+                                glm::vec3 const ndc(
+                                    lv.clipPos[0] / lv.clipPos[3],
+                                    lv.clipPos[1] / lv.clipPos[3],
+                                    lv.clipPos[2] / lv.clipPos[3]
+                                );
+                                thermalCapture.ndcMin = glm::min(thermalCapture.ndcMin, ndc);
+                                thermalCapture.ndcMax = glm::max(thermalCapture.ndcMax, ndc);
+                            }
+                        }
+                        if (!thermalCapture.hasSampleDiag) {
+                            thermalCapture.hasSampleDiag   = true;
+                            thermalCapture.firstSourceKind = cached->sourceKind;
+                            thermalCapture.firstPartCount  = cached->partCount;
+                            thermalCapture.firstPrimMode   = 2;
+                            thermalCapture.firstPosCount   = cached->triPositions.size();
+                            thermalCapture.firstBoneCount  = boneMats.size();
+                            thermalCapture.firstMaxBoneId  = diagMaxBone;
+                            thermalCapture.firstWorldCol3  = glm::vec3(worldMat[3]);
+                            thermalCapture.firstPos0       = cached->triPositions[0];
+                            if (cached->triPositions.size() > 1) {
+                                thermalCapture.firstPos1 = cached->triPositions[1];
+                            }
+                            thermalCapture.firstWorldDiag  = glm::vec3(worldMat[0][0], worldMat[1][1], worldMat[2][2]);
+                            thermalCapture.firstSampleClip = glm::vec4(
+                                localVerts[0].clipPos[0],
+                                localVerts[0].clipPos[1],
+                                localVerts[0].clipPos[2],
+                                localVerts[0].clipPos[3]
+                            );
+                            if (!boneMats.empty()) {
+                                thermalCapture.firstBone0Col3 = glm::vec3(boneMats[0][3]);
+                                thermalCapture.firstBone0Row3 =
+                                    glm::vec3(boneMats[0][0][3], boneMats[0][1][3], boneMats[0][2][3]);
+                                thermalCapture.firstBone0Diag =
+                                    glm::vec3(boneMats[0][0][0], boneMats[0][1][1], boneMats[0][2][2]);
+                            }
+                        }
+                    }
+                }
+                }
+            } catch (...) {}
+        }
+    }
+    origin(
+        screenContext,
+        renderMetadata,
+        renderController,
+        subRenderLayerIndex,
+        materialVariants,
+        textureData,
+        sortedMeshDrawList,
+        previousActorTransform,
+        mersUniforms,
+        shadowContext,
+        isDitheringEnabled
+    );
+}
 
 } // namespace
 
@@ -6088,6 +8094,18 @@ void enable() {
     logger().info("[3p-paperdoll-slung] DataDrivenRenderer::$render hook={}", paperDollSlungHooked);
     if (!targetMinecartV2Hooked) targetMinecartV2Hooked = TargetMinecartRenderV2Hook::hook() == 0;
     logger().info("[target-minecart-v2] DataDrivenRendererV2::generateFrame hook={}", targetMinecartV2Hooked);
+    if (!thermalV2TryAddHooked) thermalV2TryAddHooked = ThermalV2TryAddActorHook::hook() == 0;
+    if (!thermalActorRenderHooked) thermalActorRenderHooked = ThermalActorRenderHook::hook() == 0;
+    if (!thermalActorRender6Hooked) thermalActorRender6Hooked = ThermalActorRender6Hook::hook() == 0;
+    if (!thermalSkinnedDrawHooked) thermalSkinnedDrawHooked = ThermalSkinnedMeshDrawHook::hook() == 0;
+    scopelens::registerFrameEndCallback(&clearThermalCapture);
+    logger().info(
+        "[thermal] hooks tryAdd={} actorRender={} actorRender6={} skinnedDraw={}",
+        thermalV2TryAddHooked,
+        thermalActorRenderHooked,
+        thermalActorRender6Hooked,
+        thermalSkinnedDrawHooked
+    );
     enableThirdPersonPose();
     if (!droppedItemHooked) droppedItemHooked = DroppedItemHook::hook() == 0;
     logger().info("[drop-render] ItemRenderer::$render hook={}", droppedItemHooked);
@@ -6108,9 +8126,19 @@ void disable() {
     }
     workbenchrender::releaseWorld();
     blockrender::releaseWorld();
+    scopelens::releaseWorld();
     scopeprobe::releaseWorld();
     disableCameraBones();
     disableThirdPersonPose();
+    scopelens::registerFrameEndCallback(nullptr);
+    if (thermalSkinnedDrawHooked) ThermalSkinnedMeshDrawHook::unhook();
+    thermalSkinnedDrawHooked = false;
+    if (thermalActorRender6Hooked) ThermalActorRender6Hook::unhook();
+    thermalActorRender6Hooked = false;
+    if (thermalActorRenderHooked) ThermalActorRenderHook::unhook();
+    thermalActorRenderHooked = false;
+    if (thermalV2TryAddHooked) ThermalV2TryAddActorHook::unhook();
+    thermalV2TryAddHooked = false;
     if (targetMinecartV2Hooked) TargetMinecartRenderV2Hook::unhook();
     targetMinecartV2Hooked = false;
     if (paperDollSlungHooked) PaperDollSlungGunHook::unhook();
@@ -6138,6 +8166,7 @@ void disable() {
 void releaseWorld(IClientInstance const* client) {
     workbenchrender::releaseWorld();
     blockrender::releaseWorld();
+    scopelens::releaseWorld();
     scopeprobe::releaseWorld();
     std::lock_guard lock(cacheMutex);
     releaseRuntimeParticles(client);

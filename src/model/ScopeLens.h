@@ -31,6 +31,11 @@ inline bool isThermalVisionMode(ScopeVisionMode mode) {
         || mode == ScopeVisionMode::ThermalIronbow;
 }
 
+inline bool isThermalHeatSource(std::string_view entityType, bool isLivingMob) {
+    if (entityType == "minecraft:armor_stand") return false;
+    return isLivingMob;
+}
+
 inline ScopeVisionMode parseVisionMode(std::string_view name) {
     if (name == "NIGHT_VISION_GREEN") return ScopeVisionMode::NightVisionGreen;
     if (name == "NIGHT_VISION_WHITE") return ScopeVisionMode::NightVisionWhite;
@@ -66,10 +71,14 @@ struct ScopeLensConfig {
     float           visionGain       = 3.0f;
     float           visionNoise      = 0.025f;
 
+    bool hasEdgeEffects() const {
+        return (edgeWidth > 1e-4f && (distortion > 1e-4f || aberration > 1e-4f))
+            || (vignetteStrength > 1e-4f && vignetteWidth > 1e-4f);
+    }
+
     bool hasOverlay() const {
-        return (vignetteStrength > 1e-4f && vignetteWidth > 1e-4f) || tintStrength > 1e-4f
-            || visionMode == ScopeVisionMode::NightVisionGreen
-            || visionMode == ScopeVisionMode::NightVisionWhite;
+        return hasEdgeEffects() || tintStrength > 1e-4f
+            || visionMode != ScopeVisionMode::Normal;
     }
 
     bool operator==(ScopeLensConfig const&) const = default;
@@ -106,16 +115,48 @@ inline ScopeLensConfig parseScopeLensConfig(nlohmann::json const& displayRaw) {
     return cfg;
 }
 
+enum class ScopeLensBlendMode : int {
+    Multiplicative = 0,
+    StraightAlpha  = 1,
+};
+
 struct ScopeLensSlotData {
-    std::vector<Vertex>  quad; // 4 CCW vertices in scope-attachment space
-    std::vector<uint8_t> rgba; // texSize * texSize * 4 straight RGBA8
-    int                  size = 0;
+    std::vector<Vertex>    quad;             // 4 CCW vertices in scope-attachment space
+    std::vector<uint8_t>   rgba;             // texSize * texSize * 4 straight RGBA8
+    std::vector<uint16_t>  distR16;          // texSize * texSize R16_UNORM encoding clamp(normDist * 0.5f, 0.0f, 1.0f)
+    std::vector<glm::vec3> ringAperturePoly; // 3D CCW convex inner aperture at Part::Ring inner lip
+    int                    size = 0;
 
     bool valid() const {
+        size_t const pxCount = size > 0 ? static_cast<size_t>(size) * static_cast<size_t>(size) : 0u;
         return quad.size() == 4 && size > 0
-            && rgba.size() == static_cast<size_t>(size) * static_cast<size_t>(size) * 4;
+            && rgba.size() == pxCount * 4u
+            && distR16.size() == pxCount;
     }
 };
+
+inline glm::vec3 selectScopeViewEyePos(
+    glm::vec3 const&             ocularCenter,
+    std::span<glm::vec3 const>   candidateViewPositions,
+    glm::vec3 const&             fallback
+) {
+    if (candidateViewPositions.empty()) return fallback;
+    glm::vec3 best = candidateViewPositions.front();
+    auto axisDist2 = [&](glm::vec3 const& p) {
+        float const dx = p.x - ocularCenter.x;
+        float const dy = p.y - ocularCenter.y;
+        return dx * dx + dy * dy;
+    };
+    float bestDist2 = axisDist2(best);
+    for (size_t i = 1; i < candidateViewPositions.size(); ++i) {
+        float const d2 = axisDist2(candidateViewPositions[i]);
+        if (d2 < bestDist2) {
+            bestDist2 = d2;
+            best      = candidateViewPositions[i];
+        }
+    }
+    return best;
+}
 
 namespace detail {
 
@@ -171,7 +212,8 @@ inline ScopeLensSlotData buildScopeLensSlot(
     int                      pngH,
     ScopeLensConfig const&   cfg,
     int                      texSize               = 512,
-    std::span<Vertex const>  ringQuadsInScopeSpace = {}
+    std::span<Vertex const>  ringQuadsInScopeSpace = {},
+    ScopeLensBlendMode       blendMode             = ScopeLensBlendMode::Multiplicative
 ) {
     ScopeLensSlotData out;
     if (ocularQuadsInScopeSpace.size() < 4 || texSize < 8 || !cfg.hasOverlay()) return out;
@@ -432,6 +474,117 @@ inline ScopeLensSlotData buildScopeLensSlot(
         for (uint8_t px : inside) remaining += (px != 0) ? 1u : 0u;
         if (remaining < 16) {
             inside = insideBeforeRing;
+        } else {
+            size_t punchedCount = 0;
+            for (size_t i = 0; i < inside.size(); ++i) {
+                if (insideBeforeRing[i] != 0 && inside[i] == 0) ++punchedCount;
+            }
+            if (punchedCount > 0) {
+                double lipNSum   = 0.0;
+                size_t lipNCount = 0;
+                for (auto const& rv : ringQuadsInScopeSpace) {
+                    float const n = glm::dot(rv.pos, nAxis);
+                    if (n > nPlane + 1e-3f && n < nEye - 1e-3f) {
+                        lipNSum += static_cast<double>(n);
+                        ++lipNCount;
+                    }
+                }
+                float const nInnerLip = (lipNCount > 0)
+                                          ? std::clamp(
+                                                static_cast<float>(lipNSum / static_cast<double>(lipNCount)),
+                                                nPlane,
+                                                nEye - 1e-3f
+                                            )
+                                          : nPlane;
+
+                std::vector<glm::vec2> pts;
+                pts.reserve(static_cast<size_t>(texSize) * 4);
+                for (int y = 0; y < texSize; ++y) {
+                    for (int x = 0; x < texSize; ++x) {
+                        if (!inside[static_cast<size_t>(y) * texSize + x]) continue;
+                        bool const onBoundary = (x == 0 || !inside[static_cast<size_t>(y) * texSize + (x - 1)])
+                                             || (x + 1 == texSize || !inside[static_cast<size_t>(y) * texSize + (x + 1)])
+                                             || (y == 0 || !inside[static_cast<size_t>(y - 1) * texSize + x])
+                                             || (y + 1 == texSize || !inside[static_cast<size_t>(y + 1) * texSize + x]);
+                        if (onBoundary) {
+                            pts.emplace_back(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+                        }
+                    }
+                }
+
+                if (pts.size() >= 3) {
+                    std::sort(pts.begin(), pts.end(), [](glm::vec2 const& a, glm::vec2 const& b) {
+                        return a.x < b.x || (a.x == b.x && a.y < b.y);
+                    });
+                    auto cross2 = [](glm::vec2 const& o, glm::vec2 const& a, glm::vec2 const& b) -> float {
+                        return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+                    };
+                    std::vector<glm::vec2> hull;
+                    hull.reserve(pts.size());
+                    for (auto const& p : pts) {
+                        while (hull.size() >= 2 && cross2(hull[hull.size() - 2], hull.back(), p) <= 0.0f) {
+                            hull.pop_back();
+                        }
+                        hull.push_back(p);
+                    }
+                    size_t const lowerSize = hull.size();
+                    for (size_t i = pts.size(); i-- > 0;) {
+                        auto const& p = pts[i];
+                        while (hull.size() > lowerSize && cross2(hull[hull.size() - 2], hull.back(), p) <= 0.0f) {
+                            hull.pop_back();
+                        }
+                        hull.push_back(p);
+                    }
+                    if (!hull.empty()) hull.pop_back();
+
+                    auto perpDist = [](glm::vec2 const& p, glm::vec2 const& a, glm::vec2 const& b) -> float {
+                        glm::vec2 const d   = b - a;
+                        float const     len = glm::length(d);
+                        if (len <= 1e-6f) return glm::length(p - a);
+                        return std::abs((p.x - a.x) * d.y - (p.y - a.y) * d.x) / len;
+                    };
+                    bool removed = true;
+                    while (removed && hull.size() > 3) {
+                        removed = false;
+                        for (size_t i = 0; i < hull.size() && hull.size() > 3; ++i) {
+                            glm::vec2 const& prev = hull[(i + hull.size() - 1) % hull.size()];
+                            glm::vec2 const& curr = hull[i];
+                            glm::vec2 const& next = hull[(i + 1) % hull.size()];
+                            if (perpDist(curr, prev, next) < 0.75f) {
+                                hull.erase(hull.begin() + static_cast<ptrdiff_t>(i));
+                                removed = true;
+                                break;
+                            }
+                        }
+                    }
+                    while (hull.size() > 24) {
+                        size_t bestIdx  = 0;
+                        float  bestArea = std::numeric_limits<float>::infinity();
+                        for (size_t i = 0; i < hull.size(); ++i) {
+                            glm::vec2 const& prev = hull[(i + hull.size() - 1) % hull.size()];
+                            glm::vec2 const& curr = hull[i];
+                            glm::vec2 const& next = hull[(i + 1) % hull.size()];
+                            float const      a    = std::abs(cross2(prev, curr, next));
+                            if (a < bestArea) {
+                                bestArea = a;
+                                bestIdx  = i;
+                            }
+                        }
+                        hull.erase(hull.begin() + static_cast<ptrdiff_t>(bestIdx));
+                    }
+
+                    if (hull.size() >= 3) {
+                        float const tLip = (nEye - nInnerLip) / std::max(1e-4f, nEye - nPlane);
+                        out.ringAperturePoly.reserve(hull.size());
+                        for (auto const& hp : hull) {
+                            float const     u      = u0 + (hp.x / static_cast<float>(texSize)) * gridU;
+                            float const     v      = v0 + (hp.y / static_cast<float>(texSize)) * gridV;
+                            glm::vec3 const pPlane = u * uAxis + v * vAxis + nPlane * nAxis;
+                            out.ringAperturePoly.push_back(eyePosInScopeSpace + (pPlane - eyePosInScopeSpace) * tLip);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -461,40 +614,81 @@ inline ScopeLensSlotData buildScopeLensSlot(
         for (int y = 0; y < texSize; ++y) bufA[static_cast<size_t>(y) * texSize + x] = colOut[y];
     }
 
-    glm::vec3 tColor{
-        static_cast<float>((cfg.tintRgb >> 16) & 0xFFu) / 255.0f,
-        static_cast<float>((cfg.tintRgb >> 8) & 0xFFu) / 255.0f,
-        static_cast<float>(cfg.tintRgb & 0xFFu) / 255.0f,
+    glm::vec3 lensTint{
+        1.0f + (static_cast<float>((cfg.tintRgb >> 16) & 0xFFu) / 255.0f - 1.0f) * cfg.tintStrength,
+        1.0f + (static_cast<float>((cfg.tintRgb >> 8) & 0xFFu) / 255.0f - 1.0f) * cfg.tintStrength,
+        1.0f + (static_cast<float>(cfg.tintRgb & 0xFFu) / 255.0f - 1.0f) * cfg.tintStrength,
     };
-    float tAlpha = std::clamp(cfg.tintStrength * 0.45f, 0.0f, 0.65f);
     if (cfg.visionMode == ScopeVisionMode::NightVisionGreen) {
-        tColor = {0.18f, 1.0f, 0.28f};
-        tAlpha = 0.22f;
+        lensTint = {0.28f, 1.0f, 0.36f};
     } else if (cfg.visionMode == ScopeVisionMode::NightVisionWhite) {
-        tColor = {0.82f, 0.94f, 1.0f};
-        tAlpha = 0.18f;
+        lensTint = {0.90f, 0.96f, 1.0f};
     }
 
     out.size = texSize;
-    out.rgba.assign(count * 4, 0);
+    out.distR16.assign(count, 0);
     for (size_t i = 0; i < count; ++i) {
-        if (!insideBeforeRing[i]) continue;
-        float const distTexels = inside[i] ? std::max(0.0f, std::sqrt(bufA[i]) - 0.5f) : 0.0f;
+        if (!inside[i]) continue;
+        float const distTexels = std::max(0.0f, std::sqrt(bufA[i]) - 0.5f);
         float const normDist   = distTexels / shortHalfRadius;
-        float       edge       = 0.0f;
-        if (cfg.vignetteStrength > 0.0f && cfg.vignetteWidth > 0.0f) {
-            float const falloff = normDist / (0.155f * cfg.vignetteWidth);
-            edge                = std::clamp(std::exp(-falloff * falloff) * cfg.vignetteStrength, 0.0f, 1.0f);
+        out.distR16[i] = static_cast<uint16_t>(std::lround(std::clamp(normDist * 0.5f, 0.0f, 1.0f) * 65535.0f));
+    }
+    if (blendMode == ScopeLensBlendMode::StraightAlpha) {
+        glm::vec3 tintColor{
+            static_cast<float>((cfg.tintRgb >> 16) & 0xFFu) / 255.0f,
+            static_cast<float>((cfg.tintRgb >> 8) & 0xFFu) / 255.0f,
+            static_cast<float>(cfg.tintRgb & 0xFFu) / 255.0f,
+        };
+        float     tAlpha = std::clamp(cfg.tintStrength * 0.11f, 0.0f, 0.25f);
+        glm::vec3 tColor = tintColor * 0.55f;
+        if (cfg.visionMode == ScopeVisionMode::NightVisionGreen) {
+            tColor = {0.20f, 1.0f, 0.28f};
+            tAlpha = 0.26f;
+        } else if (cfg.visionMode == ScopeVisionMode::NightVisionWhite) {
+            tColor = {0.82f, 0.90f, 1.0f};
+            tAlpha = 0.14f;
         }
-        float const outA = std::clamp(edge + tAlpha * (1.0f - edge), 0.0f, 1.0f);
-        glm::vec3   outRgb{0.0f};
-        if (outA > 1e-5f) {
-            outRgb = tColor * (tAlpha * (1.0f - edge) / outA);
+
+        // Straight alpha for SrcAlpha/InvSrcAlpha backends (ARKE / Vibrant Visuals):
+        // exterior padding is transparent black (0,0,0,0), collar behind Part::Ring is (0,0,0,255),
+        // and interior blends subtle tint without ForwardPBR darkening or Iris opaque wall artifacts.
+        out.rgba.assign(count * 4, 0);
+        for (size_t i = 0; i < count; ++i) {
+            if (!insideBeforeRing[i]) continue;
+            float const distTexels = inside[i] ? std::max(0.0f, std::sqrt(bufA[i]) - 0.5f) : 0.0f;
+            float const normDist   = distTexels / shortHalfRadius;
+            float       edge       = 0.0f;
+            if (cfg.vignetteStrength > 0.0f && cfg.vignetteWidth > 0.0f) {
+                float const falloff = normDist / (0.155f * cfg.vignetteWidth);
+                edge                = std::clamp(std::exp(-falloff * falloff) * cfg.vignetteStrength, 0.0f, 1.0f);
+            }
+            float const     outA   = std::clamp(edge + tAlpha * (1.0f - edge), 0.0f, 1.0f);
+            glm::vec3 const outRgb = (outA > 1e-5f) ? (tColor * ((1.0f - edge) * tAlpha / outA)) : glm::vec3(0.0f);
+            out.rgba[i * 4 + 0]    = static_cast<uint8_t>(std::lround(std::clamp(outRgb.r, 0.0f, 1.0f) * 255.0f));
+            out.rgba[i * 4 + 1]    = static_cast<uint8_t>(std::lround(std::clamp(outRgb.g, 0.0f, 1.0f) * 255.0f));
+            out.rgba[i * 4 + 2]    = static_cast<uint8_t>(std::lround(std::clamp(outRgb.b, 0.0f, 1.0f) * 255.0f));
+            out.rgba[i * 4 + 3]    = static_cast<uint8_t>(std::lround(outA * 255.0f));
         }
-        out.rgba[i * 4 + 0] = static_cast<uint8_t>(std::lround(std::clamp(outRgb.r, 0.0f, 1.0f) * 255.0f));
-        out.rgba[i * 4 + 1] = static_cast<uint8_t>(std::lround(std::clamp(outRgb.g, 0.0f, 1.0f) * 255.0f));
-        out.rgba[i * 4 + 2] = static_cast<uint8_t>(std::lround(std::clamp(outRgb.b, 0.0f, 1.0f) * 255.0f));
-        out.rgba[i * 4 + 3] = static_cast<uint8_t>(std::lround(outA * 255.0f));
+    } else {
+        // Output is intended for hardware multiplicative blending (DstColor * SrcColor, matching Java
+        // `scene * LensTint * (1.0 - edge)`): outside the ocular mesh stays (255,255,255,255) identity
+        // no-op so Bilinear filtering never bleeds dark halos and alpha-tested shaders never discard it.
+        out.rgba.assign(count * 4, 255);
+        for (size_t i = 0; i < count; ++i) {
+            if (!insideBeforeRing[i]) continue;
+            float const distTexels = inside[i] ? std::max(0.0f, std::sqrt(bufA[i]) - 0.5f) : 0.0f;
+            float const normDist   = distTexels / shortHalfRadius;
+            float       edge       = 0.0f;
+            if (cfg.vignetteStrength > 0.0f && cfg.vignetteWidth > 0.0f) {
+                float const falloff = normDist / (0.155f * cfg.vignetteWidth);
+                edge                = std::clamp(std::exp(-falloff * falloff) * cfg.vignetteStrength, 0.0f, 1.0f);
+            }
+            glm::vec3 const outRgb = lensTint * (1.0f - edge);
+            out.rgba[i * 4 + 0]    = static_cast<uint8_t>(std::lround(std::clamp(outRgb.r, 0.0f, 1.0f) * 255.0f));
+            out.rgba[i * 4 + 1]    = static_cast<uint8_t>(std::lround(std::clamp(outRgb.g, 0.0f, 1.0f) * 255.0f));
+            out.rgba[i * 4 + 2]    = static_cast<uint8_t>(std::lround(std::clamp(outRgb.b, 0.0f, 1.0f) * 255.0f));
+            out.rgba[i * 4 + 3]    = 255;
+        }
     }
 
     auto makePos = [&](float u, float v) -> glm::vec3 { return u * uAxis + v * vAxis + nPlane * nAxis; };

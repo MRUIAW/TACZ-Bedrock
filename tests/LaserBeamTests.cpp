@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <nlohmann/json.hpp>
 
 #include "gun/LaserColor.h"
@@ -18,6 +19,7 @@
 #include "model/LaserBeam.h"
 #include "model/RefitButtons.h"
 #include "model/RigidGunModel.h"
+#include "model/ScopeWindow.h"
 
 using namespace tacz;
 
@@ -528,4 +530,76 @@ TEST_CASE("LaserEditor awaitingItemColor preserves live preview across server RT
     REQUIRE(editor.takeDirty(-1).size() == 1);
     REQUIRE(editor.get(4).has_value());
     CHECK_FALSE(editor.get(4)->awaitingItemColor);
+}
+
+TEST_CASE("Laser beam scope subtraction hides beam inside magnified scope window while keeping outside segments and red-dot visibility") {
+    auto const unitVerts = model::laser::unitBeamQuadVertices();
+    CHECK(unitVerts.size() == 32);
+    CHECK(model::laser::beamFadeAlpha(0.0f, true) == doctest::Approx(1.0f));
+    CHECK(model::laser::beamFadeAlpha(0.25f, true) == doctest::Approx(0.75f));
+    CHECK(model::laser::beamFadeAlpha(1.0f, true) == doctest::Approx(0.0f));
+    CHECK(model::laser::beamFadeAlpha(1.5f, true) == doctest::Approx(0.0f));
+    CHECK(model::laser::beamFadeAlpha(1.0f, false) == doctest::Approx(1.0f));
+
+    // Identity clip transform maps x,y directly in NDC and z in [-1, 0] -> w=1, positive-z inside [0, 1] after flip.
+    // Use standard RH_ZO projection so beam z in [-1, 0] maps to camera front and NDC cleanly.
+    glm::mat4 const proj = glm::perspectiveRH_ZO(glm::radians(70.0f), 1.0f, 0.05f, 100.0f);
+    // Place emitter below-left and aim upward-right through screen center (0,0) across a centered scope window.
+    glm::mat4 const beamModel =
+        glm::translate(glm::mat4(1.0f), glm::vec3(-0.3f, -0.3f, -1.0f))
+        * glm::rotate(glm::mat4(1.0f), glm::radians(-22.0f), glm::vec3(0.0f, 1.0f, 0.0f))
+        * glm::rotate(glm::mat4(1.0f), glm::radians(22.0f), glm::vec3(1.0f, 0.0f, 0.0f))
+        * glm::scale(glm::mat4(1.0f), glm::vec3(0.02f, 0.02f, 8.0f));
+    glm::mat4 const clipFromBeam = proj * beamModel;
+
+    // Magnified scope window centered around NDC [-0.25, 0.25] x [-0.25, 0.25] (CCW).
+    model::scope::Window const magWindow{
+        {{-0.25, -0.25}, {0.25, -0.25}, {0.25, 0.25}, {-0.25, 0.25}}
+    };
+    REQUIRE_FALSE(model::scope::disjoint(unitVerts, clipFromBeam, magWindow));
+    auto const cut = model::scope::subtract(unitVerts, clipFromBeam, magWindow);
+    CHECK(cut.stats.intersecting > 0);
+    CHECK_FALSE(cut.clipped.empty());
+
+    // Verify no emitted clipped vertex remains strictly inside the centered scope window.
+    for (auto const& v : cut.clipped) {
+        glm::vec4 const c = clipFromBeam * glm::vec4(v.pos, 1.0f);
+        if (c.w > 1e-4f) {
+            double const nx = static_cast<double>(c.x / c.w);
+            double const ny = static_cast<double>(c.y / c.w);
+            bool const   strictlyInside = (nx > -0.245 && nx < 0.245 && ny > -0.245 && ny < 0.245);
+            CHECK_FALSE(strictlyInside);
+        }
+        CHECK(v.uv.x >= -1e-4f);
+        CHECK(v.uv.x <= 1.0001f);
+        CHECK(model::laser::beamFadeAlpha(v.uv.x, true) >= 0.0f);
+        CHECK(model::laser::beamFadeAlpha(v.uv.x, true) <= 1.0f);
+    }
+
+    // Beam completely enclosed inside a large magnified scope window produces empty geometry.
+    model::scope::Window const hugeWindow{
+        {{-2.0, -2.0}, {2.0, -2.0}, {2.0, 2.0}, {-2.0, 2.0}}
+    };
+    auto const hiddenCut = model::scope::subtract(unitVerts, clipFromBeam, hugeWindow);
+    CHECK(hiddenCut.untouched.empty());
+    CHECK(hiddenCut.clipped.empty());
+
+    // Red-dot / holo sight case: gunSubtractMask is empty, so all beam vertices remain untouched.
+    model::scope::Window const emptyMask;
+    CHECK(model::scope::disjoint(unitVerts, clipFromBeam, emptyMask));
+    auto const redDotCut = model::scope::subtract(unitVerts, clipFromBeam, emptyMask);
+    CHECK(redDotCut.clipped.empty());
+    CHECK_FALSE(redDotCut.untouched.empty());
+
+    // transformBeamVertices bakes non-uniform (width, width, length) scale and translation into vertices cleanly.
+    auto const baked = model::laser::transformBeamVertices(unitVerts, beamModel);
+    REQUIRE(baked.size() == unitVerts.size());
+    for (size_t i = 0; i < baked.size(); ++i) {
+        glm::vec3 const expected = glm::vec3(beamModel * glm::vec4(unitVerts[i].pos, 1.0f));
+        CHECK(baked[i].pos.x == doctest::Approx(expected.x));
+        CHECK(baked[i].pos.y == doctest::Approx(expected.y));
+        CHECK(baked[i].pos.z == doctest::Approx(expected.z));
+        CHECK(baked[i].uv == unitVerts[i].uv);
+        CHECK(glm::length(baked[i].normal) == doctest::Approx(1.0f));
+    }
 }

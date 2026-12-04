@@ -179,6 +179,8 @@ void disable() {
     overrideActive.store(false,std::memory_order_release);
     std::lock_guard lock(mutex);
     release("disable");
+    input.resetSession();
+    completedTick=0;
     serverConfig.reset();
     withoutGun=localConfig.enableCrawlWithoutGun;
     bound={};
@@ -199,6 +201,8 @@ void clear() {
     serverConfig.reset();
     applyEffectiveConfigLocked();
     if (!wasEnabled && !sent && !input.desired) {
+        input.resetSession();
+        completedTick=0;
         keys.clear();
         bound={};
         wasActive=false;
@@ -206,6 +210,8 @@ void clear() {
         return;
     }
     release("lifecycle");
+    input.resetSession();
+    completedTick=0;
     bound={};
     wasActive=false;
     budget={};
@@ -227,6 +233,7 @@ void refresh() {
     auto scope=current();
     std::lock_guard lock(mutex);
     if (!scope.valid() || scope!=bound) {
+        if (bound.world!=scope.world) input.resetCooldown();
         release("scope-ui-focus-life");
         wasActive=false;
     }
@@ -255,7 +262,9 @@ void tick(Level& level,uint64_t completed) {
     if (!active()) return;
     auto client=ll::service::getClientInstance();
     auto p=client && shooter::ownsClient(&*client) ? client->getLocalPlayer() : nullptr;
-    std::lock_guard lock(mutex); completedTick=completed;
+    std::lock_guard lock(mutex);
+    if (completed<completedTick) input.resetCooldown();
+    completedTick=completed;
     if (!p || &p->getLevel()!=&level || !bound.valid()) {
         release("tick-scope");
         wasActive=false;

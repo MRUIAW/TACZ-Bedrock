@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -93,6 +94,19 @@ inline std::array<BeamVertex, 32> unitBeamVertices(bool fadeOut = true) {
     return vertices;
 }
 
+inline std::array<Vertex, 32> unitBeamQuadVertices() {
+    auto const src = unitBeamVertices(true);
+    std::array<Vertex, 32> out{};
+    for (std::size_t i = 0; i < src.size(); ++i) {
+        out[i] = Vertex{src[i].pos, src[i].uv, src[i].normal};
+    }
+    return out;
+}
+
+inline float beamFadeAlpha(float u, bool fadeOut) {
+    return fadeOut ? std::clamp(1.0f - u, 0.0f, 1.0f) : 1.0f;
+}
+
 inline glm::vec3 normalizedRgb(int color) {
     auto rgb = static_cast<unsigned>(gun::laser::rgb(color));
     return {float(rgb >> 16) / 255.f, float((rgb >> 8) & 0xff) / 255.f, float(rgb & 0xff) / 255.f};
@@ -100,6 +114,21 @@ inline glm::vec3 normalizedRgb(int color) {
 
 inline int resolveColor(std::optional<int> previewColor, int resolvedItemColor) {
     return previewColor.value_or(resolvedItemColor);
+}
+
+inline std::vector<Vertex> transformBeamVertices(std::span<Vertex const> src, glm::mat4 const& xform) {
+    std::vector<Vertex> out;
+    out.reserve(src.size());
+    glm::mat3 const nmat(xform);
+    for (auto const& v : src) {
+        Vertex tv = v;
+        tv.pos    = glm::vec3(xform * glm::vec4(v.pos, 1.0f));
+        glm::vec3 const tn = nmat * v.normal;
+        float const     nl = glm::length(tn);
+        tv.normal = (nl > 1e-6f && std::isfinite(nl)) ? (tn / nl) : v.normal;
+        out.push_back(tv);
+    }
+    return out;
 }
 
 } // namespace tacz::model::laser

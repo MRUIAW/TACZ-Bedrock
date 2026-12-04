@@ -1,6 +1,9 @@
 #include "client/ui/GunHud.h"
 #include "client/ui/UiImages.h"
+#include "client/render/ScopeLensD3D12.h"
 #include "client/render/WorkbenchRenderer.h"
+#include "model/ScopeLensPass.h"
+#include "model/TextShow.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -66,7 +69,9 @@
 #include "mc/deps/core/resource/ResourceFileSystem.h"
 #include "mc/deps/core/string/HashedString.h"
 #include "mc/deps/core_graphics/ImageBuffer.h"
+#include "mc/deps/core_graphics/ImageDescription.h"
 #include "mc/deps/core_graphics/TextureSetLayerType.h"
+#include "mc/deps/core_graphics/enums/TextureFormat.h"
 #include "mc/deps/minecraft_renderer/renderer/BedrockTextureData.h"
 #include "mc/deps/minecraft_renderer/renderer/MaterialPtr.h"
 #include "mc/deps/minecraft_renderer/renderer/Mesh.h"
@@ -149,7 +154,36 @@ struct Texture {
     bool failed=false;
     std::unique_ptr<ResourceLocation> location;
     std::optional<mce::TexturePtr> pointer;
+    uint32_t d3dWidth = 0;
+    uint32_t d3dHeight = 0;
+    uint64_t d3dTexKey = 0;
+    std::shared_ptr<std::vector<uint8_t> const> d3dRgba;
 };
+uint64_t d3dHudTexSerial = 0;
+uint64_t d3dGdiTextSerial = 0;
+uint64_t d3dGdiUseSeq = 0;
+std::shared_ptr<std::vector<uint8_t> const> d3dWhiteRgba;
+std::shared_ptr<std::vector<uint8_t> const> d3dFontAtlasRgba;
+struct GdiTextTex {
+    uint64_t key = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    std::shared_ptr<std::vector<uint8_t> const> rgba;
+    uint64_t lastUsed = 0;
+};
+auto& gdiTextCache = *new std::map<std::pair<std::string, int>, GdiTextTex>; // cacheMutex
+struct UnicodeGlyphPage {
+    uint64_t                                          texKey  = 0;
+    uint32_t                                          width   = 0;
+    uint32_t                                          height  = 0;
+    uint32_t                                          cellW   = 0;
+    uint32_t                                          cellH   = 0;
+    std::shared_ptr<std::vector<uint8_t> const>       rgba;
+    std::array<model::scope::UnicodeGlyphBounds, 256> bounds{};
+    bool                                              ready   = false;
+    uint32_t                                          retries = 0;
+};
+auto& unicodeGlyphPages = *new std::unordered_map<uint32_t, UnicodeGlyphPage>; // UI render thread only
 auto& images=*new std::map<std::string,Texture>; // explicit release; no native destructor after engine shutdown
 std::mutex cacheMutex,queueMutex,displayCaseHintMutex,toastMutex,killAmountMutex;
 struct DisplayCaseHintState {
@@ -557,7 +591,218 @@ void releaseTextures() {
         if (owner && image.location) owner->unloadTexture(*image.location,false);
     }
     images.clear(); textureOwner.reset(); resourceKey.reset(); iconScreens.clear(); iconDiagnostics.clear();
+    gdiTextCache.clear();
+    unicodeGlyphPages.clear();
+    d3dWhiteRgba.reset();
+    d3dFontAtlasRgba.reset();
+    d3dGdiUseSeq = 0;
     loggedGuiIcon=false;
+}
+
+std::shared_ptr<std::vector<uint8_t> const> const& ensureHudD3DWhite() {
+    if (!d3dWhiteRgba) {
+        d3dWhiteRgba = std::make_shared<std::vector<uint8_t> const>(std::vector<uint8_t>{255, 255, 255, 255});
+    }
+    return d3dWhiteRgba;
+}
+
+std::shared_ptr<std::vector<uint8_t> const> const& ensureHudD3DFontAtlas() {
+    if (!d3dFontAtlasRgba) {
+        d3dFontAtlasRgba = std::make_shared<std::vector<uint8_t> const>(model::textshow::buildFontAtlasRgba());
+    }
+    return d3dFontAtlasRgba;
+}
+
+std::string stripMcColorCodes(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (i + 2 < s.size()
+            && static_cast<unsigned char>(s[i]) == 0xC2u
+            && static_cast<unsigned char>(s[i + 1]) == 0xA7u) {
+            i += 2;
+            continue;
+        }
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+bool isPrintableAsciiOnly(std::string_view s) {
+    for (unsigned char c : s) {
+        if (c < 0x20u || c > 0x7Eu) return false;
+    }
+    return true;
+}
+
+GdiTextTex const* getOrRasterizeGdiText(std::string const& text, int pxH) {
+    if (text.empty() || pxH <= 0) return nullptr;
+    auto const key = std::make_pair(text, pxH);
+    if (auto it = gdiTextCache.find(key); it != gdiTextCache.end()) {
+        it->second.lastUsed = ++d3dGdiUseSeq;
+        return it->second.rgba ? &it->second : nullptr;
+    }
+
+    int const wLen = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (wLen <= 0) return nullptr;
+    std::wstring wide(static_cast<size_t>(wLen), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), wLen);
+
+    HDC hdc = CreateCompatibleDC(nullptr);
+    if (!hdc) return nullptr;
+    HFONT font = CreateFontW(
+        -pxH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
+    );
+    if (!font) {
+        DeleteDC(hdc);
+        return nullptr;
+    }
+    HGDIOBJ prevFont = SelectObject(hdc, font);
+    SIZE    sz{0, 0};
+    GetTextExtentPoint32W(hdc, wide.c_str(), wLen, &sz);
+    int const w = std::clamp(static_cast<int>(sz.cx) + 4, 1, 2048);
+    int const h = std::clamp(static_cast<int>(sz.cy) + 2, 1, 256);
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = w;
+    bmi.bmiHeader.biHeight      = -h;
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void*   dibBits = nullptr;
+    HBITMAP dib     = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &dibBits, nullptr, 0);
+    std::vector<uint8_t> rgba;
+    if (dib && dibBits) {
+        HGDIOBJ prevBmp = SelectObject(hdc, dib);
+        std::memset(dibBits, 0, static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, RGB(255, 255, 255));
+        ExtTextOutW(hdc, 1, 1, 0, nullptr, wide.c_str(), static_cast<UINT>(wLen), nullptr);
+        GdiFlush();
+        auto const* px = static_cast<uint8_t const*>(dibBits);
+        size_t const n = static_cast<size_t>(w) * static_cast<size_t>(h);
+        rgba.resize(n * 4u);
+        for (size_t i = 0; i < n; ++i) {
+            uint8_t const lum = std::max({px[i * 4u + 0], px[i * 4u + 1], px[i * 4u + 2]});
+            rgba[i * 4u + 0]  = 255;
+            rgba[i * 4u + 1]  = 255;
+            rgba[i * 4u + 2]  = 255;
+            rgba[i * 4u + 3]  = lum;
+        }
+        SelectObject(hdc, prevBmp);
+    }
+    if (dib) DeleteObject(dib);
+    SelectObject(hdc, prevFont);
+    DeleteObject(font);
+    DeleteDC(hdc);
+    if (rgba.empty()) return nullptr;
+
+    if (gdiTextCache.size() >= 16) {
+        auto oldest = gdiTextCache.begin();
+        for (auto it = gdiTextCache.begin(); it != gdiTextCache.end(); ++it) {
+            if (it->second.lastUsed < oldest->second.lastUsed) oldest = it;
+        }
+        gdiTextCache.erase(oldest);
+    }
+    GdiTextTex entry;
+    entry.key      = 0x485544FE00000000ULL | (++d3dGdiTextSerial);
+    entry.width    = static_cast<uint32_t>(w);
+    entry.height   = static_cast<uint32_t>(h);
+    entry.rgba     = std::make_shared<std::vector<uint8_t> const>(std::move(rgba));
+    entry.lastUsed = ++d3dGdiUseSeq;
+    auto [insIt, _] = gdiTextCache.emplace(key, std::move(entry));
+    return &insIt->second;
+}
+
+UnicodeGlyphPage const* getOrLoadUnicodeGlyphPage(
+    Font&                     drawFont,
+    MinecraftUIRenderContext& context,
+    uint32_t                  page
+) {
+    uint32_t const p     = page & 0xFFu;
+    auto&          entry = unicodeGlyphPages[p];
+    if (entry.ready && entry.rgba) return &entry;
+    if (entry.retries >= 120u) return nullptr;
+
+    auto const  sources  = drawFont.getFontSources();
+    std::string prefix   = model::scope::resolveUnicodeFontPrefix(static_cast<std::string const&>(sources.second));
+    std::string pagePath = fmt::format("{}{:02X}", prefix, p);
+
+    cg::ImageBuffer* img = nullptr;
+    auto tryLoad = [&](mce::TextureGroup* tg) {
+        if (!tg || img) return;
+        ResourceLocation loc(Core::PathView(pagePath), ResourceFileSystem::UserPackage);
+        img = tg->getCachedImageOrLoadAsync(loc);
+        if (!img) {
+            ResourceLocation locDefault{Core::PathView{pagePath}};
+            img = tg->getCachedImageOrLoadAsync(locDefault);
+        }
+    };
+    tryLoad(drawFont.mTextureGroup.get());
+    if (!img) {
+        tryLoad(context.mTextureGroup.get());
+    }
+
+    if (!img) {
+        ++entry.retries;
+        return nullptr;
+    }
+    auto const&    desc = img->mImageDescription.get();
+    auto const&    blob = img->mStorage.get();
+    uint32_t const w    = desc.mWidth;
+    uint32_t const h    = desc.mHeight;
+    if (w < 16u || h < 16u || (w % 16u) != 0u || (h % 16u) != 0u || blob.empty()) {
+        ++entry.retries;
+        return nullptr;
+    }
+
+    size_t const         pxCount = static_cast<size_t>(w) * static_cast<size_t>(h);
+    std::vector<uint8_t> rgba(pxCount * 4u);
+    auto const*          src = reinterpret_cast<uint8_t const*>(blob.data());
+    if (blob.size() >= pxCount * 4u) {
+        std::memcpy(rgba.data(), src, pxCount * 4u);
+        bool const isBgra = desc.mTextureFormat == mce::TextureFormat::B8g8r8a8Unorm
+                         || desc.mTextureFormat == mce::TextureFormat::B8g8r8a8UnormSrgb;
+        if (isBgra) {
+            for (size_t i = 0; i < pxCount; ++i) {
+                std::swap(rgba[i * 4u + 0], rgba[i * 4u + 2]);
+            }
+        }
+    } else if (blob.size() >= pxCount * 2u) {
+        for (size_t i = 0; i < pxCount; ++i) {
+            uint8_t const lum = src[i * 2u + 0];
+            uint8_t const alp = src[i * 2u + 1];
+            rgba[i * 4u + 0]  = lum;
+            rgba[i * 4u + 1]  = lum;
+            rgba[i * 4u + 2]  = lum;
+            rgba[i * 4u + 3]  = alp;
+        }
+    } else if (blob.size() >= pxCount) {
+        for (size_t i = 0; i < pxCount; ++i) {
+            rgba[i * 4u + 0] = 255;
+            rgba[i * 4u + 1] = 255;
+            rgba[i * 4u + 2] = 255;
+            rgba[i * 4u + 3] = src[i];
+        }
+    } else {
+        ++entry.retries;
+        return nullptr;
+    }
+
+    for (uint32_t c = 0; c < 256u; ++c) {
+        entry.bounds[c] = model::scope::scanUnicodeGlyphBounds(rgba.data(), w, h, c);
+    }
+    entry.texKey = 0x485544FC00000000ULL | static_cast<uint64_t>(p);
+    entry.width  = w;
+    entry.height = h;
+    entry.cellW  = w / 16u;
+    entry.cellH  = h / 16u;
+    entry.rgba   = std::make_shared<std::vector<uint8_t> const>(std::move(rgba));
+    entry.ready  = true;
+    return &entry;
 }
 Texture* texture(mce::TextureGroup& group,std::string const& path,unsigned* uploadBudget=nullptr) {
     if (auto it=images.find(path);it!=images.end()) return it->second.failed ? nullptr : &it->second;
@@ -575,6 +820,13 @@ Texture* texture(mce::TextureGroup& group,std::string const& path,unsigned* uplo
     if (!pixels) { logger().warn("[hud] invalid PNG {}; skipped",path); return nullptr; }
     std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> owned(pixels,stbi_image_free);
     if (w<1 || h<1 || w>8192 || h>8192) return nullptr;
+    if (path.starts_with("assets/tacz/textures/crosshair/") || path.starts_with("assets/tacz/textures/hud/")) {
+        size_t const byteCount = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+        result.d3dWidth        = static_cast<uint32_t>(w);
+        result.d3dHeight       = static_cast<uint32_t>(h);
+        result.d3dTexKey       = 0x4855440000000000ULL | (++d3dHudTexSerial);
+        result.d3dRgba         = std::make_shared<std::vector<uint8_t> const>(pixels, pixels + byteCount);
+    }
     mce::Image image(static_cast<uint32>(w),static_cast<uint32>(h),mce::ImageFormat::RGBA8Unorm,mce::ImageUsage::SRGB);
     image.mAlphaUsage=mce::AlphaUsage::Transparent;
     image.setRawImage(mce::Blob(pixels,size_t(w)*h*4));
@@ -1954,22 +2206,251 @@ void draw(MinecraftUIRenderContext& context) {
     if (!bitmap) return; // repository not yet ready; no dangling/cached font reference
     auto& font=*bitmap;
     float fontUnit=model::hud::bitmapScale(static_cast<float>(context.getLineLength(font,"0",1,false)));
-    auto drawCentered = [&](std::string line, float y, mce::Color const& col) {
-        if (line.empty()) return;
-        float const lineW = static_cast<float>(context.getLineLength(font, line, fontUnit, false));
-        float const x     = (width - lineW) * 0.5f;
-        TextMeasureData const  measure{fontUnit, 0, false, false, false, ui::TextAlignment::Left};
-        CaretMeasureData const caret{-1, false};
-        context.drawText(
-            font,
-            RectangleArea{x, x + lineW + 8.f, y, y + 16.f * fontUnit},
-            std::move(line),
-            col,
-            1.f,
-            ui::TextAlignment::Left,
-            measure,
-            caret
+    bool const deferHud = scopelens::hasStagedFrame();
+    std::vector<scopelens::DrawSlot> postHudSlots;
+    struct PostHudFlusher {
+        std::vector<scopelens::DrawSlot>& slots;
+        ~PostHudFlusher() {
+            if (!slots.empty()) scopelens::appendPostHudSlots(std::move(slots));
+        }
+    } const postHudFlusher{postHudSlots};
+
+    auto pushHudSlotQuad = [&](
+        uint64_t                                          texKey,
+        uint32_t                                          texW,
+        uint32_t                                          texH,
+        std::shared_ptr<std::vector<uint8_t> const> const& rgba,
+        glm::vec2                                         pos,
+        glm::vec2                                         size,
+        glm::vec2                                         uv,
+        glm::vec2                                         span,
+        mce::Color const&                                 col,
+        float                                             alpha
+    ) {
+        if (!rgba || texKey == 0 || alpha <= 0.f) return;
+        scopelens::DrawSlot ds;
+        ds.mode        = scopelens::DrawMode::ReticleAlpha;
+        ds.texFormat   = scopelens::TexFormat::Rgba8;
+        ds.textureKey  = texKey;
+        ds.texWidth    = texW;
+        ds.texHeight   = texH;
+        ds.rgba        = rgba;
+        ds.tint[0]     = col.r;
+        ds.tint[1]     = col.g;
+        ds.tint[2]     = col.b;
+        ds.alphaMul    = alpha;
+        ds.alphaCutoff = 0.004f;
+        ds.stencilRef  = 0;
+        model::scope::packHudQuadClipTriangles(
+            pos.x, pos.y, size.x, size.y, uv.x, uv.y, span.x, span.y, width, height, ds.verts
         );
+        if (!ds.verts.empty()) postHudSlots.push_back(std::move(ds));
+    };
+
+    auto deferOrDrawImage = [&](
+        std::string const& path,
+        glm::vec2          pos,
+        glm::vec2          size,
+        mce::Color         color = White,
+        float              alpha = 1.f,
+        glm::vec2          uv    = {0, 0},
+        glm::vec2          span  = {1, 1}
+    ) {
+        if (deferHud) {
+            if (auto const* tex = texture(*context.mTextureGroup, path); tex && tex->d3dRgba && tex->d3dTexKey != 0) {
+                pushHudSlotQuad(
+                    tex->d3dTexKey, tex->d3dWidth, tex->d3dHeight, tex->d3dRgba, pos, size, uv, span, color, alpha
+                );
+                return;
+            }
+        }
+        image(context, path, pos, size, color, alpha, uv, span);
+    };
+
+    auto deferOrDrawCenteredText = [&](
+        Font&       drawFont,
+        std::string line,
+        float       centerX,
+        float       y,
+        float       scale,
+        mce::Color  col,
+        float       alpha,
+        bool        shadow,
+        bool        isUnicode
+    ) {
+        if (line.empty() || alpha <= 0.f) return;
+        if (deferHud) {
+            std::string const plain = stripMcColorCodes(line);
+            if (plain.empty()) return;
+            float const off = (isUnicode ? 0.5f : 1.0f) * scale;
+            if (!isUnicode && isPrintableAsciiOnly(plain)) {
+                auto const& atlas = ensureHudD3DFontAtlas();
+                float const textW = model::textshow::measureTextWidth(plain) * scale;
+                float const x0    = centerX - textW * 0.5f;
+                auto pushAsciiPass = [&](float dx, float dy, mce::Color const& passCol) {
+                    scopelens::DrawSlot ds;
+                    ds.mode        = scopelens::DrawMode::ReticleAlpha;
+                    ds.texFormat   = scopelens::TexFormat::Rgba8;
+                    ds.textureKey  = 0x485544FF00000002ULL;
+                    ds.texWidth    = static_cast<uint32_t>(model::textshow::FontAtlasWidth);
+                    ds.texHeight   = static_cast<uint32_t>(model::textshow::FontAtlasHeight);
+                    ds.rgba        = atlas;
+                    ds.tint[0]     = passCol.r;
+                    ds.tint[1]     = passCol.g;
+                    ds.tint[2]     = passCol.b;
+                    ds.alphaMul    = alpha;
+                    ds.alphaCutoff = 0.05f;
+                    ds.stencilRef  = 0;
+                    model::scope::packHudAsciiTextClipTriangles(plain, x0 + dx, y + dy, scale, width, height, ds.verts);
+                    if (!ds.verts.empty()) postHudSlots.push_back(std::move(ds));
+                };
+                if (shadow) pushAsciiPass(off, off, mce::Color{col.r * 0.25f, col.g * 0.25f, col.b * 0.25f, alpha});
+                pushAsciiPass(0.f, 0.f, col);
+                return;
+            }
+            std::vector<uint32_t> cps;
+            model::scope::decodeUtf8Codepoints(plain, cps);
+            if (!cps.empty()) {
+                bool                           allPagesReady = true;
+                std::vector<UnicodeGlyphPage const*> glyphPages(cps.size(), nullptr);
+                float                          textW = 0.0f;
+                for (size_t ci = 0; ci < cps.size(); ++ci) {
+                    uint32_t const cp = cps[ci];
+                    if (cp == ' ' || cp == 0x3000u) {
+                        float sx = 0.f, iw = 0.f, dw = 0.f, adv = 0.f;
+                        model::scope::computeUnicodeGlyphMetrics({}, 16u, cp, sx, iw, dw, adv);
+                        textW += adv * scale;
+                        continue;
+                    }
+                    if (cp > 0xFFFFu) {
+                        allPagesReady = false;
+                        break;
+                    }
+                    UnicodeGlyphPage const* pg = getOrLoadUnicodeGlyphPage(drawFont, context, (cp >> 8) & 0xFFu);
+                    if (!pg) {
+                        allPagesReady = false;
+                        break;
+                    }
+                    glyphPages[ci] = pg;
+                    float sx = 0.f, iw = 0.f, dw = 0.f, adv = 0.f;
+                    model::scope::computeUnicodeGlyphMetrics(pg->bounds[cp & 0xFFu], pg->cellW, cp, sx, iw, dw, adv);
+                    textW += adv * scale;
+                }
+                if (allPagesReady) {
+                    float const x0     = centerX - textW * 0.5f;
+                    float const glyphH = 8.0f * scale;
+                    auto pushUnicodePass = [&](float dx, float dy, mce::Color const& passCol) {
+                        struct PageBatch {
+                            UnicodeGlyphPage const*                   page = nullptr;
+                            std::vector<model::scope::ScopeLensClipVertex> verts;
+                        };
+                        std::vector<PageBatch> batches;
+                        auto batchFor = [&](UnicodeGlyphPage const* pg) -> std::vector<model::scope::ScopeLensClipVertex>& {
+                            for (auto& b : batches) {
+                                if (b.page == pg) return b.verts;
+                            }
+                            batches.push_back(PageBatch{pg, {}});
+                            return batches.back().verts;
+                        };
+                        float cursor = x0 + dx;
+                        for (size_t ci = 0; ci < cps.size(); ++ci) {
+                            uint32_t const          cp = cps[ci];
+                            UnicodeGlyphPage const* pg = glyphPages[ci];
+                            float sx = 0.f, iw = 0.f, dw = 0.f, adv = 0.f;
+                            model::scope::computeUnicodeGlyphMetrics(
+                                pg ? pg->bounds[cp & 0xFFu] : model::scope::UnicodeGlyphBounds{},
+                                pg ? pg->cellW : 16u,
+                                cp,
+                                sx,
+                                iw,
+                                dw,
+                                adv
+                            );
+                            if (pg && dw > 0.0f && iw > 0.0f) {
+                                uint32_t const idx = cp & 0xFFu;
+                                uint32_t const col = idx & 15u;
+                                uint32_t const row = (idx >> 4) & 15u;
+                                float const    u0  = (static_cast<float>(col * pg->cellW) + sx) / static_cast<float>(pg->width);
+                                float const    v0  = static_cast<float>(row * pg->cellH) / static_cast<float>(pg->height);
+                                float const    du  = iw / static_cast<float>(pg->width);
+                                float const    dv  = static_cast<float>(pg->cellH) / static_cast<float>(pg->height);
+                                model::scope::packHudQuadClipTriangles(
+                                    cursor, y + dy, dw * scale, glyphH, u0, v0, du, dv, width, height, batchFor(pg)
+                                );
+                            }
+                            cursor += adv * scale;
+                        }
+                        for (auto& b : batches) {
+                            if (b.verts.empty() || !b.page) continue;
+                            scopelens::DrawSlot ds;
+                            ds.mode        = scopelens::DrawMode::ReticleAlpha;
+                            ds.texFormat   = scopelens::TexFormat::Rgba8;
+                            ds.textureKey  = b.page->texKey;
+                            ds.texWidth    = b.page->width;
+                            ds.texHeight   = b.page->height;
+                            ds.rgba        = b.page->rgba;
+                            ds.tint[0]     = passCol.r;
+                            ds.tint[1]     = passCol.g;
+                            ds.tint[2]     = passCol.b;
+                            ds.alphaMul    = alpha;
+                            ds.alphaCutoff = 0.05f;
+                            ds.stencilRef  = 0;
+                            ds.verts       = std::move(b.verts);
+                            postHudSlots.push_back(std::move(ds));
+                        }
+                    };
+                    if (shadow) {
+                        pushUnicodePass(off, off, mce::Color{col.r * 0.25f, col.g * 0.25f, col.b * 0.25f, alpha});
+                    }
+                    pushUnicodePass(0.f, 0.f, col);
+                    return;
+                }
+            }
+            float const guiScale = std::max(1.0f, static_cast<float>(client.getGuiData()->mGuiScale));
+            int const   pxH      = std::clamp(static_cast<int>(std::lround(10.0f * scale * guiScale)), 10, 96);
+            if (GdiTextTex const* gdi = getOrRasterizeGdiText(plain, pxH)) {
+                float const gw = static_cast<float>(gdi->width) / guiScale;
+                float const gh = static_cast<float>(gdi->height) / guiScale;
+                float const x0 = centerX - gw * 0.5f;
+                if (shadow) {
+                    pushHudSlotQuad(
+                        gdi->key, gdi->width, gdi->height, gdi->rgba,
+                        {x0 + off, y + off}, {gw, gh}, {0.f, 0.f}, {1.f, 1.f},
+                        mce::Color{col.r * 0.25f, col.g * 0.25f, col.b * 0.25f, alpha}, alpha
+                    );
+                }
+                pushHudSlotQuad(
+                    gdi->key, gdi->width, gdi->height, gdi->rgba,
+                    {x0, y}, {gw, gh}, {0.f, 0.f}, {1.f, 1.f}, col, alpha
+                );
+                return;
+            }
+        }
+        float const lineW = static_cast<float>(context.getLineLength(drawFont, line, scale, false));
+        float const x     = centerX - lineW * 0.5f;
+        if (shadow) {
+            mce::Color c = col;
+            c.a          = alpha;
+            textManualShadow(context, drawFont, std::move(line), {x, y}, scale, c, isUnicode);
+        } else {
+            TextMeasureData const  measure{scale, 0, false, false, false, ui::TextAlignment::Left};
+            CaretMeasureData const caret{-1, false};
+            context.drawText(
+                drawFont,
+                RectangleArea{x, x + lineW + 8.f, y, y + 16.f * scale},
+                std::move(line),
+                col,
+                alpha,
+                ui::TextAlignment::Left,
+                measure,
+                caret
+            );
+        }
+        context.flushText(0, std::nullopt);
+    };
+
+    auto drawCentered = [&](std::string line, float y, mce::Color const& col) {
+        deferOrDrawCenteredText(font, std::move(line), width * 0.5f, y, fontUnit, col, 1.f, false, false);
     };
     {
         DisplayCaseHintState hint{};
@@ -2017,13 +2498,17 @@ void draw(MinecraftUIRenderContext& context) {
                 auto        uFontPtr   = unicodeFont(*repo);
                 Font&       toastFont  = uFontPtr ? *uFontPtr : font;
                 float const toastScale = uFontPtr ? 1.f : fontUnit;
-                float const textW      = static_cast<float>(context.getLineLength(toastFont, toast.text, toastScale, false));
-                float const x          = (width - textW) * 0.5f;
-                float const y          = height - 62.f;
-                mce::Color  toastColor = rgb(toast.colorRgb);
-                toastColor.a           = alpha;
-                textManualShadow(context, toastFont, std::move(toast.text), {x, y}, toastScale, toastColor, static_cast<bool>(uFontPtr));
-                context.flushText(0, std::nullopt);
+                deferOrDrawCenteredText(
+                    toastFont,
+                    std::move(toast.text),
+                    width * 0.5f,
+                    height - 62.f,
+                    toastScale,
+                    rgb(toast.colorRgb),
+                    alpha,
+                    true,
+                    static_cast<bool>(uFontPtr)
+                );
             }
         }
     }
@@ -2040,13 +2525,17 @@ void draw(MinecraftUIRenderContext& context) {
             auto        uFontPtr = unicodeFont(*repo);
             Font&       kFont    = uFontPtr ? *uFontPtr : font;
             float const kScale   = uFontPtr ? 0.5f : (0.5f * fontUnit);
-            float const textW    = static_cast<float>(context.getLineLength(kFont, killSample.text, kScale, false));
-            float const x        = width * 0.5f - textW * 0.5f;
-            float const y        = height - 45.5f;
-            mce::Color  kColor   = rgb(killSample.rgb24);
-            kColor.a             = killSample.alpha;
-            textManualShadow(context, kFont, std::move(killSample.text), {x, y}, kScale, kColor, static_cast<bool>(uFontPtr));
-            context.flushText(0, std::nullopt);
+            deferOrDrawCenteredText(
+                kFont,
+                std::move(killSample.text),
+                width * 0.5f,
+                height - 45.5f,
+                kScale,
+                rgb(killSample.rgb24),
+                killSample.alpha,
+                true,
+                static_cast<bool>(uFontPtr)
+            );
         }
     }
     auto entry=packs.gun(gun->gunId);
@@ -2092,15 +2581,25 @@ void draw(MinecraftUIRenderContext& context) {
             auto frameTint=rgb(model::heatHud::frameColor(overheated,tick));
             auto label=model::heatHud::label(progress,overheated);
             auto const [x,y]=model::heatHud::centerPos(width,height,scale);
-            context.fillRectangle(RectangleArea{x-30*scale,x-30*scale+static_cast<int>(progress*60)*scale,y+30*scale,y+34*scale},tint,.62f);
-            context.flushImages(White,1,HashedString{"ui_fillColor"});
-            image(context,"assets/tacz/textures/hud/heat_base.png",{x-64*scale,y-44*scale},{128*scale,128*scale},frameTint);
+            float const barX = x - 30 * scale;
+            float const barW = static_cast<float>(static_cast<int>(progress * 60)) * scale;
+            if (deferHud && barW > 0.f) {
+                pushHudSlotQuad(
+                    0x485544FF00000001ULL, 1, 1, ensureHudD3DWhite(),
+                    {barX, y + 30 * scale}, {barW, 4 * scale}, {0.f, 0.f}, {1.f, 1.f}, tint, .62f
+                );
+            } else {
+                context.fillRectangle(RectangleArea{barX, barX + barW, y + 30 * scale, y + 34 * scale}, tint, .62f);
+                context.flushImages(White, 1, HashedString{"ui_fillColor"});
+            }
+            deferOrDrawImage("assets/tacz/textures/hud/heat_base.png",{x-64*scale,y-44*scale},{128*scale,128*scale},frameTint);
             auto uFontPtr=unicodeFont(*repo);
             Font& labelFont=uFontPtr ? *uFontPtr : font;
             float labelScale=uFontPtr ? scale : fontUnit*scale;
-            float labelWidth=static_cast<float>(context.getLineLength(labelFont,label,labelScale,false));
-            textManualShadow(context,labelFont,std::move(label),{x-labelWidth/2,y+38*scale},labelScale,overheated ? tint : White,static_cast<bool>(uFontPtr));
-            context.flushText(0,std::nullopt);
+            deferOrDrawCenteredText(
+                labelFont, std::move(label), x, y + 38 * scale, labelScale,
+                overheated ? tint : White, 1.f, true, static_cast<bool>(uFontPtr)
+            );
         }
         auto hudRevision=debug::hudRevision.load();
         if (loggedHudRevision!=hudRevision) {
@@ -2119,15 +2618,39 @@ void draw(MinecraftUIRenderContext& context) {
     cross.reloading=gun::isReloading(shooter::reloadState()); cross.animationHide=same && animation.hideCrosshair;
     cross.puttingAway=animation.puttingAway; cross.forceInAds=display->showCrosshair;
     cross.aim=aiming.world==world && aiming.gun==gun->gunId ? aiming.progress : 0;
-    if (model::hud::crosshairVisible(cross)) image(context,"assets/tacz/textures/crosshair/normal/"+crosshair+".png",{width/2-8,height/2-8},{16,16},White,.9f);
+    if (model::hud::crosshairVisible(cross)) deferOrDrawImage("assets/tacz/textures/crosshair/normal/"+crosshair+".png",{width/2-8,height/2-8},{16,16},White,.9f);
     auto hit=marker.sample(now, hitMarkerStartPosAtomic.load(std::memory_order_relaxed));
     if (hit.alpha>0) {
         auto color=hit.red ? mce::Color{1.f,0.f,0.f,1.f} : White;
-        for (int q=0;q<4;++q) {
-            float u=q%2 ? .5f : 0,v=q/2 ? .5f : 0;
-            float x=width/2-8+(q%2 ? 8+hit.offset : -hit.offset);
-            float y=height/2-8+(q/2 ? 8+hit.offset : -hit.offset);
-            image(context,"assets/tacz/textures/crosshair/hit/hit_marker.png",{x,y},{8,8},color,hit.alpha,{u,v},{.5f,.5f});
+        Texture const* hitTex = deferHud ? texture(*context.mTextureGroup, "assets/tacz/textures/crosshair/hit/hit_marker.png") : nullptr;
+        if (deferHud && hitTex && hitTex->d3dRgba && hitTex->d3dTexKey != 0) {
+            scopelens::DrawSlot ds;
+            ds.mode        = scopelens::DrawMode::ReticleAlpha;
+            ds.texFormat   = scopelens::TexFormat::Rgba8;
+            ds.textureKey  = hitTex->d3dTexKey;
+            ds.texWidth    = hitTex->d3dWidth;
+            ds.texHeight   = hitTex->d3dHeight;
+            ds.rgba        = hitTex->d3dRgba;
+            ds.tint[0]     = color.r;
+            ds.tint[1]     = color.g;
+            ds.tint[2]     = color.b;
+            ds.alphaMul    = hit.alpha;
+            ds.alphaCutoff = 0.004f;
+            ds.stencilRef  = 0;
+            for (int q = 0; q < 4; ++q) {
+                float u = q % 2 ? .5f : 0, v = q / 2 ? .5f : 0;
+                float x = width / 2 - 8 + (q % 2 ? 8 + hit.offset : -hit.offset);
+                float y = height / 2 - 8 + (q / 2 ? 8 + hit.offset : -hit.offset);
+                model::scope::packHudQuadClipTriangles(x, y, 8.f, 8.f, u, v, .5f, .5f, width, height, ds.verts);
+            }
+            if (!ds.verts.empty()) postHudSlots.push_back(std::move(ds));
+        } else {
+            for (int q=0;q<4;++q) {
+                float u=q%2 ? .5f : 0,v=q/2 ? .5f : 0;
+                float x=width/2-8+(q%2 ? 8+hit.offset : -hit.offset);
+                float y=height/2-8+(q/2 ? 8+hit.offset : -hit.offset);
+                image(context,"assets/tacz/textures/crosshair/hit/hit_marker.png",{x,y},{8,8},color,hit.alpha,{u,v},{.5f,.5f});
+            }
         }
     }
     auto const interactCfg = shooter::interactConfig();

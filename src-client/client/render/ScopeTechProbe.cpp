@@ -1,4 +1,5 @@
 #include "client/render/ScopeTechProbe.h"
+#include "client/render/ScopeLensD3D12.h"
 #include "client/render/SkinnedPbrDraw.h"
 
 #include <algorithm>
@@ -33,6 +34,8 @@
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/gui/screens/ScreenContext.h"
 #include "mc/client/model/models/SkinnedMesh.h"
+#include "mc/client/player/LocalPlayer.h"
+#include "mc/client/renderer/ActorShaderManager.h"
 #include "mc/client/renderer/BaseActorRenderContext.h"
 #include "mc/client/renderer/RenderMaterialGroup.h"
 #include "mc/client/renderer/SupplementaryFieldAutoGenerationMode.h"
@@ -41,6 +44,8 @@
 #include "mc/client/renderer/actor/ActorRenderDispatcher.h"
 #include "mc/client/renderer/blockactor/BlockActorRenderDispatcher.h"
 #include "mc/client/renderer/blockactor/MovingBlockActorRenderer.h"
+#include "mc/client/renderer/game/ItemInHandRenderer.h"
+#include "mc/client/renderer/ptexture/LightTexture.h"
 #include "mc/deps/core/container/Blob.h"
 #include "mc/deps/core/file/PathView.h"
 #include "mc/deps/core/image/Image.h"
@@ -48,6 +53,8 @@
 #include "mc/deps/core/image/ImageUsage.h"
 #include "mc/deps/core/math/AlphaUsage.h"
 #include "mc/deps/core/math/Matrix.h"
+#include "mc/deps/core/math/Vec2.h"
+#include "mc/deps/core/math/Vec4.h"
 #include "mc/deps/core/renderer/RenderMaterialInfo.h"
 #include "mc/deps/core/resource/ResourceFileSystem.h"
 #include "mc/deps/core/resource/ResourceLocation.h"
@@ -84,11 +91,14 @@
 #include "mc/server/commands/CommandPermissionLevel.h"
 #include "mc/server/commands/CommandRegistry.h"
 #include "mc/world/actor/Actor.h"
+#include "mc/world/level/BlockSource.h"
 #include "mc/world/level/block/BlockRenderLayer.h"
+#include "mc/world/level/block/BrightnessPair.h"
 #include "mc/world/level/block/actor/BlockActorRendererId.h"
 
 #include "mod/TaczMod.h"
 #include "model/BulletHole.h"
+#include "model/HeldLighting.h"
 
 namespace tacz::client::scopeprobe {
 
@@ -101,7 +111,17 @@ struct D3D12ResourceInfo {
     uint32_t flags   = 0;
 };
 
+struct SwapChainInfo {
+    bool     valid       = false;
+    uint32_t width       = 0;
+    uint32_t height      = 0;
+    int      format      = 0;
+    uint32_t bufferCount = 0;
+    uint32_t curIndex    = 0;
+};
+
 D3D12ResourceInfo queryD3D12ResourceDesc(void* resourcePtr);
+SwapChainInfo     querySwapChainInfo(void* swapChainPtr);
 
 namespace {
 
@@ -137,13 +157,15 @@ std::mutex probeMutex;
 
 // --- Shared Lighting & Dump State ---
 std::atomic<int>  currentLightingMode{-1};
+std::atomic<bool> currentArkeActive{false};
+std::atomic<bool> currentAdsActive{false};
 std::atomic<bool> stencilInfoDumped{false};
 std::atomic<bool> stencilTestEnabled{false};
 std::atomic<int>  stencilTestLoggedLighting{-1};
 
-// Track one auto-dump per lighting mode (0=Normal, 1=RTX, 2=Deferred) plus manual re-arms.
-std::atomic<uint8_t> bgfxDumpedModesMask{0};
-std::atomic<bool>    bgfxDumpRequested{true};
+// Track one auto-dump per active ADS gameplay pipeline bucket (0=Normal, 1=RTX, 2=Vibrant, 3=ARKE) plus manual triggers.
+std::atomic<uint8_t> bgfxAdsDumpedMask{0};
+std::atomic<bool>    bgfxManualDumpRequested{false};
 
 std::atomic<int>                thermalDumpRemaining{8};
 std::unordered_set<std::string> dumpedActorTypes;
@@ -246,37 +268,49 @@ void dumpVanillaStencilMaterials() {
 }
 
 struct ProbeStencilState {
-    bool                                built         = false;
-    bool                                failed        = false;
-    int                                 lighting      = -1;
-    std::string                         parentName;
-    std::shared_ptr<mce::RenderMaterialInfo> writeInfo;
+    bool                                     built    = false;
+    bool                                     failed   = false;
+    int                                      lighting = -1;
+    std::string                              parentName;
+    std::shared_ptr<mce::RenderMaterialInfo> controlInfo;
     std::shared_ptr<mce::RenderMaterialInfo> testInfo;
-    std::shared_ptr<mce::RenderMaterialInfo> clearInfo;
-    std::optional<mce::MaterialPtr>     writeMat;
-    std::optional<mce::MaterialPtr>     testMat;
-    std::optional<mce::MaterialPtr>     clearMat;
-    std::unique_ptr<mce::Mesh>          smallQuad;
-    std::unique_ptr<mce::Mesh>          bigQuad;
-    std::weak_ptr<mce::TextureGroup>    texOwner;
-    std::unique_ptr<ResourceLocation>   texLoc;
-    TextureVariant                      whiteTex;
+    std::optional<mce::MaterialPtr>          shadowBackMat;
+    std::optional<mce::MaterialPtr>          shadowOverlayMat;
+    std::optional<mce::MaterialPtr>          shadowFrontMat;
+    std::optional<mce::MaterialPtr>          controlMat;
+    std::optional<mce::MaterialPtr>          testMat;
+    std::unique_ptr<mce::Mesh>               controlQuad;
+    std::unique_ptr<mce::Mesh>               leftWriteQuad;
+    std::unique_ptr<mce::Mesh>               leftOverlayQuad;
+    std::unique_ptr<mce::Mesh>               leftClearQuad;
+    std::unique_ptr<mce::Mesh>               centerWriteQuad;
+    std::unique_ptr<mce::Mesh>               centerTestQuad;
+    std::unique_ptr<mce::Mesh>               centerClearQuad;
+    std::weak_ptr<mce::TextureGroup>         texOwner;
+    std::unique_ptr<ResourceLocation>        texLoc;
+    TextureVariant                           whiteTex;
 
     void reset() {
-        smallQuad.reset();
-        bigQuad.reset();
+        controlQuad.reset();
+        leftWriteQuad.reset();
+        leftOverlayQuad.reset();
+        leftClearQuad.reset();
+        centerWriteQuad.reset();
+        centerTestQuad.reset();
+        centerClearQuad.reset();
         whiteTex = {};
         if (auto owner = texOwner.lock(); owner && texLoc) {
             owner->unloadTexture(*texLoc, false);
         }
         texLoc.reset();
         texOwner.reset();
-        writeMat.reset();
+        shadowBackMat.reset();
+        shadowOverlayMat.reset();
+        shadowFrontMat.reset();
+        controlMat.reset();
         testMat.reset();
-        clearMat.reset();
-        writeInfo.reset();
+        controlInfo.reset();
         testInfo.reset();
-        clearInfo.reset();
         parentName.clear();
         lighting = -1;
         built    = false;
@@ -299,26 +333,45 @@ mce::MaterialPtr makeClonedMaterial(
     return out;
 }
 
-std::unique_ptr<mce::Mesh> buildNdcQuad(ScreenContext& screen, float halfSize, float r, float g, float b, float a) {
+std::unique_ptr<mce::Mesh> buildCameraQuad(
+    ScreenContext& screen,
+    float          centerX,
+    float          centerY,
+    float          z,
+    float          halfSize,
+    float          r,
+    float          g,
+    float          b,
+    float          a,
+    bool           doubleSided,
+    bool           useMovingBlockFields
+) {
+    int const  vertCount = doubleSided ? 8 : 4;
     Tessellator tess(screen.tessellator.mBufferResourceService);
-    tess.begin({}, mce::PrimitiveMode::QuadList, 4, false);
+    tess.begin({}, mce::PrimitiveMode::QuadList, vertCount, false);
     tess.color(r, g, b, a);
-    auto emit = [&](float x, float y, float u, float v) {
-        tess.mNextUV[0]         = glm::vec2(u, v);
-        tess.mNextUV[1]         = glm::vec2(15.f / 16.f, 15.f / 16.f);
-        tess.mNextNormal        = glm::vec4(0.f, 0.f, 1.f, 0.f);
-        tess.mNextPBRTextureIdx = 65535;
-        tess.vertex(x, y, -0.5f);
+    auto emit = [&](float x, float y, float u, float v, float nz) {
+        tess.mNextUV[0]  = glm::vec2(u, v);
+        tess.mNextNormal = glm::vec4(0.f, 0.f, nz, 0.f);
+        if (useMovingBlockFields) {
+            tess.mNextUV[1]         = glm::vec2(15.f / 16.f, 15.f / 16.f);
+            tess.mNextPBRTextureIdx = 65535;
+        }
+        tess.vertex(centerX + x, centerY + y, z);
     };
-    emit(-halfSize, -halfSize, 0.f, 1.f);
-    emit(halfSize, -halfSize, 1.f, 1.f);
-    emit(halfSize, halfSize, 1.f, 0.f);
-    emit(-halfSize, halfSize, 0.f, 0.f);
-    return std::make_unique<mce::Mesh>(tess.end(
-        Tessellator::UploadMode::Buffered,
-        "tacz probe stencil quad",
-        static_cast<SupplementaryFieldAutoGenerationMode>(3)
-    ));
+    emit(-halfSize, -halfSize, 0.f, 1.f, 1.f);
+    emit(halfSize, -halfSize, 1.f, 1.f, 1.f);
+    emit(halfSize, halfSize, 1.f, 0.f, 1.f);
+    emit(-halfSize, halfSize, 0.f, 0.f, 1.f);
+    if (doubleSided) {
+        emit(-halfSize, halfSize, 0.f, 0.f, -1.f);
+        emit(halfSize, halfSize, 1.f, 0.f, -1.f);
+        emit(halfSize, -halfSize, 1.f, 1.f, -1.f);
+        emit(-halfSize, -halfSize, 0.f, 1.f, -1.f);
+    }
+    auto const fields = useMovingBlockFields ? static_cast<SupplementaryFieldAutoGenerationMode>(3)
+                                             : SupplementaryFieldAutoGenerationMode::None;
+    return std::make_unique<mce::Mesh>(tess.end(Tessellator::UploadMode::Buffered, "tacz probe stencil quad", fields));
 }
 
 bool ensureProbeStencilState(BaseActorRenderContext& context, int lighting) {
@@ -333,25 +386,31 @@ bool ensureProbeStencilState(BaseActorRenderContext& context, int lighting) {
     probeStencilState.built    = true;
 
     try {
+        auto shadowBackOpt    = resolveGroupMaterial("shadow_back");
         auto shadowFrontOpt   = resolveGroupMaterial("shadow_front");
         auto shadowOverlayOpt = resolveGroupMaterial("shadow_overlay");
-        if (!shadowFrontOpt || !shadowOverlayOpt) {
-            logger().warn("[probe-A] Cannot build cloned stencil materials: shadow_front/shadow_overlay missing");
+        if (!shadowBackOpt || !shadowFrontOpt || !shadowOverlayOpt) {
+            logger().warn("[probe-A] Cannot build 3-zone stencil test: shadow_back/front/overlay missing");
             probeStencilState.failed = true;
             return false;
         }
+        probeStencilState.shadowBackMat    = *shadowBackOpt;
+        probeStencilState.shadowFrontMat   = *shadowFrontOpt;
+        probeStencilState.shadowOverlayMat = *shadowOverlayOpt;
+
+        auto const& sbDs        = shadowBackOpt->mRenderMaterialInfoPtr->mPtr->depthStencilStateDescription.get();
         auto const& sfDs        = shadowFrontOpt->mRenderMaterialInfoPtr->mPtr->depthStencilStateDescription.get();
         auto const& soDs        = shadowOverlayOpt->mRenderMaterialInfoPtr->mPtr->depthStencilStateDescription.get();
-        auto const  alwaysFunc  = sfDs.frontFace.get().stencilFunc;
-        auto const  overlayFunc = soDs.frontFace.get().stencilFunc;
-        uint8_t const overlayRef = soDs.stencilRef;
-        uint8_t const testRef    = (overlayRef == 0u) ? 0x00u : 0x04u;
-        auto const  depthNone   = sfDs.depthWriteMask;
+        uint8_t const writeRef  = sbDs.stencilRef;
+        auto const    overlayFn = soDs.frontFace.get().stencilFunc;
+        auto const    depthNone = sfDs.depthWriteMask;
         logger().info(
-            "[probe-A] template overlayRef={} testFunc={} testRef=0x{:02x}",
-            static_cast<unsigned>(overlayRef),
-            static_cast<int>(overlayFunc),
-            static_cast<unsigned>(testRef)
+            "[probe-A] 3-zone vanilla shadow_back writeRef={} writeMask=0x{:x} overlayFn={} overlayRef={} overlayMask=0x{:x}",
+            static_cast<unsigned>(writeRef),
+            sbDs.stencilWriteMask,
+            static_cast<int>(overlayFn),
+            static_cast<unsigned>(soDs.stencilRef),
+            soDs.stencilReadMask
         );
 
         std::optional<mce::MaterialPtr> parentOpt;
@@ -378,36 +437,29 @@ bool ensureProbeStencilState(BaseActorRenderContext& context, int lighting) {
             | static_cast<uint16_t>(mce::RenderState::EnableStencilTest);
         constexpr uint16_t kClearMask = static_cast<uint16_t>(mce::RenderState::Blending);
 
-        // 1. Write stencil mask = 0x04 in bits 2-3 (0x0C), no color/depth write.
-        probeStencilState.writeMat =
-            makeClonedMaterial(*parentOpt, probeStencilState.writeInfo, "tacz_probe_stencil_write");
+        // Right zone: non-stencil control material (yellow square) to prove camera-locked draw visibility.
+        probeStencilState.controlMat =
+            makeClonedMaterial(*parentOpt, probeStencilState.controlInfo, "tacz_probe_stencil_control");
         {
-            auto& rm = *probeStencilState.writeInfo->mPtr;
-            auto  m  = (static_cast<uint16_t>(rm.mStateMask) & ~kClearMask) | kCommonFlags
-                    | static_cast<uint16_t>(mce::RenderState::DisableColorWrite)
-                    | static_cast<uint16_t>(mce::RenderState::StencilWrite);
-            rm.mStateMask                         = static_cast<mce::RenderState>(m);
-            rm.blendStateDescription->enableBlend = false;
-            rm.blendStateDescription->colorWriteMask = 0;
-            auto& ds                              = rm.depthStencilStateDescription.get();
-            ds.depthTestEnabled                   = false;
-            ds.depthWriteMask                     = depthNone;
-            ds.stencilTestEnabled                 = true;
-            ds.stencilReadMask                    = 0x0Cu;
-            ds.stencilWriteMask                   = 0x0Cu;
-            ds.stencilRef                         = 0x04u;
-            ds.originalStencilRef                 = 0x04u;
-            ds.overwroteStencilRef                = true;
-            mce::StencilFaceDescription face{};
-            face.stencilFunc        = alwaysFunc;
-            face.stencilDepthFailOp = mce::StencilOp::Keep;
-            face.stencilPassOp      = mce::StencilOp::Replace;
-            face.stencilFailOp      = mce::StencilOp::Keep;
-            ds.frontFace            = face;
-            ds.backFace             = face;
+            auto& rm = *probeStencilState.controlInfo->mPtr;
+            auto  m  = (static_cast<uint16_t>(rm.mStateMask)
+                       & ~(kClearMask | static_cast<uint16_t>(mce::RenderState::DisableColorWrite)
+                           | static_cast<uint16_t>(mce::RenderState::DisableAlphaWrite)
+                           | static_cast<uint16_t>(mce::RenderState::EnableStencilTest)
+                           | static_cast<uint16_t>(mce::RenderState::StencilWrite)))
+                    | static_cast<uint16_t>(mce::RenderState::DisableDepthTest)
+                    | static_cast<uint16_t>(mce::RenderState::DisableDepthWrite)
+                    | static_cast<uint16_t>(mce::RenderState::DisableCulling);
+            rm.mStateMask                            = static_cast<mce::RenderState>(m);
+            rm.blendStateDescription->enableBlend    = false;
+            rm.blendStateDescription->colorWriteMask = 0x0Fu;
+            auto& ds                                 = rm.depthStencilStateDescription.get();
+            ds.depthTestEnabled                      = false;
+            ds.depthWriteMask                        = depthNone;
+            ds.stencilTestEnabled                    = false;
         }
 
-        // 2. Test stencil Equal 0x04 on bits 2-3 (0x0C), color enabled.
+        // Center zone test material: read bit 0x01 written by vanilla shadow_back (Equal 1).
         probeStencilState.testMat =
             makeClonedMaterial(*parentOpt, probeStencilState.testInfo, "tacz_probe_stencil_test");
         {
@@ -424,13 +476,13 @@ bool ensureProbeStencilState(BaseActorRenderContext& context, int lighting) {
             ds.depthTestEnabled                      = false;
             ds.depthWriteMask                        = depthNone;
             ds.stencilTestEnabled                    = true;
-            ds.stencilReadMask                       = 0x0Cu;
+            ds.stencilReadMask                       = 0x01u;
             ds.stencilWriteMask                      = 0x00u;
-            ds.stencilRef                            = testRef;
-            ds.originalStencilRef                    = testRef;
+            ds.stencilRef                            = writeRef;
+            ds.originalStencilRef                    = writeRef;
             ds.overwroteStencilRef                   = true;
             mce::StencilFaceDescription face{};
-            face.stencilFunc        = overlayFunc;
+            face.stencilFunc        = overlayFn;
             face.stencilDepthFailOp = mce::StencilOp::Keep;
             face.stencilPassOp      = mce::StencilOp::Keep;
             face.stencilFailOp      = mce::StencilOp::Keep;
@@ -438,36 +490,7 @@ bool ensureProbeStencilState(BaseActorRenderContext& context, int lighting) {
             ds.backFace             = face;
         }
 
-        // 3. Clear bits 2-3 back to 0 cleanly.
-        probeStencilState.clearMat =
-            makeClonedMaterial(*parentOpt, probeStencilState.clearInfo, "tacz_probe_stencil_clear");
-        {
-            auto& rm = *probeStencilState.clearInfo->mPtr;
-            auto  m  = (static_cast<uint16_t>(rm.mStateMask) & ~kClearMask) | kCommonFlags
-                    | static_cast<uint16_t>(mce::RenderState::DisableColorWrite)
-                    | static_cast<uint16_t>(mce::RenderState::StencilWrite);
-            rm.mStateMask                            = static_cast<mce::RenderState>(m);
-            rm.blendStateDescription->enableBlend    = false;
-            rm.blendStateDescription->colorWriteMask = 0;
-            auto& ds                                 = rm.depthStencilStateDescription.get();
-            ds.depthTestEnabled                      = false;
-            ds.depthWriteMask                        = depthNone;
-            ds.stencilTestEnabled                    = true;
-            ds.stencilReadMask                       = 0x0Cu;
-            ds.stencilWriteMask                      = 0x0Cu;
-            ds.stencilRef                            = 0x00u;
-            ds.originalStencilRef                    = 0x00u;
-            ds.overwroteStencilRef                   = true;
-            mce::StencilFaceDescription face{};
-            face.stencilFunc        = alwaysFunc;
-            face.stencilDepthFailOp = mce::StencilOp::Keep;
-            face.stencilPassOp      = mce::StencilOp::Zero;
-            face.stencilFailOp      = mce::StencilOp::Keep;
-            ds.frontFace            = face;
-            ds.backFace             = face;
-        }
-
-        // 1x1 white texture
+        // 1x1 white texture for controlMat & testMat
         std::array<uint8_t, 4> whitePx{255, 255, 255, 255};
         mce::Image             img(1, 1, mce::ImageFormat::RGBA8Unorm, mce::ImageUsage::SRGB);
         img.mAlphaUsage = mce::AlphaUsage::Transparent;
@@ -481,31 +504,53 @@ bool ensureProbeStencilState(BaseActorRenderContext& context, int lighting) {
         probeStencilState.texOwner = group;
         probeStencilState.whiteTex = mce::TexturePtr(tex, *probeStencilState.texLoc, cg::TextureSetLayerType::Color);
 
-        probeStencilState.smallQuad = buildNdcQuad(context.mScreenContext, 0.12f, 1.0f, 1.0f, 1.0f, 1.0f);
-        probeStencilState.bigQuad   = buildNdcQuad(context.mScreenContext, 0.24f, 0.0f, 1.0f, 1.0f, 1.0f);
+        constexpr float kProbeZ    = -0.12f;
+        constexpr float kHalfSmall = 0.0075f;
+        constexpr float kHalfBig   = 0.015f;
+        constexpr float kLeftX     = -0.042f;
+        constexpr float kCenterX   = 0.0f;
+        constexpr float kRightX    = +0.042f;
+        bool const      isMovingBlock = (probeStencilState.parentName == "moving_renderer_alphatest");
 
-        logMaterialDescriptor("probe_write", *probeStencilState.writeMat);
+        // Left zone: unmodified vanilla shadow_back (write) -> shadow_overlay (magenta tint) -> shadow_front (clear)
+        probeStencilState.leftWriteQuad = buildCameraQuad(
+            context.mScreenContext, kLeftX, 0.f, kProbeZ, kHalfSmall, 1.f, 1.f, 1.f, 1.f, true, false
+        );
+        probeStencilState.leftOverlayQuad = buildCameraQuad(
+            context.mScreenContext, kLeftX, 0.f, kProbeZ, kHalfBig, 1.f, 0.15f, 1.f, 1.f, true, false
+        );
+        probeStencilState.leftClearQuad = buildCameraQuad(
+            context.mScreenContext, kLeftX, 0.f, kProbeZ, kHalfBig, 1.f, 1.f, 1.f, 1.f, true, false
+        );
+
+        // Center zone: vanilla shadow_back (write) -> cloned gun material test (cyan) -> shadow_front (clear)
+        probeStencilState.centerWriteQuad = buildCameraQuad(
+            context.mScreenContext, kCenterX, 0.f, kProbeZ, kHalfSmall, 1.f, 1.f, 1.f, 1.f, true, false
+        );
+        probeStencilState.centerTestQuad = buildCameraQuad(
+            context.mScreenContext, kCenterX, 0.f, kProbeZ, kHalfBig, 0.f, 1.f, 1.f, 1.f, true, isMovingBlock
+        );
+        probeStencilState.centerClearQuad = buildCameraQuad(
+            context.mScreenContext, kCenterX, 0.f, kProbeZ, kHalfBig, 1.f, 1.f, 1.f, 1.f, true, false
+        );
+
+        // Right zone: control square (yellow, no stencil)
+        probeStencilState.controlQuad = buildCameraQuad(
+            context.mScreenContext, kRightX, 0.f, kProbeZ, kHalfSmall, 1.f, 1.f, 0.f, 1.f, true, isMovingBlock
+        );
+
+        logMaterialDescriptor("probe_control", *probeStencilState.controlMat);
         logMaterialDescriptor("probe_test", *probeStencilState.testMat);
         return true;
     } catch (std::exception const& e) {
-        logger().error("[probe-A] Cloned stencil setup failed: {}", e.what());
+        logger().error("[probe-A] 3-zone stencil setup failed: {}", e.what());
         probeStencilState.failed = true;
         return false;
     } catch (...) {
-        logger().error("[probe-A] Cloned stencil setup failed (unknown exception)");
+        logger().error("[probe-A] 3-zone stencil setup failed (unknown exception)");
         probeStencilState.failed = true;
         return false;
     }
-}
-
-void popStack(MatrixStack::MatrixStackRef& ref) {
-    ref.stack->_isDirty = true;
-    if (ref.stack->sortOrigin->has_value() && (ref.stack->stack->size() - 1) <= ref.stack->sortOrigin->value()) {
-        ref.stack->sortOrigin->reset();
-    }
-    ref.stack->stack->pop_back();
-    ref.mat   = nullptr;
-    ref.stack = nullptr;
 }
 
 // --- Probe B2: bgfx D3D12 Submit Hook (Strictly Read-Only) ---
@@ -516,8 +561,9 @@ void logD3D12Resource(char const* tag, void* res) {
         return;
     }
     logger().info(
-        "[probe-B2] {} = {}x{} fmt={} samples={} flags=0x{:x}",
+        "[probe-B2] {} = ptr={} {}x{} fmt={} samples={} flags=0x{:x}",
         tag,
+        fmt::ptr(res),
         info.width,
         info.height,
         info.format,
@@ -526,19 +572,37 @@ void logD3D12Resource(char const* tag, void* res) {
     );
 }
 
-void inspectBgfxFrame(bgfx::d3d12::RendererContextD3D12 const& renderer, bgfx::Frame const* frame) {
+void inspectBgfxFrame(
+    bgfx::d3d12::RendererContextD3D12& renderer,
+    bgfx::Frame const*                 frame,
+    SwapChainInfo const&               scBefore,
+    bool                               isManual
+) {
     if (!frame) return;
     auto const& res         = renderer.m_resolution.get();
     uint const  bbIdx       = renderer.m_backBufferColorIdx;
     uint16_t    numViewStat = frame->m_numViewStats;
+    int const   lighting    = currentLightingMode.load(std::memory_order_relaxed);
+    bool const  arke        = currentArkeActive.load(std::memory_order_relaxed);
+    bool const  ads         = currentAdsActive.load(std::memory_order_relaxed);
     logger().info(
-        "[probe-B2] frame={} lighting={} res={}x{} threads={} bbIdx={} renderItems={} blitItems={} viewStats={} dev={} sc={}",
+        "[probe-B2] frame={} lighting={} arke={} ads={} manual={} res={}x{} threads={} bbIdx={} "
+        "scBefore(valid={},idx={},fmt={},bufs={},{}x{}) renderItems={} blitItems={} viewStats={} dev={} sc={}",
         frame->m_frameNum,
-        currentLightingMode.load(std::memory_order_relaxed),
+        lighting,
+        arke,
+        ads,
+        isManual,
         res.width,
         res.height,
         renderer.m_numRecordingThreads,
         bbIdx,
+        scBefore.valid,
+        scBefore.curIndex,
+        scBefore.format,
+        scBefore.bufferCount,
+        scBefore.width,
+        scBefore.height,
         frame->m_numRenderItems,
         frame->m_numBlitItems,
         numViewStat,
@@ -546,15 +610,29 @@ void inspectBgfxFrame(bgfx::d3d12::RendererContextD3D12 const& renderer, bgfx::F
         renderer.m_swapChain != nullptr
     );
     auto const& bbArr = renderer.m_backBufferColor;
+    logger().info(
+        "[probe-B2] backBuffers=[{}, {}, {}]",
+        fmt::ptr(bbArr[0]),
+        fmt::ptr(bbArr[1]),
+        fmt::ptr(bbArr[2])
+    );
     if (bbIdx < 3) logD3D12Resource("backBufferColor[cur]", bbArr[bbIdx]);
     logD3D12Resource("backBufferDepthStencil", renderer.m_backBufferDepthStencil);
     logD3D12Resource("msaaRenderTarget", renderer.m_msaaRenderTarget);
+
+    auto&       iface = static_cast<bgfx::RendererContextI&>(renderer);
+    auto const* vtbl  = *reinterpret_cast<void* const* const*>(&iface);
+    using GetRendererNameFn = char const* (__fastcall*)(void const*);
+    char const* rname = vtbl ? reinterpret_cast<GetRendererNameFn>(vtbl[4])(&iface) : nullptr;
+    bool const  canQueryInternal =
+        (vtbl != nullptr && rname != nullptr && std::string_view(rname).find("Direct3D") != std::string_view::npos);
+    using GetInternalFn = uint64(__fastcall*)(void*, uint16_t);
 
     bgfx::Context*               ctx     = bgfx::s_ctx();
     uint16_t const               numStat = std::min<uint16_t>(numViewStat, 256);
     std::array<std::string, 256> statNames;
     for (uint16_t i = 0; i < numStat; ++i) {
-        auto const& vs  = frame->m_viewStats[i].get();
+        auto const&    vs  = frame->m_viewStats[i].get();
         uint16_t const vid = vs.view;
         if (vid < 256) {
             char nameBuf[257]{};
@@ -566,7 +644,7 @@ void inspectBgfxFrame(bgfx::d3d12::RendererContextD3D12 const& renderer, bgfx::F
     std::array<uint32_t, 256> drawsByRemapped{};
     uint32_t const            numItems = std::min<uint32_t>(frame->m_numRenderItems, 65536u);
     for (uint32_t i = 0; i < numItems; ++i) {
-        uint64_t const sortKey = frame->m_sortKeys[i];
+        uint64_t const sortKey  = frame->m_sortKeys[i];
         uint8_t const  remapped = static_cast<uint8_t>((sortKey >> 56) & 0xFFu);
         ++drawsByRemapped[remapped];
     }
@@ -584,8 +662,18 @@ void inspectBgfxFrame(bgfx::d3d12::RendererContextD3D12 const& renderer, bgfx::F
             continue;
         }
 
+        std::array<float, 16> proj{};
+        std::memcpy(proj.data(), &v.m_proj, sizeof(proj));
+        char const* projKind = "other";
+        if (std::abs(proj[15] - 1.0f) < 0.01f) {
+            projKind = "ortho";
+        } else if (std::abs(proj[15]) < 0.01f
+                   && (std::abs(proj[11] + 1.0f) < 0.01f || std::abs(proj[11] - 1.0f) < 0.01f)) {
+            projKind = "persp";
+        }
+
         bool        isWin = false;
-        std::string thStr;
+        std::string rtsStr;
         if (ctx && fbh < 128) {
             auto const& fbRef = ctx->m_frameBufferRef[fbh].get();
             isWin             = fbRef.m_window;
@@ -593,15 +681,52 @@ void inspectBgfxFrame(bgfx::d3d12::RendererContextD3D12 const& renderer, bgfx::F
             std::memcpy(th, &fbRef.un.get().m_th, sizeof(th));
             for (int a = 0; a < 8; ++a) {
                 if (th[a] == 0xFFFFu) continue;
-                if (!thStr.empty()) thStr += ",";
-                thStr += std::to_string(th[a]);
+                if (!rtsStr.empty()) rtsStr += ",";
+                if (fbh == 0 && th[a] == 0) {
+                    rtsStr += "0(default-bb)";
+                    continue;
+                }
+                if (canQueryInternal && th[a] > 0 && th[a] < 4096) {
+                    uint64 const rawRes = reinterpret_cast<GetInternalFn>(vtbl[33])(&iface, th[a]);
+                    void* const  resPtr = reinterpret_cast<void*>(rawRes);
+                    auto const   rinfo  = queryD3D12ResourceDesc(resPtr);
+                    std::string  tag;
+                    if (bbIdx < 3 && resPtr == bbArr[bbIdx]) {
+                        tag = "==BB";
+                    } else {
+                        for (uint32_t k = 0; k < 3; ++k) {
+                            if (resPtr && resPtr == bbArr[k]) {
+                                tag = fmt::format("==BB[{}]", k);
+                                break;
+                            }
+                        }
+                    }
+                    if (resPtr && resPtr == renderer.m_backBufferDepthStencil) tag += "==DS";
+                    if (rinfo.valid) {
+                        rtsStr += fmt::format(
+                            "{}({},{}x{},fmt={},s={},fl=0x{:x}{})",
+                            th[a],
+                            fmt::ptr(resPtr),
+                            rinfo.width,
+                            rinfo.height,
+                            rinfo.format,
+                            rinfo.samples,
+                            rinfo.flags,
+                            tag
+                        );
+                    } else {
+                        rtsStr += fmt::format("{}({})", th[a], fmt::ptr(resPtr));
+                    }
+                } else {
+                    rtsStr += std::to_string(th[a]);
+                }
             }
         }
         logger().info(
-            "[probe-B2] ord={:03d} vid={:3d} name=\"{}\" draws={} rect=({},{},{}x{}) fbh={} win={} th=[{}] mode={}",
+            "[probe-B2] ord={:03d} vid={:3d} draws={} rect=({},{},{}x{}) fbh={} win={} mode={} "
+            "proj={}({:.3f},{:.3f},{:.5f},{:.5f},{:.1f}) rts=[{}]",
             order,
             vid,
-            statNames[vid],
             draws,
             rect[0],
             rect[1],
@@ -609,15 +734,21 @@ void inspectBgfxFrame(bgfx::d3d12::RendererContextD3D12 const& renderer, bgfx::F
             rect[3],
             fbh,
             isWin ? 1 : 0,
-            thStr,
-            static_cast<unsigned>(v.m_mode)
+            static_cast<unsigned>(v.m_mode),
+            projKind,
+            proj[0],
+            proj[5],
+            proj[10],
+            proj[14],
+            proj[15],
+            rtsStr
         );
     }
 }
 
-bool bgfxSubmitHooked   = false;
-bool actorRenderHooked  = false;
-bool skinnedDrawHooked  = false;
+bool bgfxSubmitHooked  = false;
+bool actorRenderHooked = false;
+bool skinnedDrawHooked = false;
 
 LL_TYPE_INSTANCE_HOOK(
     BgfxD3D12SubmitProbeHook,
@@ -629,17 +760,47 @@ LL_TYPE_INSTANCE_HOOK(
     bgfx::ClearQuad&           _clearQuad,
     bgfx::TextVideoMemBlitter& _textVideoMemBlitter
 ) {
-    if (_render && bgfxDumpRequested.exchange(false, std::memory_order_acq_rel)) {
-        try {
-            std::lock_guard lock(probeMutex);
-            inspectBgfxFrame(*this, _render);
-        } catch (std::exception const& e) {
-            logger().warn("[probe-B2] inspect failed: {}", e.what());
-        } catch (...) {
-            logger().warn("[probe-B2] inspect failed (unknown exception)");
+    bool          dumped   = false;
+    SwapChainInfo scBefore{};
+    if (_render) {
+        bool const manual   = bgfxManualDumpRequested.exchange(false, std::memory_order_acq_rel);
+        int const  lighting = currentLightingMode.load(std::memory_order_relaxed);
+        bool const arke     = currentArkeActive.load(std::memory_order_relaxed);
+        bool const ads      = currentAdsActive.load(std::memory_order_relaxed);
+        int const  bucket   = (lighting == 0 && arke) ? 3 : lighting;
+        bool       autoArm  = false;
+        if (ads && _render->m_numRenderItems >= 30 && bucket >= 0 && bucket <= 3) {
+            uint8_t const bit = static_cast<uint8_t>(1u << bucket);
+            if ((bgfxAdsDumpedMask.fetch_or(bit, std::memory_order_acq_rel) & bit) == 0) {
+                autoArm = true;
+            }
+        }
+        if (manual || autoArm) {
+            dumped   = true;
+            scBefore = querySwapChainInfo(this->m_swapChain);
+            try {
+                std::lock_guard lock(probeMutex);
+                inspectBgfxFrame(*this, _render, scBefore, manual);
+            } catch (std::exception const& e) {
+                logger().warn("[probe-B2] inspect failed: {}", e.what());
+            } catch (...) {
+                logger().warn("[probe-B2] inspect failed (unknown exception)");
+            }
         }
     }
     origin(_render, _clearQuad, _textVideoMemBlitter);
+    if (dumped && _render) {
+        auto const scAfter         = querySwapChainInfo(this->m_swapChain);
+        bool const presentInSubmit = scBefore.valid && scAfter.valid && (scBefore.curIndex != scAfter.curIndex);
+        logger().info(
+            "[probe-B2] post-submit frame={} bbIdxAfter={} scIdxBefore={} scIdxAfter={} presentInSubmit={}",
+            _render->m_frameNum,
+            this->m_backBufferColorIdx,
+            scBefore.curIndex,
+            scAfter.curIndex,
+            presentInSubmit
+        );
+    }
 }
 
 // --- Probe C: Entity SkinnedMesh CPU Vertex Inspector (Strictly Read-Only) ---
@@ -797,7 +958,7 @@ void registerClientCommands(CommandRegistry* registry) {
     command.overload().text("all").execute([](CommandOrigin const&, CommandOutput& output) {
         dumpVanillaStencilMaterials();
         stencilInfoDumped.store(true, std::memory_order_relaxed);
-        bgfxDumpRequested.store(true, std::memory_order_release);
+        bgfxManualDumpRequested.store(true, std::memory_order_release);
         {
             std::lock_guard lock(probeMutex);
             dumpedActorTypes.clear();
@@ -806,7 +967,11 @@ void registerClientCommands(CommandRegistry* registry) {
         output.success("[TACZ] Armed all probes (A stencil info dumped, B2 next frame, C next 8 actors) in log");
     });
     command.overload().text("bgfx").execute([](CommandOrigin const&, CommandOutput& output) {
-        bgfxDumpRequested.store(true, std::memory_order_release);
+        bgfxManualDumpRequested.store(true, std::memory_order_release);
+        output.success("[TACZ] Probe B2 (bgfx submit) armed for next frame");
+    });
+    command.overload().text("b2").execute([](CommandOrigin const&, CommandOutput& output) {
+        bgfxManualDumpRequested.store(true, std::memory_order_release);
         output.success("[TACZ] Probe B2 (bgfx submit) armed for next frame");
     });
     command.overload().text("thermal").execute([](CommandOrigin const&, CommandOutput& output) {
@@ -820,16 +985,91 @@ void registerClientCommands(CommandRegistry* registry) {
         stencilInfoDumped.store(true, std::memory_order_relaxed);
         output.success("[TACZ] Probe A vanilla stencil material descriptors written to log");
     });
+    command.overload().text("stencil").execute([](CommandOrigin const&, CommandOutput& output) {
+        bool const nowEnabled = !stencilTestEnabled.load(std::memory_order_acquire);
+        if (nowEnabled) stencilTestLoggedLighting.store(-1, std::memory_order_relaxed);
+        stencilTestEnabled.store(nowEnabled, std::memory_order_release);
+        if (nowEnabled) {
+            output.success(
+                "[TACZ] Probe A 3-zone stencil test ON (L=vanilla shadow, M=cyan shadow+gun, R=yellow control; /taczprobe stencil or /taczprobe stencil off to turn off)"
+            );
+        } else {
+            output.success("[TACZ] Probe A live stencil test OFF");
+        }
+    });
     command.overload().text("stencil").text("on").execute([](CommandOrigin const&, CommandOutput& output) {
         stencilTestLoggedLighting.store(-1, std::memory_order_relaxed);
         stencilTestEnabled.store(true, std::memory_order_release);
         output.success(
-            "[TACZ] Probe A live stencil test ON (0.12 cyan square=PASS, 0.24 cyan=IGNORED, none=FAIL; disable with /taczprobe stencil off)"
+            "[TACZ] Probe A 3-zone stencil test ON (L=vanilla shadow, M=cyan shadow+gun, R=yellow control; /taczprobe stencil off to turn off)"
         );
     });
     command.overload().text("stencil").text("off").execute([](CommandOrigin const&, CommandOutput& output) {
         stencilTestEnabled.store(false, std::memory_order_release);
         output.success("[TACZ] Probe A live stencil test OFF");
+    });
+    command.overload().text("lens").execute([](CommandOrigin const&, CommandOutput& output) {
+        auto const s = scopelens::statusSummary();
+        logger().info("[scope-lens-d3d12] status: {}", s);
+        output.success("[TACZ] ScopeLens: " + s);
+    });
+    command.overload().text("lens").text("status").execute([](CommandOrigin const&, CommandOutput& output) {
+        auto const s = scopelens::statusSummary();
+        logger().info("[scope-lens-d3d12] status: {}", s);
+        output.success("[TACZ] ScopeLens: " + s);
+    });
+    command.overload().text("lens").text("auto").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setBackendOverride(scopelens::BackendOverride::Auto);
+        output.success("[TACZ] ScopeLens backend override -> AUTO (" + scopelens::statusSummary() + ")");
+    });
+    command.overload().text("lens").text("d3d12").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setBackendOverride(scopelens::BackendOverride::ForceD3D12);
+        output.success("[TACZ] ScopeLens backend override -> D3D12 (" + scopelens::statusSummary() + ")");
+    });
+    command.overload().text("lens").text("b1").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setBackendOverride(scopelens::BackendOverride::ForceB1);
+        output.success("[TACZ] ScopeLens backend override -> B1 (" + scopelens::statusSummary() + ")");
+    });
+    command.overload().text("lens").text("off").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setBackendOverride(scopelens::BackendOverride::Off);
+        output.success("[TACZ] ScopeLens backend override -> OFF");
+    });
+    command.overload().text("lens").text("vision").text("auto").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setVisionOverride(scopelens::VisionOverride::Auto);
+        output.success("[TACZ] ScopeLens vision -> AUTO (" + scopelens::statusSummary() + ")");
+    });
+    command.overload().text("lens").text("vision").text("normal").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setVisionOverride(scopelens::VisionOverride::Normal);
+        output.success("[TACZ] ScopeLens vision -> NORMAL (" + scopelens::statusSummary() + ")");
+    });
+    command.overload().text("lens").text("vision").text("nvg").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setVisionOverride(scopelens::VisionOverride::Nvg);
+        output.success("[TACZ] ScopeLens vision -> NIGHT_VISION_GREEN (" + scopelens::statusSummary() + ")");
+    });
+    command.overload().text("lens").text("vision").text("nvw").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setVisionOverride(scopelens::VisionOverride::Nvw);
+        output.success("[TACZ] ScopeLens vision -> NIGHT_VISION_WHITE (" + scopelens::statusSummary() + ")");
+    });
+    command.overload().text("lens").text("vision").text("whitehot").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setVisionOverride(scopelens::VisionOverride::ThermalWhiteHot);
+        output.success("[TACZ] ScopeLens vision -> THERMAL_WHITE_HOT (" + scopelens::statusSummary() + ")");
+    });
+    command.overload().text("lens").text("vision").text("blackhot").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setVisionOverride(scopelens::VisionOverride::ThermalBlackHot);
+        output.success("[TACZ] ScopeLens vision -> THERMAL_BLACK_HOT (" + scopelens::statusSummary() + ")");
+    });
+    command.overload().text("lens").text("vision").text("ironbow").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::setVisionOverride(scopelens::VisionOverride::ThermalIronbow);
+        output.success("[TACZ] ScopeLens vision -> THERMAL_IRONBOW (" + scopelens::statusSummary() + ")");
+    });
+    command.overload().text("lens").text("thermalbox").execute([](CommandOrigin const&, CommandOutput& output) {
+        bool const next = !scopelens::getThermalDebugBox();
+        scopelens::setThermalDebugBox(next);
+        output.success(std::string("[TACZ] ScopeLens thermal calibration box -> ") + (next ? "ON" : "OFF"));
+    });
+    command.overload().text("depth").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::requestDepthProbe();
+        output.success("[TACZ] Probe D (D3D12 depth ClearDSV/Barrier telemetry) armed for next frame");
     });
     logger().info("[taczprobe] Registered /taczprobe client command");
 }
@@ -880,8 +1120,10 @@ void releaseWorld() {
     probeStencilState.reset();
     stencilInfoDumped.store(false, std::memory_order_relaxed);
     stencilTestLoggedLighting.store(-1, std::memory_order_relaxed);
-    bgfxDumpedModesMask.store(0, std::memory_order_relaxed);
-    bgfxDumpRequested.store(true, std::memory_order_release);
+    bgfxAdsDumpedMask.store(0, std::memory_order_relaxed);
+    bgfxManualDumpRequested.store(false, std::memory_order_release);
+    currentArkeActive.store(false, std::memory_order_relaxed);
+    currentAdsActive.store(false, std::memory_order_relaxed);
     dumpedActorTypes.clear();
     thermalDumpRemaining.store(8, std::memory_order_relaxed);
 }
@@ -891,12 +1133,12 @@ void onLightingMode(int lighting) {
     if (!stencilInfoDumped.exchange(true, std::memory_order_acq_rel)) {
         dumpVanillaStencilMaterials();
     }
-    if (lighting >= 0 && lighting <= 2) {
-        uint8_t const bit = static_cast<uint8_t>(1u << lighting);
-        if ((bgfxDumpedModesMask.fetch_or(bit, std::memory_order_acq_rel) & bit) == 0) {
-            bgfxDumpRequested.store(true, std::memory_order_release);
-        }
-    }
+}
+
+void onRenderFrameState(int lighting, bool arkeActive, bool adsActive) {
+    currentLightingMode.store(lighting, std::memory_order_relaxed);
+    currentArkeActive.store(arkeActive, std::memory_order_relaxed);
+    currentAdsActive.store(adsActive, std::memory_order_relaxed);
 }
 
 void drawFirstPersonStencilTest(BaseActorRenderContext& context, int lighting) {
@@ -905,80 +1147,138 @@ void drawFirstPersonStencilTest(BaseActorRenderContext& context, int lighting) {
 
     std::lock_guard lock(probeMutex);
     if (!ensureProbeStencilState(context, lighting)) return;
-    if (!probeStencilState.writeMat || !probeStencilState.testMat || !probeStencilState.clearMat
-        || !probeStencilState.smallQuad || !probeStencilState.bigQuad
+    if (!probeStencilState.shadowBackMat || !probeStencilState.shadowOverlayMat || !probeStencilState.shadowFrontMat
+        || !probeStencilState.controlMat || !probeStencilState.testMat || !probeStencilState.controlQuad
+        || !probeStencilState.leftWriteQuad || !probeStencilState.leftOverlayQuad || !probeStencilState.leftClearQuad
+        || !probeStencilState.centerWriteQuad || !probeStencilState.centerTestQuad || !probeStencilState.centerClearQuad
         || std::holds_alternative<std::monostate>(probeStencilState.whiteTex)) {
         return;
     }
 
-    auto& screen = context.mScreenContext;
-    auto  wRef   = screen.camera.worldMatrixStack->push(false);
-    auto  vRef   = screen.camera.viewMatrixStack->push(false);
-    auto  pRef   = screen.camera.projectionMatrixStack->push(false);
-    wRef.stack->_isDirty = true;
-    vRef.stack->_isDirty = true;
-    pRef.stack->_isDirty = true;
-    wRef.mat->_m         = glm::mat4(1.0f);
-    vRef.mat->_m         = glm::mat4(1.0f);
-    pRef.mat->_m         = glm::mat4(1.0f);
-
-    ShaderColor& sc         = screen.currentShaderColor;
+    auto&            screen = context.mScreenContext;
+    ShaderColor&     sc     = screen.currentShaderColor;
     mce::Color const prevC  = sc.color;
     bool const       prevD  = sc.dirty;
     sc.color                = mce::Color{1.0f, 1.0f, 1.0f, 1.0f};
     sc.dirty                = true;
 
-    std::optional<model::hole::SingleBlockScope> sbScope;
-    if (probeStencilState.parentName == "moving_renderer_alphatest") {
-        sbScope.emplace(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
+    bool const   isMovingBlock = (probeStencilState.parentName == "moving_renderer_alphatest");
+    LocalPlayer* restorePlayer = nullptr;
+    if (!isMovingBlock) {
+        if (auto* player = context.mClientInstance.getLocalPlayer()) {
+            if (auto* light = context.mClientInstance.getLightTexture()) {
+                BrightnessPair full;
+                full.sky->mValue   = 15;
+                full.block->mValue = 15;
+                ActorShaderManager::setupShaderParameters(
+                    screen,
+                    player->getDimensionBlockSource(),
+                    full,
+                    glm::vec4{1.f, 1.f, 1.f, 1.f},
+                    1.f,
+                    true,
+                    *light,
+                    Vec2{1.f, 1.f},
+                    Vec4{0.f, 0.f, 0.f, 0.f}
+                );
+                restorePlayer = player;
+            }
+        }
     }
 
     try {
-        probeStencilState.smallQuad->renderMesh(
+        // Right zone: non-stencil yellow control square
+        {
+            std::optional<model::hole::SingleBlockScope> sbScope;
+            if (isMovingBlock) sbScope.emplace(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
+            probeStencilState.controlQuad->renderMesh(
+                screen,
+                *probeStencilState.controlMat,
+                probeStencilState.whiteTex,
+                0,
+                8,
+                OffscreenCaptureDescription{},
+                nullptr
+            );
+        }
+
+        // Left zone: unmodified vanilla shadow_back -> shadow_overlay -> shadow_front
+        probeStencilState.leftWriteQuad->renderMesh(
             screen,
-            *probeStencilState.writeMat,
-            probeStencilState.whiteTex,
+            *probeStencilState.shadowBackMat,
+            TextureVariant{},
             0,
-            4,
+            8,
             OffscreenCaptureDescription{},
             nullptr
         );
-        probeStencilState.bigQuad->renderMesh(
+        probeStencilState.leftOverlayQuad->renderMesh(
             screen,
-            *probeStencilState.testMat,
-            probeStencilState.whiteTex,
+            *probeStencilState.shadowOverlayMat,
+            TextureVariant{},
             0,
-            4,
+            8,
             OffscreenCaptureDescription{},
             nullptr
         );
-        probeStencilState.bigQuad->renderMesh(
+        probeStencilState.leftClearQuad->renderMesh(
             screen,
-            *probeStencilState.clearMat,
-            probeStencilState.whiteTex,
+            *probeStencilState.shadowFrontMat,
+            TextureVariant{},
             0,
-            4,
+            8,
+            OffscreenCaptureDescription{},
+            nullptr
+        );
+
+        // Center zone: vanilla shadow_back (write) -> cloned gun material (test) -> shadow_front (clear)
+        probeStencilState.centerWriteQuad->renderMesh(
+            screen,
+            *probeStencilState.shadowBackMat,
+            TextureVariant{},
+            0,
+            8,
+            OffscreenCaptureDescription{},
+            nullptr
+        );
+        {
+            std::optional<model::hole::SingleBlockScope> sbScope;
+            if (isMovingBlock) sbScope.emplace(screen.isDrawingMovingBlock, screen.isAlphaMaskedTintEnabled);
+            probeStencilState.centerTestQuad->renderMesh(
+                screen,
+                *probeStencilState.testMat,
+                probeStencilState.whiteTex,
+                0,
+                8,
+                OffscreenCaptureDescription{},
+                nullptr
+            );
+        }
+        probeStencilState.centerClearQuad->renderMesh(
+            screen,
+            *probeStencilState.shadowFrontMat,
+            TextureVariant{},
+            0,
+            8,
             OffscreenCaptureDescription{},
             nullptr
         );
     } catch (...) {
+        if (restorePlayer) model::setupHeldLighting(context.mItemInHandRenderer, screen, context, *restorePlayer);
         sc.color = prevC;
         sc.dirty = true;
-        popStack(pRef);
-        popStack(vRef);
-        popStack(wRef);
         throw;
     }
 
+    if (restorePlayer) model::setupHeldLighting(context.mItemInHandRenderer, screen, context, *restorePlayer);
     sc.color = prevC;
     sc.dirty = prevD;
-    popStack(pRef);
-    popStack(vRef);
-    popStack(wRef);
 
     if (stencilTestLoggedLighting.exchange(lighting, std::memory_order_acq_rel) != lighting) {
         logger().info(
-            "[probe-A] live-test drew lighting={} parent={} (small 0.12 cyan=PASS, large 0.24 cyan=STENCIL_IGNORED, none=STENCIL_FAIL)",
+            "[probe-A] live-test drew camera-locked z=-0.12 lighting={} parent={} "
+            "(R=yellow control, L=small tinted shadow_overlay -> vanilla shadow_back writes DSV stencil, "
+            "M=small cyan -> gun shader reads shadow_back stencil!)",
             lighting,
             probeStencilState.parentName
         );

@@ -736,4 +736,30 @@ std::vector<std::string> wrapFullText(std::string_view text, float maxWidth, Mea
     return out;
 }
 
+inline std::string trimListToken(std::string_view s) {
+    size_t start = 0;
+    while (start < s.size() && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n')) {
+        ++start;
+    }
+    size_t end = s.size();
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n')) {
+        --end;
+    }
+    return std::string(s.substr(start, end - start));
+}
+
+inline std::string formatListSummary(std::vector<std::string> const& items, size_t maxShown = 3) {
+    if (items.empty()) return "空列表";
+    std::string out;
+    size_t const shown = std::min(items.size(), std::max<size_t>(1, maxShown));
+    for (size_t i = 0; i < shown; ++i) {
+        if (i > 0) out += ", ";
+        out += items[i];
+    }
+    if (items.size() > shown) {
+        out += " ... 等 " + std::to_string(items.size()) + " 项";
+    }
+    return out;
+}
+
 } // namespace tacz::model::settings_ui

@@ -26,6 +26,7 @@
 #include "client/render/BulletHoles.h"
 #include "client/render/CollabPainting.h"
 #include "client/render/GunRenderer.h"
+#include "client/render/ScopeLensD3D12.h"
 #include "client/render/ScopeTechProbe.h"
 #include "client/render/TaczBlockRenderer.h"
 #include "client/render/WorkbenchRenderer.h"
@@ -117,6 +118,7 @@ bool TaczMod::enable() {
     client::shooter::enable();
     client::bullet::enable();
     client::render::enable();
+    client::scopelens::enable();
     client::scopeprobe::enable();
     client::collabpainting::enable();
     client::blockrender::enable();
@@ -146,6 +148,7 @@ bool TaczMod::disable() {
     client::blockrender::disable();
     client::collabpainting::disable();
     client::scopeprobe::disable();
+    client::scopelens::disable();
     client::render::disable();
     client::shooter::disable();
     client::bullet::disable();

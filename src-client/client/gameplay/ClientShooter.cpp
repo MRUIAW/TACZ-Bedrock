@@ -834,7 +834,6 @@ void frame() {
         sprintLife.reset();
         sprintSelection.reset();
         previousAlive.reset();
-        clientTickCount.store(0, std::memory_order_relaxed);
         reloadCancelTickGate.reset();
         autoBoltTickGate.reset();
         lastShot.reset();
@@ -1674,6 +1673,7 @@ void enable() {
         // Also retire a previous generation if a native transfer bypassed the leave event.
         endWorld(joinedClient.load());
         joinedClient = &event.self();
+        clientTickCount.store(0, std::memory_order_relaxed);
         uint64_t world;
         {
             std::lock_guard lock(serverStateMutex);

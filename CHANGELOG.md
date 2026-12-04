@@ -5,8 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Versioning rule for this project: the patch number goes up by 1 for each small item or test
-round, the minor number goes up by 1 for each finished feature or phase.
+Versioning rule for this project: versions follow the ported TaCZ release.
+`<TaCZ version>-beta.<n>` is the n-th test build of that port; `<TaCZ version>`
+without a pre-release tag is the stable release. Upstream TaCZ hotfixes are
+folded into the matching version line. Earlier `0.4.x` entries below predate
+this scheme and are kept for history.
+
+## [1.2.0-beta.1] - 2026-12-04
+
+First public test build. The port of TaCZ 1.2.0 (Minecraft Java 1.20.1) is
+feature-complete and playable end to end on Bedrock 1.26.60 / LeviLamina
+26.60.12; a number of small visual and compatibility issues remain.
+
+### Added
+
+- Packaging: migrated from `tooth.json` to `lip.toml` (format 4) and switched
+  the release archives to `mcmod` layout, so `lip install
+  github.com/MRUIAW/TACZ-Bedrock` installs the complete mod (`tacz.dll`,
+  `manifest.json`, `behavior_packs/`, `resource_packs/`) into `mods/tacz/`.
+- Packaging: declared [UtilityRenderDistanceExpansion](https://github.com/MRUIAW/UtilityRenderDistanceExpansion)
+  `>= 1.1.0 < 2.0.0` as a dependency for both the server and client packages.
+- README rewritten for players and pack authors: features, requirements,
+  installation, gun packs, versioning and credits.
+
+### Changed
+
+- Version scheme: releases now follow the ported TaCZ version
+  (`1.2.0-beta.N` while testing, `1.2.0` when stable) instead of `0.4.x`.
+- LeviLamina requirement is now the range `>= 26.60.12 < 26.61.0` for both
+  packages; the client entry no longer depends on the removed `#client`
+  variant.
+- The build now copies `behavior_packs/` and `resource_packs/` into
+  `bin/tacz/`, so a hand-installed build is complete.
 
 ## [0.4.182] - 2026-11-30
 

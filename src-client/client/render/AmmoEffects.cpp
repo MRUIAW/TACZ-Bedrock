@@ -271,6 +271,8 @@ struct State {
     int64_t firstLastLogMs=0;
     std::optional<model::RenderResourceKey> resources;
     std::optional<mce::MaterialPtr> tracerEnergyMaterial;
+    std::array<std::vector<std::unique_ptr<mce::Mesh>>, 3> deferredTracerMeshes;
+    uint64_t drawFrame=0;
     uint64_t world=0,tick=0,pack=0,textureSerial=0;
     int dimension=0;
     a::DiagnosticShots diagnostic;
@@ -305,6 +307,7 @@ f::Identity firstIdentity(Visual const& v) {
 }
 void release() {
     state.tracerEnergyMaterial.reset();
+    for (auto& frameMeshes : state.deferredTracerMeshes) frameMeshes.clear();
     for (auto& [key,asset]:state.assets) {
         asset->meshes.clear(); asset->tracerMeshes.clear(); asset->texture.reset();
         if (auto owner=asset->owner.lock();owner) {
@@ -895,6 +898,8 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
     auto& renderers=client.getBlockEntityRenderDispatcher().mRenderers.get();
     auto* moving=static_cast<MovingBlockActorRenderer*>(renderers[BlockActorRendererId::MovingBlock].get());
     auto const& material=lighting && moving ? moving->mBlockMaterials[int(BlockRenderLayer::RenderlayerBlend)].get() : context.mItemInHandRenderer.mMatBlendBlock.get();
+    ++state.drawFrame;
+    state.deferredTracerMeshes[state.drawFrame%3].clear();
     auto camera=context.mImpl->mCameraPosition.get(); auto base=stack.top()._m.get();
     for (auto& [serial,v]:state.visuals) {
         auto const& tracerEnd=v.message.tracerEnd;
@@ -943,8 +948,6 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                     Vec4 uvAnim=energy
                         ? Vec4{a::JavaTracerUvAnim[0],a::JavaTracerUvAnim[1],a::JavaTracerUvAnim[2],a::JavaTracerUvAnim[3]}
                         : Vec4{0,0,0,0};
-                    BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
-                    ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,true,*light,Vec2{1,1},uvAnim);
                     auto yaw=float(v.rotation.previousYaw+(v.rotation.yaw-v.rotation.previousYaw)*context.mFrameAlpha);
                     auto pitch=float(v.rotation.previousPitch+(v.rotation.pitch-v.rotation.previousPitch)*context.mFrameAlpha);
                     auto pose=first && v.firstTracer.locked ? v.firstTracer.transform(eyeDistance) : glm::mat4(1);
@@ -956,16 +959,32 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                     auto scaleVec=glm::vec3(float(renderWidth),float(renderWidth),float(beam.length));
                     auto relModel=glm::scale(relTransform,scaleVec);
                     auto camLocal=glm::vec3(glm::inverse(relModel)*glm::vec4(0,0,0,1));
-                    auto& mesh=tracerMeshFor(*tracer,screen,a::tracerSortKey(camLocal));
-                    MatrixScope matrix(stack);
-                    matrix.ref.mat->_m=glm::scale(transform,scaleVec);
+                    uint16_t const sortKey=a::tracerSortKey(camLocal);
                     Texture texture=*tracer->texture;
+                    MatrixScope matrix(stack);
+                    mce::Mesh* drawMeshPtr=nullptr;
+                    if (lighting==2 && energy) {
+                        auto bp=region.getBrightnessPair(BlockPos{native(a::lightProbe(position))});
+                        bp.block->mValue=15;
+                        int const sky=std::clamp(int(bp.sky->mValue),0,15);
+                        ActorShaderManager::setupShaderParameters(screen,region,bp,glm::vec4(1),1.f,true,*light,Vec2{1,1},uvAnim);
+                        auto bakedVerts=a::buildTransformedTracerVertices(sortKey,glm::scale(transform,scaleVec));
+                        auto& slotVec=state.deferredTracerMeshes[state.drawFrame%3];
+                        slotVec.push_back(uploadMesh(screen,bakedVerts,sky,glm::vec3(1),false,1.f,false));
+                        drawMeshPtr=slotVec.back().get();
+                        matrix.ref.mat->_m=glm::mat4(1.0f);
+                    } else {
+                        BrightnessPair full; full.sky->mValue=15; full.block->mValue=15;
+                        ActorShaderManager::setupShaderParameters(screen,region,full,glm::vec4(1),1.f,true,*light,Vec2{1,1},uvAnim);
+                        drawMeshPtr=&tracerMeshFor(*tracer,screen,sortKey);
+                        matrix.ref.mat->_m=glm::scale(transform,scaleVec);
+                    }
                     if (energy) {
-                        mesh.renderMesh(screen,*energy,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
+                        drawMeshPtr->renderMesh(screen,*energy,texture,0,uint(drawMeshPtr->mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
                     } else if (lighting==1) {
                         std::optional<model::hole::SingleBlockScope> flags;
                         if (moving) flags.emplace(screen.isDrawingMovingBlock,screen.isAlphaMaskedTintEnabled);
-                        mesh.renderMesh(screen,material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
+                        drawMeshPtr->renderMesh(screen,material,texture,0,uint(drawMeshPtr->mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
                     }
                     submitted=true;
                     if (state.diagnostics.insert("tracer-backend:"+std::to_string(lighting)).second) {

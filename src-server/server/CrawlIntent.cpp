@@ -73,6 +73,8 @@ std::deque<Pending> pending;
 debug::crawlprobe::ProcessRate processRate;
 gun::crawltrial::diagnostics::IntentLogBudget rejectedBudget;
 uint64_t generation=0;
+uintptr_t activeLevel=0;
+uint64_t lastLevelTick=0;
 c::Config crawlConfig;
 bool bboxHooked=false;
 ll::event::ListenerPtr joinListener;
@@ -371,6 +373,16 @@ void setClientCrawlOverride(uint32_t registryId, uint32_t entityId, bool active)
 void tick(Level& level) {
     std::lock_guard lock(mutex);
     uint64_t tick=level.getCurrentTick().tickID;
+    auto const levelPtr=reinterpret_cast<uintptr_t>(&level);
+    if (activeLevel!=levelPtr || tick<lastLevelTick) {
+        entries.clear();
+        pending.clear();
+        rejectedBudget={};
+        ++generation;
+        clearServerOverrides();
+        activeLevel=levelPtr;
+    }
+    lastLevelTick=tick;
     std::unordered_set<int64_t> online;
     bool recordedServerReg=false;
     level.forEachPlayer([&](Player& p) {
@@ -391,7 +403,10 @@ void tick(Level& level) {
             auto rules=checks(p, e.authJump); rules.sameScope=false; e.state.desired=false;
             if (e.state.ownedIntent) execute(p,e,tick,rules);
             else if (e.hasEntityKey) setServerOverride(e.entityKey, false);
-            auto replay=e.state.sequence; e={}; e.state.sequence=replay; scope.generation=++generation;
+            bool const sameWorldAndConn = e.scope.world==scope.world && e.network && id->mNetworkId->equalsTypeData(*e.network);
+            auto replay=e.state.sequence; e={};
+            if (sameWorldAndConn) e.state.sequence=replay;
+            scope.generation=++generation;
         }
         if (e.hasEntityKey && e.entityKey!=eKey) {
             setServerOverride(e.entityKey, false);
@@ -458,10 +473,12 @@ void erase(Player& p,bool disconnect) {
 }
 
 void clear() {
-    if (auto level=ll::service::getLevel()) level->forEachPlayer([](Player& p) { erase(p,true); return true; });
     std::lock_guard lock(mutex);
     entries.clear();
     pending.clear();
+    rejectedBudget={};
+    activeLevel=0;
+    lastLevelTick=0;
     ++generation;
     clearServerOverrides();
 }

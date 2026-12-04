@@ -342,7 +342,6 @@ WhiteTextureAsset                                                      glintTile
 std::optional<mce::MaterialPtr>                                        cachedWorldMaterial;
 std::optional<mce::MaterialPtr>                                        cachedWorldBlendMaterial;
 std::optional<mce::MaterialPtr>                                        cachedRtxCrackMaterial;
-std::optional<mce::MaterialPtr>                                        cachedThroughWireframeMaterial;
 CrackFrameKey                                                          lastCrackFrameKey;
 std::set<std::tuple<int, int, int, int>>                               drawnCrackRootsThisFrame;
 
@@ -502,7 +501,6 @@ void resetResources(char const* reason) {
     cachedWorldMaterial.reset();
     cachedWorldBlendMaterial.reset();
     cachedRtxCrackMaterial.reset();
-    cachedThroughWireframeMaterial.reset();
     drawnCrackRootsThisFrame.clear();
     lastCrackFrameKey = {};
     resourceKey.reset();
@@ -2352,20 +2350,6 @@ void appendSlotHighlightLines(
     }
 }
 
-mce::MaterialPtr const* ensureThroughWireframeMaterialLocked() {
-    if (!cachedThroughWireframeMaterial) {
-        cachedThroughWireframeMaterial.emplace(
-            mce::RenderMaterialGroup::common(), HashedString{"name_tag_with_backface"}
-        );
-        if (!isMaterialResolved(*cachedThroughWireframeMaterial)) {
-            cachedThroughWireframeMaterial.emplace(
-                mce::RenderMaterialGroup::switchable(), HashedString{"name_tag_with_backface"}
-            );
-        }
-    }
-    return isMaterialResolved(*cachedThroughWireframeMaterial) ? &*cachedThroughWireframeMaterial : nullptr;
-}
-
 void drawColoredWireframeLines(
     BaseActorRenderContext&      renderContext,
     BlockSource&                 region,
@@ -2384,83 +2368,15 @@ void drawColoredWireframeLines(
     auto       buffers  = screen.tessellator.mBufferResourceService.lock();
     if (!world || !textures || !buffers) return;
 
-    std::optional<mce::MaterialPtr> throughMat;
-    std::optional<mce::TexturePtr>  whiteTexCopy;
+    std::optional<mce::TexturePtr> whiteTexCopy;
     {
         auto const      key = makeKey(client, world, textures.get(), buffers.get());
         std::lock_guard lock(cacheMutex);
         auto const      packs = TaczMod::getInstance().gunPacksSnapshot();
         if (!ensureScopeLocked(key, *packs)) return;
-        if (auto const* tm = ensureThroughWireframeMaterialLocked()) {
-            throughMat.emplace(*tm);
-        } else if (auto const* wt = ensureWhiteTextureLocked(client, *textures)) {
+        if (auto const* wt = ensureWhiteTextureLocked(client, *textures)) {
             whiteTexCopy = *wt;
         }
-    }
-
-    if (throughMat) {
-        constexpr float        radius = 0.0025f;
-        std::vector<glm::vec3> quadPositions;
-        quadPositions.reserve(segs.size() * 16);
-        for (auto const& seg : segs) {
-            glm::vec3 const delta = seg.b - seg.a;
-            float const     len   = glm::length(delta);
-            if (len <= 1e-6f) continue;
-            glm::vec3 const dir  = delta / len;
-            glm::vec3 const ref  = (std::abs(dir.y) > 0.99f) ? glm::vec3{1.f, 0.f, 0.f} : glm::vec3{0.f, 1.f, 0.f};
-            glm::vec3 const uVec = glm::normalize(glm::cross(dir, ref)) * radius;
-            glm::vec3 const vVec = glm::normalize(glm::cross(dir, uVec)) * radius;
-            glm::vec3 const c[4] = {
-                -uVec - vVec,
-                uVec - vVec,
-                uVec + vVec,
-                -uVec + vVec,
-            };
-            for (int k = 0; k < 4; ++k) {
-                glm::vec3 const& o0 = c[k];
-                glm::vec3 const& o1 = c[(k + 1) & 3];
-                quadPositions.push_back(seg.a + o0);
-                quadPositions.push_back(seg.a + o1);
-                quadPositions.push_back(seg.b + o1);
-                quadPositions.push_back(seg.b + o0);
-            }
-        }
-        if (quadPositions.empty()) return;
-
-        Tessellator batch(screen.tessellator.mBufferResourceService);
-        batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(quadPositions.size()), false);
-        batch.color(1.0f, 1.0f, 1.0f, 1.0f);
-        for (auto const& p : quadPositions) {
-            batch.vertex(p.x, p.y, p.z);
-        }
-        auto mesh =
-            batch.end(Tessellator::UploadMode::Buffered, "tacz block slot wireframe", SupplementaryFieldAutoGenerationMode{});
-        if (!mesh.isValid()) return;
-
-        RestoreShaderColor const restoreColor{screen.currentShaderColor, screen.currentShaderColor.color};
-        screen.currentShaderColor.color = color;
-        screen.currentShaderColor.dirty = true;
-
-        glm::mat4 const topMat = stack.top()._m.get();
-        auto            matrix = stack.push(false);
-        matrix.stack->_isDirty = true;
-        matrix.mat->_m         = glm::translate(topMat, relativePos);
-        try {
-            mesh.renderMesh(
-                screen,
-                *throughMat,
-                TextureVariant{},
-                0,
-                static_cast<uint>(quadPositions.size()),
-                OffscreenCaptureDescription{},
-                nullptr
-            );
-        } catch (...) {
-            popMatrix(matrix);
-            throw;
-        }
-        popMatrix(matrix);
-        return;
     }
 
     auto* light = client.getLightTexture();
@@ -2474,22 +2390,51 @@ void drawColoredWireframeLines(
                : &renderContext.mItemInHandRenderer.mMatBlendBlock.get();
     if (!material || !material->mRenderMaterialInfoPtr) return;
 
+    constexpr float        radius = 0.0025f;
+    std::vector<glm::vec3> quadPositions;
+    quadPositions.reserve(segs.size() * 16);
+    for (auto const& seg : segs) {
+        glm::vec3 const delta = seg.b - seg.a;
+        float const     len   = glm::length(delta);
+        if (len <= 1e-6f) continue;
+        glm::vec3 const dir  = delta / len;
+        glm::vec3 const ref  = (std::abs(dir.y) > 0.99f) ? glm::vec3{1.f, 0.f, 0.f} : glm::vec3{0.f, 1.f, 0.f};
+        glm::vec3 const uVec = glm::normalize(glm::cross(dir, ref)) * radius;
+        glm::vec3 const vVec = glm::normalize(glm::cross(dir, uVec)) * radius;
+        glm::vec3 const c[4] = {
+            -uVec - vVec,
+            uVec - vVec,
+            uVec + vVec,
+            -uVec + vVec,
+        };
+        for (int k = 0; k < 4; ++k) {
+            glm::vec3 const& o0 = c[k];
+            glm::vec3 const& o1 = c[(k + 1) & 3];
+            quadPositions.push_back(seg.a + o0);
+            quadPositions.push_back(seg.a + o1);
+            quadPositions.push_back(seg.b + o1);
+            quadPositions.push_back(seg.b + o0);
+        }
+    }
+    if (quadPositions.empty()) return;
+
+    static constexpr std::array<glm::vec2, 4> kQuadUvs{
+        glm::vec2{0.0f, 0.0f},
+        glm::vec2{1.0f, 0.0f},
+        glm::vec2{1.0f, 1.0f},
+        glm::vec2{0.0f, 1.0f},
+    };
     Tessellator batch(screen.tessellator.mBufferResourceService);
-    batch.begin({}, mce::PrimitiveMode::LineList, static_cast<int>(segs.size() * 2), false);
+    batch.begin({}, mce::PrimitiveMode::QuadList, static_cast<int>(quadPositions.size()), false);
     batch.color(color.r, color.g, color.b, color.a);
     glm::vec2 const lightUv = model::ammo::lightUV(15);
-    for (auto const& seg : segs) {
-        batch.mNextUV[0]         = glm::vec2{0.0f, 0.0f};
+    for (size_t i = 0; i < quadPositions.size(); ++i) {
+        auto const& v            = quadPositions[i];
+        batch.mNextUV[0]         = kQuadUvs[i & 3];
         batch.mNextUV[1]         = lightUv;
         batch.mNextNormal        = glm::vec4{0.0f, 1.0f, 0.0f, 0.0f};
         batch.mNextPBRTextureIdx = 65535;
-        batch.vertex(seg.a.x, seg.a.y, seg.a.z);
-
-        batch.mNextUV[0]         = glm::vec2{1.0f, 1.0f};
-        batch.mNextUV[1]         = lightUv;
-        batch.mNextNormal        = glm::vec4{0.0f, 1.0f, 0.0f, 0.0f};
-        batch.mNextPBRTextureIdx = 65535;
-        batch.vertex(seg.b.x, seg.b.y, seg.b.z);
+        batch.vertex(v.x, v.y, v.z);
     }
     constexpr auto fields = static_cast<SupplementaryFieldAutoGenerationMode>(3);
     auto           mesh   = batch.end(Tessellator::UploadMode::Buffered, "tacz block slot wireframe", fields);
@@ -2527,7 +2472,7 @@ void drawColoredWireframeLines(
             *material,
             whiteTex,
             0,
-            static_cast<uint>(segs.size() * 2),
+            static_cast<uint>(quadPositions.size()),
             OffscreenCaptureDescription{},
             nullptr
         );

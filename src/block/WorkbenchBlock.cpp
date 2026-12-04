@@ -1717,6 +1717,7 @@ void applyDonorTextures(BlockGraphics& gfx, BlockGraphics const* texDonor, std::
         for (auto const& ti : *texDonor->mTextureItems) {
             gfx.mTextureItems->push_back(ti);
         }
+        gfx.mIconTextureIndex = texDonor->mIconTextureIndex;
     } else {
         std::string tex(fallbackTex);
         gfx.setTextureItem(tex, tex, tex, tex, tex, tex);
@@ -1727,6 +1728,18 @@ void reapplyCustomBlockGraphicsTextures() {
     BlockGraphics const* oakPlanksGfx = firstBlockGraphicsFor("minecraft:oak_planks");
     BlockGraphics const* stoneGfx     = firstBlockGraphicsFor("minecraft:stone");
     BlockGraphics const* ironGfx      = firstBlockGraphicsFor("minecraft:iron_block");
+
+    static bool loggedDonor = false;
+    if (!loggedDonor) {
+        loggedDonor = true;
+        TaczMod::getInstance().getSelf().getLogger().info(
+            "[block-gfx] donors oakPlanks={} stone={} ironBlock={} ironItems={}",
+            oakPlanksGfx != nullptr,
+            stoneGfx != nullptr,
+            ironGfx != nullptr,
+            ironGfx ? ironGfx->mTextureItems->size() : 0
+        );
+    }
 
     for (size_t i = 0; i < WorkbenchBlocks.size(); ++i) {
         if (workbenchBlockGraphics[i]) {

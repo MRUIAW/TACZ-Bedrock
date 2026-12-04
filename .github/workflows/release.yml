@@ -2,7 +2,7 @@ on:
   release:
     types:
       - published
-  
+
 jobs:
   build:
     runs-on: windows-latest
@@ -40,11 +40,26 @@ jobs:
       - run: |
           xmake -w -y
 
+      # The modpacker rule only emits the DLL, PDB and manifest.json under
+      # bin/<target name>/. The behavior/resource packs under packs/ are loaded
+      # by LeviLamina from the mod directory, so they must ship in the archive too.
+      # The archive root must BE the mod folder (mcmod: manifest.json at the root).
+      - name: Assemble mod folder
+        shell: pwsh
+        run: |
+          $out = Join-Path $PWD 'staging'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item -Path 'bin/tacz/*' -Destination $out -Recurse -Force
+          Copy-Item -Path 'packs/behavior_packs' -Destination $out -Recurse -Force
+          Copy-Item -Path 'packs/resource_packs' -Destination $out -Recurse -Force
+          Copy-Item -Path 'CHANGELOG.md','LICENSE','README.md' -Destination $out -Force
+          if (-not (Test-Path (Join-Path $out 'manifest.json'))) { throw 'manifest.json missing at archive root' }
+          Get-ChildItem $out | Select-Object -ExpandProperty Name
+
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ github.event.repository.name }}-${{ github.sha }}-${{ matrix.target_type }}-windows-x64
-          path: |
-            bin/
+          path: staging/
 
   update-release-notes:
     permissions:
@@ -74,18 +89,15 @@ jobs:
           - client
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
       - uses: actions/download-artifact@v8
         with:
           name: ${{ github.event.repository.name }}-${{ github.sha }}-${{ matrix.target_type }}-windows-x64
           path: artifact
 
+      # `mcmod` archives must have manifest.json at the archive root; lip then
+      # installs the whole tree under mods/<manifest name>/ (= mods/tacz/).
       - run: |
-          cp CHANGELOG.md LICENSE README.md artifact/
-
-      - run: |
-          zip -r ../${{ github.event.repository.name }}-${{ matrix.target_type }}-windows-x64.zip *
+          zip -r ../${{ github.event.repository.name }}-${{ matrix.target_type }}-windows-x64.zip .
         working-directory: artifact
 
       - uses: softprops/action-gh-release@v3
