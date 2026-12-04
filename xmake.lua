@@ -143,8 +143,19 @@ target("tacz")
         -- Bundled default gun pack (TaCZ default pack, redistributed as-is). Loaded from
         -- <mod dir>/gunpacks/ at runtime; users add further packs next to it.
         os.cp(path.join(os.projectdir(), "packs", "gunpacks"), outputdir, {recursive = true})
+        -- Stage developer SDK (public headers + import library) separately from bin/tacz/
+        -- so player archives stay clean.
+        local target_type = config.get("target_type") or "server"
+        local implib = path.join(target:targetdir(), target:basename() .. ".lib")
+        if os.isfile(implib) then
+            local sdkdir = path.join(os.projectdir(), "bin", "tacz-sdk")
+            local libdir = path.join(sdkdir, "lib", target_type)
+            os.mkdir(libdir)
+            os.cp(implib, libdir)
+            os.cp(path.join(os.projectdir(), "include"), sdkdir, {recursive = true})
+        end
     end)
-    add_defines(format('TACZ_VERSION="%s"', tacz_version))
+    add_defines(format('TACZ_VERSION="%s"', tacz_version), "TACZ_EXPORT")
     if is_plat("windows") then
         add_defines("NOMINMAX", "UNICODE", "_HAS_CXX23=1")
         set_exceptions("none")
@@ -167,6 +178,8 @@ target("tacz")
     set_kind("shared")
     set_languages("c++20")
     set_symbols("debug")
+    add_headerfiles("include/**.h")
+    add_includedirs("include", {public = true})
     add_headerfiles("src/**.h")
     add_files("src/**.cpp")
     add_includedirs("src")
@@ -198,7 +211,8 @@ target("tacz-tests")
         set_toolchains("clang-cl")
     end
     add_packages("doctest", "nlohmann_json", "glm", "lua", "sol2", "zlib")
-    add_includedirs("src")
+    add_defines("TACZ_STATIC")
+    add_includedirs("include", "src")
     -- OS-only synchronous crash breadcrumbs; no game/LL API dependencies.
     add_includedirs("src-client")
     add_files("src-client/client/render/TrailBreadcrumb.cpp")

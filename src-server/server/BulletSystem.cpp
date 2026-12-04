@@ -86,6 +86,10 @@
 #include "net/AmmoVisualPacket.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "server/AmmoHitBlockEvent.h"
+#include "tacz/api/DefaultAssets.h"
+#include "tacz/api/event/common/EntityHurtByGunEvent.h"
+#include "tacz/api/event/common/EntityKillByGunEvent.h"
+#include "tacz/api/event/server/AmmoHitBlockEvent.h"
 #include "native/BulletHole.h"
 #include "model/HitboxDebug.h"
 #include "net/BulletDebugHitPacket.h"
@@ -656,10 +660,11 @@ void setSynchedActorInt(Actor& actor, ActorDataIDs id, int value) {
     }
 }
 
-void hitEntity(Bullet& b, Actor&, Actor* shooter, EntityHit const& hit) {
-    Actor& target = *hit.actor;
+void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& hit) {
+    Actor* targetPtr  = hit.actor;
     double fromMuzzle = glm::length(hit.pos - b.origin);
-    if (target.getTypeName() == "tacz:target_minecart") {
+    if (targetPtr->getTypeName() == "tacz:target_minecart") {
+        Actor& target = *targetPtr;
         float const totalDamage = b.damage.atDistance(fromMuzzle);
         auto&       level       = target.getLevel();
         setSynchedActorInt(target, ActorDataIDs::Hurt, 10);
@@ -689,11 +694,37 @@ void hitEntity(Bullet& b, Actor&, Actor* shooter, EntityHit const& hit) {
         );
         return;
     }
-    auto   split      = b.damage.onHit(fromMuzzle, hit.headshot);
+    auto const apiGunId     = api::ResourceLocation{b.gunId.ns, b.gunId.path};
+    auto const apiDisplayId = api::ResourceLocation::parse(b.displayId).value_or(api::DefaultAssets::defaultGunDisplayId());
+    float const initialBase = b.damage.atDistance(fromMuzzle);
+    api::event::common::EntityHurtByGunEvent::Pre preEvent{
+        &bulletActor,
+        targetPtr,
+        shooter,
+        apiGunId,
+        apiDisplayId,
+        initialBase,
+        hit.headshot,
+        b.damage.headShot,
+        api::LogicalSide::SERVER
+    };
+    ll::event::EventBus::getInstance().publish(preEvent);
+    if (preEvent.isCancelled()) return;
+    targetPtr = preEvent.getHurtEntity();
+    if (!targetPtr) return;
+    Actor& target          = *targetPtr;
+    Actor* eventAttacker   = preEvent.getAttacker();
+    bool const isHeadshot  = preEvent.isHeadShot();
+    float const finalTotal = std::max(0.f, preEvent.getAmount());
+    gun::BulletDamage::Split split{
+        finalTotal * (1.f - b.damage.armorIgnore),
+        finalTotal * b.damage.armorIgnore
+    };
     bool const isMob  = target.hasCategory(ActorCategory::Mob);
     int    before     = isMob ? target.getHealth() : 0;
     bool modern=gun::bulletknockback::enabled.load(std::memory_order_relaxed);
     auto targetId=target.getOrCreateUniqueID();
+    auto attackerId = eventAttacker ? eventAttacker->getOrCreateUniqueID() : b.shooter;
     auto& level=target.getLevel();
     // Apply ignite before damage so one-shot kills die burning (cooked drops) + spawn Java LAVA particle.
     if (b.igniteEntity && b.igniteSeconds > 0) {
@@ -706,7 +737,7 @@ void hitEntity(Bullet& b, Actor&, Actor* shooter, EntityHit const& hit) {
     auto damagePart=[&](float amount,Cause cause,bool legacyKnockback,char const* part) {
         auto* victim=level.fetchEntity(targetId,false);
         auto* projectile=level.fetchEntity(b.entity,false);
-        auto* attacker=level.fetchEntity(b.shooter,false);
+        auto* attacker=level.fetchEntity(attackerId,false);
         if (!victim || !projectile || victim->getDimensionId()!=b.dimension) return false;
         if (hit.hitPart) victim->mLastHitBB = hit.hitPart;
         auto before=toGlm(victim->getPosDelta());
@@ -742,9 +773,38 @@ void hitEntity(Bullet& b, Actor&, Actor* shooter, EntityHit const& hit) {
     if (!remaining || remaining->getDimensionId()!=b.dimension) return;
     int  after  = isMob ? remaining->getHealth() : 0;
     bool killed = remaining->isDead() || !remaining->isAlive();
-    shooter=level.fetchEntity(b.shooter,false);
+    shooter=level.fetchEntity(attackerId,false);
+    {
+        auto* postBullet = level.fetchEntity(b.entity, false);
+        api::event::common::EntityHurtByGunEvent::Post postEvent{
+            postBullet,
+            remaining,
+            shooter,
+            preEvent.getGunId(),
+            preEvent.getGunDisplayId(),
+            preEvent.getBaseAmount(),
+            isHeadshot,
+            preEvent.getHeadshotMultiplier(),
+            api::LogicalSide::SERVER
+        };
+        ll::event::EventBus::getInstance().publish(postEvent);
+        if (killed) {
+            api::event::common::EntityKillByGunEvent killEvent{
+                postBullet,
+                remaining,
+                shooter,
+                preEvent.getGunId(),
+                preEvent.getGunDisplayId(),
+                preEvent.getBaseAmount(),
+                isHeadshot,
+                preEvent.getHeadshotMultiplier(),
+                api::LogicalSide::SERVER
+            };
+            ll::event::EventBus::getInstance().publish(killEvent);
+        }
+    }
     if (isMob && (normal || piercing) && shooter && shooter->isPlayer())
-        net::HitFeedbackPacket{b.gunId.toString(),b.displayId,hit.headshot,killed}.sendTo(*static_cast<Player const*>(shooter));
+        net::HitFeedbackPacket{b.gunId.toString(),b.displayId,isHeadshot,killed}.sendTo(*static_cast<Player const*>(shooter));
 
     AABB const& aabb = remaining->getAABB();
     reportHit(
@@ -846,6 +906,24 @@ bool tick(
         hole.gun=b.gunId.toString(); hole.ammo=b.ammoId; hole.display=b.displayId;
         AmmoHitBlockEvent event{*actor,region,hole};
         ll::event::EventBus::getInstance().publish(event);
+        auto const apiGunId  = api::ResourceLocation{b.gunId.ns, b.gunId.path};
+        auto const apiAmmoId = api::ResourceLocation::parse(b.ammoId).value_or(api::DefaultAssets::emptyAmmoId());
+        api::event::server::AmmoHitBlockEvent apiBlockEvent{
+            region,
+            *actor,
+            region.getBlock(blockHit.mBlock),
+            blockHit.mBlock.x,
+            blockHit.mBlock.y,
+            blockHit.mBlock.z,
+            static_cast<float>(end.x),
+            static_cast<float>(end.y),
+            static_cast<float>(end.z),
+            hole.face,
+            apiGunId,
+            apiAmmoId
+        };
+        ll::event::EventBus::getInstance().publish(apiBlockEvent);
+        if (apiBlockEvent.isCancelled()) event.setCancelled(true);
         // Java cancellation returns before block-hit effects and bullet discard.
         if (event.isCancelled()) {
             b.water=native::bulletInWater(region,b.motion.pos);

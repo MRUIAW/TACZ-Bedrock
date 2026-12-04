@@ -1,6 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+
+#include "gun/SyncedShooterData.h"
+
+class Actor;
 
 // Server-side gun operation for players, after TACZ's LivingEntityShoot / LivingEntityFireSelect
 // / LivingEntityReload and ModernKineticGunScriptAPI.shootOnce:
@@ -23,5 +28,7 @@ void setShootNetworkCheck(bool enabled, bool persist = true);
 bool shootNetworkCheck();
 void setShootCooldownCheck(bool enabled, bool persist = true);
 bool shootCooldownCheck();
+// Thread-safe read-only snapshot of an actor's synchronized shooter state (for IGunOperator).
+std::optional<gun::sync::Snapshot> syncedSnapshot(Actor const& actor);
 
 } // namespace tacz::server::shooter

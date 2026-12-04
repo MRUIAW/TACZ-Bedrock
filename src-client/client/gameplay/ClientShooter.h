@@ -6,6 +6,7 @@
 
 #include "gun/Reload.h"
 #include "gun/InteractKey.h"
+#include "gun/SyncedShooterData.h"
 #include "pack/GunData.h"
 #include "gun/HeatRules.h"
 #include "pack/ResourceId.h"
@@ -57,6 +58,7 @@ float syncedAimingProgress();
 float syncedAimingProgress(uint64_t runtimeId);
 bool syncedIsAiming();
 gun::HeatState syncedHeat(pack::ResourceId const& gun, int slot, gun::HeatState fallback = {});
+std::optional<gun::sync::Snapshot> syncedSnapshot(uint64_t runtimeId);
 
 struct AnimationTiming {
     bool charging = false;

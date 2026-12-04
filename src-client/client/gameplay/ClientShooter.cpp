@@ -194,7 +194,9 @@ gun::ClientBoltLatch boltLatch;
 std::mutex stateLockMutex;
 gun::ClientStateLock stateLock;
 gun::sync::Snapshot lockSyncedState;
+uint64_t lockLocalRuntimeId = 0;
 std::unordered_map<uint64_t, float> remoteAimProgress;
+std::unordered_map<uint64_t, gun::sync::Snapshot> remoteSyncedSnapshots;
 std::unordered_map<uint64_t, uint64_t> syncRequestedAtTick;
 uint64_t lockWorld = 0;
 void acquireStateLock(gun::LockCondition condition) {
@@ -653,6 +655,7 @@ void applyServerData(LocalPlayer& player) {
     }
     uint64_t const nowTick = clientTickCount.load(std::memory_order_acquire);
     std::unordered_map<uint64_t, float> nextRemoteAim;
+    std::unordered_map<uint64_t, gun::sync::Snapshot> nextRemoteSnapshots;
     player.getLevel().forEachPlayer([&](Player& other) {
         uint64_t const rid = other.getRuntimeID().rawID;
         if (!rid || rid == localRuntimeId) return true;
@@ -665,7 +668,9 @@ void applyServerData(LocalPlayer& player) {
                 syncRequestedAtTick[rid] = nowTick;
             }
         } else {
-            nextRemoteAim.emplace(rid, syncedEntities.view(world, rid).aimingProgress());
+            auto const& view = syncedEntities.view(world, rid);
+            nextRemoteAim.emplace(rid, view.aimingProgress());
+            nextRemoteSnapshots.emplace(rid, view);
         }
         return true;
     });
@@ -679,7 +684,9 @@ void applyServerData(LocalPlayer& player) {
         std::lock_guard lock(stateLockMutex);
         if (lockWorld == world) {
             lockSyncedState = localSyncedState();
+            lockLocalRuntimeId = localRuntimeId;
             remoteAimProgress = std::move(nextRemoteAim);
+            remoteSyncedSnapshots = std::move(nextRemoteSnapshots);
         }
     }
 }
@@ -1213,7 +1220,9 @@ void clearSyncedData() {
         std::lock_guard lock(stateLockMutex);
         stateLock.reset();
         lockSyncedState = {};
+        lockLocalRuntimeId = 0;
         remoteAimProgress.clear();
+        remoteSyncedSnapshots.clear();
         lockWorld = 0;
     }
 }
@@ -1284,6 +1293,16 @@ gun::HeatState syncedHeat(pack::ResourceId const& gunId, int slot, gun::HeatStat
     auto const& state = lockSyncedState;
     return state.heatIdentity() == gun::heatIdentity(gunId, slot)
         ? gun::HeatState{state.heatAmount(), state.isOverheatLocked()} : fallback;
+}
+std::optional<gun::sync::Snapshot> syncedSnapshot(uint64_t runtimeId) {
+    auto world = worldSession.current();
+    if (!world || !runtimeId) return std::nullopt;
+    std::lock_guard lock(stateLockMutex);
+    if (lockWorld != world) return std::nullopt;
+    if (runtimeId == lockLocalRuntimeId) return lockSyncedState;
+    auto it = remoteSyncedSnapshots.find(runtimeId);
+    if (it != remoteSyncedSnapshots.end()) return it->second;
+    return std::nullopt;
 }
 uint64_t worldToken() { return worldSession.current(); }
 bool ownsClient(IClientInstance const* client) { return worldSession.current() && client && joinedClient.load()==client; }

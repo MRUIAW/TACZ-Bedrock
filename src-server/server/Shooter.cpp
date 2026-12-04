@@ -5,6 +5,14 @@
 #include "server/Melee.h"
 #include "net/MeleePackets.h"
 #include "events/GunMeleeEvent.h"
+#include "tacz/api/event/common/GunDrawEvent.h"
+#include "tacz/api/event/common/GunFinishReloadEvent.h"
+#include "tacz/api/event/common/GunFireEvent.h"
+#include "tacz/api/event/common/GunFirePostEvent.h"
+#include "tacz/api/event/common/GunFireSelectEvent.h"
+#include "tacz/api/event/common/GunMeleeEvent.h"
+#include "tacz/api/event/common/GunReloadEvent.h"
+#include "tacz/api/event/common/GunShootEvent.h"
 #include "debug/InventoryWatch.h"
 #include "debug/RenderDebug.h"
 #include "server/HitInput.h"
@@ -153,6 +161,7 @@ struct ShooterState {
     gun::ShootSprintIntent shootSprintIntent;
     Mob const* sprintOwner = nullptr; // comparison only, including actor replacement/removal
     gun::HandSelection selection;
+    ItemStack lastSelectedStack;
     gun::DrawCooldown draw;
     std::optional<int64_t> clockOffset; // server ms - client ms, set on the first trigger pull
     std::optional<int64_t> lastShot;    // client timestamp of the last accepted trigger pull
@@ -193,6 +202,9 @@ std::unordered_set<int64_t> sprintLifeResets;
 bool sprintHooked=false;
 // Event callbacks may run inside shooter actions. Queue only, without taking mutex.
 std::mutex syncQueueMutex;
+// Read-only cache of the latest published shooter snapshot by ActorUniqueID (never takes mutex).
+std::mutex                                          snapshotCacheMutex;
+std::unordered_map<int64_t, gun::sync::Snapshot>    publishedSnapshots;
 std::unordered_map<int64_t, char const*> pendingFullSync;
 void queueFullSync(Player const& player, char const* reason) {
     std::lock_guard lock(syncQueueMutex);
@@ -555,6 +567,13 @@ void observeSelection(Player& player, ShooterState& s) {
     s.draw.select(serverNowMs(), entry ? gun::animationMillis(entry->data.putAwayTime) : 0);
     s.selection = next;
     applySprintPolicy(player, s);
+    ItemStack const prevStack = s.lastSelectedStack;
+    ItemStack const& curStack = player.getSelectedItem();
+    s.lastSelectedStack       = curStack;
+    if (nbt::readGun(prevStack) || item) {
+        api::event::common::GunDrawEvent drawEvent{player, prevStack, curStack, api::LogicalSide::SERVER};
+        ll::event::EventBus::getInstance().publish(drawEvent);
+    }
 }
 
 bool drawing(ShooterState const& s, pack::GunEntry const& entry) {
@@ -600,16 +619,19 @@ void handleMelee(Player& player,gun::melee::Request const& request) {
     if (reason==Reason::None) {
         // Consume ledger first, release shooter lock across arbitrary listeners.
         auto key=ownerKey;
+        ItemStack const meleeStack = player.getSelectedItem();
         events::GunMeleeEvent event{key,request.gunId,action->source,true};
+        api::event::common::GunMeleeEvent apiEvent{player, meleeStack, api::LogicalSide::SERVER};
         lock.unlock();
         ll::event::EventBus::getInstance().publish(event);
+        ll::event::EventBus::getInstance().publish(apiEvent);
         lock.lock();
         auto found=states.find(key);
         auto* owner=taskPlayer(key);
         if (found==states.end() || owner!=&player) return;
         // No use of pre-callback state references until membership was rechecked.
         auto& refreshed=found->second;
-        if (event.isCancelled()) reason=Reason::EventCancelled;
+        if (event.isCancelled() || apiEvent.isCancelled()) reason=Reason::EventCancelled;
         else if (meleeScope(player,refreshed)!=scope || !player.isAlive() || player.isDead()) reason=Reason::Identity;
         else if (!enabled.load()) reason=Reason::Disabled;
         else if (meleeAccepts>=16) reason=Reason::Budget;
@@ -870,7 +892,18 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
         api.commitView();
         if (!player.isAlive() || player.isDead() || !sameHold(key, *context)) return false;
     }
+    {
+        ItemStack const& fireStack = player.getSelectedItem();
+        api::event::common::GunFireEvent fireEvent{player, fireStack, api::LogicalSide::SERVER};
+        ll::event::EventBus::getInstance().publish(fireEvent);
+        if (fireEvent.isCancelled()) return false;
+    }
     bullet::fire(player, item->gunId, data, mode, inaccuracy, round, data.script ? &spread : nullptr);
+    {
+        ItemStack const& postStack = player.getSelectedItem();
+        api::event::common::GunFirePostEvent postEvent{player, postStack, api::LogicalSide::SERVER};
+        ll::event::EventBus::getInstance().publish(postEvent);
+    }
     if (!spread.failed) {
         auto const& packs = TaczMod::getInstance().gunPacks();
         auto const& serverCfg = config::serverConfig();
@@ -1015,6 +1048,12 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
     bool const shouldConsumeAmmo = !player.isCreative() || creativeConsume;
     gun::GunAmmo ammo{item->ammo, item->barrel};
     if (data.heat && item->heat && item->heat->locked && gun::availableRounds(*data.bolt, ammo) > 0) return "OVERHEATED";
+    {
+        ItemStack const& shootStack = player.getSelectedItem();
+        api::event::common::GunShootEvent shootEvent{player, shootStack, api::LogicalSide::SERVER};
+        ll::event::EventBus::getInstance().publish(shootEvent);
+        if (shootEvent.isCancelled()) return "EVENT_CANCELLED";
+    }
     if (shouldConsumeAmmo) {
         auto dummyBefore = item->dummyAmmo;
         auto check = data.reload.type == pack::FeedType::Inventory
@@ -1084,6 +1123,12 @@ char const* handleReload(Player& player) {
     if (gunLogic().pendingShots(keyOf(player))) return "COOL_DOWN";
     if (gun::boltBlocksAction(s.isBolting)) return "IS_BOLTING";
     if (!canReload(player, *item, *entry)) return "CANNOT_RELOAD";
+    {
+        ItemStack const& reloadStack = player.getSelectedItem();
+        api::event::common::GunReloadEvent reloadEvent{player, reloadStack, api::LogicalSide::SERVER};
+        ll::event::EventBus::getInstance().publish(reloadEvent);
+        if (reloadEvent.isCancelled()) return "EVENT_CANCELLED";
+    }
 
     gun::GunAmmo ammo{item->ammo, item->barrel};
     bool         empty = gun::availableRounds(*data.bolt, ammo) <= 0;
@@ -1174,6 +1219,9 @@ void tickReload(Player& player, ShooterState& s) {
     if (!gun::isReloading(next.type)) {
         s.reloadStartedMs = -1;
         logger().info("[reload] {} reload finished", player.getRealName());
+        ItemStack const& finishedStack = player.getSelectedItem();
+        api::event::common::GunFinishReloadEvent finishEvent{player, finishedStack, api::LogicalSide::SERVER};
+        ll::event::EventBus::getInstance().publish(finishEvent);
     }
 }
 
@@ -1409,6 +1457,10 @@ void publishShooterData(Player& player, ShooterState& s) {
         s.publishedRuntimeId = runtimeId;
     }
     auto snapshot = buildSnapshot(player, s);
+    {
+        std::lock_guard cacheLock(snapshotCacheMutex);
+        publishedSnapshots[keyOf(player)] = snapshot;
+    }
     char const* fullReason = nullptr;
     {
         std::lock_guard lock(syncQueueMutex);
@@ -1606,6 +1658,12 @@ public:
         auto& s = stateOf(*player);
         observeSelection(*player, s);
         if (drawing(s, *entry) || gun::isReloading(s.reloadState)) return;
+        {
+            ItemStack const& selectStack = player->getSelectedItem();
+            api::event::common::GunFireSelectEvent selectEvent{*player, selectStack, api::LogicalSide::SERVER};
+            ll::event::EventBus::getInstance().publish(selectEvent);
+            if (selectEvent.isCancelled()) return;
+        }
         item->fireMode = gun::nextFireMode(entry->data.fireModes, item->fireMode);
         s.charge.clear();
         nbt::writeSelectedGun(*player, *item);
@@ -1852,8 +1910,17 @@ void disable() {
     if (meleeWorld!=UINT64_MAX) ++meleeWorld;
     meleeClock={};
     { std::lock_guard syncLock(syncQueueMutex); pendingFullSync.clear(); }
+    { std::lock_guard cacheLock(snapshotCacheMutex); publishedSnapshots.clear(); }
     logic.reset();
     logicPacks.reset();
+}
+
+std::optional<gun::sync::Snapshot> syncedSnapshot(Actor const& actor) {
+    auto const id = actor.getOrCreateUniqueID().rawID;
+    std::lock_guard cacheLock(snapshotCacheMutex);
+    auto it = publishedSnapshots.find(id);
+    if (it == publishedSnapshots.end()) return std::nullopt;
+    return it->second;
 }
 
 } // namespace tacz::server::shooter

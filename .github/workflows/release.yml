@@ -68,6 +68,17 @@ jobs:
           name: ${{ github.event.repository.name }}-${{ github.sha }}-${{ matrix.target_type }}-windows-x64
           path: staging/
 
+      - name: Verify SDK import library
+        shell: pwsh
+        run: |
+          $lib = "bin/tacz-sdk/lib/${{ matrix.target_type }}/tacz.lib"
+          if (-not (Test-Path $lib)) { throw "SDK import library missing: $lib" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ github.event.repository.name }}-${{ github.sha }}-sdk-${{ matrix.target_type }}
+          path: bin/tacz-sdk/lib/${{ matrix.target_type }}/tacz.lib
+
   update-release-notes:
     permissions:
       contents: write
@@ -111,3 +122,33 @@ jobs:
         with:
           files: |
             ${{ github.event.repository.name }}-${{ matrix.target_type }}-windows-x64.zip
+
+  upload-sdk-to-release:
+    needs:
+      - build
+      - update-release-notes
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ github.event.repository.name }}-${{ github.sha }}-sdk-server
+          path: sdk/lib/server
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ github.event.repository.name }}-${{ github.sha }}-sdk-client
+          path: sdk/lib/client
+
+      - run: |
+          cp -r include sdk/include
+          zip -r ../${{ github.event.repository.name }}-sdk-windows-x64.zip .
+        working-directory: sdk
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            ${{ github.event.repository.name }}-sdk-windows-x64.zip
