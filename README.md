@@ -100,6 +100,8 @@ Versions follow the ported TaCZ release. `1.2.0-beta.N` is the Nth test build of
 ## Credits
 
 - **Timeless and Classics Guns Zero** — [MCModderAnchor/TACZ](https://github.com/MCModderAnchor/TACZ). Programmers: `286799714`, `TartaricAcid`, `F1zeiL`, `xjqsh`, `ClumsyAlien`. Artists: `NekoCrane`, `Receke`, `Pos_2333`. This port would not exist without their work.
+- **云梦**
+- **LeviLamina dev** — mod loader, technical support, and API provision.
 
 ## License
 
