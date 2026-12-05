@@ -75,6 +75,8 @@
 #include "gun/GunStats.h"
 #include "gun/ShootRules.h"
 #include "pack/AttachmentEffects.h"
+#include "pack/AttachmentCache.h"
+#include "api/AttachmentCacheInternal.h"
 #include "config/RuntimeConfig.h"
 #include "mod/TaczMod.h"
 #include "net/HitFeedbackPacket.h"
@@ -1125,12 +1127,22 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
     auto const& packs = TaczMod::getInstance().gunPacks();
     auto const installed = held ? held->attachments : gun::InstalledAttachments{};
     auto shot = pack::attachmentShot(packs, gun, installed, mode, damageCfg);
+    int    pellets   = pack::attachmentBulletAmount(packs, gun, installed);
+    auto ignite = pack::attachmentIgnite(packs, gun, installed);
+    auto attExplosion = pack::attachmentExplosion(packs, gun, installed);
+    // EntityKineticBullet / shootOnce read IGunOperator.getCacheProperty(); before the first
+    // postChangeEvent the same values are evaluated directly.
+    if (auto cached = api::modifier::internal::cacheOf(shooter, api::LogicalSide::SERVER)) {
+        shot.damage         = pack::cacheBulletDamage(*cached, pellets);
+        shot.speedPerTick   = gun::bulletSpeedPerTick(cached->ammoSpeed);
+        shot.pierce         = std::max(cached->pierce, 1);
+        shot.knockback      = std::max(cached->knockback, 0.f);
+        ignite              = {cached->ignite.igniteEntity, cached->ignite.igniteBlock};
+        attExplosion        = cached->explosion.explode ? std::optional{pack::toPack(cached->explosion)} : std::nullopt;
+    }
     double speed     = shot.speedPerTick * debug::bulletSpeedScale.load()
                      * (serverCfg.globalBulletSpeedModifier / static_cast<double>(gun::GlobalBulletSpeedModifier));
     auto   damage    = shot.damage;
-    int    pellets   = pack::attachmentBulletAmount(packs, gun, installed);
-    auto const ignite = pack::attachmentIgnite(packs, gun, installed);
-    auto const attExplosion = pack::attachmentExplosion(packs, gun, installed);
     // Step 1 decision: zero, not the uncalled full-Bedrock-motion adapter above.
     auto inherited = gun::pendingShooterInheritance();
 

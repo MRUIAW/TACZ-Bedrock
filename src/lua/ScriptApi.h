@@ -14,6 +14,7 @@
 #include "gun/InventoryAmmoRules.h"
 #include "pack/GunData.h"
 #include "pack/ResourceId.h"
+#include "tacz/api/modifier/AttachmentCacheProperty.h"
 
 // The object gun logic scripts receive as `api`, after TACZ's ModernKineticGunScriptAPI.
 // It works on a copy of the gun's state; the caller writes `ammo` back to the item afterwards.
@@ -66,6 +67,8 @@ struct ScriptApi {
     std::function<void(int64_t)> adjustShot;
     // Called once per shootOnce to capture mode, bullets/speed and inaccuracy.
     std::function<std::function<bool()>(ScriptApi&, bool)> prepareRound;
+    // IGunOperator.getCacheProperty of the shooter, for getCachedProperty; nullopt reads as nil.
+    std::function<std::optional<api::modifier::AttachmentCacheProperty>()> cacheProperty;
 
     void refreshView() { if (refresh) refresh(*this); }
     void commitView() const { if (commit) commit(*this); }

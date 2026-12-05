@@ -87,6 +87,55 @@ sol::object toLua(sol::state_view lua, nlohmann::json const& j) {
     }
 }
 
+// ModernKineticGunScriptAPI.getCachedProperty: GunProperties.all() names; unknown ids throw, a missing cache is nil.
+// Scalars are numbers like CoerceJavaToLua; Java's object values (lists, maps, records) become plain tables
+// with their getter names as fields.
+sol::object cachedProperty(sol::state_view lua, ScriptApi const& a, std::string const& id) {
+    static constexpr std::string_view Known[] = {"ads", "inaccuracy", "ammo_speed", "armor_ignore", "damage",
+        "effective_range", "explosion", "movement_speed", "head_shot", "ignite", "knockback", "pierce",
+        "recoil_push", "recoil", "rpm", "silence", "weight_modifier"};
+    if (std::find(std::begin(Known), std::end(Known), id) == std::end(Known)) throw sol::error("unknown gun property: " + id);
+    auto cache = a.cacheProperty ? a.cacheProperty() : std::nullopt;
+    if (!cache) return sol::make_object(lua, sol::lua_nil);
+    auto const& c = *cache;
+    if (id == "ads") return sol::make_object(lua, c.ads);
+    if (id == "ammo_speed") return sol::make_object(lua, c.ammoSpeed);
+    if (id == "armor_ignore") return sol::make_object(lua, c.armorIgnore);
+    if (id == "effective_range") return sol::make_object(lua, c.effectiveRange);
+    if (id == "head_shot") return sol::make_object(lua, c.headShot);
+    if (id == "knockback") return sol::make_object(lua, c.knockback);
+    if (id == "pierce") return sol::make_object(lua, c.pierce);
+    if (id == "rpm") return sol::make_object(lua, c.rpm);
+    if (id == "weight_modifier") return sol::make_object(lua, c.weight);
+    auto table = lua.create_table();
+    if (id == "inaccuracy") {
+        static constexpr char const* Names[] = {"STAND", "MOVE", "SNEAK", "LIE", "AIM"};
+        for (auto const& [type, value] : c.inaccuracy) table[Names[static_cast<int>(type)]] = value;
+    } else if (id == "damage") {
+        int i = 1;
+        for (auto const& pair : c.damage) table[i++] = lua.create_table_with("distance", pair.distance, "damage", pair.damage);
+    } else if (id == "explosion") {
+        table["explode"] = c.explosion.explode; table["radius"] = c.explosion.radius; table["damage"] = c.explosion.damage;
+        table["knockback"] = c.explosion.knockback; table["destroyBlock"] = c.explosion.destroyBlock; table["delay"] = c.explosion.delay;
+    } else if (id == "movement_speed") {
+        table["baseMultiplier"] = c.moveSpeed.baseMultiplier; table["aimMultiplier"] = c.moveSpeed.aimMultiplier;
+        table["reloadMultiplier"] = c.moveSpeed.reloadMultiplier;
+    } else if (id == "ignite") {
+        table["igniteEntity"] = c.ignite.igniteEntity; table["igniteBlock"] = c.ignite.igniteBlock;
+    } else if (id == "recoil_push") {
+        if (!c.recoilPush) return sol::make_object(lua, sol::lua_nil);
+        table["groundStrength"] = c.recoilPush->groundStrength; table["airStrength"] = c.recoilPush->airStrength;
+        if (c.recoilPush->sneakStrength) table["sneakStrength"] = *c.recoilPush->sneakStrength;
+        if (c.recoilPush->crawlStrength) table["crawlStrength"] = *c.recoilPush->crawlStrength;
+        table["perProjectile"] = c.recoilPush->perProjectile; table["projectileMultiplier"] = c.recoilPush->projectileMultiplier;
+    } else if (id == "recoil") {
+        table["left"] = c.recoil.left().getDefaultValue(); table["right"] = c.recoil.right().getDefaultValue();
+    } else if (id == "silence") {
+        table["left"] = c.silence.first; table["right"] = c.silence.second;
+    }
+    return table;
+}
+
 } // namespace
 
 struct GunLogic::Impl {
@@ -100,6 +149,7 @@ struct GunLogic::Impl {
     sol::protected_function      unloadDispatch;
     sol::protected_function      unloadCapability;
     sol::protected_function      spreadDispatch;
+    sol::protected_function      modifyDispatch;
     bool                         spreading = false;
 
     std::unordered_map<std::string, std::optional<sol::table>> scripts;      // by module name
@@ -263,6 +313,17 @@ struct GunLogic::Impl {
                     error('calcSpread: finite offsets expected')
                 end
                 return x, y
+            end
+        )", sol::script_pass_on_error).get<sol::protected_function>();
+        // ModernKineticGunItem.modifyProperty: checkFunction(script.get(name)), func.call(api, id, value).
+        modifyDispatch = lua.safe_script(R"(
+            local type, error = type, error
+            return function(api, module, name, id, value)
+                local fn = module[name]
+                if fn == nil then return false end
+                if type(fn) ~= 'function' then error('bad argument: function or nil expected, got ' .. type(fn)) end
+                fn(api, id, value)
+                return true
             end
         )", sol::script_pass_on_error).get<sol::protected_function>();
         unloadDispatch = lua.safe_script(R"(
@@ -437,6 +498,10 @@ struct GunLogic::Impl {
             [this](ScriptApi& a, sol::this_state) -> sol::table { return paramsFor(a); },
             "cacheScriptData",
             [this](ScriptApi& a, sol::object value) { scriptData[a.shooterKey] = value; },
+            "getCachedProperty",
+            [](ScriptApi& a, std::string const& id, sol::this_state s) -> sol::object {
+                return cachedProperty(sol::state_view(s), a, id);
+            },
             "getCachedScriptData",
             [this](ScriptApi& a, sol::this_state s) -> sol::object {
                 auto it = scriptData.find(a.shooterKey);
@@ -616,7 +681,20 @@ void GunLogic::shoot(ScriptApi& api, int64_t triggerTimestamp, uint64_t serverTi
         mImpl->dispatchVoid(api, "shoot", 0, true);
     } else mImpl->dispatchVoid(api, "shoot", 0, true);
 }
-void GunLogic::diagnosticPump(uint64_t tick) {
+void GunLogic::modifyCachedProperties(ScriptApi& api, api::modifier::AttachmentCacheProperty& cache) {
+    api.logic = this;
+    auto table = api.data && api.data->script ? mImpl->script(*api.data->script) : std::nullopt;
+    if (!table) return;
+    // GunProperties.allCacheModifiableByScript is a HashMap: iteration follows the names' hash buckets.
+    std::pair<char const*, double> const values[] = {
+        {"effective_range", cache.effectiveRange}, {"weight_modifier", cache.weight}, {"ammo_speed", cache.ammoSpeed},
+        {"armor_ignore", cache.armorIgnore}, {"knockback", cache.knockback}, {"head_shot", cache.headShot},
+        {"pierce", static_cast<double>(cache.pierce)}};
+    for (auto const& [id, value] : values) {
+        auto result = mImpl->call(api, mImpl->modifyDispatch, "modify_cached_property", *table, "modify_cached_property", id, value);
+        (void)result; // Java discards the modified value here
+    }
+}void GunLogic::diagnosticPump(uint64_t tick) {
     if (!debug::scripttaskdiag::enabled.load(std::memory_order_relaxed)) return;
     auto& m = *mImpl;
     auto revision = debug::scripttaskdiag::revision.load(std::memory_order_relaxed);

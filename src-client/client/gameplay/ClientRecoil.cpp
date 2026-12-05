@@ -22,6 +22,9 @@
 #include "model/CameraRecoil.h"
 #include "mod/TaczMod.h"
 #include "pack/AttachmentEffects.h"
+#include "api/AttachmentCacheInternal.h"
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/ClientInstance.h"
 
 namespace tacz::client::recoil {
 namespace {
@@ -94,11 +97,13 @@ void shot(pack::GunRecoil const& data, pack::ResourceId const& gun, int64_t trig
     auto crawl = gun::crawlRecoilMultiplier(anim::crawling(world, aiming.client, aiming.player, gun), entry->data.crawlRecoilMultiplier);
     auto modifier = model::cameraRecoilModifier(aiming.progress, aiming.ironZoom, crawl, 1);
     static std::mt19937 random{std::random_device{}()};
-    auto const& packs=TaczMod::getInstance().gunPacks();
-    auto pitchModifiers=pack::attachmentRecoil(packs,entry->data,aiming.attachments,"pitch");
-    auto yawModifiers=pack::attachmentRecoil(packs,entry->data,aiming.attachments,"yaw");
-    auto pitch = model::buildRecoilCurve(data.pitch, static_cast<float>(gun::evaluateModifiers(modifier,pitchModifiers)), random);
-    auto yaw = model::buildRecoilCurve(data.yaw, static_cast<float>(gun::evaluateModifiers(modifier,yawModifiers)), random);
+    // CameraSetupEvent: the RecoilModifier cache (pitch, yaw) evaluated on the aiming modifier; no cache, no recoil.
+    auto client = ll::service::getClientInstance();
+    auto* local = client ? client->getLocalPlayer() : nullptr;
+    auto cached = local ? api::modifier::internal::cacheOf(*local, api::LogicalSide::CLIENT) : std::nullopt;
+    if (!cached) return;
+    auto pitch = model::buildRecoilCurve(data.pitch, cached->recoil.left().eval(modifier), random);
+    auto yaw = model::buildRecoilCurve(data.yaw, cached->recoil.right().eval(modifier), random);
     for (auto const& [axis, error] : {std::pair{"pitch", pitch.error}, std::pair{"yaw", yaw.error}}) {
         if (!error.empty() && warned.insert(gun.toString() + ":" + axis + ":" + error).second)
             logger().warn("[recoil] {} {} disabled: {}", gun.toString(), axis, error);

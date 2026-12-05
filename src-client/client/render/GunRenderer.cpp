@@ -186,6 +186,7 @@
 #include "model/TextShow.h"
 #include "pack/AttachmentAssets.h"
 #include "pack/AttachmentEffects.h"
+#include "api/AttachmentCacheInternal.h"
 #include "nbt/GunItem.h"
 #include "model/HeldLighting.h"
 #include "model/RenderResourceKey.h"
@@ -4077,12 +4078,13 @@ void updateRangefinder(LocalPlayer& player, pack::RangefinderConfig const& cfg, 
         rangefinderState.text = model::textshow::formatRangefinderDistance(closestEntityDist, maxDist);
         rangefinderState.showImpactPrediction = false;
         if (cfg.showImpactPrediction && closestEntityDist > 0.0) {
-            auto const shot = pack::attachmentShot(
-                TaczMod::getInstance().gunPacks(), gunData, attachments, std::nullopt);
+            // RangefinderManager.getAmmoSpeed: the AMMO_SPEED cache, else the pack bullet speed.
+            auto const cached = api::modifier::internal::cacheOf(player, api::LogicalSide::CLIENT);
+            float const ammoSpeed = cached ? cached->ammoSpeed : gunData.bullet.speed;
             float const speedMult = static_cast<float>(
                 std::max(0.01, config::activeServerConfig().globalBulletSpeedModifier) / gun::GlobalBulletSpeedModifier
             );
-            float const speedPerTick = static_cast<float>(shot.speedPerTick) * speedMult;
+            float const speedPerTick = static_cast<float>(gun::bulletSpeedPerTick(ammoSpeed)) * speedMult;
             if (speedPerTick > 0.0f) {
                 double const drop = model::textshow::calculateBallisticDrop(
                     closestEntityDist, look.y, speedPerTick, gunData.bullet.gravity, gunData.bullet.friction);

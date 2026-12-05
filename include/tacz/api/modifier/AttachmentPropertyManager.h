@@ -47,7 +47,10 @@ public:
     // Computes effective gun properties with installed attachments applied.
     [[nodiscard]] TACZ_API static GunModifierSnapshot computeGunSnapshot(ItemStackBase const& gun);
 
-    // Re-evaluates cached attachment modifiers for a shooter holding a gun.
+    // Java AttachmentPropertyManager.postChangeEvent: builds a new AttachmentCacheProperty for `gun`
+    // (built-in and registered modifiers), posts AttachmentPropertyEvent, runs the gun script's
+    // modify_cached_property hook and stores the result as the shooter's IGunOperator cache.
+    // Does nothing when `gun` is not a known gun. The local player on a client updates the client cache.
     TACZ_API static void postChangeEvent(Actor& shooter, ItemStackBase const& gun);
 };
 

@@ -33,6 +33,13 @@ public:
     [[nodiscard]] virtual std::string              getId() const = 0;
     [[nodiscard]] virtual std::vector<std::string> getOptionalFields() const { return {}; }
     [[nodiscard]] virtual std::string              getDiagramsTitleKey() const { return {}; }
+
+    // Type-erased AttachmentCacheProperty.eval steps, implemented by IAttachmentModifier<T, K>:
+    // initCache, then readJson on every installed attachment's data that has the id or an optional
+    // field, then eval with those values (skipped when there are none). The result is stored in
+    // AttachmentCacheProperty::custom under getId().
+    [[nodiscard]] virtual std::any initCacheErased(ItemStackBase const& /*gun*/) const { return {}; }
+    virtual void evalErased(std::vector<std::string> const& /*attachmentJsons*/, std::any& /*cache*/) const {}
 };
 
 // Mirrors com.tacz.guns.api.modifier.IAttachmentModifier<T, K>.
@@ -51,6 +58,25 @@ public:
         CacheValue<K> const& /*cache*/
     ) const {
         return {};
+    }
+
+    [[nodiscard]] std::any initCacheErased(ItemStackBase const& gun) const final {
+        return std::any(initCache(gun).getValue());
+    }
+
+    void evalErased(std::vector<std::string> const& attachmentJsons, std::any& cache) const final {
+        std::vector<T> values;
+        for (auto const& json : attachmentJsons) {
+            if (auto property = readJson(json)) {
+                property->initComponents();
+                values.push_back(property->getValue());
+            }
+        }
+        auto* current = std::any_cast<K>(&cache);
+        if (values.empty() || !current) return;
+        CacheValue<K> value(*current);
+        eval(values, value);
+        cache = std::any(value.getValue());
     }
 };
 

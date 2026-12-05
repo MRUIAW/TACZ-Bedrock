@@ -11,6 +11,7 @@
 #include "gun/SyncedShooterData.h"
 #include "api/KnockBackInternal.h"
 #include "server/Shooter.h"
+#include "api/AttachmentCacheInternal.h"
 
 #ifdef TACZ_CLIENT
 #include "client/gameplay/ClientShooter.h"
@@ -156,6 +157,15 @@ void IGunOperator::crawl(bool isCrawl) const {
 
 bool IGunOperator::nextBulletIsTracer(int tracerCountInterval) const {
     return mActor && server::shooter::apiNextBulletIsTracer(*mActor, tracerCountInterval);
+}
+
+std::optional<modifier::AttachmentCacheProperty> IGunOperator::getCacheProperty() const {
+    if (!mActor) return std::nullopt;
+    return modifier::internal::cacheOf(*mActor, modifier::internal::sideOf(*mActor));
+}
+
+void IGunOperator::updateCacheProperty(modifier::AttachmentCacheProperty cacheProperty) const {
+    if (mActor) modifier::internal::update(*mActor, modifier::internal::sideOf(*mActor), std::move(cacheProperty));
 }
 
 void KnockBackModifier::resetKnockBackStrength() const {

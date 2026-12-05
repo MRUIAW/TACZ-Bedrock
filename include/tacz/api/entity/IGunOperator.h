@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include "tacz/api/Macro.h"
 #include "tacz/api/entity/ReloadState.h"
 #include "tacz/api/entity/ShootResult.h"
+#include "tacz/api/modifier/AttachmentCacheProperty.h"
 
 class Actor;
 
@@ -56,6 +58,13 @@ public:
     TACZ_API void        aim(bool isAim) const;
     TACZ_API void        crawl(bool isCrawl) const;
     TACZ_API bool        nextBulletIsTracer(int tracerCountInterval) const;
+
+    // IGunOperator.getCacheProperty: the attachment cache built by the last
+    // AttachmentPropertyManager::postChangeEvent for this actor (draw, fire select, initialData,
+    // attachment changes). nullopt before the first one. On a client the local player's own cache.
+    TACZ_NDAPI std::optional<modifier::AttachmentCacheProperty> getCacheProperty() const;
+    // IGunOperator.updateCacheProperty: replaces the stored cache.
+    TACZ_API void updateCacheProperty(modifier::AttachmentCacheProperty cacheProperty) const;
 };
 
 } // namespace tacz::api::entity

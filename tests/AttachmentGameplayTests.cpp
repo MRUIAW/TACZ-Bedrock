@@ -8,6 +8,7 @@
 #include "gun/ShooterCooldowns.h"
 #include "lua/ModifierScript.h"
 #include "pack/AttachmentEffects.h"
+#include "pack/AttachmentCache.h"
 
 using namespace tacz;
 
@@ -406,4 +407,46 @@ TEST_CASE("weight takes weight_modifier, falls back to the deprecated weight and
     CHECK(pack::attachmentWeight(attachments(), data, stacked) == 7.5f);
     data.weight = 0;
     CHECK(pack::attachmentWeight(attachments(), data, {}) == 0);
+}
+
+TEST_CASE("attachment cache evaluates every built-in modifier from the installed attachments") {
+    auto data = semiGun();
+    auto none = pack::attachmentCache(attachments(), data, {}, pack::FireMode::Semi);
+    CHECK(none.rpm == 700);
+    CHECK(none.ammoSpeed == doctest::Approx(120));
+    CHECK(none.armorIgnore == doctest::Approx(.375f));
+    CHECK(none.headShot == doctest::Approx(3));
+    CHECK(none.knockback == doctest::Approx(.75f));
+    CHECK(none.pierce == 1);
+    CHECK(none.weight == doctest::Approx(4));
+    CHECK(none.effectiveRange == doctest::Approx(10));
+    REQUIRE(none.damage.size() == 3);
+    CHECK(none.damage[0].damage == doctest::Approx(25));
+    CHECK(none.silence.first == 64);
+    CHECK_FALSE(none.silence.second);
+    CHECK_FALSE(none.recoilPush.has_value());
+    CHECK(none.inaccuracy.size() == 5);
+
+    auto fast = pack::attachmentCache(attachments(), data, grip("test:fast"), pack::FireMode::Semi);
+    CHECK(fast.rpm == 800);
+    auto dmg = pack::attachmentCache(attachments(), data, grip("test:dmg"), pack::FireMode::Semi);
+    CHECK(dmg.damage[0].damage == doctest::Approx((25 + 2) * 2));
+    // Raw values: the readers clamp, the cache does not.
+    auto head = pack::attachmentCache(attachments(), data, grip("test:headneg"), pack::FireMode::Semi);
+    CHECK(head.headShot == doctest::Approx(-2));
+    CHECK(pack::cacheBulletDamage(head, 1).headShot == 0);
+    auto armor = pack::attachmentCache(attachments(), data, grip("test:armormax"), pack::FireMode::Semi);
+    CHECK(armor.armorIgnore == doctest::Approx(2.375f));
+    CHECK(pack::cacheBulletDamage(armor, 1).armorIgnore == 1);
+    auto pierce = pack::attachmentCache(attachments(), data, grip("test:pierceneg"), pack::FireMode::Semi);
+    CHECK(pierce.pierce == -2);
+    auto mv = pack::attachmentCache(attachments(), data, grip("test:mv"), pack::FireMode::Semi);
+    CHECK(mv.moveSpeed.baseMultiplier == doctest::Approx(.05f));
+    CHECK(mv.moveSpeed.aimMultiplier == 0);
+    CHECK(mv.moveSpeed.reloadMultiplier == doctest::Approx(.25f));
+    pack::CacheConfig cfg; cfg.damage.damageBase = 2; cfg.damage.headShotBase = .5f; cfg.defaultFireSoundDistance = 32;
+    auto scaled = pack::attachmentCache(attachments(), data, {}, pack::FireMode::Semi, cfg);
+    CHECK(scaled.damage[0].damage == doctest::Approx(50));
+    CHECK(scaled.headShot == doctest::Approx(1.5f));
+    CHECK(scaled.silence.first == 32);
 }

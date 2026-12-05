@@ -18,6 +18,7 @@
 #include "nbt/GunItem.h"
 #include "pack/AttachmentEffects.h"
 #include "pack/GunPackLoader.h"
+#include "api/AttachmentCacheInternal.h"
 
 namespace tacz::api::modifier {
 
@@ -114,33 +115,26 @@ GunModifierSnapshot AttachmentPropertyManager::computeGunSnapshot(ItemStackBase 
     auto const& installed = state->attachments;
     snap.valid            = true;
 
-    auto const shot = ::tacz::pack::attachmentShot(packs, data, installed, state->fireMode);
-    snap.rpm        = std::clamp(::tacz::pack::attachmentRpm(packs, data, installed, state->fireMode), 1, 1200);
-    snap.damage     = shot.damage.table.empty() ? 0.0f : std::max(0.0f, shot.damage.table.front().damage);
-    snap.effectiveRange     = std::max(0.0f, shot.damage.effectiveRange);
-    snap.headshotMultiplier = shot.damage.headShot;
-    snap.armorIgnore        = shot.damage.armorIgnore;
-    snap.ammoSpeed = std::max(0.0f, static_cast<float>(::tacz::pack::attachmentProperty(
-        packs, data, installed,
-        data.bullet.speed + (data.fireModeAdjustFor(state->fireMode) ? data.fireModeAdjustFor(state->fireMode)->speed : 0.0f),
-        "ammo_speed"
-    )));
-    snap.aimTime = std::max(0.0f, static_cast<float>(
-        ::tacz::pack::attachmentProperty(packs, data, installed, data.aimTime, "ads", "ads_addend")
-    ));
-    snap.weight          = std::max(0.0f, ::tacz::pack::attachmentWeight(packs, data, installed));
-    snap.useSilenceSound = ::tacz::pack::attachmentUseSilenceSound(packs, data, installed);
-    int const baseSoundDist =
-        snap.useSilenceSound ? ::tacz::gun::DefaultGunSilenceSoundDistance : ::tacz::gun::DefaultGunFireSoundDistance;
-    snap.silenceDistance = ::tacz::pack::attachmentBroadcastSoundDistance(packs, data, installed, baseSoundDist);
+    // The same AttachmentCacheProperty.eval as postChangeEvent (no event, no script), with the readers' clamps.
+    auto const cache = internal::evaluate(gun, api::LogicalSide::SERVER);
+    if (!cache) return GunModifierSnapshot{};
+    snap.rpm                = std::clamp(cache->rpm, 1, 1200);
+    snap.damage             = cache->damage.empty() ? 0.0f : std::max(0.0f, cache->damage.front().damage);
+    snap.effectiveRange     = std::max(0.0f, cache->effectiveRange);
+    snap.headshotMultiplier = std::max(0.0f, cache->headShot);
+    snap.armorIgnore        = std::clamp(cache->armorIgnore, 0.0f, 1.0f);
+    snap.ammoSpeed          = std::max(0.0f, cache->ammoSpeed);
+    snap.aimTime            = std::max(0.0f, cache->ads);
+    snap.weight             = std::max(0.0f, cache->weight);
+    snap.useSilenceSound    = cache->silence.second;
+    snap.silenceDistance    = cache->silence.first;
     snap.maxAmmoCount =
         ::tacz::gun::attachmentCapacity(data, ::tacz::pack::attachmentMagLevel(packs, data, installed));
     return snap;
 }
 
-void AttachmentPropertyManager::postChangeEvent(Actor& /*shooter*/, ItemStackBase const& /*gun*/) {
-    // Bedrock evaluates attachment modifiers directly from gun NBT and pack data on demand,
-    // so no stale per-entity cache invalidation is required.
+void AttachmentPropertyManager::postChangeEvent(Actor& shooter, ItemStackBase const& gun) {
+    internal::postChangeEvent(shooter, gun, internal::sideOf(shooter));
 }
 
 } // namespace tacz::api::modifier

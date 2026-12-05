@@ -102,6 +102,7 @@
 #include "nbt/StackLimitProbe.h"
 #include "nbt/GunItem.h"
 #include "pack/AttachmentEffects.h"
+#include "api/AttachmentCacheInternal.h"
 #include "net/AmmoStoragePackets.h"
 #include "net/GunPackets.h"
 #include "net/MeleePackets.h"
@@ -308,9 +309,22 @@ void chargeInput(HeldGun const& gun, int slot, bool active, bool held) {
     }
 }
 
-// RpmModifier cache of the held gun (LocalPlayerShoot reads it through GunData.getShootInterval).
-std::optional<int> rpmOf(HeldGun const& gun) {
-    return pack::attachmentRpm(TaczMod::getInstance().gunPacks(), gun.entry->data, gun.state.attachments, gun.state.fireMode);
+// The local player's IGunOperator.getCacheProperty (client side), refreshed only by postChangeEvent.
+std::optional<api::modifier::AttachmentCacheProperty> localCache() {
+    auto client = ll::service::getClientInstance();
+    auto* player = client && &*client == joinedClient.load() ? client->getLocalPlayer() : nullptr;
+    return player ? api::modifier::internal::cacheOf(*player, api::LogicalSide::CLIENT) : std::nullopt;
+}
+
+// GunData.getShootInterval: the cached RpmModifier value; without a cache the pack rpm.
+std::optional<int> rpmOf(HeldGun const&) {
+    auto c = localCache();
+    return c ? std::optional<int>{c->rpm} : std::nullopt;
+}
+
+// AttachmentPropertyManager.postChangeEvent for the local player (LocalPlayerDraw / LocalPlayerFireSelect).
+void postChangeEvent(Player& player, std::optional<std::optional<pack::FireMode>> mode = std::nullopt) {
+    api::modifier::internal::postChangeEvent(player, player.getSelectedItem(), api::LogicalSide::CLIENT, mode);
 }
 
 std::optional<HeldGun> heldGun(bool predict = false) {
@@ -604,7 +618,8 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
 
     // Burst: one packet, `count` authoritative rounds; client follow-ups predict only
     // presentation (animation, sound and camera recoil), not damage/ammo consumption.
-    bool silenced = pack::attachmentUseSilenceSound(TaczMod::getInstance().gunPacks(), data, gun.state.attachments);
+    auto const cached = localCache(); // LocalPlayerShoot.useSilenceSound
+    bool silenced = cached && cached->silence.second;
     char const* soundKey = gun::shootSoundKey(silenced);
     float const soundVolume = silenced ? 0.6f : 0.8f;
     auto shootSound = displaySound(gun, soundKey);
@@ -1042,6 +1057,21 @@ void frame() {
         shotTimestamp.reset();
         previousShotTimestamp.reset();
         predictedMode.reset();
+        postChangeEvent(*player); // LocalPlayerDraw.java:61
+    }
+    {
+        // ServerMessageRefreshRefitScreen and ClientIndexManager.reload also refresh the local cache:
+        // here, when the held gun's attachments or the loaded packs change without a reselection.
+        static gun::InstalledAttachments cachedAttachments{};
+        static int cachedRevision = 0;
+        static pack::GunPackRegistry const* cachedPacks = nullptr;
+        auto const* packs = &TaczMod::getInstance().gunPacks();
+        bool const changed = mainHand && (mainHand->attachments != cachedAttachments
+            || mainHand->attachmentRevision != cachedRevision || packs != cachedPacks);
+        cachedAttachments = mainHand ? mainHand->attachments : gun::InstalledAttachments{};
+        cachedRevision = mainHand ? mainHand->attachmentRevision : 0;
+        cachedPacks = packs;
+        if (changed && !drawGameplay) postChangeEvent(*player);
     }
     auto const* display = gun && gun->entry->index.display
         ? TaczMod::getInstance().gunPacks().gunDisplay(*gun->entry->index.display) : nullptr;
@@ -1138,6 +1168,7 @@ void frame() {
         gun->state.fireMode = gun::nextFireMode(gun->entry->data.fireModes, gun->state.fireMode);
         clearChargeView();
         predictedMode = PredictedMode{gun->state.gunId, player->getSelectedItemSlot(), gun->state.fireMode, Clock::now()};
+        postChangeEvent(*player, gun->state.fireMode); // LocalPlayerFireSelect.java:50, with the predicted mode
         anim::fireSelect();
     };
     // The refit screen's S button (GunRefitScreen -> LocalPlayerFireSelect.fireSelect): the screen is open, so
@@ -1343,6 +1374,7 @@ void endWorld(IClientInstance const* client) {
     // global service when exit callbacks arrive. Request-leave runs before that teardown.
     sound::stopAllTracked(); // SoundPlayManager:315-322, before world token closes
     reload::resetLocalSequence();
+    api::modifier::internal::clear(api::LogicalSide::CLIENT);
     bullet::clear();
     holes::clear();
     hitinput::clear();
@@ -1511,6 +1543,7 @@ void apiDraw() {
     shotTimestamp.reset();
     previousShotTimestamp.reset();
     predictedMode.reset();
+    if (auto* player = apiPlayer()) postChangeEvent(*player);
 }
 std::optional<pack::FireMode> displayedFireMode(pack::ResourceId const& gun, int slot, std::optional<pack::FireMode> actual) {
     if (!predictedMode) return actual;

@@ -855,3 +855,38 @@ TEST_CASE("Figura LuaJ numeric coercion saturates long narrows int and defaults 
     end})");
     f.shoot(); f.tick(1101); CHECK(f.shots.size() == 1); CHECK(f.warnings.empty());
 }
+
+TEST_CASE("modify_cached_property sees every script-modifiable cache value and getCachedProperty reads the cache") {
+    Fixture f(R"(return {modify_cached_property=function(a, id, value)
+        local seen = a:getCachedScriptData() or {}
+        seen[#seen + 1] = id .. "=" .. tostring(value) .. ":" .. tostring(a:getCachedProperty("rpm"))
+        a:cacheScriptData(seen)
+        return value * 100
+    end})");
+    api::modifier::AttachmentCacheProperty cache;
+    cache.rpm = 450; cache.effectiveRange = 1; cache.weight = 2; cache.ammoSpeed = 3; cache.armorIgnore = 4;
+    cache.knockback = 5; cache.headShot = 6; cache.pierce = 7;
+    auto a = f.api();
+    a.cacheProperty = [cache] { return std::optional{cache}; };
+    f.logic->modifyCachedProperties(a, cache);
+    CHECK(f.warnings.empty());
+    // Java discards the returned values.
+    CHECK(cache.ammoSpeed == 3);
+    CHECK(cache.pierce == 7);
+    Fixture g(R"(return {shoot=function(a)
+        if a:getCachedProperty("rpm") ~= 450 then error("rpm") end
+        if a:getCachedProperty("silence").left ~= 64 then error("silence") end
+        if a:getCachedProperty("inaccuracy").STAND ~= 5 then error("inaccuracy") end
+        local ok = pcall(function() return a:getCachedProperty("nope") end)
+        if ok then error("unknown accepted") end
+    end})");
+    auto b = g.api();
+    api::modifier::AttachmentCacheProperty c2; c2.rpm = 450; c2.inaccuracy[api::modifier::InaccuracyType::STAND] = 5;
+    b.cacheProperty = [c2] { return std::optional{c2}; };
+    g.logic->shoot(b);
+    CHECK(g.warnings.empty());
+    Fixture h(R"(return {shoot=function(a) if a:getCachedProperty("rpm") ~= nil then error("not nil") end end})");
+    auto n = h.api();
+    h.logic->shoot(n);
+    CHECK(h.warnings.empty());
+}

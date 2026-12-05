@@ -195,6 +195,7 @@ bus.emplaceListener<tacz::api::event::common::EntityHurtByGunEvent::Pre>(
 - `event/common/GunShootEvent.h`（可取消，拉动扳机时触发）
 - `event/common/GunFireEvent.h`（可取消，每发子弹发射前触发）
 - `event/common/GunFirePostEvent.h`（每发子弹发射后触发）
+- `event/common/AttachmentPropertyEvent.h`（不可取消，配件属性缓存求值后、枪械脚本修改前触发，可直接改 `getCacheProperty()`）
 - `event/common/GunReloadEvent.h`（可取消，开始换弹时触发）
 - `event/common/GunFinishReloadEvent.h`（换弹完成时触发）
 - `event/common/GunFireSelectEvent.h`（可取消，切换开火模式前触发）
@@ -277,9 +278,14 @@ cli.inspect();
 
 - `Modifier.h`、`CacheValue.h`、`JsonProperty.h`、`ParameterizedCache.h`、`ParameterizedCachePair.h`、`IAttachmentModifier.h`：对齐 Java `com.tacz.guns.api.modifier.*`。
 - `AttachmentPropertyManager.h`：
-  - `registerModifier` / `unregisterModifier` / `getModifier` / `getAllModifiers`：注册与管理自定义配件修正器。
+  - `registerModifier` / `unregisterModifier` / `getModifier` / `getAllModifiers`：注册与管理自定义配件修正器。注册的修正器参与每次缓存计算（`initCache` → 对每个含该 id 或可选字段的已装配件数据调用 `readJson` → `eval`），结果放在 `AttachmentCacheProperty::custom[id]`，用 `getCustomCache<K>(id)` 读取。
   - `eval(modifiers, defaultValue)`：执行 TaCZ 算术 + Lua `function` 脚本求值。
-  - `computeGunSnapshot(gun)`：一次性计算枪械应用全部已安装配件后的有效属性快照（RPM、伤害、有效射程、爆头倍率、穿甲、弹速、瞄准时间、重量、消音距离、实际弹匣容量）。
+  - `postChangeEvent(shooter, gun)`：与 Java 相同——新建 `AttachmentCacheProperty` 并按已装配件求值，发布 `AttachmentPropertyEvent`，调用枪械脚本的 `modify_cached_property`（返回值与 Java 一样被丢弃），再存为该实体的缓存。客户端本地玩家更新客户端缓存，其余更新服务端缓存。
+  - `computeGunSnapshot(gun)`：与缓存同一套求值（不发事件、不跑脚本），并套上读取方的钳值（RPM 1..1200、穿甲 0..1、爆头 ≥ 0 等）。
+- `AttachmentCacheProperty.h`：对齐 Java `AttachmentCacheProperty`。每个 `GunProperties` 名对应一个字段（`ads`、`ammoSpeed`、`armorIgnore`、`damage`、`effectiveRange`、`explosion`、`headShot`、`ignite`、`inaccuracy`、`knockback`、`pierce`、`recoilPush`、`recoil`、`rpm`、`silence`、`weight`、`moveSpeed`）。保存的是未钳值的原始值，钳值由读取方做，与 Java 一致。
+- `IGunOperator::getCacheProperty()` / `updateCacheProperty(cache)`：读写该实体当前缓存。缓存只在 Java 的 `postChangeEvent` 调用点刷新：服务端在切枪（`GunDrawEvent` 之后）、切换射击模式、`initialData()`、配件改装后；客户端在本地切枪、切换射击模式、改装界面刷新、枪包重载后。
+- 游戏数值从缓存读取：射速、扩散、弹速、伤害表、有效射程、爆头、穿甲、击退、穿透、点燃、爆炸、后坐推力、消音、瞄准时间、移速与重量（服务端），以及客户端射速、消音、镜头后坐、瞄准时间、测距仪弹速。因此 `AttachmentPropertyEvent` 监听器或 `updateCacheProperty` 改动的值会直接影响游戏，自定义修正器也会参与计算。
+- 枪械脚本新增 `api:getCachedProperty(id)`：读取当前缓存（未知 id 报错，无缓存为 `nil`）；数值属性返回数字，其余返回字段名同 Java getter 的表。
 
 ### 6.2 第三人称姿态与手持渲染（`include/tacz/api/client/other/`）
 

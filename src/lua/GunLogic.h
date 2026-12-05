@@ -47,6 +47,10 @@ public:
     bool tickBolt(ScriptApi& api);
 
     void shoot(ScriptApi& api, int64_t triggerTimestamp = -1, uint64_t serverTick = 0);
+    // AttachmentPropertyManager.postChangeEvent: ModernKineticGunItem.modifyProperty("modify_cached_property", id, value)
+    // for every @CacheModifiableByScript property, in Java's HashMap order. As in Java the return values are
+    // discarded, so the hook can only observe (or use script data); errors warn once.
+    void modifyCachedProperties(ScriptApi& api, api::modifier::AttachmentCacheProperty& cache);
     // Existing server tick and projectile emission call sites; no native hooks.
     void diagnosticPump(uint64_t tick);
     void diagnosticShot(int64_t shooterKey);

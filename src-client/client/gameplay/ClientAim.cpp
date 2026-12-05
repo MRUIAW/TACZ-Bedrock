@@ -1,4 +1,5 @@
 #include "client/gameplay/ClientAim.h"
+#include "api/AttachmentCacheInternal.h"
 #include "client/compat/PlaybackCompat.h"
 
 #include <atomic>
@@ -434,7 +435,11 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     setTarget(usable && !blockAim && (apiAim >= 0 ? apiAim != 0
         : holdToAimAtomic.load(std::memory_order_relaxed) ? rightDown.load() : toggled));
     tickValid = usable;
-    adsSeconds = data ? model::effectiveAdsTime(held ? nbt::adsTime(*held,*data) : data->aimTime) : .2f;
+    // LocalPlayerAim: the AdsModifier cache when there is one, else the pack aim time.
+    if (data) {
+        auto cached = api::modifier::internal::cacheOf(player, api::LogicalSide::CLIENT);
+        adsSeconds = model::effectiveAdsTime(cached ? cached->ads : data->aimTime);
+    } else adsSeconds = .2f;
     if (!usable) {
         previous = current = 0;
         view.reset();

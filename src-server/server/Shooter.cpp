@@ -86,6 +86,8 @@
 #include "gun/ShooterCooldowns.h"
 #include "gun/ShooterInaccuracy.h"
 #include "pack/AttachmentEffects.h"
+#include "pack/AttachmentCache.h"
+#include "api/AttachmentCacheInternal.h"
 #include "gun/HeatSync.h"
 #include "gun/RecoilPush.h"
 #include "gun/RecoilMotionPacket.h"
@@ -302,9 +304,21 @@ bool unloadCheck(int64_t key, HeldContext& context, gun::unload::Checkpoint chec
 bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
     pack::GunData const& data, std::optional<pack::FireMode> mode, gun::RoundInaccuracy const& inaccuracy, bool consume);
 
-// RpmModifier cache of the held gun: the pack rpm for its fire mode with the installed attachments applied.
-std::optional<int> rpmOf(nbt::GunItemState const& item, pack::GunData const& data) {
-    return pack::attachmentRpm(TaczMod::getInstance().gunPacks(), data, item.attachments, item.fireMode);
+namespace cache = api::modifier::internal;
+using api::modifier::AttachmentCacheProperty;
+
+// IGunOperator.getCacheProperty of a player shooter (refreshed only by postChangeEvent, as in Java).
+std::optional<AttachmentCacheProperty> cacheOf(int64_t key) { return cache::cacheOf(key, api::LogicalSide::SERVER); }
+
+// GunData.getShootInterval: the cached RpmModifier value; without a cache the pack rpm is used.
+std::optional<int> rpmOf(int64_t key) {
+    auto c = cacheOf(key);
+    return c ? std::optional<int>{c->rpm} : std::nullopt;
+}
+
+// AttachmentPropertyManager.postChangeEvent for a server player and its main-hand gun.
+void postChangeEvent(Player& player) {
+    cache::postChangeEvent(player, player.getSelectedItem(), api::LogicalSide::SERVER);
 }
 
 // Every retained closure owns its original item state and resolves the player by
@@ -331,7 +345,8 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     api.maxAmmo        = nbt::maxAmmoCount(item,entry.data);
     api.magExtentLevel = nbt::magazineLevel(item,entry.data);
     api.fireMode       = item.fireMode;
-    api.attachmentRpm  = rpmOf(item, entry.data);
+    api.attachmentRpm  = rpmOf(key);
+    api.cacheProperty  = [key] { return cacheOf(key); };
     api.needCheckAmmo  = !player.isCreative();
     api.consumesAmmo   = !player.isCreative() || config::serverConfig().creativePlayerConsumeAmmo;
     api.reloadState    = s.reloadState;
@@ -404,7 +419,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
         a.heatStored = context->item.heat.has_value();
         a.dummyAmmo = context->item.dummyAmmo;
         a.fireMode = context->item.fireMode;
-        a.attachmentRpm = rpmOf(context->item, *a.data);
+        a.attachmentRpm = rpmOf(key);
         if (p) {
             a.needCheckAmmo = !p->isCreative();
             a.consumesAmmo  = !p->isCreative() || config::serverConfig().creativePlayerConsumeAmmo;
@@ -446,8 +461,9 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
             airborneHip ? false : p->isSneaking(),
             a.heat.amount,
             airborneHip ? false : gun::nativeCrawl(p->isCrawling(), p->isSwimming()),
-            [&](auto type, float base) {
-                return pack::attachmentInaccuracy(TaczMod::getInstance().gunPacks(), *a.data, context->item.attachments, type, base);
+            [c = cacheOf(key)](auto type, float base) {
+                // ModernKineticGunScriptAPI: cacheProperty.getCache(INACCURACY).get(type).
+                return c ? pack::cacheInaccuracy(*c, type, base) : base;
             });
         // HeldContext owns a refcounted GunPackRegistry snapshot, and onPackReload()
         // resets logic and bumps selectionGeneration so retired data stays valid.
@@ -531,6 +547,9 @@ void observeSelection(Player& player, ShooterState& s) {
         stopReload(player,s,"attachments changed");
         s.charge.clear(); s.chargeActive=false;
         s.isBolting=false; s.boltTimestamp=-1;
+        // ClientMessageRefitGun / UnloadAttachment / InstallVirtualAttachment / SetAttachmentVariant /
+        // SetSlotAdapter: refresh the attachment cache after the gun changed.
+        if (item) postChangeEvent(player);
     }
     {
         std::lock_guard lock(sprintMutex);
@@ -581,6 +600,8 @@ void observeSelection(Player& player, ShooterState& s) {
         api::event::common::GunDrawEvent drawEvent{player, prevStack, curStack, api::LogicalSide::SERVER};
         ll::event::EventBus::getInstance().publish(drawEvent);
     }
+    // LivingEntityDrawGun.draw: AttachmentPropertyManager.postChangeEvent after GunDrawEvent.
+    postChangeEvent(player);
 }
 
 bool drawing(ShooterState const& s, pack::GunEntry const& entry) {
@@ -739,7 +760,7 @@ void handleUnload(Player& player, gun::unload::Request const& request, bool from
         gate.reloading = gun::isReloading(s.reloadState); gate.bolting = s.isBolting;
         gate.aiming = s.isAiming; gate.aimingProgress = s.aimingProgress;
         gate.sprinting = player.isSprinting(); gate.sprintTime = s.sprintTimeS;
-        gate.shootCooldown = gun::syncedShootCooldownMs(true,&entry->data,item->fireMode,serverNowMs(),s.clockOffset,s.lastShot,item->heat.value_or(gun::HeatState{}).amount,rpmOf(*item,entry->data));
+        gate.shootCooldown = gun::syncedShootCooldownMs(true,&entry->data,item->fireMode,serverNowMs(),s.clockOffset,s.lastShot,item->heat.value_or(gun::HeatState{}).amount,rpmOf(keyOf(player)));
         gate.drawCooldown = gun::syncedDrawCooldownMs(true,&entry->data,s.draw,serverNowMs());
         gate.meleeCooldown = s.melee.prep.remaining>=0 ? std::max<int64_t>(1,s.melee.cooldown(meleeNowMs())) : s.melee.cooldown(meleeNowMs());
         gate.charging = s.charge.charging; gate.readyGrant = s.charge.ready;
@@ -810,7 +831,9 @@ void applyRecoilPush(
     gun::RoundAim const&             aim
 ) {
     auto const& packs      = TaczMod::getInstance().gunPacks();
-    auto const  recoilPush = pack::attachmentRecoilPush(packs, data, installed);
+    auto const  cached     = cacheOf(keyOf(player));
+    auto const  recoilPush = cached ? (cached->recoilPush ? std::optional{pack::toPack(*cached->recoilPush)} : std::nullopt)
+                                    : pack::attachmentRecoilPush(packs, data, installed);
     if (!recoilPush) return;
     int const bulletAmount = pack::attachmentBulletAmount(packs, data, installed);
     auto before = player.getPosDelta();
@@ -930,8 +953,10 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
     if (!spread.failed) {
         auto const& packs = TaczMod::getInstance().gunPacks();
         auto const& serverCfg = config::serverConfig();
-        bool const silenced = pack::attachmentUseSilenceSound(packs, data, context->item.attachments);
-        int const soundDist = pack::attachmentBroadcastSoundDistance(
+        // cacheProperty.getCache(SilenceModifier.ID): (distance, use silence sound).
+        auto const cached = cacheOf(key);
+        bool const silenced = cached ? cached->silence.second : pack::attachmentUseSilenceSound(packs, data, context->item.attachments);
+        int const soundDist = cached ? cached->silence.first : pack::attachmentBroadcastSoundDistance(
             packs, data, context->item.attachments, serverCfg.defaultGunFireSoundDistance);
         if (soundDist > 0 && !player.isSilent()) {
             auto const pos = player.getHeadPos();
@@ -1056,7 +1081,7 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
     // IGunOperator.shoot default: now in this shooter's clock (Java: nowMillis - baseTimestamp).
     if (timestamp < 0) timestamp = serverNowMs() - s.clockOffset.value_or(0);
     if (shootCooldownCheckEnabled.load(std::memory_order_relaxed)
-        && gun::serverCooldownMs(data, item->fireMode, timestamp, s.lastShot, item->heat.value_or(gun::HeatState{}).amount, rpmOf(*item, data)) > 0) return "COOL_DOWN";
+        && gun::serverCooldownMs(data, item->fireMode, timestamp, s.lastShot, item->heat.value_or(gun::HeatState{}).amount, rpmOf(keyOf(player))) > 0) return "COOL_DOWN";
 
     // TACZ SERVER_SHOOT_NETWORK_V: the client clock must stay within -300 / +300 ms + 2 ticks of
     // the server's. A jump re-syncs the offset and drops this pull.
@@ -1154,7 +1179,7 @@ char const* handleReload(Player& player) {
     if (gun::isReloading(s.reloadState)) return "ALREADY_RELOADING";
     // LivingEntityReload uses the same getter as synced publication, not receipt
     // time. Pending burst rounds remain an explicitly retained port restriction.
-    if (gun::syncedShootCooldownMs(true, &data, item->fireMode, serverNowMs(), s.clockOffset, s.lastShot, item->heat.value_or(gun::HeatState{}).amount, rpmOf(*item, data)) != 0) {
+    if (gun::syncedShootCooldownMs(true, &data, item->fireMode, serverNowMs(), s.clockOffset, s.lastShot, item->heat.value_or(gun::HeatState{}).amount, rpmOf(keyOf(player))) != 0) {
         return "COOL_DOWN";
     }
     if (gunLogic().pendingShots(keyOf(player))) return "COOL_DOWN";
@@ -1283,7 +1308,7 @@ char const* handleBolt(Player& player) {
     observeSelection(player, s);
     auto api = scriptApi(player, *item, *entry, s);
     gun::BoltCheck check;
-    check.shootCooldown = gun::syncedShootCooldownMs(true, &entry->data, item->fireMode, serverNowMs(), s.clockOffset, s.lastShot, item->heat.value_or(gun::HeatState{}).amount, rpmOf(*item, entry->data));
+    check.shootCooldown = gun::syncedShootCooldownMs(true, &entry->data, item->fireMode, serverNowMs(), s.clockOffset, s.lastShot, item->heat.value_or(gun::HeatState{}).amount, rpmOf(keyOf(player)));
     check.drawCooldown = gun::syncedDrawCooldownMs(true, &entry->data, s.draw, serverNowMs());
     check.reload = s.reloadState;
     check.serverBolting = s.isBolting;
@@ -1374,7 +1399,7 @@ void tickCharge(Player& player, ShooterState& s) {
         && !(*data.bolt == pack::Bolt::ManualAction && !item->barrel)
         && !(data.heat && item->heat && item->heat->locked);
     auto cooldown = gun::syncedShootCooldownMs(true, &data, item->fireMode, serverNowMs(), s.clockOffset, s.lastShot,
-        item->heat.value_or(gun::HeatState{}).amount, rpmOf(*item, data));
+        item->heat.value_or(gun::HeatState{}).amount, rpmOf(keyOf(player)));
     s.charge.tick(charge, canCharge, cooldown == 0 && !gunLogic().pendingShots(keyOf(player)),
         gun::firesContinuously(data, item->fireMode));
 }
@@ -1431,12 +1456,16 @@ void tickAim(Player& player, ShooterState& s) {
         applyMovement(player, {});
         applyWeight(player, {});
     } else {
+        // LivingEntityAim / LivingEntitySpeedModifier read the AdsModifier, ExtraMovementModifier and
+        // WeightModifier caches; without a cache Java uses the pack aim time and applies no speed modifier.
+        auto const cached = cacheOf(keyOf(player));
         s.aimingProgress = model::advanceAimProgress(s.aimingProgress, s.isAiming,
             s.aimingTimestamp < 0 ? 50 : std::max<int64_t>(0, now - s.aimingTimestamp),
-            model::effectiveAdsTime(nbt::adsTime(*item,entry->data)));
-        auto const& packs = TaczMod::getInstance().gunPacks();
-        applyMovement(player, model::movementModifier(pack::attachmentMoveSpeed(packs, entry->data, item->attachments), s.isAiming, gun::isReloading(s.reloadState)));
-        applyWeight(player, pack::attachmentWeight(packs, entry->data, item->attachments));
+            model::effectiveAdsTime(cached ? cached->ads : entry->data.aimTime));
+        if (cached) {
+            applyMovement(player, model::movementModifier(pack::toPack(cached->moveSpeed), s.isAiming, gun::isReloading(s.reloadState)));
+            applyWeight(player, cached->weight);
+        }
     }
     applySprintPolicy(player, s); // includes valid held-trigger intent even without known gun data
     s.aimingTimestamp = now;
@@ -1461,7 +1490,7 @@ gun::sync::Snapshot buildSnapshot(Player& player, ShooterState& s) {
     auto now = serverNowMs();
     snapshot.set({gun::sync::Key::ShootCoolDown, gun::syncedShootCooldownMs(item.has_value(), data,
         item ? item->fireMode : std::nullopt, now, s.clockOffset, s.lastShot, item && item->heat ? item->heat->amount : 0,
-        item && data ? rpmOf(*item, *data) : std::nullopt)});
+        item && data ? rpmOf(keyOf(player)) : std::nullopt)});
     snapshot.set({gun::sync::Key::MeleeCoolDown, data ? s.melee.cooldown(meleeNowMs()) : gun::syncedMeleeCooldownMs(item.has_value(), data)});
     snapshot.set({gun::sync::Key::ReloadState, s.reloadValue});
     snapshot.set({gun::sync::Key::AimingProgress, s.aimingProgress});
@@ -1711,6 +1740,7 @@ public:
         item->fireMode = gun::nextFireMode(entry->data.fireModes, item->fireMode);
         s.charge.clear();
         nbt::writeSelectedGun(*player, *item);
+        postChangeEvent(*player); // LivingEntityFireSelect.java:38
         logger().info("[shoot] {} fire mode -> {}", player->getRealName(), nbt::fireModeName(item->fireMode));
     }
 };
@@ -1832,6 +1862,19 @@ void onPackReload() {
 
 void enable() {
     loadServerConfigFromDisk();
+    // AttachmentPropertyManager.postChangeEvent: the gun script's modify_cached_property for each
+    // @CacheModifiableByScript property (ModernKineticGunItem.modifyProperty).
+    cache::setScriptHook(api::LogicalSide::SERVER,
+        [](Actor& actor, ItemStackBase const&, nbt::GunItemState const& item, AttachmentCacheProperty& value) {
+            if (!actor.isPlayer()) return;
+            auto& player = static_cast<Player&>(actor);
+            auto const* entry = gunEntry(item.gunId);
+            if (!entry || !entry->data.script) return;
+            std::lock_guard lock(mutex);
+            auto api = scriptApi(player, item, *entry, stateOf(player));
+            gunLogic().modifyCachedProperties(api, value);
+            api.commitView();
+        });
     if (!shooterServerConfigListenerId) shooterServerConfigListenerId = config::addServerListener(applyServerChecksConfig);
     invwatch::enable();
     sprintHooked=ServerAimSprint::hook()==0;
@@ -1852,6 +1895,7 @@ void enable() {
             if (auto found = states.find(key); found != states.end()) sprintBlockedOwners.erase(found->second.sprintOwner);
         }
         states.erase(key);
+        cache::erase(key, api::LogicalSide::SERVER);
         { std::lock_guard syncLock(syncQueueMutex); pendingFullSync.erase(key); }
         if (logic) logic->removeShooter(key);
     });
@@ -1859,6 +1903,7 @@ void enable() {
         crawlprobe::clear();
         std::lock_guard lock(mutex);
         states.clear();
+        cache::clear(api::LogicalSide::SERVER);
         if (meleeWorld!=UINT64_MAX) ++meleeWorld;
         meleeClock={};
         { std::lock_guard syncLock(syncQueueMutex); pendingFullSync.clear(); }
@@ -1951,6 +1996,8 @@ void disable() {
         });
     }
     states.clear();
+    cache::clear(api::LogicalSide::SERVER);
+    cache::setScriptHook(api::LogicalSide::SERVER, {});
     if (meleeWorld!=UINT64_MAX) ++meleeWorld;
     meleeClock={};
     { std::lock_guard syncLock(syncQueueMutex); pendingFullSync.clear(); }
@@ -2013,6 +2060,7 @@ void apiInitialData(Actor& actor) {
     gunLogic().cancelShots(keyOf(player));
     gunLogic().clearScriptData(keyOf(player));
     applySprintPolicy(player, s);
+    postChangeEvent(player); // LivingEntityMixin.initialData
 }
 
 void apiDraw(Actor& actor) {
@@ -2073,6 +2121,7 @@ void apiFireSelect(Actor& actor) {
     item->fireMode = gun::nextFireMode(entry->data.fireModes, item->fireMode);
     s.charge.clear();
     nbt::writeSelectedGun(player, *item);
+    postChangeEvent(player);
 }
 
 void apiZoom(Actor& actor) {

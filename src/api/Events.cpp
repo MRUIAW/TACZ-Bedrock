@@ -1,5 +1,6 @@
 #include "tacz/api/event/client/BeforeRenderHandEvent.h"
 #include "tacz/api/event/client/SwapItemWithOffHand.h"
+#include "tacz/api/event/common/AttachmentPropertyEvent.h"
 #include "tacz/api/event/common/EntityHurtByGunEvent.h"
 #include "tacz/api/event/common/EntityKillByGunEvent.h"
 #include "tacz/api/event/common/GunDrawEvent.h"
@@ -13,6 +14,10 @@
 #include "tacz/api/event/server/AmmoHitBlockEvent.h"
 
 namespace tacz::api::event::common {
+
+AttachmentPropertyEvent::AttachmentPropertyEvent(ItemStackBase const& gunItem, modifier::AttachmentCacheProperty& cacheProperty)
+: mGunItem(gunItem),
+  mCacheProperty(cacheProperty) {}
 
 GunShootEvent::GunShootEvent(Actor& shooter, ItemStack const& gunItemStack, LogicalSide side)
 : mShooter(shooter),
