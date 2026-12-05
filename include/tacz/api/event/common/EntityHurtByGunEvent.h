@@ -62,9 +62,8 @@ public:
     [[nodiscard]] float                   getBaseAmount() const noexcept { return mBaseAmount; }
     [[nodiscard]] float                   getHeadshotMultiplier() const noexcept { return mHeadshotMultiplier; }
     [[nodiscard]] bool                    isHeadShot() const noexcept { return mIsHeadShot; }
-    [[nodiscard]] float                   getAmount() const noexcept {
-        return mIsHeadShot ? mBaseAmount * mHeadshotMultiplier : mBaseAmount;
-    }
+    // Java EntityHurtByGunEvent.getAmount: always baseAmount * headshotMultiplier.
+    [[nodiscard]] float                   getAmount() const noexcept { return mBaseAmount * mHeadshotMultiplier; }
     [[nodiscard]] LogicalSide getLogicalSide() const noexcept { return mLogicalSide; }
 };
 
@@ -89,7 +88,7 @@ public:
     void setGunId(ResourceLocation gunId) { mGunId = std::move(gunId); }
     void setBaseAmount(float baseAmount) noexcept { mBaseAmount = baseAmount; }
     void setHeadshot(bool headshot) noexcept { mIsHeadShot = headshot; }
-    void setHeadshotMultiplier(float multiplier) noexcept { mHeadshotMultiplier = std::max(multiplier, 0.f); }
+    void setHeadshotMultiplier(float multiplier) noexcept { mHeadshotMultiplier = multiplier; }
 
     [[nodiscard]] bool isCanceled() { return isCancelled(); }
     void               setCanceled(bool canceled) { setCancelled(canceled); }

@@ -857,6 +857,17 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
     auto& player = *p;
     auto item = nbt::readGun(player.getSelectedItem());
     if (!item || !gunEntry(item->gunId)) return false;
+    {
+        // ModernKineticGunScriptAPI.shootOnce: GunFireEvent first; a cancelled round consumes nothing
+        // and the burst cycle keeps going.
+        ItemStack const& fireStack = player.getSelectedItem();
+        api::event::common::GunFireEvent fireEvent{player, fireStack, api::LogicalSide::SERVER};
+        ll::event::EventBus::getInstance().publish(fireEvent);
+        if (fireEvent.isCancelled()) return true;
+        if (!player.isAlive() || player.isDead() || !sameHold(key, *context)) return false;
+        item = nbt::readGun(player.getSelectedItem());
+        if (!item || !gunEntry(item->gunId)) return false;
+    }
 
     gun::GunAmmo ammo{item->ammo, item->barrel};
     auto ammoBefore = ammo;
@@ -909,12 +920,6 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
         }
         api.commitView();
         if (!player.isAlive() || player.isDead() || !sameHold(key, *context)) return false;
-    }
-    {
-        ItemStack const& fireStack = player.getSelectedItem();
-        api::event::common::GunFireEvent fireEvent{player, fireStack, api::LogicalSide::SERVER};
-        ll::event::EventBus::getInstance().publish(fireEvent);
-        if (fireEvent.isCancelled()) return false;
     }
     bullet::fire(player, item->gunId, data, mode, inaccuracy, round, data.script ? &spread : nullptr);
     {
@@ -1066,21 +1071,21 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
     if (gun::boltBlocksAction(s.isBolting)) return "IS_BOLTING";
     if (gun::sprintBlocksShot(s.sprintTimeS)) return "IS_SPRINTING";
 
-    bool const creativeConsume = config::serverConfig().creativePlayerConsumeAmmo;
-    bool const shouldConsumeAmmo = !player.isCreative() || creativeConsume;
+    // LivingEntityShoot.shoot order: NO_AMMO, OVERHEATED, NEED_BOLT, closed-bolt chambering, then GunShootEvent.
+    // needCheckAmmo (non-creative) only affects the inventory reserve, as in Java.
+    bool const needCheckAmmo = !player.isCreative();
+    bool const inventoryFed = data.reload.type == pack::FeedType::Inventory;
     gun::GunAmmo ammo{item->ammo, item->barrel};
-    if (data.heat && item->heat && item->heat->locked && gun::availableRounds(*data.bolt, ammo) > 0) return "OVERHEATED";
+    bool const noAmmo = inventoryFed
+        ? !gun::hasChamberedRound(data.bolt, ammo.barrel) && nbt::gunReserve(player, *item, data, needCheckAmmo) <= 0
+        : gun::availableRounds(*data.bolt, ammo) < 1;
+    if (noAmmo) return "NO_AMMO";
+    if (data.heat && item->heat && item->heat->locked) return "OVERHEATED";
     {
-        ItemStack const& shootStack = player.getSelectedItem();
-        api::event::common::GunShootEvent shootEvent{player, shootStack, api::LogicalSide::SERVER};
-        ll::event::EventBus::getInstance().publish(shootEvent);
-        if (shootEvent.isCancelled()) return "EVENT_CANCELLED";
-    }
-    if (shouldConsumeAmmo) {
         auto dummyBefore = item->dummyAmmo;
-        auto check = data.reload.type == pack::FeedType::Inventory
-            ? gun::prepareInventoryShot(*data.bolt, ammo, nbt::gunReserve(player, *item, data, !player.isCreative()) > 0,
-                [&](int n) { return nbt::extractGunReserve(player, *item, data, n, !player.isCreative()); })
+        auto check = inventoryFed
+            ? gun::prepareInventoryShot(*data.bolt, ammo, true,
+                [&](int n) { return nbt::extractGunReserve(player, *item, data, n, needCheckAmmo); })
             : gun::prepareShot(*data.bolt, ammo);
         switch (check) {
         case gun::ShotCheck::NoAmmo:
@@ -1095,6 +1100,12 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
             item->barrel = ammo.barrel;
             nbt::writeSelectedGun(player, *item);
         }
+    }
+    {
+        ItemStack const& shootStack = player.getSelectedItem();
+        api::event::common::GunShootEvent shootEvent{player, shootStack, api::LogicalSide::SERVER};
+        ll::event::EventBus::getInstance().publish(shootEvent);
+        if (shootEvent.isCancelled()) return "EVENT_CANCELLED";
     }
 
     s.previousShot = s.lastShot.value_or(-1);

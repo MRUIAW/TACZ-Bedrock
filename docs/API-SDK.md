@@ -201,6 +201,9 @@ bus.emplaceListener<tacz::api::event::common::EntityHurtByGunEvent::Pre>(
 - `event/common/GunDrawEvent.h`（切枪时触发，含前后物品）
 - `event/common/GunMeleeEvent.h`（可取消，枪械近战时触发）
 - `event/common/EntityHurtByGunEvent.h`（`::Pre` 可取消并修改伤害/爆头/倍率/目标/攻击者；`::Post` 结算后触发；Java 的 DamageSource 相关接口需等 modAPI，目前留空）
+  - 与 Java 一致：`getAmount()` 恒为 `baseAmount * headshotMultiplier`；`Pre` 的倍率初值为 `max(爆头倍率, 0)`，`setHeadshotMultiplier` 不钳值；`GunDamageSourcePart` 序号为 `NON_ARMOR_PIERCING=0`、`ARMOR_PIERCING=1`。
+  - 只对生物做结算：死亡发 `EntityKillByGunEvent`，否则发 `Post`，二者互斥；数值为乘过爆头倍率后的伤害；爆炸弹在伤害之后、结算之前爆炸。
+  - 训练靶车只发 `Post`（非爆头、倍率 1）；注册了 `ITargetEntity` 的实体只回调，不造成伤害、不发事件。
 - `event/common/EntityKillByGunEvent.h`（子弹击杀实体时触发）
 - `event/server/AmmoHitBlockEvent.h`（可取消，子弹命中方块时触发）
 
@@ -225,6 +228,7 @@ if (res == tacz::api::entity::ShootResult::NO_AMMO) {
 - `shoot(pitch, yaw[, timestamp])`：子弹按传入的 pitch/yaw（度）发射，替代玩家视角；省略时间戳时取该射手时钟下的当前时间（同 Java `nowMillis - baseTimestamp`）。
 - `crawl(isCrawl)`：同 Java `LivingEntityCrawl`，满足趴下条件时立即趴下，之后每 tick 照常复查。
 - `nextBulletIsTracer(interval)`：与子弹共用同一个按实体计数的 `shootCount`，每次调用都计数；`interval` 为 -1 时始终返回 false。
+- `GunShootEvent` 在弹药/过热/拉栓检查及闭膛上膛之后发布；`GunFireEvent` 在每发扣弹之前发布，取消只跳过这一发、不扣弹，连发继续（同 Java）。
 - `draw()` 每次都重新初始化并发布 `GunDrawEvent`（即使手持物品没变）；`initialData()` 只重置动作状态，保留时钟偏移与拔枪计时。
 - `aim(true)` 在枪包设置 `force_aim_exit_on_reload/bolt` 且正在换弹/拉栓时无效；`aim(false)` 不清零进度，由 tick 渐出。
 - `fireSelect()` 不再被拔枪/换弹拦截，由事件决定；`consumesAmmoOrNot()` 计入创造模式消耗弹药配置；`getProcessedSprintStatus` 在换弹收尾阶段允许冲刺。

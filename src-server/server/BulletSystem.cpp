@@ -1,4 +1,6 @@
 #include "server/BulletSystem.h"
+
+#include <functional>
 #include "server/Shooter.h"
 
 #include <algorithm>
@@ -667,9 +669,24 @@ void setSynchedActorInt(Actor& actor, ActorDataIDs id, int value) {
     }
 }
 
-void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& hit) {
+// EntityKineticBullet.onHitEntity. afterDamage runs where Java creates the entity-hit explosion: after the
+// hurt, before the kill/hurt judgment.
+void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& hit, std::function<void()> const& afterDamage = {}) {
     Actor* targetPtr  = hit.actor;
     double fromMuzzle = glm::length(hit.pos - b.origin);
+    auto runAfterDamage = [&] { if (afterDamage) afterDamage(); };
+    // ITargetEntity: only the callback, no events and no damage, then return.
+    if (auto targetHandler = api::entity::TargetEntityRegistry::findHandler(targetPtr->getTypeName())) {
+        targetHandler->onProjectileHit(
+            *targetPtr,
+            shooter,
+            api::ResourceLocation{b.gunId.ns, b.gunId.path},
+            api::ResourceLocation::parse(b.ammoId).value_or(api::ResourceLocation{}),
+            b.damage.atDistance(fromMuzzle),
+            hit.headshot
+        );
+        return;
+    }
     if (targetPtr->getTypeName() == "tacz:target_minecart") {
         Actor& target = *targetPtr;
         float const totalDamage = b.damage.atDistance(fromMuzzle);
@@ -694,6 +711,19 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
                 {fmt::format("{:.1f}", totalDamage), fmt::format("{:.2f}", dist)}
             }
                 .sendTo(sp);
+            // TargetMinecart.onProjectileHit (an ITargetEntity): Post only, never headshot, multiplier 1.
+            api::event::common::EntityHurtByGunEvent::Post postEvent{
+                &bulletActor,
+                &target,
+                shooter,
+                api::ResourceLocation{b.gunId.ns, b.gunId.path},
+                api::ResourceLocation::parse(b.displayId).value_or(api::DefaultAssets::defaultGunDisplayId()),
+                totalDamage,
+                false,
+                1.f,
+                api::LogicalSide::SERVER
+            };
+            ll::event::EventBus::getInstance().publish(postEvent);
         }
         reportHit(
             shooter,
@@ -712,7 +742,7 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
         apiDisplayId,
         initialBase,
         hit.headshot,
-        b.damage.headShot,
+        std::max(b.damage.headShot, 0.f),
         api::LogicalSide::SERVER
     };
     ll::event::EventBus::getInstance().publish(preEvent);
@@ -722,7 +752,9 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
     Actor& target          = *targetPtr;
     Actor* eventAttacker   = preEvent.getAttacker();
     bool const isHeadshot  = preEvent.isHeadShot();
-    float const finalTotal = std::max(0.f, preEvent.getAmount());
+    float const headshotMultiplier = preEvent.getHeadshotMultiplier();
+    // Java: damage = baseAmount, then *= headShotMultiplier only on a headshot.
+    float const finalTotal = std::max(0.f, isHeadshot ? preEvent.getBaseAmount() * headshotMultiplier : preEvent.getBaseAmount());
     gun::BulletDamage::Split split{
         finalTotal * (1.f - b.damage.armorIgnore),
         finalTotal * b.damage.armorIgnore
@@ -783,48 +815,43 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
     bool normal=damagePart(split.normal,normalCause,b.knockback>0,"normal");
     bool piercing=damagePart(split.armorPiercing,pierceCause,false,"piercing");
     if (livingCore) api::entity::detail::resetKnockBackStrength(targetId.rawID); // the hurt may have retired the actor
+    runAfterDamage(); // entity-hit explosion, before the death judgment
     auto* remaining=level.fetchEntity(targetId,false);
     if (!remaining || remaining->getDimensionId()!=b.dimension) return;
-    if (auto targetHandler = api::entity::TargetEntityRegistry::findHandler(remaining->getTypeName())) {
-        targetHandler->onProjectileHit(
-            *remaining,
-            level.fetchEntity(attackerId, false),
-            api::ResourceLocation{b.gunId.ns, b.gunId.path},
-            api::ResourceLocation::parse(b.ammoId).value_or(api::ResourceLocation{}),
-            split.normal + split.armorPiercing,
-            isHeadshot
-        );
-    }
     int  after  = isMob ? remaining->getHealth() : 0;
     bool killed = remaining->isDead() || !remaining->isAlive();
     shooter=level.fetchEntity(attackerId,false);
-    {
-        auto* postBullet = level.fetchEntity(b.entity, false);
-        api::event::common::EntityHurtByGunEvent::Post postEvent{
-            postBullet,
-            remaining,
-            shooter,
-            preEvent.getGunId(),
-            preEvent.getGunDisplayId(),
-            preEvent.getBaseAmount(),
-            isHeadshot,
-            preEvent.getHeadshotMultiplier(),
-            api::LogicalSide::SERVER
-        };
-        ll::event::EventBus::getInstance().publish(postEvent);
+    // Only living entities get the judgment: Kill when dying, otherwise Hurt.Post (never both). The amount is
+    // the post-headshot damage, the attacker the Pre event's, the display id the bullet's own.
+    if (isMob) {
+        auto* postBullet   = level.fetchEntity(b.entity, false);
+        auto* postAttacker = eventAttacker ? level.fetchEntity(attackerId, false) : nullptr;
         if (killed) {
             api::event::common::EntityKillByGunEvent killEvent{
                 postBullet,
                 remaining,
-                shooter,
+                postAttacker,
                 preEvent.getGunId(),
-                preEvent.getGunDisplayId(),
-                preEvent.getBaseAmount(),
+                apiDisplayId,
+                finalTotal,
                 isHeadshot,
-                preEvent.getHeadshotMultiplier(),
+                headshotMultiplier,
                 api::LogicalSide::SERVER
             };
             ll::event::EventBus::getInstance().publish(killEvent);
+        } else {
+            api::event::common::EntityHurtByGunEvent::Post postEvent{
+                postBullet,
+                remaining,
+                postAttacker,
+                preEvent.getGunId(),
+                apiDisplayId,
+                finalTotal,
+                isHeadshot,
+                headshotMultiplier,
+                api::LogicalSide::SERVER
+            };
+            ll::event::EventBus::getInstance().publish(postEvent);
         }
     }
     if (isMob && (normal || piercing) && shooter && shooter->isPlayer())
@@ -1037,9 +1064,11 @@ void tickAll(Level& level) {
         if (!actor || actor->getDimensionId()!=b.dimension) continue;
         placeBullet(*actor,b,true);
         auto* shooter=level.fetchEntity(b.shooter,false);
+        auto explode=[&] { explodeAmmo(level,{b.entity,b.shooter,request.target,b.dimension,b.motion.pos,b.explosion},explosionHistory); };
+        // Java explodes inside onHitEntity after the hurt: a cancelled Pre or an ITargetEntity hit does not explode.
         if (auto* target=level.fetchEntity(request.target,false);target && target->getDimensionId()==b.dimension)
-            hitEntity(b,*actor,shooter,{target,b.motion.pos,0,request.headshot});
-        explodeAmmo(level,{b.entity,b.shooter,request.target,b.dimension,b.motion.pos,b.explosion},explosionHistory);
+            hitEntity(b,*actor,shooter,{target,b.motion.pos,0,request.headshot},explode);
+        else explode();
     }
     dispatchBlockHits(level, pendingBlockHits, explosionHistory);
 }
