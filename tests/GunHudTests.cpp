@@ -33,6 +33,10 @@ TEST_CASE("TACZ HUD font mapping: bitmap advance six, no second GUI pixel scale"
     CHECK(model::hud::bitmapScale(12)==.5f);
     CHECK(model::hud::bitmapScale(0)==1);
     CHECK(model::hud::bitmapScale(std::numeric_limits<float>::quiet_NaN())==1);
+    CHECK(model::hud::bitmapScaleFromLineHeight(10)==1);
+    CHECK(model::hud::bitmapScaleFromLineHeight(20)==.5f);
+    CHECK(model::hud::bitmapScaleFromLineHeight(0)==1);
+    CHECK(model::hud::bitmapScaleFromLineHeight(std::numeric_limits<float>::quiet_NaN())==1);
     CHECK(model::hud::versionText("1.26.51.01","0.3.21")=="1.26.51-0.3.21");
     CHECK(model::hud::versionText("v1.26.51","0.3.21")=="1.26.51-0.3.21");
     CHECK(model::hud::versionText("1.26.51-LeviLamina","0.3.21")=="1.26.51-0.3.21");

@@ -40,7 +40,7 @@ constexpr uint32_t kFirstCachedSrvSlot  = 4;
 constexpr uint32_t kMaxSrvSlots         = 512;
 constexpr uint32_t kMaxRtvSlots         = 5;
 constexpr uint32_t kThermalMaskRtvSlot  = 4;
-constexpr uint32_t kMaxVerticesPerPass  = 131072;
+constexpr uint32_t kMaxVerticesPerPass  = 524288;
 constexpr size_t   kVbBytes             = sizeof(model::scope::ScopeLensClipVertex) * kMaxVerticesPerPass;
 
 using PfnD3D12SerializeRootSignature = HRESULT(WINAPI*)(

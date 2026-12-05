@@ -20,10 +20,15 @@ inline Layout layout(float w,float h,float unscaledCurrentWidth) {
         {std::trunc((w-70)/.5f)*.5f,std::trunc((h-29)/.5f)*.5f},{w-117,h-44},
         {std::trunc(w-68.5f+unscaledCurrentWidth*1.5f),h-38}};
 }
-// Minecraft bitmap digits have six GUI units of advance. Normalize the game's
-// original bitmap font metrics rather than using a smooth/default UI override.
+// Minecraft bitmap digits have six GUI units of advance; default bitmap line
+// height is 10 GUI units. Use wrapHeight for HUD normalization so narrow/Unicode
+// glyph packs (e.g. ForceUnicodeFont with digitAdvance=4, wrapHeight=10) are not
+// erroneously scaled up by 1.5x.
 inline float bitmapScale(float digitAdvance) {
     return std::isfinite(digitAdvance) && digitAdvance>0 ? 6.f/digitAdvance : 1.f;
+}
+inline float bitmapScaleFromLineHeight(float wrapHeight) {
+    return std::isfinite(wrapHeight) && wrapHeight>0 ? 10.f/wrapHeight : 1.f;
 }
 inline uint32_t currentColor(int ammo,int capacity,bool inventory,bool dummy,bool overheat=false) {
     if (lowAmmo(ammo,capacity) || overheat) return 0xFF5555;

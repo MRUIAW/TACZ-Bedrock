@@ -278,6 +278,16 @@ inline bool attachmentUseSilenceSound(GunPackRegistry const& packs,GunData const
         if (gun::useSilenceSound(attachmentEffectData(packs,data,installed,i))) return true;
     return false;
 }
+inline bool attachmentHasSilenceModifier(GunPackRegistry const& packs,GunData const& data,gun::InstalledAttachments const& installed) {
+    for (size_t i=0;i<installed.size();++i) if (!installed[i].empty()) {
+        if (auto const* raw = attachmentEffectData(packs,data,installed,i)) {
+            if (raw->is_object() && raw->contains("silence")) return true;
+            if (raw->is_object() && raw->contains("modifier") && (*raw)["modifier"].is_object()
+                && (*raw)["modifier"].contains("silence")) return true;
+        }
+    }
+    return false;
+}
 inline int firstPersonFireSoundDistance(GunData const& data, bool silenced) {
     double const base = silenced ? gun::DefaultGunSilenceSoundDistance : gun::DefaultGunFireSoundDistance;
     double const mult = silenced ? data.fireSound.silenceMultiplier : data.fireSound.fireMultiplier;

@@ -936,74 +936,76 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
                 }
                 return true;
             });
-            if (serverCfg.enableGunSoundAnger && !silenced && !player.isCreative() && !player.isSpectator()) {
-                float const fireMult = std::max(0.0f, data.fireSound.fireMultiplier);
-                int const   neutralR = std::clamp(
-                    gun::roundToInt(static_cast<double>(serverCfg.defaultGunSoundNeutralMobAngerDistance) * fireMult),
-                    0,
-                    64
-                );
-                int const   hostileR = std::clamp(
-                    gun::roundToInt(static_cast<double>(serverCfg.defaultGunSoundHostileMobAngerDistance) * fireMult),
-                    0,
-                    64
-                );
-                float const r = static_cast<float>(std::max(neutralR, hostileR));
-                if (r > 0.0f) {
-                    AABB const angerBox{
-                        Vec3{pos.x - r, pos.y - r, pos.z - r},
-                        Vec3{pos.x + r, pos.y + r, pos.z + r},
-                    };
-                    double const neutralMaxSq = static_cast<double>(neutralR) * static_cast<double>(neutralR);
-                    double const hostileMaxSq = static_cast<double>(hostileR) * static_cast<double>(hostileR);
-                    auto isNeutralMob = [](Actor const& actor) {
-                        if (actor.isTame() || actor.getOwnerId() != ActorUniqueID::INVALID_ID()) return false;
-                        std::string const& t = actor.getTypeName();
-                        return t == "minecraft:wolf" || t == "minecraft:iron_golem" || t == "minecraft:bee"
-                            || t == "minecraft:polar_bear" || t == "minecraft:panda" || t == "minecraft:llama"
-                            || t == "minecraft:trader_llama" || t == "minecraft:piglin" || t == "minecraft:zombie_pigman"
-                            || t == "minecraft:enderman" || t == "minecraft:spider" || t == "minecraft:cave_spider"
-                            || t == "minecraft:dolphin" || t == "minecraft:goat";
-                    };
-                    auto isPlayerCreatedIronGolem = [](Actor const& actor) {
-                        if (actor.getTypeName() != "minecraft:iron_golem") return false;
-                        CompoundTag tag;
-                        if (!actor.save(tag) || !tag.contains("definitions", Tag::List)) return false;
-                        auto const& list          = tag["definitions"].get<ListTag>();
-                        bool        playerCreated = false;
-                        for (auto const& elem : list) {
-                            if (!elem || elem->getId() != Tag::String) continue;
-                            std::string const& def = static_cast<StringTag const&>(*elem);
-                            if (def == "+minecraft:player_created") {
-                                playerCreated = true;
-                            } else if (def == "-minecraft:player_created" || def == "+minecraft:village_created") {
-                                playerCreated = false;
-                            }
+        }
+        // Java GunSoundAngerEvent: independent of broadcast sound distance and player.isSilent().
+        bool const hasSilencer = pack::attachmentHasSilenceModifier(packs, data, context->item.attachments);
+        if (serverCfg.enableGunSoundAnger && !hasSilencer && !player.isCreative() && !player.isSpectator()) {
+            float const fireMult = std::max(0.0f, data.fireSound.fireMultiplier);
+            int const   neutralR = std::clamp(
+                gun::roundToInt(static_cast<double>(serverCfg.defaultGunSoundNeutralMobAngerDistance) * fireMult),
+                0,
+                64
+            );
+            int const hostileR = std::clamp(
+                gun::roundToInt(static_cast<double>(serverCfg.defaultGunSoundHostileMobAngerDistance) * fireMult),
+                0,
+                64
+            );
+            float const r = static_cast<float>(std::max(neutralR, hostileR));
+            if (r > 0.0f) {
+                auto const pPos = player.getPosition();
+                auto const pBox = player.getAABB();
+                AABB const angerBox{
+                    Vec3{pBox.min.x - r, pBox.min.y - r, pBox.min.z - r},
+                    Vec3{pBox.max.x + r, pBox.max.y + r, pBox.max.z + r},
+                };
+                double const neutralMaxSq = static_cast<double>(neutralR) * static_cast<double>(neutralR);
+                double const hostileMaxSq = static_cast<double>(hostileR) * static_cast<double>(hostileR);
+                auto isNeutralMob = [](Actor const& actor) {
+                    if (actor.isTame() || actor.getOwnerId() != ActorUniqueID::INVALID_ID()) return false;
+                    std::string const& t = actor.getTypeName();
+                    return t == "minecraft:wolf" || t == "minecraft:iron_golem" || t == "minecraft:bee"
+                        || t == "minecraft:polar_bear" || t == "minecraft:panda" || t == "minecraft:llama"
+                        || t == "minecraft:trader_llama" || t == "minecraft:piglin" || t == "minecraft:zombie_pigman"
+                        || t == "minecraft:enderman" || t == "minecraft:spider" || t == "minecraft:cave_spider"
+                        || t == "minecraft:dolphin" || t == "minecraft:goat";
+                };
+                auto isPlayerCreatedIronGolem = [](Actor const& actor) {
+                    if (actor.getTypeName() != "minecraft:iron_golem") return false;
+                    CompoundTag tag;
+                    if (!actor.save(tag) || !tag.contains("definitions", Tag::List)) return false;
+                    auto const& list          = tag["definitions"].get<ListTag>();
+                    bool        playerCreated = false;
+                    for (auto const& elem : list) {
+                        if (!elem || elem->getId() != Tag::String) continue;
+                        std::string const& def = static_cast<StringTag const&>(*elem);
+                        if (def == "+minecraft:player_created") {
+                            playerCreated = true;
+                        } else if (def == "-minecraft:player_created" || def == "+minecraft:village_created") {
+                            playerCreated = false;
                         }
-                        return playerCreated;
-                    };
-                    int angered = 0;
-                    for (Actor* candidate : player.getDimensionBlockSource().fetchEntities(&player, angerBox, false, false)) {
-                        if (!candidate || candidate->mRemoved || candidate->isDead() || !candidate->isAlive()) continue;
-                        if (!candidate->hasCategory(ActorCategory::Mob)) continue;
-                        if (candidate->hasCategory(ActorCategory::NonTargetable)) continue;
-                        if (candidate->mTargetId.get() != ActorUniqueID::INVALID_ID()) continue;
-                        if (!candidate->canAttack(player) || static_cast<Mob*>(candidate)->isAlliedTo(&player)) continue;
-                        if (isPlayerCreatedIronGolem(*candidate)) continue;
-                        bool const neutral = isNeutralMob(*candidate);
-                        bool const hostile = !neutral && candidate->hasCategory(ActorCategory::Monster);
-                        if (!neutral && !hostile) continue;
-                        double const limitSq = neutral ? neutralMaxSq : hostileMaxSq;
-                        if (limitSq <= 0.0) continue;
-                        auto const   mp = candidate->getPosition();
-                        double const dx = mp.x - pos.x;
-                        double const dy = mp.y - pos.y;
-                        double const dz = mp.z - pos.z;
-                        if (dx * dx + dy * dy + dz * dz <= limitSq) {
-                            if (neutral) candidate->setLastHurtByPlayer(&player);
-                            static_cast<Mob*>(candidate)->setTarget(&player);
-                            if (++angered >= 64) break;
-                        }
+                    }
+                    return playerCreated;
+                };
+                for (Actor* candidate : player.getDimensionBlockSource().fetchEntities(&player, angerBox, false, false)) {
+                    if (!candidate || candidate->mRemoved || candidate->isDead() || !candidate->isAlive()) continue;
+                    if (!candidate->hasCategory(ActorCategory::Mob)) continue;
+                    if (candidate->hasCategory(ActorCategory::NonTargetable)) continue;
+                    if (candidate->mTargetId.get() != ActorUniqueID::INVALID_ID()) continue;
+                    if (!candidate->canAttack(player) || static_cast<Mob*>(candidate)->isAlliedTo(&player)) continue;
+                    if (isPlayerCreatedIronGolem(*candidate)) continue;
+                    bool const neutral = isNeutralMob(*candidate);
+                    bool const hostile = !neutral && candidate->hasCategory(ActorCategory::Monster);
+                    if (!neutral && !hostile) continue;
+                    double const limitSq = neutral ? neutralMaxSq : hostileMaxSq;
+                    if (limitSq <= 0.0) continue;
+                    auto const   mp = candidate->getPosition();
+                    double const dx = mp.x - pPos.x;
+                    double const dy = mp.y - pPos.y;
+                    double const dz = mp.z - pPos.z;
+                    if (dx * dx + dy * dy + dz * dz <= limitSq) {
+                        if (neutral) candidate->setLastHurtByPlayer(&player);
+                        static_cast<Mob*>(candidate)->setTarget(&player);
                     }
                 }
             }

@@ -489,7 +489,7 @@ std::atomic<void*> gThermalLocalPlayer{nullptr};
 std::atomic<bool> ocularInflateDirty{false};
 size_t renderConfigListenerId = 0;
 
-constexpr size_t kMaxThermalVerticesPerFrame = 65536;
+constexpr size_t kMaxThermalVerticesPerFrame = 393216;
 inline bool isThermalMainPass(ShadowContext sc) {
     return sc != ShadowContext::ShadowOnly && sc != ShadowContext::PlayerShadowMapOnly;
 }
@@ -7895,6 +7895,34 @@ LL_TYPE_INSTANCE_HOOK(
                         kMaxThermalVerticesPerFrame,
                         cached->triUVs
                     );
+                    // Cull off-screen triangles (frustum clip in clip space) so entities outside the
+                    // viewport do not consume thermal vertex budget.
+                    if (localVerts.size() >= 3u) {
+                        size_t writeIdx = 0;
+                        for (size_t ti = 0; ti + 2u < localVerts.size(); ti += 3u) {
+                            auto const& v0 = localVerts[ti];
+                            auto const& v1 = localVerts[ti + 1u];
+                            auto const& v2 = localVerts[ti + 2u];
+                            if (v0.clipPos[3] <= 0.f && v1.clipPos[3] <= 0.f && v2.clipPos[3] <= 0.f) continue;
+                            auto outLeft  = [](auto const& v) { return v.clipPos[0] < -v.clipPos[3]; };
+                            auto outRight = [](auto const& v) { return v.clipPos[0] >  v.clipPos[3]; };
+                            auto outBot   = [](auto const& v) { return v.clipPos[1] < -v.clipPos[3]; };
+                            auto outTop   = [](auto const& v) { return v.clipPos[1] >  v.clipPos[3]; };
+                            if ((outLeft(v0) && outLeft(v1) && outLeft(v2))
+                                || (outRight(v0) && outRight(v1) && outRight(v2))
+                                || (outBot(v0) && outBot(v1) && outBot(v2))
+                                || (outTop(v0) && outTop(v1) && outTop(v2))) {
+                                continue;
+                            }
+                            if (writeIdx != ti) {
+                                localVerts[writeIdx]      = v0;
+                                localVerts[writeIdx + 1u] = v1;
+                                localVerts[writeIdx + 2u] = v2;
+                            }
+                            writeIdx += 3u;
+                        }
+                        localVerts.resize(writeIdx);
+                    }
                     if (!localVerts.empty()) {
                         ThermalMatFlags const       matFlags  = resolveThermalMatFlags(materialVariants);
                         ThermalAlphaMaskEntry const alphaMask = resolveThermalAlphaMask(textureData, matFlags);
@@ -7911,9 +7939,9 @@ LL_TYPE_INSTANCE_HOOK(
                         thermalCapture.fallbackProjP22 = 0.5f * projMat[2][2] - 0.5f;
                         thermalCapture.fallbackProjP32 = 0.5f * projMat[3][2];
                         size_t const avail = (kMaxThermalVerticesPerFrame > thermalCapture.totalVerts)
-                            ? (kMaxThermalVerticesPerFrame - thermalCapture.totalVerts)
+                            ? ((kMaxThermalVerticesPerFrame - thermalCapture.totalVerts) / 3u) * 3u
                             : 0u;
-                        size_t const take = std::min(avail, localVerts.size());
+                        size_t const take = std::min(avail, (localVerts.size() / 3u) * 3u);
                         if (take > 0) {
                             auto& batch = thermalCapture.batches[batchKey];
                             if (batchKey != 0 && !batch.r8) {

@@ -2205,7 +2205,7 @@ void draw(MinecraftUIRenderContext& context) {
     auto bitmap=bitmapFont(*repo);
     if (!bitmap) return; // repository not yet ready; no dangling/cached font reference
     auto& font=*bitmap;
-    float fontUnit=model::hud::bitmapScale(static_cast<float>(context.getLineLength(font,"0",1,false)));
+    float fontUnit=model::hud::bitmapScaleFromLineHeight(font.getWrapHeight());
     bool const deferHud = scopelens::hasStagedFrame();
     std::vector<scopelens::DrawSlot> postHudSlots;
     struct PostHudFlusher {
@@ -2495,19 +2495,16 @@ void draw(MinecraftUIRenderContext& context) {
                                             ? std::clamp(static_cast<float>(remainingMs) / static_cast<float>(fadeWindow), 0.f, 1.f)
                                             : 1.f;
             if (alpha > 0.f) {
-                auto        uFontPtr   = unicodeFont(*repo);
-                Font&       toastFont  = uFontPtr ? *uFontPtr : font;
-                float const toastScale = uFontPtr ? 1.f : fontUnit;
                 deferOrDrawCenteredText(
-                    toastFont,
+                    font,
                     std::move(toast.text),
                     width * 0.5f,
                     height - 62.f,
-                    toastScale,
+                    fontUnit,
                     rgb(toast.colorRgb),
                     alpha,
                     true,
-                    static_cast<bool>(uFontPtr)
+                    false
                 );
             }
         }
@@ -2522,19 +2519,16 @@ void draw(MinecraftUIRenderContext& context) {
             }
         }
         if (killSample.visible && !killSample.text.empty()) {
-            auto        uFontPtr = unicodeFont(*repo);
-            Font&       kFont    = uFontPtr ? *uFontPtr : font;
-            float const kScale   = uFontPtr ? 0.5f : (0.5f * fontUnit);
             deferOrDrawCenteredText(
-                kFont,
+                font,
                 std::move(killSample.text),
                 width * 0.5f,
                 height - 45.5f,
-                kScale,
+                0.5f * fontUnit,
                 rgb(killSample.rgb24),
                 killSample.alpha,
                 true,
-                static_cast<bool>(uFontPtr)
+                false
             );
         }
     }
@@ -2593,12 +2587,9 @@ void draw(MinecraftUIRenderContext& context) {
                 context.flushImages(White, 1, HashedString{"ui_fillColor"});
             }
             deferOrDrawImage("assets/tacz/textures/hud/heat_base.png",{x-64*scale,y-44*scale},{128*scale,128*scale},frameTint);
-            auto uFontPtr=unicodeFont(*repo);
-            Font& labelFont=uFontPtr ? *uFontPtr : font;
-            float labelScale=uFontPtr ? scale : fontUnit*scale;
             deferOrDrawCenteredText(
-                labelFont, std::move(label), x, y + 38 * scale, labelScale,
-                overheated ? tint : White, 1.f, true, static_cast<bool>(uFontPtr)
+                font, std::move(label), x, y + 38 * scale, fontUnit * scale,
+                overheated ? tint : White, 1.f, true, false
             );
         }
         auto hudRevision=debug::hudRevision.load();

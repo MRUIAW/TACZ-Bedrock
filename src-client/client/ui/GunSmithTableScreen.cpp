@@ -394,12 +394,12 @@ std::string formatIntPlaceholder(std::string text, int value) {
     return text;
 }
 
-std::shared_ptr<Font> unicodeFont(FontRepository const& repo) {
+std::shared_ptr<Font> defaultUiFont(FontRepository const& repo) {
     auto const& originals = repo.mOriginalMinecraftFonts.get();
-    if (auto it = originals.find(repo.mUnicodeFontId); it != originals.end() && it->second) return it->second;
-    if (repo.mUnicodeFontHandle->mDefaultFont) return repo.mUnicodeFontHandle->mDefaultFont;
     if (auto it = originals.find(repo.mDefaultFontId); it != originals.end() && it->second) return it->second;
-    return repo.mFontHandle->mDefaultFont;
+    if (repo.mFontHandle->mDefaultFont) return repo.mFontHandle->mDefaultFont;
+    if (auto it = originals.find(repo.mUnicodeFontId); it != originals.end() && it->second) return it->second;
+    return repo.mUnicodeFontHandle->mDefaultFont;
 }
 
 mce::Color colorHex(uint32_t rgb, float alpha = 1.f) {
@@ -1305,7 +1305,7 @@ void render(ll::event::UIRenderEvent& event) {
     ensurePreviewModel(*packs, selectedRecipe);
 
     auto fontRepo = context.mClient.getMinecraftGame_DEPRECATED().getFontRepository();
-    auto fontPtr  = unicodeFont(*fontRepo);
+    auto fontPtr  = defaultUiFont(*fontRepo);
     if (!fontPtr) return;
     auto& font = *fontPtr;
     static bool loggedFontOnce = false;

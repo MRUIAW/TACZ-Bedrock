@@ -725,7 +725,8 @@ std::optional<CustomBlockTooltipResult> buildCustomBlockTooltip(
                     if (more != "container.shulkerBox.more") {
                         more = formatIntArgument(std::move(more), remaining);
                     } else if (isChineseLocale(locale)) {
-                        more = "还有 " + std::to_string(remaining) + " 个...";
+                        more = isChineseLocale(locale) ? ("还有 " + std::to_string(remaining) + " 个...")
+                                                       : ("and " + std::to_string(remaining) + " more...");
                     } else {
                         more = "and " + std::to_string(remaining) + " more...";
                     }

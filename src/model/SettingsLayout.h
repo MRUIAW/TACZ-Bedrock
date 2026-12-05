@@ -748,8 +748,8 @@ inline std::string trimListToken(std::string_view s) {
     return std::string(s.substr(start, end - start));
 }
 
-inline std::string formatListSummary(std::vector<std::string> const& items, size_t maxShown = 3) {
-    if (items.empty()) return "空列表";
+inline std::string formatListSummary(std::vector<std::string> const& items, size_t maxShown = 3, bool isZh = true) {
+    if (items.empty()) return isZh ? "空列表" : "Empty";
     std::string out;
     size_t const shown = std::min(items.size(), std::max<size_t>(1, maxShown));
     for (size_t i = 0; i < shown; ++i) {
@@ -757,7 +757,8 @@ inline std::string formatListSummary(std::vector<std::string> const& items, size
         out += items[i];
     }
     if (items.size() > shown) {
-        out += " ... 等 " + std::to_string(items.size()) + " 项";
+        out += isZh ? (" ... 等 " + std::to_string(items.size()) + " 项")
+                    : (" ... (" + std::to_string(items.size()) + " total)");
     }
     return out;
 }

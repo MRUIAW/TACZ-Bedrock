@@ -130,7 +130,7 @@ std::array<CategoryDef, 9> const Categories{{
     {"config.tacz.common.gun", "枪械", true},
     {"config.tacz.common.ammo", "弹药", true},
     {"config.tacz.common.other", "其他", true},
-    {"", "同步", true},
+    {"config.tacz.common.sync", "同步", true},
 }};
 
 // Navigation indices:
@@ -470,23 +470,23 @@ std::vector<SettingDef> const& allDefs() {
         v.push_back(serverBoolRow(7, "enable_table_filter", "config.tacz.common.other.enable_table_filter", "默认枪械工作台配方限制", "是否启用对默认枪械工作台的配方限制", &ServerGameplayConfig::enableDefaultGunSmithTableFilter));
 
         // Tab 8: Server - Sync & Bedrock gameplay parameters
-        v.push_back(serverDoubleRow(8, "damage_base_mult", "", "基础伤害全局乘数", "缩放所有枪械最终基础伤害（默认 1.0）。", &ServerGameplayConfig::damageBaseMultiplier, 0.0, 100.0, 0.05, 2));
-        v.push_back(serverDoubleRow(8, "headshot_base_mult", "", "爆头倍率全局乘数", "缩放爆头伤害倍率（默认 1.0）。", &ServerGameplayConfig::headShotBaseMultiplier, 0.0, 100.0, 0.05, 2));
-        v.push_back(serverDoubleRow(8, "armor_ignore_base_mult", "", "穿甲率全局乘数", "缩放护甲穿透系数（默认 1.0）。", &ServerGameplayConfig::armorIgnoreBaseMultiplier, 0.0, 100.0, 0.05, 2));
-        v.push_back(serverDoubleRow(8, "weight_speed_mult", "", "枪械负重减速系数", "每点枪械重量扣除的移速比例（默认 0.015）。", &ServerGameplayConfig::weightSpeedMultiplier, -1.0, 10.0, 0.005, 3));
-        v.push_back(serverIntRow(8, "ammo_box_stack_size", "", "弹药盒每级容量倍数 (组)", "控制铁/金/钻弹药盒可装弹药的基础组数（默认 3）。", &ServerGameplayConfig::ammoBoxStackSize, 1, 64, 1));
-        v.push_back(serverBoolRow(8, "enable_crawl", "", "允许玩家匍匐", "服务器总开关：是否允许战术匍匐与俯仰限制。", &ServerGameplayConfig::enableCrawl));
-        v.push_back(serverBoolRow(8, "enable_crawl_without_gun", "", "允许空手匍匐", "允许未手持枪械时按下爬行键匍匐。", &ServerGameplayConfig::enableCrawlWithoutGun));
-        v.push_back(serverDoubleRow(8, "crawl_max_up", "", "匍匐最大仰角 (度)", "匍匐时视角向上抬头的最大角度。", &ServerGameplayConfig::crawlMaxUpAngle, 0.0, 90.0, 1.0, 1));
-        v.push_back(serverDoubleRow(8, "crawl_max_down", "", "匍匐最大俯角 (度)", "匍匐时视角向下低头的最大角度。", &ServerGameplayConfig::crawlMaxDownAngle, 0.0, 90.0, 1.0, 1));
-        v.push_back(serverBoolRow(8, "airborne_hipfire", "", "滞空强制腰射散布", "在空中时无论是否开镜/潜行均按腰射散布计算。", &ServerGameplayConfig::useHipFireInaccuracyWhileAirborne));
-        v.push_back(serverIntRow(8, "bullet_hole_send_dist", "", "弹孔/击中特效同步半径 (格)", "超过该距离的其他玩家不接收弹孔方块粒子包（默认 128）。", &ServerGameplayConfig::bulletHitBlockEffectSendDistance, 0, 1024, 8));
-        v.push_back(serverDoubleRow(8, "server_hitbox_offset", "", "服务端玩家 Hitbox 前移量", "玩家移动受击框补偿 tick 数（默认 3.0）。", &ServerGameplayConfig::serverHitboxOffset, -64.0, 64.0, 0.5, 2));
-        v.push_back(serverBoolRow(8, "server_hitbox_latency_fix", "", "服务端延迟补偿修正", "启用基于 RTT 历史位置回溯的命中判定补偿。", &ServerGameplayConfig::serverHitboxLatencyFix));
-        v.push_back(serverDoubleRow(8, "server_hitbox_latency_max_save_ms", "", "延迟补偿最大历史时间 (ms)", "玩家位置快照保留上限（默认 1000 ms）。", &ServerGameplayConfig::serverHitboxLatencyMaxSaveMs, 250.0, 10000.0, 50.0, 0));
-        v.push_back(serverBoolRow(8, "shoot_network_check", "", "服务端开火时差校验", "防作弊：拒绝客户端时钟偏移异常的开火包。", &ServerGameplayConfig::serverShootNetworkCheck));
-        v.push_back(serverBoolRow(8, "shoot_cooldown_check", "", "服务端射速冷却校验", "防作弊：校验两次开火之间的射速间隔。", &ServerGameplayConfig::serverShootCooldownCheck));
-        v.push_back(serverBoolRow(8, "debug_mode", "", "TaCZ 调试日志模式", "同步 /tacz debug 开关（显示近战范围粒子等调试标记）。", &ServerGameplayConfig::debugMode));
+        v.push_back(serverDoubleRow(8, "damage_base_mult", "config.tacz.sync.damage_base_mult", "基础伤害全局乘数", "缩放所有枪械最终基础伤害（默认 1.0）。", &ServerGameplayConfig::damageBaseMultiplier, 0.0, 100.0, 0.05, 2));
+        v.push_back(serverDoubleRow(8, "headshot_base_mult", "config.tacz.sync.headshot_base_mult", "爆头倍率全局乘数", "缩放爆头伤害倍率（默认 1.0）。", &ServerGameplayConfig::headShotBaseMultiplier, 0.0, 100.0, 0.05, 2));
+        v.push_back(serverDoubleRow(8, "armor_ignore_base_mult", "config.tacz.sync.armor_ignore_base_mult", "穿甲率全局乘数", "缩放护甲穿透系数（默认 1.0）。", &ServerGameplayConfig::armorIgnoreBaseMultiplier, 0.0, 100.0, 0.05, 2));
+        v.push_back(serverDoubleRow(8, "weight_speed_mult", "config.tacz.sync.weight_speed_mult", "枪械负重减速系数", "每点枪械重量扣除的移速比例（默认 0.015）。", &ServerGameplayConfig::weightSpeedMultiplier, -1.0, 10.0, 0.005, 3));
+        v.push_back(serverIntRow(8, "ammo_box_stack_size", "config.tacz.sync.ammo_box_stack_size", "弹药盒每级容量倍数 (组)", "控制铁/金/钻弹药盒可装弹药的基础组数（默认 3）。", &ServerGameplayConfig::ammoBoxStackSize, 1, 64, 1));
+        v.push_back(serverBoolRow(8, "enable_crawl", "config.tacz.sync.enable_crawl", "允许玩家匍匐", "服务器总开关：是否允许战术匍匐与俯仰限制。", &ServerGameplayConfig::enableCrawl));
+        v.push_back(serverBoolRow(8, "enable_crawl_without_gun", "config.tacz.sync.enable_crawl_without_gun", "允许空手匍匐", "允许未手持枪械时按下爬行键匍匐。", &ServerGameplayConfig::enableCrawlWithoutGun));
+        v.push_back(serverDoubleRow(8, "crawl_max_up", "config.tacz.sync.crawl_max_up", "匍匐最大仰角 (度)", "匍匐时视角向上抬头的最大角度。", &ServerGameplayConfig::crawlMaxUpAngle, 0.0, 90.0, 1.0, 1));
+        v.push_back(serverDoubleRow(8, "crawl_max_down", "config.tacz.sync.crawl_max_down", "匍匐最大俯角 (度)", "匍匐时视角向下低头的最大角度。", &ServerGameplayConfig::crawlMaxDownAngle, 0.0, 90.0, 1.0, 1));
+        v.push_back(serverBoolRow(8, "airborne_hipfire", "config.tacz.sync.airborne_hipfire", "滞空强制腰射散布", "在空中时无论是否开镜/潜行均按腰射散布计算。", &ServerGameplayConfig::useHipFireInaccuracyWhileAirborne));
+        v.push_back(serverIntRow(8, "bullet_hole_send_dist", "config.tacz.sync.bullet_hole_send_dist", "弹孔/击中特效同步半径 (格)", "超过该距离的其他玩家不接收弹孔方块粒子包（默认 128）。", &ServerGameplayConfig::bulletHitBlockEffectSendDistance, 0, 1024, 8));
+        v.push_back(serverDoubleRow(8, "server_hitbox_offset", "config.tacz.sync.server_hitbox_offset", "服务端玩家 Hitbox 前移量", "玩家移动受击框补偿 tick 数（默认 3.0）。", &ServerGameplayConfig::serverHitboxOffset, -64.0, 64.0, 0.5, 2));
+        v.push_back(serverBoolRow(8, "server_hitbox_latency_fix", "config.tacz.sync.server_hitbox_latency_fix", "服务端延迟补偿修正", "启用基于 RTT 历史位置回溯的命中判定补偿。", &ServerGameplayConfig::serverHitboxLatencyFix));
+        v.push_back(serverDoubleRow(8, "server_hitbox_latency_max_save_ms", "config.tacz.sync.server_hitbox_latency_max_save_ms", "延迟补偿最大历史时间 (ms)", "玩家位置快照保留上限（默认 1000 ms）。", &ServerGameplayConfig::serverHitboxLatencyMaxSaveMs, 250.0, 10000.0, 50.0, 0));
+        v.push_back(serverBoolRow(8, "shoot_network_check", "config.tacz.sync.shoot_network_check", "服务端开火时差校验", "防作弊：拒绝客户端时钟偏移异常的开火包。", &ServerGameplayConfig::serverShootNetworkCheck));
+        v.push_back(serverBoolRow(8, "shoot_cooldown_check", "config.tacz.sync.shoot_cooldown_check", "服务端射速冷却校验", "防作弊：校验两次开火之间的射速间隔。", &ServerGameplayConfig::serverShootCooldownCheck));
+        v.push_back(serverBoolRow(8, "debug_mode", "config.tacz.sync.debug_mode", "TaCZ 调试日志模式", "同步 /tacz debug 开关（显示近战范围粒子等调试标记）。", &ServerGameplayConfig::debugMode));
 
         // Hotkeys (tab = -1, NavHotkeys only; exact Java key.tacz.*.desc names and order)
         v.push_back(clientKeyRow("unload_key", "key.tacz.unload.desc", "卸弹", "卸载枪膛与弹匣内弹药（默认 Alt+R）。", &ClientConfig::unloadKey, "Alt+R", false));
@@ -791,6 +791,82 @@ std::optional<char> mapFallbackAscii(int keyCode, bool shift) {
     return std::nullopt;
 }
 
+bool isZhLocale(std::string_view locale) {
+    return locale.starts_with("zh") || locale.starts_with("ZH");
+}
+
+bool isCurrentZh() {
+    auto const locale = getI18n().getCurrentLanguage()->getFullLanguageCode();
+    return isZhLocale(locale);
+}
+
+char const* uiText(std::string_view locale, char const* zh, char const* en) {
+    return isZhLocale(locale) ? zh : en;
+}
+
+char const* uiTextNow(char const* zh, char const* en) {
+    return isCurrentZh() ? zh : en;
+}
+
+std::string_view lookupExtraSettingText(std::string_view key, bool isZh) {
+    struct Pair {
+        std::string_view key;
+        std::string_view zh;
+        std::string_view en;
+    };
+    static constexpr Pair kTable[] = {
+        {"config.tacz.common.sync", "同步", "Sync"},
+        {"config.tacz.sync.damage_base_mult", "基础伤害全局乘数", "Global Damage Multiplier"},
+        {"config.tacz.sync.damage_base_mult.desc", "缩放所有枪械最终基础伤害（默认 1.0）。", "Scales base damage of all guns (default 1.0)."},
+        {"config.tacz.sync.headshot_base_mult", "爆头倍率全局乘数", "Global Headshot Multiplier"},
+        {"config.tacz.sync.headshot_base_mult.desc", "缩放爆头伤害倍率（默认 1.0）。", "Scales headshot damage multiplier (default 1.0)."},
+        {"config.tacz.sync.armor_ignore_base_mult", "穿甲率全局乘数", "Global Armor-Ignore Multiplier"},
+        {"config.tacz.sync.armor_ignore_base_mult.desc", "缩放护甲穿透系数（默认 1.0）。", "Scales armor penetration factor (default 1.0)."},
+        {"config.tacz.sync.weight_speed_mult", "枪械负重减速系数", "Gun Weight Speed Penalty"},
+        {"config.tacz.sync.weight_speed_mult.desc", "每点枪械重量扣除的移速比例（默认 0.015）。", "Movement speed reduction per point of gun weight (default 0.015)."},
+        {"config.tacz.sync.ammo_box_stack_size", "弹药盒每级容量倍数 (组)", "Ammo Box Stack Multiplier"},
+        {"config.tacz.sync.ammo_box_stack_size.desc", "控制铁/金/钻弹药盒可装弹药的基础组数（默认 3）。", "Base stacks per tier for iron/gold/diamond ammo boxes (default 3)."},
+        {"config.tacz.sync.enable_crawl", "允许玩家匍匐", "Allow Crawling"},
+        {"config.tacz.sync.enable_crawl.desc", "服务器总开关：是否允许战术匍匐与俯仰限制。", "Server switch for tactical crawling and pitch limits."},
+        {"config.tacz.sync.enable_crawl_without_gun", "允许空手匍匐", "Allow Crawling Without Gun"},
+        {"config.tacz.sync.enable_crawl_without_gun.desc", "允许未手持枪械时按下爬行键匍匐。", "Allow crawling when not holding a gun."},
+        {"config.tacz.sync.crawl_max_up", "匍匐最大仰角 (度)", "Crawl Max Pitch Up (deg)"},
+        {"config.tacz.sync.crawl_max_up.desc", "匍匐时视角向上抬头的最大角度。", "Maximum upward pitch angle while crawling."},
+        {"config.tacz.sync.crawl_max_down", "匍匐最大俯角 (度)", "Crawl Max Pitch Down (deg)"},
+        {"config.tacz.sync.crawl_max_down.desc", "匍匐时视角向下低头的最大角度。", "Maximum downward pitch angle while crawling."},
+        {"config.tacz.sync.airborne_hipfire", "滞空强制腰射散布", "Airborne Hip-Fire Spread"},
+        {"config.tacz.sync.airborne_hipfire.desc", "在空中时无论是否开镜/潜行均按腰射散布计算。", "Use hip-fire inaccuracy while airborne regardless of aiming or sneaking."},
+        {"config.tacz.sync.bullet_hole_send_dist", "弹孔/击中特效同步半径 (格)", "Bullet Hole Sync Distance (blocks)"},
+        {"config.tacz.sync.bullet_hole_send_dist.desc", "超过该距离的其他玩家不接收弹孔方块粒子包（默认 128）。", "Other players beyond this range will not receive bullet-hole packets (default 128)."},
+        {"config.tacz.sync.server_hitbox_offset", "服务端玩家 Hitbox 前移量", "Server Hitbox Offset"},
+        {"config.tacz.sync.server_hitbox_offset.desc", "玩家移动受击框补偿 tick 数（默认 3.0）。", "Moving player hitbox compensation in ticks (default 3.0)."},
+        {"config.tacz.sync.server_hitbox_latency_fix", "服务端延迟补偿修正", "Server Latency Compensation"},
+        {"config.tacz.sync.server_hitbox_latency_fix.desc", "启用基于 RTT 历史位置回溯的命中判定补偿。", "Enable RTT-based historical position rewind for hit detection."},
+        {"config.tacz.sync.server_hitbox_latency_max_save_ms", "延迟补偿最大历史时间 (ms)", "Latency Compensation Max History (ms)"},
+        {"config.tacz.sync.server_hitbox_latency_max_save_ms.desc", "玩家位置快照保留上限（默认 1000 ms）。", "Maximum history retained for player position snapshots (default 1000 ms)."},
+        {"config.tacz.sync.shoot_network_check", "服务端开火时差校验", "Server Shoot Clock Check"},
+        {"config.tacz.sync.shoot_network_check.desc", "防作弊：拒绝客户端时钟偏移异常的开火包。", "Anti-cheat: reject shoot packets with abnormal client clock offset."},
+        {"config.tacz.sync.shoot_cooldown_check", "服务端射速冷却校验", "Server Fire-Rate Cooldown Check"},
+        {"config.tacz.sync.shoot_cooldown_check.desc", "防作弊：校验两次开火之间的射速间隔。", "Anti-cheat: enforce fire-rate interval between shots."},
+        {"config.tacz.sync.debug_mode", "TaCZ 调试日志模式", "TaCZ Debug Mode"},
+        {"config.tacz.sync.debug_mode.desc", "同步 /tacz debug 开关（显示近战范围粒子等调试标记）。", "Syncs /tacz debug toggle (melee range particles and debug overlays)."},
+        {"key.tacz.unload.desc.tip", "卸载枪膛与弹匣内弹药（默认 Alt+R）。", "Unload ammo from the gun's chamber and magazine (default Alt+R)."},
+        {"key.tacz.crawl.desc.tip", "进入或退出战术匍匐状态（默认 C，Delete 可禁用）。", "Enter or exit tactical crawl (default C, press Delete to disable)."},
+        {"key.tacz.reload.desc.tip", "触发战术或空仓换弹（默认 R）。", "Trigger tactical or empty reload (default R)."},
+        {"key.tacz.inspect.desc.tip", "播放枪械检视动画（默认 H）。", "Play gun inspect animation (default H)."},
+        {"key.tacz.fire_select.desc.tip", "切换全自动/半自动/连发模式（默认 G）。", "Switch between full-auto, semi-auto, and burst modes (default G)."},
+        {"key.tacz.melee.desc.tip", "使用刺刀或枪托进行近战攻击（默认 V，Delete 可禁用）。", "Perform melee attack with bayonet or stock (default V, press Delete to disable)."},
+        {"key.tacz.zoom.desc.tip", "瞄准状态下切换多倍率瞄具挡位（默认 V）。", "Switch multi-zoom optic level while aiming (default V)."},
+        {"key.tacz.interact.desc.tip", "持枪按住该键优先与方块/实体交互（默认 O，Delete 可禁用）。", "Hold while carrying a gun to interact with blocks/entities (default O, press Delete to disable)."},
+        {"key.tacz.refit.desc.tip", "手持枪械打开配件改装界面（默认 Z）。", "Open the attachment refit screen for the held gun (default Z)."},
+        {"key.tacz.open_config.desc.tip", "在游戏内打开 TaCZ 设置界面（默认 Alt+T）。", "Open the in-game TaCZ settings screen (default Alt+T)."},
+    };
+    for (auto const& e : kTable) {
+        if (e.key == key) return isZh ? e.zh : e.en;
+    }
+    return {};
+}
+
 std::string resolveLang(
     pack::GunPackRegistry const& packs,
     std::string const&           locale,
@@ -800,6 +876,9 @@ std::string resolveLang(
     if (!key.empty()) {
         auto s = packs.localize(key, locale);
         if (!s.empty() && s != key) return s;
+        if (auto extra = lookupExtraSettingText(key, isZhLocale(locale)); !extra.empty()) {
+            return std::string(extra);
+        }
     }
     return std::string(fallback);
 }
@@ -809,10 +888,13 @@ std::string resolveLabel(SettingDef const& row, pack::GunPackRegistry const& pac
 }
 
 std::string resolveDesc(SettingDef const& row, pack::GunPackRegistry const& packs, std::string const& locale) {
-    if (row.kind != SettingDef::Kind::Keybind && !row.langKey.empty()) {
-        auto const descKey = row.langKey + ".desc";
+    if (!row.langKey.empty()) {
+        auto const descKey = row.kind == SettingDef::Kind::Keybind ? (row.langKey + ".tip") : (row.langKey + ".desc");
         auto       s       = packs.localize(descKey, locale);
         if (!s.empty() && s != descKey) return s;
+        if (auto extra = lookupExtraSettingText(descKey, isZhLocale(locale)); !extra.empty()) {
+            return std::string(extra);
+        }
     }
     return row.fallbackDesc;
 }
@@ -821,9 +903,10 @@ std::string formatSettingNum(SettingDef const& def, double val) {
     return NumberInput::formatValue(val, def.decimals, def.kind == SettingDef::Kind::Int);
 }
 
-std::string formatBound(SettingDef const& def, double val) {
+std::string formatBound(SettingDef const& def, double val, std::string_view locale = {}) {
     if (def.kind == SettingDef::Kind::Int && val >= static_cast<double>(std::numeric_limits<int>::max())) {
-        return "无上限";
+        bool const zh = locale.empty() ? isCurrentZh() : isZhLocale(locale);
+        return zh ? "无上限" : "Unlimited";
     }
     return NumberInput::formatValue(val, def.decimals, def.kind == SettingDef::Kind::Int);
 }
@@ -1030,12 +1113,12 @@ void commitClientConfig() {
 
 void commitServerConfig() {
     if (!config::clientCanEditServerConfig()) {
-        setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+        setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
         return;
     }
     if (!net::ServerConfigUpdatePacket::canSendToServer()) {
         editingServer = config::activeServerConfig();
-        setStatusMessage("未连接到服务端，无法保存服务器配置");
+        setStatusMessage(uiTextNow("未连接到服务端，无法保存服务器配置", "Not connected to server; cannot save server settings"));
         return;
     }
     editingServer.clamp();
@@ -1049,7 +1132,7 @@ void commitDef(SettingDef const& def) {
 
 void applyNumericStep(SettingDef const& def, int dir, bool bigStep) {
     if (def.isServer && !config::clientCanEditServerConfig()) {
-        setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+        setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
         return;
     }
     double const prev = def.getNum(editingClient, editingServer);
@@ -1080,7 +1163,7 @@ void applyCrosshairStep(SettingDef const& def, int dir) {
 
 void beginNumberEdit(int visRow, SettingDef const& def) {
     if (def.isServer && !config::clientCanEditServerConfig()) {
-        setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+        setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
         return;
     }
     editingNumberRow = visRow;
@@ -1100,7 +1183,10 @@ void applyNumberEdit(bool clampOnFinish) {
     if (!val) {
         if (!clampOnFinish) {
             setStatusMessage(fmt::format(
-                "输入范围需在 {} ~ {} 之间", formatBound(def, def.minVal), formatBound(def, def.maxVal)
+                "{} {} ~ {}",
+                uiTextNow("输入范围需在", "Value must be between"),
+                formatBound(def, def.minVal),
+                formatBound(def, def.maxVal)
             ));
         }
         return;
@@ -1153,7 +1239,7 @@ void beginListItemEdit(int defIdx, int itemIdx, int visRow, bool isNew) {
     auto const& def = defs[static_cast<size_t>(defIdx)];
     if (def.kind != SettingDef::Kind::StringList || !def.getList) return;
     if (def.isServer && !config::clientCanEditServerConfig()) {
-        setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+        setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
         return;
     }
     auto const items = def.getList(editingClient, editingServer);
@@ -1238,7 +1324,7 @@ void deleteListItem(
     if (defIdx < 0 || defIdx >= static_cast<int>(defs.size())) return;
     auto const& def = defs[static_cast<size_t>(defIdx)];
     if (def.isServer && !config::clientCanEditServerConfig()) {
-        setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+        setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
         return;
     }
     if (editingListDefIdx == defIdx && editingListItemIdx == itemIdx) {
@@ -1263,7 +1349,7 @@ void addAndEditListItem(int defIdx, pack::GunPackRegistry const& packs, std::str
     if (defIdx < 0 || defIdx >= static_cast<int>(defs.size())) return;
     auto const& def = defs[static_cast<size_t>(defIdx)];
     if (def.isServer && !config::clientCanEditServerConfig()) {
-        setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+        setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
         return;
     }
     if (def.kind != SettingDef::Kind::StringList || !def.getList || !def.setList) return;
@@ -1321,11 +1407,11 @@ void applyReset(ResetScope scope) {
     if (changedClient) commitClientConfig();
     if (changedServer) commitServerConfig();
     if (scope == ResetScope::Category && Categories[static_cast<size_t>(activeNav - NavFirstCat)].isServer && !canSrv) {
-        setStatusMessage("仅管理员可重置服务器配置");
+        setStatusMessage(uiTextNow("仅管理员可重置服务器配置", "Only operators can reset server settings"));
     } else if (scope == ResetScope::All && !canSrv) {
-        setStatusInfo("已重置客户端配置（服务器配置需管理员权限）");
+        setStatusInfo(uiTextNow("已重置客户端配置（服务器配置需管理员权限）", "Reset client settings (server settings require operator permission)"));
     } else {
-        setStatusInfo("已重置为默认值");
+        setStatusInfo(uiTextNow("已重置为默认值", "Reset to defaults"));
     }
 }
 
@@ -1336,9 +1422,9 @@ void openGunPackFolder() {
     auto wide = dir.wstring();
     auto res  = ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     if (reinterpret_cast<intptr_t>(res) <= 32) {
-        setStatusMessage("打开枪包目录失败");
+        setStatusMessage(uiTextNow("打开枪包目录失败", "Failed to open gun pack folder"));
     } else {
-        setStatusInfo("已打开枪包目录");
+        setStatusInfo(uiTextNow("已打开枪包目录", "Opened gun pack folder"));
     }
 }
 
@@ -1428,67 +1514,88 @@ std::string buildDescription(
 ) {
     if (captureDefIdx >= 0 && captureDefIdx < static_cast<int>(allDefs().size())) {
         auto const& def = allDefs()[static_cast<size_t>(captureDefIdx)];
-        return resolveLabel(def, packs, locale) + " — 按下新的按键或组合键，点击右侧 [清除]/[重置]/[取消]";
+        return resolveLabel(def, packs, locale)
+             + uiText(locale, " — 按下新的按键或组合键，点击右侧 [清除]/[重置]/[取消]", " — Press a new key or chord, or click [Clear]/[Reset]/[Cancel]");
     }
     if (resetArmed) {
         auto scope = currentResetScope();
-        if (scope == ResetScope::Keys) return "再次点击 [确认重置?] 将所有热键恢复默认。";
-        if (scope == ResetScope::All) return "再次点击 [确认重置?] 将当前有权限的设置恢复默认。";
-        return "再次点击 [确认重置?] 将本分类设置恢复默认。";
+        if (scope == ResetScope::Keys) {
+            return uiText(locale, "再次点击 [确认重置?] 将所有热键恢复默认。", "Click [Confirm?] again to reset all hotkeys to defaults.");
+        }
+        if (scope == ResetScope::All) {
+            return uiText(locale, "再次点击 [确认重置?] 将当前有权限的设置恢复默认。", "Click [Confirm?] again to reset all editable settings to defaults.");
+        }
+        return uiText(locale, "再次点击 [确认重置?] 将本分类设置恢复默认。", "Click [Confirm?] again to reset this category to defaults.");
     }
     if (visRow < 0 || visRow >= static_cast<int>(visibleRows.size())) {
-        return !searchQuery.empty() ? ("未找到匹配 \"" + searchQuery.value() + "\" 的设置项") : std::string{};
+        return !searchQuery.empty()
+                 ? (isZhLocale(locale) ? ("未找到匹配 \"" + searchQuery.value() + "\" 的设置项")
+                                       : ("No settings match \"" + searchQuery.value() + "\""))
+                 : std::string{};
     }
     int const defIdx = visibleRows[static_cast<size_t>(visRow)].defIndex;
     if (defIdx < 0) return {};
     auto const& def = allDefs()[static_cast<size_t>(defIdx)];
     std::string out = resolveDesc(def, packs, locale);
     if (def.kind == SettingDef::Kind::Int || def.kind == SettingDef::Kind::Double) {
-        out += "\n范围: " + formatBound(def, def.minVal) + " ~ " + formatBound(def, def.maxVal) + " | 默认: "
+        out += std::string(uiText(locale, "\n范围: ", "\nRange: ")) + formatBound(def, def.minVal, locale) + " ~ "
+             + formatBound(def, def.maxVal, locale) + uiText(locale, " | 默认: ", " | Default: ")
              + NumberInput::formatValue(
                    def.getNum(ClientConfig{}, ServerGameplayConfig{}), def.decimals, def.kind == SettingDef::Kind::Int
              );
     } else if (def.kind == SettingDef::Kind::Keybind) {
-        out += "\n默认快捷键: " + def.defaultKey + (def.allowDisable ? "（支持清除/禁用）" : "");
+        out += std::string(uiText(locale, "\n默认快捷键: ", "\nDefault key: ")) + def.defaultKey
+             + (def.allowDisable ? uiText(locale, "（支持清除/禁用）", " (can be cleared/disabled)") : "");
     } else if (def.kind == SettingDef::Kind::StringList && def.getList) {
         auto const items = def.getList(editingClient, editingServer);
-        out += "\n当前条目 (" + std::to_string(items.size()) + "): " + model::settings_ui::formatListSummary(items);
+        out += std::string(uiText(locale, "\n当前条目 (", "\nEntries (")) + std::to_string(items.size()) + "): "
+             + model::settings_ui::formatListSummary(items, 3, isZhLocale(locale));
     }
     if (def.isServer) {
-        out += canEditServer ? " | [服务器配置: 管理员实时同步]" : " | [服务器配置: 仅管理员可修改]";
+        out += canEditServer
+                 ? uiText(locale, " | [服务器配置: 管理员实时同步]", " | [Server: synced live by operator]")
+                 : uiText(locale, " | [服务器配置: 仅管理员可修改]", " | [Server: operator only]");
     }
     return out;
 }
 
-std::string buildHintLine(int visRow) {
+std::string buildHintLine(int visRow, std::string_view locale) {
     if (!footerStatus.empty()) return footerStatus;
-    if (captureDefIdx >= 0) return "按键录制中：按下新按键（支持 Ctrl/Alt/Shift），Esc 取消，Delete 清除/还原";
-    if (searchFocused) return "输入关键词筛选设置项 | Esc 退出搜索 | Down 选中第一项";
-    if (editingNumberRow >= 0) return "输入数字后按 Enter 确认，或 Esc 还原原值";
-    if (editingListDefIdx >= 0) return "输入方块/实体 ID 或 #标签 后按 Enter 保存，留空 Enter 删除，Esc 取消";
+    if (captureDefIdx >= 0) {
+        return uiText(locale, "按键录制中：按下新按键（支持 Ctrl/Alt/Shift），Esc 取消，Delete 清除/还原", "Recording key: press a key (Ctrl/Alt/Shift supported), Esc cancels, Delete clears/resets");
+    }
+    if (searchFocused) {
+        return uiText(locale, "输入关键词筛选设置项 | Esc 退出搜索 | Down 选中第一项", "Type to filter settings | Esc exits search | Down selects first match");
+    }
+    if (editingNumberRow >= 0) {
+        return uiText(locale, "输入数字后按 Enter 确认，或 Esc 还原原值", "Type a number and press Enter to confirm, or Esc to revert");
+    }
+    if (editingListDefIdx >= 0) {
+        return uiText(locale, "输入方块/实体 ID 或 #标签 后按 Enter 保存，留空 Enter 删除，Esc 取消", "Enter block/entity ID or #tag and press Enter to save, empty Enter deletes, Esc cancels");
+    }
     if (visRow >= 0 && visRow < static_cast<int>(visibleRows.size())) {
         auto const& vrow   = visibleRows[static_cast<size_t>(visRow)];
         int const   defIdx = vrow.defIndex;
         if (defIdx >= 0) {
             auto const kind = allDefs()[static_cast<size_t>(defIdx)].kind;
             if (vrow.rowKind == DisplayRow::RowKind::ListItem) {
-                return "点击文本框编辑条目 | 点击右侧 [×] 或按 Delete 删除条目";
+                return uiText(locale, "点击文本框编辑条目 | 点击右侧 [×] 或按 Delete 删除条目", "Click field to edit entry | Click [X] or press Delete to remove");
             }
             if (vrow.rowKind == DisplayRow::RowKind::ListAdd) {
-                return "点击 [+ 添加条目] 新增一项，或点击 [恢复默认] 还原默认列表";
+                return uiText(locale, "点击 [+ 添加条目] 新增一项，或点击 [恢复默认] 还原默认列表", "Click [+ Add] to insert an entry, or [Defaults] to restore default list");
             }
             if (kind == SettingDef::Kind::StringList) {
-                return "点击展开或收起列表，在子行内新增、编辑或删除条目";
+                return uiText(locale, "点击展开或收起列表，在子行内新增、编辑或删除条目", "Click to expand/collapse list and add, edit, or remove entries");
             }
             if (kind == SettingDef::Kind::Int || kind == SettingDef::Kind::Double) {
-                return "点击右侧输入框直接输入数值 | 左/右方向键微调（按住 Shift 10 倍）";
+                return uiText(locale, "点击右侧输入框直接输入数值 | 左/右方向键微调（按住 Shift 10 倍）", "Click value box to type | Left/Right arrows adjust (Shift for 10x)");
             }
             if (kind == SettingDef::Kind::Keybind) {
-                return "点击右侧键帽录制新按键 | 悬停冲突键帽查看冲突项";
+                return uiText(locale, "点击右侧键帽录制新按键 | 悬停冲突键帽查看冲突项", "Click keycap to rebind | Hover conflicting keycap for details");
             }
         }
     }
-    return "Ctrl+F 搜索 | Tab 切换分类 | 滚轮滚动 | 所有修改实时生效并保存";
+    return uiText(locale, "Ctrl+F 搜索 | Tab 切换分类 | 滚轮滚动 | 所有修改实时生效并保存", "Ctrl+F Search | Tab Switch category | Scroll | Changes apply and save live");
 }
 
 void processKeyQueue(
@@ -1726,7 +1833,7 @@ void processKeyQueue(
                         rebuildVisibleRows(packs, locale, true);
                     } else if (def.kind == SettingDef::Kind::Bool) {
                         if (def.isServer && !canEditServer) {
-                            setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+                            setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
                         } else {
                             refit::sounds::click();
                             def.setBool(editingClient, editingServer, !def.getBool(editingClient, editingServer));
@@ -1858,7 +1965,7 @@ void handleClick(
         return;
     case Zone::Version:
         copyClipboardText(std::string("TaCZ Bedrock v") + TACZ_VERSION);
-        setStatusInfo("已复制版本号");
+        setStatusInfo(uiTextNow("已复制版本号", "Version copied"));
         return;
     case Zone::Nav:
         selectNavTab(hit.index, packs, locale);
@@ -1905,14 +2012,14 @@ void handleClick(
             addAndEditListItem(vrow.defIndex, packs, locale);
         } else if (click.x >= la.defX && click.x < la.defX + la.defW) {
             if (ro) {
-                setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+                setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
                 return;
             }
             refit::sounds::click();
             if (def.resetDefault) {
                 def.resetDefault(editingClient, editingServer);
                 commitDef(def);
-                setStatusInfo("已恢复该列表默认条目");
+                setStatusInfo(uiTextNow("已恢复该列表默认条目", "Restored default list entries"));
                 rebuildVisibleRows(packs, locale, true);
             }
         }
@@ -1930,7 +2037,7 @@ void handleClick(
 
     if (click.right) {
         if (ro) {
-            setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+            setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
             return;
         }
         refit::sounds::click();
@@ -1948,7 +2055,7 @@ void handleClick(
     if (def.kind == SettingDef::Kind::Bool) {
         if (hit.column != Column::Name || !ro) {
             if (ro) {
-                setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+                setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
                 return;
             }
             refit::sounds::click();
@@ -1982,7 +2089,7 @@ void handleClick(
 
     // Int / Double: numeric text input box (matching Java ClothConfig IntField / DoubleField).
     if (ro) {
-        setStatusMessage("仅管理员可修改服务器配置（只读模式）");
+        setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
         return;
     }
     if (editingNumberRow == hit.index) {
@@ -2070,10 +2177,14 @@ void drawConflictTooltip(
 
     float const pad        = 4.f;
     float const lineHeight = 12.f;
-    std::string header     = fmt::format("按键冲突 ({} 项)", conflicts.size());
+    std::string header     = isZhLocale(locale)
+                               ? fmt::format("按键冲突 ({} 项)", conflicts.size())
+                               : fmt::format("Key conflict ({})", conflicts.size());
     float       w          = ui::textWidth(ctx, header) + 2.f * pad;
     for (int ci : conflicts) {
-        std::string name = "与 " + resolveLabel(defs[static_cast<size_t>(ci)], packs, locale) + " 冲突";
+        std::string name = isZhLocale(locale)
+                             ? ("与 " + resolveLabel(defs[static_cast<size_t>(ci)], packs, locale) + " 冲突")
+                             : ("Shared with " + resolveLabel(defs[static_cast<size_t>(ci)], packs, locale));
         w                = std::max(w, ui::textWidth(ctx, name) + 2.f * pad);
     }
     w = std::clamp(w, 120.f, std::max(120.f, t.width - 2.f * SettingsTableLayout::pad));
@@ -2087,7 +2198,9 @@ void drawConflictTooltip(
     ui::drawTipBox(ctx, x, y, w, h, true);
     ui::label(ctx, x + pad, y + pad, w - 2.f * pad, std::move(header), ui::palette::warning);
     for (size_t i = 0; i < conflicts.size(); ++i) {
-        std::string name = "与 " + resolveLabel(defs[static_cast<size_t>(conflicts[i])], packs, locale) + " 冲突";
+        std::string name = isZhLocale(locale)
+                             ? ("与 " + resolveLabel(defs[static_cast<size_t>(conflicts[i])], packs, locale) + " 冲突")
+                             : ("Shared with " + resolveLabel(defs[static_cast<size_t>(conflicts[i])], packs, locale));
         ui::label(
             ctx,
             x + pad,
@@ -2099,14 +2212,19 @@ void drawConflictTooltip(
     }
 }
 
-void drawVersionTooltip(MinecraftUIRenderContext& ctx, SettingsTableLayout const& t, SettingsTableLayout::Hit const& hover) {
+void drawVersionTooltip(
+    MinecraftUIRenderContext&        ctx,
+    SettingsTableLayout const&       t,
+    SettingsTableLayout::Hit const&  hover,
+    std::string_view                 locale
+) {
     if (hover.zone != Zone::Version) return;
     constexpr float pad = 4.f, lineH = 12.f;
     std::string const line = std::string("TaCZ Bedrock v") + TACZ_VERSION;
     std::string const role = config::clientCanEditServerConfig()
-                               ? "服务端权限: 管理员 (可在线修改同步)"
-                               : "服务端权限: 只读 (仅 OP 可改服务端项)";
-    std::string const hint = "点击复制版本号";
+                               ? uiText(locale, "服务端权限: 管理员 (可在线修改同步)", "Server access: Operator (live sync)")
+                               : uiText(locale, "服务端权限: 只读 (仅 OP 可改服务端项)", "Server access: Read-only (OP required)");
+    std::string const hint = uiText(locale, "点击复制版本号", "Click to copy version");
     float const       w    = std::min(
         t.width - 2.f * SettingsTableLayout::pad,
         std::max({ui::textWidth(ctx, line), ui::textWidth(ctx, role), ui::textWidth(ctx, hint)}) + 2.f * pad
@@ -2215,7 +2333,13 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
 
     if (!displayedLayout.usable()) {
         releaseTextKeyboard();
-        ui::label(ctx, 4.f, 4.f, std::max(1.f, size.x - 8.f), "窗口过小，请放大游戏窗口");
+        ui::label(
+            ctx,
+            4.f,
+            4.f,
+            std::max(1.f, size.x - 8.f),
+            uiText(locale, "窗口过小，请放大游戏窗口", "Window is too small; please resize the game window")
+        );
         ctx.flushText(0.f, std::nullopt);
         return;
     }
@@ -2307,7 +2431,7 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
             t.searchX + 4.f,
             t.top + 5.f + ui::boxTextInset(),
             t.searchWidth - 8.f,
-            "搜索设置  Ctrl+F",
+            uiText(locale, "搜索设置  Ctrl+F", "Search...  Ctrl+F"),
             ui::palette::faint
         );
     } else {
@@ -2321,7 +2445,7 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
         t.closeX,
         t.top + 5.f + ui::boxTextInset(),
         SettingsTableLayout::closeWidth,
-        "关闭",
+        uiText(locale, "关闭", "Close"),
         closeHover ? ui::palette::text : ui::palette::dim,
         ui::Align::Center
     );
@@ -2334,18 +2458,18 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
     bool const  hotkeys = (activeNav == NavHotkeys);
     float const theadY  = t.theadTop + 2.f;
     if (hotkeys) {
-        ui::label(ctx, t.nameX, theadY, t.keyX - t.nameX - SettingsTableLayout::gap, "操作", ui::palette::faint);
-        ui::label(ctx, t.keyX, theadY, t.keyWidth, "快捷键", ui::palette::faint);
+        ui::label(ctx, t.nameX, theadY, t.keyX - t.nameX - SettingsTableLayout::gap, uiText(locale, "操作", "Action"), ui::palette::faint);
+        ui::label(ctx, t.keyX, theadY, t.keyWidth, uiText(locale, "快捷键", "Key"), ui::palette::faint);
     } else {
-        ui::label(ctx, t.nameX, theadY, t.stateX - t.nameX - SettingsTableLayout::gap, "设置项", ui::palette::faint);
-        ui::label(ctx, t.stateX - 6.f, theadY, SettingsTableLayout::stateWidth + 12.f, "状态", ui::palette::faint, ui::Align::Center);
-        ui::label(ctx, t.keyX, theadY, t.keyWidth, "数值", ui::palette::faint);
+        ui::label(ctx, t.nameX, theadY, t.stateX - t.nameX - SettingsTableLayout::gap, uiText(locale, "设置项", "Setting"), ui::palette::faint);
+        ui::label(ctx, t.stateX - 6.f, theadY, SettingsTableLayout::stateWidth + 12.f, uiText(locale, "状态", "State"), ui::palette::faint, ui::Align::Center);
+        ui::label(ctx, t.keyX, theadY, t.keyWidth, uiText(locale, "数值", "Value"), ui::palette::faint);
     }
     if (auto const scope = (captureDefIdx >= 0) ? ResetScope::None : currentResetScope(); scope != ResetScope::None) {
-        std::string const baseLabel = (scope == ResetScope::Keys) ? "重置按键"
-                                    : (scope == ResetScope::All)  ? "重置全部"
-                                                                  : "重置本页";
-        std::string const shown     = resetArmed ? "确认重置?" : baseLabel;
+        std::string const baseLabel = (scope == ResetScope::Keys) ? uiText(locale, "重置按键", "Reset keys")
+                                    : (scope == ResetScope::All)  ? uiText(locale, "重置全部", "Reset all")
+                                                                  : uiText(locale, "重置本页", "Reset tab");
+        std::string const shown     = resetArmed ? uiText(locale, "确认重置?", "Confirm?") : baseLabel;
         ui::drawDangerButton(
             ctx,
             t.headActionX(hotkeys),
@@ -2367,7 +2491,7 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
             t.nameX,
             t.rowsTop + 4.f,
             t.tableWidth - 2.f * SettingsTableLayout::pad,
-            "未找到匹配的设置项",
+            uiText(locale, "未找到匹配的设置项", "No matching settings"),
             ui::palette::faint
         );
     }
@@ -2447,7 +2571,7 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
                     compEnd
                 );
             } else {
-                std::string const shown = itemVal.empty() ? "(空)" : itemVal;
+                std::string const shown = itemVal.empty() ? uiText(locale, "(空)", "(empty)") : itemVal;
                 ui::label(
                     ctx,
                     li.boxX + 4.f,
@@ -2470,8 +2594,8 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
             ui::fill(ctx, la.barX, y, 1.5f, SettingsTableLayout::rowHeight - 2.f, ui::palette::accent, 0.35f);
             bool const overAdd = !ro && isHovered && lastPointer.x >= la.addX && lastPointer.x < la.addX + la.addW;
             bool const overDef = !ro && isHovered && lastPointer.x >= la.defX && lastPointer.x < la.defX + la.defW;
-            ui::drawButton(ctx, la.addX, btnY, la.addW, btnH, "+ 添加条目", overAdd, ui::ButtonKind::Primary, !ro);
-            ui::drawButton(ctx, la.defX, btnY, la.defW, btnH, "恢复默认", overDef, ui::ButtonKind::Plain, !ro);
+            ui::drawButton(ctx, la.addX, btnY, la.addW, btnH, uiText(locale, "+ 添加条目", "+ Add"), overAdd, ui::ButtonKind::Primary, !ro);
+            ui::drawButton(ctx, la.defX, btnY, la.defW, btnH, uiText(locale, "恢复默认", "Defaults"), overDef, ui::ButtonKind::Plain, !ro);
             continue;
         }
 
@@ -2481,7 +2605,7 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
             float const buttonsX = t.captureButtonX(0, btnCount);
             ui::label(ctx, t.nameX, y + 3.f, std::max(24.f, buttonsX - SettingsTableLayout::gap - t.nameX), lbl, ui::palette::text);
             float const keyX = t.keyX;
-            ui::label(ctx, keyX, y + 3.f, t.keyWidth, "按下按键...", ui::palette::accent);
+            ui::label(ctx, keyX, y + 3.f, t.keyWidth, uiText(locale, "按下按键...", "Press a key..."), ui::palette::accent);
             ui::caretBar(ctx, keyX - 2.f, y + 1.f, ui::CapHeight + 2.f, ui::palette::accent);
             for (int b = 0; b < btnCount; ++b) {
                 float const bx      = t.captureButtonX(b, btnCount);
@@ -2494,7 +2618,8 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
                     by,
                     SettingsTableLayout::captureButtonWidth,
                     SettingsTableLayout::footerButtonHeight,
-                    logical == 0 ? "清除" : (logical == 1 ? "重置" : "取消"),
+                    logical == 0 ? uiText(locale, "清除", "Clear")
+                                 : (logical == 1 ? uiText(locale, "重置", "Reset") : uiText(locale, "取消", "Cancel")),
                     over
                 );
             }
@@ -2599,7 +2724,8 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
                 boxY,
                 t.keyWidth,
                 boxH,
-                fmt::format("{} 项 · {}", count, expanded ? "收起" : "展开"),
+                isZhLocale(locale) ? fmt::format("{} 项 · {}", count, expanded ? "收起" : "展开")
+                                   : fmt::format("{} · {}", count, expanded ? "Hide" : "Edit"),
                 isHovered,
                 expanded ? ui::ButtonKind::Primary : ui::ButtonKind::Plain,
                 true
@@ -2608,7 +2734,7 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
             ui::label(ctx, t.nameX, y + 3.f, t.keyX - SettingsTableLayout::gap - t.nameX, lbl, ui::palette::text);
             auto const keys = splitKeyChord(def.getStr(editingClient, editingServer));
             if (keys.empty()) {
-                ui::label(ctx, t.keyX, y + 3.f, t.keyWidth, "未绑定", ui::palette::faint);
+                ui::label(ctx, t.keyX, y + 3.f, t.keyWidth, uiText(locale, "未绑定", "Unset"), ui::palette::faint);
             } else {
                 bool const  hasConflict = !conflictingDefIndices(vrow.defIndex).empty();
                 ui::KeyTone tone        = hasConflict ? ui::KeyTone::Filled : ui::KeyTone::Plain;
@@ -2675,13 +2801,13 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
     }
     ui::Rgb const hintCol = footerStatus.empty() ? ui::palette::faint
                                                  : (footerStatusWarns ? ui::palette::warning : ui::palette::text);
-    ui::label(ctx, textLeft, t.descriptionHintY(), textW, buildHintLine(descRow), hintCol);
+    ui::label(ctx, textLeft, t.descriptionHintY(), textW, buildHintLine(descRow, locale), hintCol);
 
     // 7. Floating tooltips above everything else (drawTipBox flushes text first!)
     if (captureDefIdx < 0 && hoveredKeyRow >= 0 && hoveredKeyDefId >= 0) {
         drawConflictTooltip(ctx, t, hoveredKeyRow, hoveredKeyDefId, packs, locale);
     }
-    drawVersionTooltip(ctx, t, hover);
+    drawVersionTooltip(ctx, t, hover, locale);
 
     ctx.flushText(0.f, std::nullopt);
 }

@@ -100,7 +100,7 @@ inline void saveInteractConfig(nlohmann::json& config, InteractConfig const& cfg
     if (!cfg.blacklistEntities.empty()) config["interactKeyBlacklistEntities"] = cfg.blacklistEntities;
 }
 
-inline constexpr std::array<std::string_view, 41> DefaultInteractBlockIds = {
+inline constexpr std::array<std::string_view, 43> DefaultInteractBlockIds = {
     "minecraft:barrel",
     "minecraft:beacon",
     "minecraft:bell",
@@ -126,6 +126,8 @@ inline constexpr std::array<std::string_view, 41> DefaultInteractBlockIds = {
     "minecraft:trapped_chest",
     "minecraft:bed",
     "minecraft:anvil",
+    "minecraft:chipped_anvil",
+    "minecraft:damaged_anvil",
     "minecraft:frame",
     "minecraft:glow_frame",
     "minecraft:fence_gate",
