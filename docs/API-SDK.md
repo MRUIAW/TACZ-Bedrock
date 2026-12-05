@@ -285,3 +285,20 @@ tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose"
 
 - `BeforeRenderHandEvent`（可取消）：第一人称枪械渲染前触发，调用 `cancel()` 可跳过 TaCZ 第一人称枪械渲染。
 - `SwapItemWithOffHand`：客户端副手交换事件。
+
+---
+
+## 7. 第 4 期新增：动画引擎、状态机与 glTF 数据视图
+
+### 7.1 多轨动画控制器与本地枪械动画桥接（`include/tacz/api/client/animation/`）
+
+- `AnimationListener.h`：定义 `ChannelType`、`PlayType`、`AnimationListener`、`AnimationListenerSupplier`、`BonePose`、`TrackStatus`。
+- `AnimationController.h`：
+  - `Animations::createControllerFromJson(json, onSound)`：从 Bedrock/TaCZ 动画 JSON 创建独立多轨 `AnimationController`，支持轨道行管理、混合、进度跳转与姿态求值。
+  - `Animations::triggerLocalGunAnimation(input)` / `hasLocalGunStateMachine()` / `getLocalGunAnimationSnapshot()`：向本地客户端持枪状态机发送触发器或读取当前第一人称骨骼姿态快照。
+
+### 7.2 插值器、状态机与 glTF 模型视图
+
+- `interpolator/Interpolator.h`、`Interpolators.h`：提供 `Linear`、`Step`、`SLerp`（四元数球面插值）、`Spline`（Catmull-Rom 样条）。
+- `statemachine/AnimationStateMachine.h`：提供对齐 Java 的 `AnimationStateContext`、`AnimationState<T>`、`AnimationStateMachine<T>` 模板状态机。
+- `gltf/GltfAnimationData.h`：提供 `AnimationModel`、`ChannelModel`、`SamplerModel`、`AccessorModel`、`NodeModel` 数据视图。

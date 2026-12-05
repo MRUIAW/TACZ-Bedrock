@@ -6,6 +6,12 @@
 #include "tacz/api/Macro.h"
 #include "tacz/api/ResourceLocation.h"
 #include "tacz/api/TimelessAPI.h"
+#include "tacz/api/client/animation/AnimationController.h"
+#include "tacz/api/client/animation/AnimationListener.h"
+#include "tacz/api/client/animation/gltf/GltfAnimationData.h"
+#include "tacz/api/client/animation/interpolator/Interpolator.h"
+#include "tacz/api/client/animation/interpolator/Interpolators.h"
+#include "tacz/api/client/animation/statemachine/AnimationStateMachine.h"
 #include "tacz/api/client/gameplay/IClientPlayerGunOperator.h"
 #include "tacz/api/client/other/IThirdPersonAnimation.h"
 #include "tacz/api/client/other/KeepingItemRenderer.h"
@@ -214,4 +220,86 @@ TEST_CASE("Public API Phase 3 modifiers and third-person types") {
     poseCtx.headPitchDeg = -10.0f;
     poseCtx.headYawDeg   = 15.0f;
     CHECK_FALSE(poseCtx.valid);
+}
+
+TEST_CASE("Public API Phase 4 animation interpolators, state machine, and glTF types") {
+    using namespace tacz::api::client::animation::interpolator;
+    using namespace tacz::api::client::animation::statemachine;
+    using namespace tacz::api::client::animation::gltf;
+
+    // Linear interpolator
+    Linear linear;
+    linear.compile({{0.0f, 0.0f, 0.0f}, {10.0f, 20.0f, 30.0f}});
+    std::vector<float> out;
+    linear.interpolate(0, 1, 0.25f, out);
+    REQUIRE(out.size() == 3);
+    CHECK(out[0] == doctest::Approx(2.5f));
+    CHECK(out[1] == doctest::Approx(5.0f));
+    CHECK(out[2] == doctest::Approx(7.5f));
+
+    // Step interpolator
+    Step step;
+    step.compile({{1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}});
+    step.interpolate(0, 1, 0.5f, out);
+    CHECK(out[0] == doctest::Approx(1.0f));
+    step.interpolate(0, 1, 1.0f, out);
+    CHECK(out[0] == doctest::Approx(4.0f));
+
+    // SLerp interpolator (identity -> 90deg around Y)
+    SLerp slerp;
+    slerp.compile({{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.70710678f, 0.0f, 0.70710678f}});
+    slerp.interpolate(0, 1, 0.5f, out);
+    REQUIRE(out.size() == 4);
+    CHECK(out[1] == doctest::Approx(0.38268343f).epsilon(0.001));
+    CHECK(out[3] == doctest::Approx(0.92387953f).epsilon(0.001));
+
+    // Spline interpolator (collinear points match midpoint)
+    Spline spline;
+    spline.compile({{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, {3.0f, 0.0f, 0.0f}});
+    spline.interpolate(1, 2, 0.5f, out);
+    REQUIRE(out.size() == 3);
+    CHECK(out[0] == doctest::Approx(1.5f));
+
+    // Generic AnimationStateMachine transition
+    struct TestCtx : AnimationStateContext {
+        int entries = 0;
+        int exits   = 0;
+        int updates = 0;
+    };
+    struct StateB final : AnimationState<TestCtx> {
+        void entryAction(TestCtx& c) override { ++c.entries; }
+        void update(TestCtx& c) override { ++c.updates; }
+    };
+    struct StateA final : AnimationState<TestCtx> {
+        void entryAction(TestCtx& c) override { ++c.entries; }
+        void exitAction(TestCtx& c) override { ++c.exits; }
+        std::shared_ptr<AnimationState<TestCtx>> transition(TestCtx&, std::string const& cond) override {
+            return cond == "go" ? std::make_shared<StateB>() : nullptr;
+        }
+    };
+
+    TestCtx                       ctx;
+    AnimationStateMachine<TestCtx> sm;
+    sm.setContext(&ctx);
+    sm.setInitialStates({std::make_shared<StateA>()});
+    sm.initialize();
+    CHECK(sm.isInitialized());
+    CHECK(ctx.entries == 1);
+    sm.trigger("go");
+    CHECK(ctx.exits == 1);
+    CHECK(ctx.entries == 2);
+    sm.update();
+    CHECK(ctx.updates == 1);
+    sm.exit();
+    CHECK_FALSE(sm.isInitialized());
+
+    // glTF data view smoke check
+    AnimationModel gltfAnim;
+    gltfAnim.name = "shoot";
+    ChannelModel ch;
+    ch.targetNodeName        = "bolt";
+    ch.path                  = "translation";
+    ch.sampler.interpolation = GltfInterpolation::LINEAR;
+    gltfAnim.channels.push_back(std::move(ch));
+    CHECK(gltfAnim.channels.size() == 1);
 }
