@@ -87,6 +87,8 @@
 #include "mc/legacy/ActorRuntimeID.h"
 #include "server/AmmoHitBlockEvent.h"
 #include "tacz/api/DefaultAssets.h"
+#include "tacz/api/entity/ITargetEntity.h"
+#include "tacz/api/entity/KnockBackModifier.h"
 #include "tacz/api/event/common/EntityHurtByGunEvent.h"
 #include "tacz/api/event/common/EntityKillByGunEvent.h"
 #include "tacz/api/event/server/AmmoHitBlockEvent.h"
@@ -749,14 +751,16 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
         bool grounded=victim->isOnGround();
         double resistance=0;
         auto ratio=gun::bulletknockback::ratio(direction,glm::dvec3{0},glm::dvec2{0});
-        if (b.knockback>0 && gun::bulletknockback::applyPart(modern,applied,attacker!=nullptr,amount)) {
+        double const kbOverride  = api::entity::KnockBackModifier::fromLivingEntity(*victim).getKnockBackStrength();
+        double const effectiveKb = kbOverride >= 0.0 ? kbOverride : static_cast<double>(b.knockback);
+        if (effectiveKb > 0.0 && gun::bulletknockback::applyPart(modern,applied,attacker!=nullptr,amount)) {
             auto attribute=victim->getAttribute(SharedAttributes::KNOCKBACK_RESISTANCE());
             if (auto* value=attribute.mPtr) resistance=value->mCurrentValue;
             static std::mt19937 knockbackRng{std::random_device{}()};
             std::uniform_real_distribution<double> unit(0,1);
             while (glm::dot(ratio,ratio)<1.0e-4)
                 ratio={(unit(knockbackRng)-unit(knockbackRng))*.01,(unit(knockbackRng)-unit(knockbackRng))*.01};
-            if (auto velocity=gun::bulletknockback::velocity(toGlm(victim->getPosDelta()),b.knockback,resistance,ratio,grounded))
+            if (auto velocity=gun::bulletknockback::velocity(toGlm(victim->getPosDelta()),effectiveKb,resistance,ratio,grounded))
                 sendBulletMotion(*victim,*velocity);
         }
         if (gun::bulletknockback::takeDiagnostic()) {
@@ -771,6 +775,16 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
     bool piercing=damagePart(split.armorPiercing,pierceCause,false,"piercing");
     auto* remaining=level.fetchEntity(targetId,false);
     if (!remaining || remaining->getDimensionId()!=b.dimension) return;
+    if (auto targetHandler = api::entity::TargetEntityRegistry::findHandler(remaining->getTypeName())) {
+        targetHandler->onProjectileHit(
+            *remaining,
+            level.fetchEntity(attackerId, false),
+            api::ResourceLocation{b.gunId.ns, b.gunId.path},
+            api::ResourceLocation::parse(b.ammoId).value_or(api::ResourceLocation{}),
+            split.normal + split.armorPiercing,
+            isHeadshot
+        );
+    }
     int  after  = isMob ? remaining->getHealth() : 0;
     bool killed = remaining->isDead() || !remaining->isAlive();
     shooter=level.fetchEntity(attackerId,false);

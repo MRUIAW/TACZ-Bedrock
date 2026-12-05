@@ -203,3 +203,45 @@ bus.emplaceListener<tacz::api::event::common::EntityHurtByGunEvent::Pre>(
 - `event/common/EntityHurtByGunEvent.h`（`::Pre` 可取消并修改伤害/爆头/倍率/目标/攻击者；`::Post` 结算后触发）
 - `event/common/EntityKillByGunEvent.h`（子弹击杀实体时触发）
 - `event/server/AmmoHitBlockEvent.h`（可取消，子弹命中方块时触发）
+
+---
+
+## 5. 第 2 期新增：操作器、物品构造器、击退/目标与外部枪包注册
+
+### 5.1 服务端操作器 `IGunOperator` 写操作与 `ShootResult`
+
+```cpp
+#include "tacz/api/entity/IGunOperator.h"
+
+auto op = tacz::api::entity::IGunOperator::fromLivingEntity(player);
+op.draw();
+op.aim(true);
+auto res = op.shoot(player.getRotation().x, player.getRotation().y);
+if (res == tacz::api::entity::ShootResult::NO_AMMO) {
+    op.reload();
+}
+```
+
+### 5.2 客户端操作器 `IClientPlayerGunOperator`
+
+```cpp
+#include "tacz/api/client/gameplay/IClientPlayerGunOperator.h"
+
+auto cli = tacz::api::client::gameplay::IClientPlayerGunOperator::fromLocalPlayer(localPlayer);
+if (cli.isAim()) {
+    float p = cli.getClientAimingProgress(1.0f);
+}
+cli.inspect();
+```
+
+### 5.3 物品构造器（`include/tacz/api/item/builder/`）
+
+- `GunItemBuilder`（`create().setId(...).setAmmoCount(...).setFireMode(...).setAmmoInBarrel(...).putAttachment(...).build()` / `forceBuild()`）
+- `AmmoItemBuilder`、`AttachmentItemBuilder`、`AmmoBoxItemBuilder`、`BlockItemBuilder`
+
+### 5.4 `KnockBackModifier`、`ITargetEntity` 与 `ResourceManager`
+
+- `entity/KnockBackModifier.h`：覆盖单个实体受到子弹击中时的击退强度（`setKnockBackStrength` / `resetKnockBackStrength`）。
+- `entity/ITargetEntity.h`：通过 `TargetEntityRegistry::registerHandler(actorTypeId, handler)` 响应自定义/非生物目标实体受击。
+- `resource/ResourceManager.h`：附属模组通过 `registerExportResource(modName, folderPath)` 注册额外枪包目录，在启动与 `/tacz reload` 时自动加载。
+- `item/IGun.h`：`allowAttachment` 已对齐原生标签（`#tag`）与槽位转接座规则，并新增 `getMaxAmmoCount(gun)` 查询计入扩容弹匣后的实际弹匣容量。

@@ -32,6 +32,7 @@ public:
     TACZ_API static void       setFireMode(ItemStackBase& gun, FireMode fireMode);
 
     TACZ_NDAPI static int  getCurrentAmmoCount(ItemStackBase const& gun);
+    TACZ_NDAPI static int  getMaxAmmoCount(ItemStackBase const& gun);
     TACZ_API static void   setCurrentAmmoCount(ItemStackBase& gun, int ammoCount);
     TACZ_API static void   reduceCurrentAmmoCount(ItemStackBase& gun);
 

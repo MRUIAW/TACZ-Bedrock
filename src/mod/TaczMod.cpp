@@ -1,4 +1,5 @@
 #include "mod/TaczMod.h"
+#include "tacz/api/resource/ResourceManager.h"
 
 #include "ll/api/mod/RegisterHelper.h"
 
@@ -88,6 +89,15 @@ void TaczMod::reloadGunPacks() {
         [&](std::string const& msg) { logger.info("{}", msg); },
         [&](std::string const& msg) { logger.warn("{}", msg); }
     );
+    for (auto const& extra : api::resource::ResourceManager::getExtraEntries()) {
+        if (!extra.srcPath.empty() && std::filesystem::exists(extra.srcPath)) {
+            next->loadFolder(
+                extra.srcPath,
+                [&](std::string const& msg) { logger.info("{}", msg); },
+                [&](std::string const& msg) { logger.warn("{}", msg); }
+            );
+        }
+    }
     {
         std::lock_guard lock(mGunPacksMutex);
         if (mGunPacks && mGunPacks->generation() > 0) {

@@ -23,6 +23,8 @@
 #include "mc/world/item/ItemStack.h"
 #include "mc/world/item/ItemStackBase.h"
 
+#include "gun/AttachmentRules.h"
+#include "gun/SlotAdapters.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoBoxItem.h"
 #include "nbt/AmmoItem.h"
@@ -124,6 +126,16 @@ int IGun::getCurrentAmmoCount(ItemStackBase const& gun) {
     return s ? s->ammo : 0;
 }
 
+int IGun::getMaxAmmoCount(ItemStackBase const& gun) {
+    auto s = tacz::nbt::readGun(gun);
+    if (!s) return 0;
+    auto packs = TaczMod::getInstance().gunPacksSnapshot();
+    if (!packs) return 0;
+    auto const* entry = packs->gun(s->gunId);
+    if (!entry) return 0;
+    return tacz::nbt::maxAmmoCount(*s, entry->data);
+}
+
 void IGun::setCurrentAmmoCount(ItemStackBase& gun, int ammoCount) {
     if (gun.isNull()) return;
     ensureTag(gun)[nbt::GunItemDataAccessor::GUN_CURRENT_AMMO_COUNT_TAG] = std::max(0, ammoCount);
@@ -216,21 +228,26 @@ bool IGun::allowAttachment(ItemStackBase const& gun, ItemStackBase const& attach
     auto attId = IAttachment::getAttachmentId(attachmentItem);
     if (!attId) return false;
     auto attType = IAttachment::getType(attachmentItem);
-    if (!allowAttachmentType(gun, attType)) return false;
+    if (attType == AttachmentType::NONE) return false;
     auto s = tacz::nbt::readGun(gun);
     if (!s) return false;
     auto packs = TaczMod::getInstance().gunPacksSnapshot();
     if (!packs) return false;
     auto const* entry = packs->gun(s->gunId);
     if (!entry) return false;
-    auto const& allowMap = packs->allowAttachments();
-    auto        it       = allowMap.find(s->gunId);
-    if (it == allowMap.end()) return false;
-    std::string const target = attId->toString();
-    for (auto const& allowed : it->second) {
-        if (allowed == target) return true;
-    }
-    return false;
+    std::string const typeStr(attachmentTypeToName(attType));
+    CompoundTag const*     tag  = gun.mUserData.get();
+    ::tacz::gun::NbtReader read = [tag](std::vector<std::string> const& path, std::string const& key, int mode) {
+        return tacz::nbt::readNbt(tag, path, key, mode);
+    };
+    return ::tacz::gun::allowAttachment(
+        s->gunId.toString(),
+        attId->toString(),
+        typeStr,
+        packs->ruleTags(),
+        &entry->data.allowAttachmentTypes,
+        ::tacz::gun::adapter::makeAdapterAllow(read, packs->ruleTags(), packs->adapterRules())
+    );
 }
 
 bool IGun::hasAttachmentLock(ItemStackBase const& gun) {

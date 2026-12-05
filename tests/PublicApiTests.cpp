@@ -6,8 +6,12 @@
 #include "tacz/api/Macro.h"
 #include "tacz/api/ResourceLocation.h"
 #include "tacz/api/TimelessAPI.h"
+#include "tacz/api/client/gameplay/IClientPlayerGunOperator.h"
 #include "tacz/api/entity/IGunOperator.h"
+#include "tacz/api/entity/ITargetEntity.h"
+#include "tacz/api/entity/KnockBackModifier.h"
 #include "tacz/api/entity/ReloadState.h"
+#include "tacz/api/entity/ShootResult.h"
 #include "tacz/api/event/common/GunDamageSourcePart.h"
 #include "tacz/api/event/common/KubeJSGunEventPoster.h"
 #include "tacz/api/item/FireMode.h"
@@ -18,12 +22,20 @@
 #include "tacz/api/item/IBlock.h"
 #include "tacz/api/item/IGun.h"
 #include "tacz/api/item/attachment/AttachmentType.h"
+#include "tacz/api/item/builder/AmmoBoxItemBuilder.h"
+#include "tacz/api/item/builder/AmmoItemBuilder.h"
+#include "tacz/api/item/builder/AttachmentItemBuilder.h"
+#include "tacz/api/item/builder/BlockItemBuilder.h"
+#include "tacz/api/item/builder/GunItemBuilder.h"
+#include "tacz/api/item/gun/AbstractGunItem.h"
+#include "tacz/api/item/gun/GunItemManager.h"
 #include "tacz/api/item/nbt/AmmoBoxItemDataAccessor.h"
 #include "tacz/api/item/nbt/AmmoItemDataAccessor.h"
 #include "tacz/api/item/nbt/AttachmentItemDataAccessor.h"
 #include "tacz/api/item/nbt/BlockItemDataAccessor.h"
 #include "tacz/api/item/nbt/GunItemDataAccessor.h"
 #include "tacz/api/item/nbt/ItemDataAccessor.h"
+#include "tacz/api/resource/ResourceManager.h"
 
 TEST_CASE("Public API ResourceLocation parsing and defaults") {
     using tacz::api::DefaultAssets;
@@ -98,4 +110,60 @@ TEST_CASE("Public API NBT tag constants and IGunOperator null handle") {
     auto op = tacz::api::entity::IGunOperator::fromLivingEntity(nullptr);
     CHECK_FALSE(op.valid());
     CHECK(op.getActor() == nullptr);
+
+    auto kb = tacz::api::entity::KnockBackModifier::fromLivingEntity(nullptr);
+    CHECK_FALSE(kb.valid());
+    CHECK(kb.getActor() == nullptr);
+
+    auto cliOp = tacz::api::client::gameplay::IClientPlayerGunOperator::fromLocalPlayer(nullptr);
+    CHECK_FALSE(cliOp.valid());
+    CHECK(cliOp.getPlayer() == nullptr);
+}
+
+TEST_CASE("Public API Phase 2 ShootResult, builders, and stubs") {
+    using tacz::api::ResourceLocation;
+    using tacz::api::entity::ShootResult;
+    using tacz::api::item::FireMode;
+    using tacz::api::item::AttachmentType;
+    using namespace tacz::api::item::builder;
+    using tacz::api::item::gun::GunItemManager;
+
+    CHECK(static_cast<int32_t>(ShootResult::SUCCESS) == 0);
+    CHECK(static_cast<int32_t>(ShootResult::OVERHEATED) == 15);
+
+    // Fluent builder chaining compiles cleanly without requiring native ItemStack definition.
+    auto gunBuilder = GunItemBuilder::create()
+        .setId(ResourceLocation{"tacz", "ak47"})
+        .setCount(1)
+        .setAmmoCount(30)
+        .setFireMode(FireMode::AUTO)
+        .setAmmoInBarrel(true)
+        .putAttachment(AttachmentType::SCOPE, ResourceLocation{"tacz", "scope_acog_ta31"})
+        .setHeatData(false);
+    (void)gunBuilder;
+
+    auto ammoBuilder = AmmoItemBuilder::create()
+        .setId(ResourceLocation{"tacz", "762x39"})
+        .setCount(60);
+    (void)ammoBuilder;
+
+    auto attBuilder = AttachmentItemBuilder::create()
+        .setId(ResourceLocation{"tacz", "scope_acog_ta31"})
+        .setCount(1);
+    (void)attBuilder;
+
+    auto boxBuilder = AmmoBoxItemBuilder::create()
+        .setAmmoId(ResourceLocation{"tacz", "762x39"})
+        .setAmmoCount(120)
+        .setAmmoLevel(1);
+    (void)boxBuilder;
+
+    auto blkBuilder = BlockItemBuilder::create()
+        .setId(ResourceLocation{"tacz", "gun_smith_table"})
+        .setCount(1);
+    (void)blkBuilder;
+
+    CHECK(GunItemManager::isRegisteredGunItemType("modern_kinetic"));
+    CHECK_FALSE(GunItemManager::isRegisteredGunItemType("unknown_type"));
+    CHECK(GunItemManager::getBedrockItemId("modern_kinetic") == "tacz:modern_kinetic_gun");
 }

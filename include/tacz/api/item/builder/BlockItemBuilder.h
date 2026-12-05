@@ -1,0 +1,35 @@
+#pragma once
+
+#include <algorithm>
+
+#include "tacz/api/Macro.h"
+#include "tacz/api/ResourceLocation.h"
+
+class ItemStack;
+
+namespace tacz::api::item::builder {
+
+// Mirrors com.tacz.guns.api.item.builder.BlockItemBuilder.
+class BlockItemBuilder {
+    int              mCount = 1;
+    ResourceLocation mBlockId;
+
+    BlockItemBuilder() = default;
+
+public:
+    [[nodiscard]] static BlockItemBuilder create() { return BlockItemBuilder{}; }
+
+    BlockItemBuilder& setCount(int count) {
+        mCount = (std::max)(count, 1);
+        return *this;
+    }
+
+    BlockItemBuilder& setId(ResourceLocation id) {
+        mBlockId = std::move(id);
+        return *this;
+    }
+
+    TACZ_NDAPI ItemStack build() const;
+};
+
+} // namespace tacz::api::item::builder

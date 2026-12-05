@@ -4,6 +4,7 @@
 #include <optional>
 
 #include "gun/SyncedShooterData.h"
+#include "tacz/api/entity/ShootResult.h"
 
 class Actor;
 
@@ -30,5 +31,23 @@ void setShootCooldownCheck(bool enabled, bool persist = true);
 bool shootCooldownCheck();
 // Thread-safe read-only snapshot of an actor's synchronized shooter state (for IGunOperator).
 std::optional<gun::sync::Snapshot> syncedSnapshot(Actor const& actor);
+
+// Server-side operator actions for tacz::api::entity::IGunOperator.
+void                          apiInitialData(Actor& actor);
+void                          apiDraw(Actor& actor);
+void                          apiBolt(Actor& actor);
+void                          apiReload(Actor& actor);
+void                          apiUnloadAmmo(Actor& actor);
+void                          apiCancelReload(Actor& actor);
+void                          apiFireSelect(Actor& actor);
+void                          apiZoom(Actor& actor);
+void                          apiMelee(Actor& actor);
+api::entity::ShootResult      apiShoot(Actor& actor, int64_t timestamp);
+bool                          apiNeedCheckAmmo(Actor const& actor);
+bool                          apiConsumesAmmoOrNot(Actor const& actor);
+bool                          apiGetProcessedSprintStatus(Actor const& actor, bool sprint);
+void                          apiAim(Actor& actor, bool isAim);
+void                          apiCrawl(Actor& actor, bool isCrawl);
+bool                          apiNextBulletIsTracer(Actor& actor, int tracerCountInterval);
 
 } // namespace tacz::server::shooter

@@ -4,15 +4,15 @@
 
 #include "tacz/api/Macro.h"
 #include "tacz/api/entity/ReloadState.h"
+#include "tacz/api/entity/ShootResult.h"
 
 class Actor;
 
 namespace tacz::api::entity {
 
 // Mirrors com.tacz.guns.api.entity.IGunOperator.
-// Phase 1 exposes all synchronized read-only state queries (getSyn*) for any entity
-// (local player, remote players on client, and server-side players/shooters).
-// Phase 2 will add mutating operations (draw, reload, bolt, shoot, melee, etc.).
+// Provides synchronized read-only state queries (getSyn*) on both client and server,
+// plus server-authoritative weapon actions (draw, reload, bolt, shoot, melee, aim, crawl, etc.).
 class IGunOperator {
     Actor* mActor = nullptr;
 
@@ -38,6 +38,24 @@ public:
     TACZ_NDAPI float       getSynAimingProgress() const;
     TACZ_NDAPI bool        getSynIsAiming() const;
     TACZ_NDAPI float       getSynSprintTime() const;
+
+    TACZ_API void        initialData() const;
+    TACZ_API void        draw() const;
+    TACZ_API void        bolt() const;
+    TACZ_API void        reload() const;
+    TACZ_API void        unloadAmmo() const;
+    TACZ_API void        cancelReload() const;
+    TACZ_API void        fireSelect() const;
+    TACZ_API void        zoom() const;
+    TACZ_API void        melee() const;
+    TACZ_API ShootResult shoot(float pitch, float yaw) const;
+    TACZ_API ShootResult shoot(float pitch, float yaw, int64_t timestamp) const;
+    TACZ_NDAPI bool      needCheckAmmo() const;
+    TACZ_NDAPI bool      consumesAmmoOrNot() const;
+    TACZ_NDAPI bool      getProcessedSprintStatus(bool sprint) const;
+    TACZ_API void        aim(bool isAim) const;
+    TACZ_API void        crawl(bool isCrawl) const;
+    TACZ_API bool        nextBulletIsTracer(int tracerCountInterval) const;
 };
 
 } // namespace tacz::api::entity

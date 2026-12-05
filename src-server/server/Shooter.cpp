@@ -1925,4 +1925,174 @@ std::optional<gun::sync::Snapshot> syncedSnapshot(Actor const& actor) {
     return it->second;
 }
 
+namespace {
+api::entity::ShootResult mapRefusalToShootResult(char const* refused) {
+    if (!refused) return api::entity::ShootResult::SUCCESS;
+    std::string_view const r{refused};
+    if (r.find("cooldown") != std::string_view::npos || r.find("rate") != std::string_view::npos)
+        return api::entity::ShootResult::COOL_DOWN;
+    if (r.find("ammo") != std::string_view::npos || r.find("empty") != std::string_view::npos)
+        return api::entity::ShootResult::NO_AMMO;
+    if (r.find("not a gun") != std::string_view::npos || r.find("no gun") != std::string_view::npos)
+        return api::entity::ShootResult::NOT_GUN;
+    if (r.find("unknown gun") != std::string_view::npos)
+        return api::entity::ShootResult::ID_NOT_EXIST;
+    if (r.find("bolt") != std::string_view::npos)
+        return api::entity::ShootResult::NEED_BOLT;
+    if (r.find("reload") != std::string_view::npos)
+        return api::entity::ShootResult::IS_RELOADING;
+    if (r.find("draw") != std::string_view::npos)
+        return api::entity::ShootResult::IS_DRAWING;
+    if (r.find("melee") != std::string_view::npos)
+        return api::entity::ShootResult::IS_MELEE;
+    if (r.find("sprint") != std::string_view::npos)
+        return api::entity::ShootResult::IS_SPRINTING;
+    if (r.find("network") != std::string_view::npos || r.find("timestamp") != std::string_view::npos)
+        return api::entity::ShootResult::NETWORK_FAIL;
+    if (r.find("cancel") != std::string_view::npos)
+        return api::entity::ShootResult::FORGE_EVENT_CANCEL;
+    if (r.find("heat") != std::string_view::npos)
+        return api::entity::ShootResult::OVERHEATED;
+    return api::entity::ShootResult::UNKNOWN_FAIL;
+}
+} // namespace
+
+void apiInitialData(Actor& actor) {
+    if (!actor.isPlayer()) return;
+    auto& player = static_cast<Player&>(actor);
+    std::lock_guard lock(mutex);
+    auto const id = player.getOrCreateUniqueID().rawID;
+    states.erase(id);
+    observeSelection(player, stateOf(player));
+}
+
+void apiDraw(Actor& actor) {
+    if (!actor.isPlayer()) return;
+    auto& player = static_cast<Player&>(actor);
+    std::lock_guard lock(mutex);
+    observeSelection(player, stateOf(player));
+}
+
+void apiBolt(Actor& actor) {
+    if (!actor.isPlayer()) return;
+    (void)handleBolt(static_cast<Player&>(actor));
+}
+
+void apiReload(Actor& actor) {
+    if (!actor.isPlayer()) return;
+    (void)handleReload(static_cast<Player&>(actor));
+}
+
+void apiUnloadAmmo(Actor& actor) {
+    if (!actor.isPlayer()) return;
+    auto& player = static_cast<Player&>(actor);
+    auto  item   = nbt::readGun(player.getSelectedItem());
+    if (!item) return;
+    gun::unload::Request req{};
+    req.scope = 0;
+    req.sequence = 0;
+    req.slot = player.getSelectedItemSlot();
+    req.gunId = item->gunId.toString();
+    handleUnload(player, req);
+}
+
+void apiCancelReload(Actor& actor) {
+    if (!actor.isPlayer()) return;
+    handleCancelReload(static_cast<Player&>(actor));
+}
+
+void apiFireSelect(Actor& actor) {
+    if (!actor.isPlayer()) return;
+    auto& player = static_cast<Player&>(actor);
+    auto  item   = nbt::readGun(player.getSelectedItem());
+    if (!item) return;
+    auto const* entry = gunEntry(item->gunId);
+    if (!entry) return;
+    std::lock_guard lock(mutex);
+    auto& s = stateOf(player);
+    observeSelection(player, s);
+    if (drawing(s, *entry) || gun::isReloading(s.reloadState)) return;
+    {
+        ItemStack const& selectStack = player.getSelectedItem();
+        api::event::common::GunFireSelectEvent selectEvent{player, selectStack, api::LogicalSide::SERVER};
+        ll::event::EventBus::getInstance().publish(selectEvent);
+        if (selectEvent.isCancelled()) return;
+    }
+    item->fireMode = gun::nextFireMode(entry->data.fireModes, item->fireMode);
+    s.charge.clear();
+    nbt::writeSelectedGun(player, *item);
+}
+
+void apiZoom(Actor& actor) {
+    if (!actor.isPlayer()) return;
+    auto& player = static_cast<Player&>(actor);
+    if (!player.isAlive() || player.isDead() || player.isSpectator()) return;
+    int zoomNumber = 0;
+    (void)nbt::cycleSelectedScopeZoom(player, zoomNumber);
+}
+
+void apiMelee(Actor& actor) {
+    if (!actor.isPlayer()) return;
+    auto& player = static_cast<Player&>(actor);
+    auto  item   = nbt::readGun(player.getSelectedItem());
+    if (!item) return;
+    gun::melee::Request req{};
+    req.slot  = player.getSelectedItemSlot();
+    req.gunId = item->gunId.toString();
+    handleMelee(player, req);
+}
+
+api::entity::ShootResult apiShoot(Actor& actor, int64_t timestamp) {
+    if (!actor.isPlayer()) return api::entity::ShootResult::UNKNOWN_FAIL;
+    auto& player = static_cast<Player&>(actor);
+    int64_t const ts = timestamp >= 0 ? timestamp : serverNowMs();
+    return mapRefusalToShootResult(handleShoot(player, ts, 0));
+}
+
+bool apiNeedCheckAmmo(Actor const& actor) {
+    if (!actor.isPlayer()) return false;
+    return !static_cast<Player const&>(actor).isCreative();
+}
+
+bool apiConsumesAmmoOrNot(Actor const& actor) {
+    if (!actor.isPlayer()) return false;
+    return !static_cast<Player const&>(actor).isCreative();
+}
+
+bool apiGetProcessedSprintStatus(Actor const& actor, bool sprint) {
+    if (!sprint) return false;
+    if (auto s = syncedSnapshot(actor)) {
+        if (s->isAiming()) return false;
+        if (gun::isReloading(s->reload().type)) return false;
+    }
+    return true;
+}
+
+void apiAim(Actor& actor, bool isAim) {
+    if (!actor.isPlayer()) return;
+    auto& player = static_cast<Player&>(actor);
+    std::lock_guard lock(mutex);
+    auto& s = stateOf(player);
+    observeSelection(player, s);
+    s.isAiming = isAim;
+    if (!isAim) s.aimingProgress = 0.0f;
+    applySprintPolicy(player, s);
+}
+
+void apiCrawl(Actor& actor, bool isCrawl) {
+    (void)actor;
+    (void)isCrawl;
+    // Server crawl state is driven by client CrawlIntentPacket and PlayerBoundingBoxStateUpdateSystem.
+}
+
+bool apiNextBulletIsTracer(Actor& actor, int tracerCountInterval) {
+    if (tracerCountInterval <= 0) return false;
+    static std::mutex tracerMutex;
+    static std::unordered_map<int64_t, uint64_t> tracerCounts;
+    auto const id = actor.getOrCreateUniqueID().rawID;
+    std::lock_guard lock(tracerMutex);
+    auto const n = ++tracerCounts[id];
+    return (n % static_cast<uint64_t>(tracerCountInterval)) == 0;
+}
+
 } // namespace tacz::server::shooter
