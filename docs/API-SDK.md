@@ -225,6 +225,10 @@ if (res == tacz::api::entity::ShootResult::NO_AMMO) {
 - `shoot(pitch, yaw[, timestamp])`：子弹按传入的 pitch/yaw（度）发射，替代玩家视角；省略时间戳时取该射手时钟下的当前时间（同 Java `nowMillis - baseTimestamp`）。
 - `crawl(isCrawl)`：同 Java `LivingEntityCrawl`，满足趴下条件时立即趴下，之后每 tick 照常复查。
 - `nextBulletIsTracer(interval)`：与子弹共用同一个按实体计数的 `shootCount`，每次调用都计数；`interval` 为 -1 时始终返回 false。
+- `draw()` 每次都重新初始化并发布 `GunDrawEvent`（即使手持物品没变）；`initialData()` 只重置动作状态，保留时钟偏移与拔枪计时。
+- `aim(true)` 在枪包设置 `force_aim_exit_on_reload/bolt` 且正在换弹/拉栓时无效；`aim(false)` 不清零进度，由 tick 渐出。
+- `fireSelect()` 不再被拔枪/换弹拦截，由事件决定；`consumesAmmoOrNot()` 计入创造模式消耗弹药配置；`getProcessedSprintStatus` 在换弹收尾阶段允许冲刺。
+- 创造模式下弹匣已满也可以换弹（API 与 R 键均如此，同 Java）。
 - `shoot` 返回值与 Java `LivingEntityShoot` 一致（`IS_BOLTING`、`OVERHEATED`、`FORGE_EVENT_CANCEL` 等）；玩家已死亡或蓄力不足时为 `UNKNOWN_FAIL`。
 - `unloadAmmo()` / `melee()`：与 Java 一样直接在服务端执行，不经过客户端请求的防重放序号，也不回发结果包。
 - 事件监听器中可以同步回调 `IGunOperator`（例如在 `GunShootEvent` 里调用 `reload()`），不会死锁；命中事件中开火产生的子弹从下一 tick 开始运动。
@@ -250,6 +254,9 @@ cli.inspect();
 - `AmmoItemBuilder`、`AttachmentItemBuilder`、`AmmoBoxItemBuilder`、`BlockItemBuilder`
 - NBT 键名与 Java 一致：`DummyAmmo`、`MaxDummyAmmo`、`HeatAmount`（`GUN_OVERHEAT_TAG`）、`OverHeated`（`GUN_OVERHEAT_LOCK_TAG`）、`GunLevelExp`；旧名 `GUN_DUMMY_AMMO_AMOUNT` 等保留为别名。
 - `IGun::getBuiltInAttachmentId` 返回枪包内置配件的 `display` 配件，没有时为空。
+- `IGun::getRPM` 同 Java：只看枪本身与开火模式（不计配件），有热量数据时乘以截断为整数的热量系数，找不到枪时返回 300；`hasHeatData` 看 NBT 是否有 `HeatAmount`；`reduceCurrentAmmoCount` 对背包供弹枪不扣弹。
+- `DefaultAssets`：默认配件/配件皮肤改为 `tacz:sight_sro_dot` / `tacz:sight_sro_dot_blue`（与 Java 一致，**旧值为 `tacz:empty`**），新增 `emptyAttachmentSkinId`；`GunTabType` 新增 `DMR`；`fireModeFromName` 大小写不敏感。
+- `AmmoItemBuilder` / `AttachmentItemBuilder` / `BlockItemBuilder` 不设 id 时默认 `tacz:762x39` / `tacz:sight_sro_dot` / `tacz:gun_smith_table`。
 
 ### 5.4 `KnockBackModifier`、`ITargetEntity` 与 `ResourceManager`
 

@@ -513,13 +513,14 @@ void reload(HeldGun const& gun) {
     if (data.reload.type == pack::FeedType::Inventory) return;
     if (stateLocked()) return; // LocalPlayerReload.java:70-80, not local cooldown/presentation
     if (lastShot && nowMs() - *lastShot < 100) return;
-    // canReload: not full and, outside creative, carrying the ammo.
+    // LocalPlayerReload: needCheckAmmo() && !canReload -> creative skips canReload entirely (full magazine too).
     auto client = ll::service::getClientInstance();
     auto* player = client ? client->getLocalPlayer() : nullptr;
     if (!player) return;
-    if (gun.state.ammo >= nbt::maxAmmoCount(gun.state,data)) return;
-    bool creative = player->isCreative();
-    if (!creative && !data.reload.infinite && nbt::gunReserve(*player, gun.state, data, true) <= 0) return;
+    if (!player->isCreative()) {
+        if (gun.state.ammo >= nbt::maxAmmoCount(gun.state,data)) return;
+        if (!data.reload.infinite && nbt::gunReserve(*player, gun.state, data, true) <= 0) return;
+    }
 
     acquireStateLock(gun::LockCondition::Reload);
     clearChargeView();

@@ -13,10 +13,20 @@ enum class FireMode : uint8_t {
     BURST   = 3,
 };
 
+// FireMode.fromName: case-insensitive (Locale.ENGLISH upper case).
 [[nodiscard]] inline constexpr FireMode fireModeFromName(std::string_view name) noexcept {
-    if (name == "AUTO" || name == "auto") return FireMode::AUTO;
-    if (name == "SEMI" || name == "semi") return FireMode::SEMI;
-    if (name == "BURST" || name == "burst") return FireMode::BURST;
+    auto is = [name](std::string_view upper) {
+        if (name.size() != upper.size()) return false;
+        for (size_t i = 0; i < name.size(); ++i) {
+            char ch = name[i];
+            if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+            if (ch != upper[i]) return false;
+        }
+        return true;
+    };
+    if (is("AUTO")) return FireMode::AUTO;
+    if (is("SEMI")) return FireMode::SEMI;
+    if (is("BURST")) return FireMode::BURST;
     return FireMode::UNKNOWN;
 }
 

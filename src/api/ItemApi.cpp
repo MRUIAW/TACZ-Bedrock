@@ -25,6 +25,7 @@
 #include "mc/world/item/ItemStackBase.h"
 
 #include "gun/AttachmentRules.h"
+#include "gun/GunStats.h"
 #include "gun/SlotAdapters.h"
 #include "mod/TaczMod.h"
 #include "nbt/AmmoBoxItem.h"
@@ -144,8 +145,9 @@ void IGun::setCurrentAmmoCount(ItemStackBase& gun, int ammoCount) {
 
 void IGun::reduceCurrentAmmoCount(ItemStackBase& gun) {
     if (gun.isNull()) return;
-    int cur = getCurrentAmmoCount(gun);
-    if (cur > 0) setCurrentAmmoCount(gun, cur - 1);
+    // GunItemDataAccessor.reduceCurrentAmmoCount: inventory-fed guns keep no AmmoCount.
+    if (useInventoryAmmo(gun)) return;
+    setCurrentAmmoCount(gun, getCurrentAmmoCount(gun) - 1);
 }
 
 bool IGun::hasBulletInBarrel(ItemStackBase const& gun) {
@@ -269,14 +271,24 @@ bool IGun::useInventoryAmmo(ItemStackBase const& gun) {
     return entry && entry->data.reload.type == pack::FeedType::Inventory;
 }
 
+// AbstractGunItem.getRPM: the gun's own RPM for its fire mode (no attachments); with heat data the
+// lerped heat modifier is truncated to int before multiplying, exactly as Java's `rpm *= (int) lerpRPM`.
 int IGun::getRPM(ItemStackBase const& gun) {
     auto s = tacz::nbt::readGun(gun);
-    if (!s) return 0;
+    if (!s) return 300;
     auto packs = TaczMod::getInstance().gunPacksSnapshot();
-    if (!packs) return 0;
+    if (!packs) return 300;
     auto const* entry = packs->gun(s->gunId);
-    if (!entry) return 0;
-    return pack::attachmentRpm(*packs, entry->data, s->attachments, s->fireMode);
+    if (!entry) return 300;
+    int rpm = ::tacz::gun::roundsPerMinute(entry->data, s->fireMode);
+    if (hasHeatData(gun)) {
+        float const lerp = entry->data.heat
+            ? entry->data.heat->minRpmMod + getHeatAmount(gun) / entry->data.heat->max
+                * (entry->data.heat->maxRpmMod - entry->data.heat->minRpmMod)
+            : 1.f;
+        rpm *= static_cast<int>(lerp);
+    }
+    return rpm;
 }
 
 bool IGun::isCanCrawl(ItemStackBase const& gun) {
@@ -288,13 +300,10 @@ bool IGun::isCanCrawl(ItemStackBase const& gun) {
     return entry && entry->data.canCrawl;
 }
 
+// GunItemDataAccessor.hasHeatData: whether the item NBT carries HeatAmount.
 bool IGun::hasHeatData(ItemStackBase const& gun) {
-    auto s = tacz::nbt::readGun(gun);
-    if (!s) return false;
-    auto packs = TaczMod::getInstance().gunPacksSnapshot();
-    if (!packs) return false;
-    auto const* entry = packs->gun(s->gunId);
-    return entry && entry->data.heat.has_value();
+    if (gun.isNull() || !gun.mUserData) return false;
+    return gun.mUserData->contains(nbt::GunItemDataAccessor::GUN_OVERHEAT_TAG, Tag::Float);
 }
 
 float IGun::getHeatAmount(ItemStackBase const& gun) {

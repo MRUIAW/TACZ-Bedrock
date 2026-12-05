@@ -1116,12 +1116,14 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
     return nullptr;
 }
 
-// AbstractGunItem.canReload: not full, and (outside creative) ammo in the inventory.
+// LivingEntityReload: needCheckAmmo() && !AbstractGunItem.canReload. Creative players skip canReload
+// entirely, so they may reload a full magazine as in Java.
 bool canReload(Player& player, nbt::GunItemState const& item, pack::GunEntry const& entry) {
     auto const& data = entry.data;
-    if (item.ammo >= nbt::maxAmmoCount(item,data)) return false;
     if (data.reload.type == pack::FeedType::Inventory) return false;
-    if (player.isCreative() || data.reload.infinite) return true;
+    if (player.isCreative()) return true;
+    if (item.ammo >= nbt::maxAmmoCount(item,data)) return false;
+    if (data.reload.infinite) return true;
     return nbt::gunReserve(player, item, data, true) > 0;
 }
 
@@ -1978,21 +1980,38 @@ void apiInitialData(Actor& actor) {
     if (!actor.isPlayer()) return;
     auto& player = static_cast<Player&>(actor);
     std::lock_guard lock(mutex);
-    // ShooterDataHolder.initialData: reset in place (callers up the stack may hold this state);
-    // the connection-lifetime replay ledger and sprint owner identity survive.
+    // ShooterDataHolder.initialData resets only the action fields; draw timing, the client clock offset
+    // and replay ledgers are kept. Then setCurrentGunItem(main hand).
     auto& s = stateOf(player);
-    ShooterState fresh;
-    fresh.meleeLedger = s.meleeLedger;
-    fresh.sprintOwner = s.sprintOwner;
-    s = std::move(fresh);
     observeSelection(player, s);
+    stopReload(player, s, "initial data");
+    s.lastShot.reset();
+    s.previousShot = -1;
+    s.melee = {};
+    s.isAiming = false;
+    s.aimingProgress = 0;
+    s.sprintTimestamp.reset();
+    s.sprintTimeS = 0;
+    s.boltTimestamp = -1;
+    s.isBolting = false;
+    s.charge.clear();
+    s.chargeActive = false;
+    s.heatTimestamp = boltNowMs();
+    bullet::resetTracer(player);
+    ++s.selectionGeneration;
+    gunLogic().cancelShots(keyOf(player));
+    gunLogic().clearScriptData(keyOf(player));
+    applySprintPolicy(player, s);
 }
 
 void apiDraw(Actor& actor) {
     if (!actor.isPlayer()) return;
     auto& player = static_cast<Player&>(actor);
     std::lock_guard lock(mutex);
-    observeSelection(player, stateOf(player));
+    // LivingEntityDrawGun.draw always re-initialises and posts GunDrawEvent, even for the same item.
+    auto& s = stateOf(player);
+    s.selection = {std::nullopt, -2};
+    observeSelection(player, s);
 }
 
 void apiBolt(Actor& actor) {
@@ -2033,7 +2052,7 @@ void apiFireSelect(Actor& actor) {
     std::lock_guard lock(mutex);
     auto& s = stateOf(player);
     observeSelection(player, s);
-    if (drawing(s, *entry) || gun::isReloading(s.reloadState)) return;
+    // LivingEntityFireSelect.fireSelect: no draw/reload gate, the event decides.
     {
         ItemStack const& selectStack = player.getSelectedItem();
         api::event::common::GunFireSelectEvent selectEvent{player, selectStack, api::LogicalSide::SERVER};
@@ -2072,20 +2091,22 @@ api::entity::ShootResult apiShoot(Actor& actor, float pitch, float yaw, int64_t 
 }
 
 bool apiNeedCheckAmmo(Actor const& actor) {
-    if (!actor.isPlayer()) return false;
+    if (!actor.isPlayer()) return true; // LivingEntityAmmoCheck.needCheckAmmo
     return !static_cast<Player const&>(actor).isCreative();
 }
 
 bool apiConsumesAmmoOrNot(Actor const& actor) {
-    if (!actor.isPlayer()) return false;
-    return !static_cast<Player const&>(actor).isCreative();
+    // LivingEntityAmmoCheck.consumesAmmoOrNot
+    if (!actor.isPlayer()) return true;
+    return !static_cast<Player const&>(actor).isCreative() || config::serverConfig().creativePlayerConsumeAmmo;
 }
 
 bool apiGetProcessedSprintStatus(Actor const& actor, bool sprint) {
     if (!sprint) return false;
     if (auto s = syncedSnapshot(actor)) {
         if (s->isAiming()) return false;
-        if (gun::isReloading(s->reload().type)) return false;
+        auto const type = s->reload().type; // LivingEntitySprint: reload finishing may sprint
+        if (gun::isReloading(type) && !gun::isReloadFinishing(type)) return false;
     }
     return true;
 }
@@ -2096,8 +2117,15 @@ void apiAim(Actor& actor, bool isAim) {
     std::lock_guard lock(mutex);
     auto& s = stateOf(player);
     observeSelection(player, s);
-    s.isAiming = isAim;
-    if (!isAim) s.aimingProgress = 0.0f;
+    // LivingEntityAim.aim: forceAimExitOnReload/Bolt block aiming; progress then eases out in tickAim.
+    bool blocked = false;
+    if (auto item = nbt::readGun(player.getSelectedItem()); item && isAim) {
+        if (auto const* entry = gunEntry(item->gunId)) {
+            blocked = (entry->data.forceAimExitOnReload && gun::isReloading(s.reloadState))
+                || (entry->data.forceAimExitOnBolt && s.isBolting);
+        }
+    }
+    s.isAiming = isAim && !blocked;
     applySprintPolicy(player, s);
 }
 

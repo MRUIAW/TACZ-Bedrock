@@ -14,6 +14,7 @@ enum class GunTabType : uint8_t {
     SMG     = 4,
     RPG     = 5,
     MG      = 6,
+    DMR     = 7,
 };
 
 [[nodiscard]] inline constexpr std::string_view gunTabTypeToName(GunTabType type) noexcept {
@@ -32,6 +33,8 @@ enum class GunTabType : uint8_t {
         return "rpg";
     case GunTabType::MG:
         return "mg";
+    case GunTabType::DMR:
+        return "dmr";
     }
     return "rifle";
 }

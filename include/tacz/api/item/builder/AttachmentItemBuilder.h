@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "tacz/api/Macro.h"
+#include "tacz/api/DefaultAssets.h"
 #include "tacz/api/ResourceLocation.h"
 
 class ItemStack;
@@ -12,7 +13,7 @@ namespace tacz::api::item::builder {
 // Mirrors com.tacz.guns.api.item.builder.AttachmentItemBuilder.
 class AttachmentItemBuilder {
     int              mCount = 1;
-    ResourceLocation mAttachmentId;
+    ResourceLocation mAttachmentId = DefaultAssets::defaultAttachmentId();
 
     AttachmentItemBuilder() = default;
 
