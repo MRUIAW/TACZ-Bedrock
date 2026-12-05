@@ -38,7 +38,11 @@ bool nativeSprintIntent(LocalPlayer& player);
 void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::ResourceId> gun,
     pack::GunData const* data, pack::GunDisplay const* display, bool selectionChanged, bool allowed, bool stopSprint,
     bool blockAim = false);
+void replayFrame(IClientInstance& client, LocalPlayer& player, std::optional<pack::ResourceId> gun,
+    pack::GunData const* data, pack::GunDisplay const* display, float progress, bool aiming,
+    gun::InstalledAttachments const& attachments, int scopeZoomNumber);
 void tick(); // real client tick; no render-frame-dependent progression
+float tickProgress() noexcept; // exact tick-boundary ADS progress (0..1)
 Snapshot snapshot(); // mutex-protected, rejected automatically outside the matching world
 std::optional<float> worldRenderFov(); // read-only last result of the existing variable-FOV hook
 } // namespace tacz::client::aim

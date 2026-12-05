@@ -27,6 +27,7 @@
 #include "mc/deps/nbt/FloatTag.h"
 #include "mc/deps/nbt/IntTag.h"
 #include "mc/deps/nbt/StringTag.h"
+#include "mc/network/packet/TextPacket.h"
 #include "mc/server/commands/CommandOrigin.h"
 #include "mc/server/commands/CommandOutput.h"
 #include "mc/server/commands/CommandOutputParameter.h"
@@ -479,16 +480,16 @@ void registerCommands(CommandRegistry const* target = nullptr) {
             }
             nbt::onPackReload();
             shooter::onPackReload();
-            auto const seq = reloadSequence.fetch_add(1, std::memory_order_relaxed) + 1;
+            auto const seq    = reloadSequence.fetch_add(1, std::memory_order_relaxed) + 1;
+            Player*    sender = originPlayer(origin);
 #ifdef TACZ_CLIENT
             client::reload::markLocalSequence(seq);
             client::reload::onPackReload();
 #endif
-            if (auto level = ll::service::getLevel()) {
-                level->forEachPlayer([seq](Player& target) {
-                    net::ReloadGunPacksPacket{seq}.sendTo(target);
-                    return true;
-                });
+            // Only notify the executing player's own client (matching Java's per-side reload;
+            // other players' local gun packs are not disrupted when they didn't run /tacz reload).
+            if (sender) {
+                net::ReloadGunPacksPacket{seq}.sendTo(*sender);
             }
             auto const elapsedMs = static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() - start
@@ -502,7 +503,22 @@ void registerCommands(CommandRegistry const* target = nullptr) {
                 packs->ammos().size(),
                 packs->attachments().size()
             );
-            emitCommandKeyWithArg(origin, output, "commands.tacz.reload.success", fmt::format("{:.3f}", elapsedMs));
+            std::string const elapsedStr = fmt::format("{:.3f}", elapsedMs);
+            if (sender) {
+                // Match Java ReloadCommand: sendSystemMessage directly to the caller only,
+                // without broadcasting command feedback to other operators.
+                TextPacket pkt{};
+                pkt.mBody = TextPacketPayload::MessageAndParams(
+                    TextPacketType::Translate,
+                    "commands.tacz.reload.success",
+                    {elapsedStr}
+                );
+                pkt.mLocalize = true;
+                pkt.sendTo(*sender);
+                output.mSuccessCount = 1;
+            } else {
+                emitCommandKeyWithArg(origin, output, "commands.tacz.reload.success", elapsedStr);
+            }
         });
 
     command.overload<ConfigStateParams>().text("config").text("defaultTableLimit").required("state")

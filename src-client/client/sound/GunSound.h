@@ -19,6 +19,10 @@ using Category = tacz::sound::Category;
 // temporaryBase is only reload/inspect/bolt/draw/put-away, never keyframes.
 bool play(pack::ResourceId const& soundId, float volume = 1.0f, float pitch = 1.0f, Category category = Category::Default, bool temporaryBase = false);
 
+// Plays a recorded 2D first-person sound during Playback replay without re-recording
+// and without gating on the replay camera entity's isSilent() flag.
+bool playFromReplay(pack::ResourceId const& soundId, float volume = 1.0f, float pitch = 1.0f, Category category = Category::Default, bool temporaryBase = false);
+
 // Plays a 3D positioned sound at world coordinates via SoundSystemBase::loadFromMemory + playAt.
 bool playAt(uint64_t ownerRuntimeId, pack::ResourceId const& soundId, glm::vec3 pos, float volume = 1.0f, float pitch = 1.0f, float maxDistance = 64.0f, Category category = Category::HighFrequency, bool temporaryBase = false);
 

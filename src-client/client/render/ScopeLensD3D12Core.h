@@ -29,6 +29,10 @@ struct WorldDepthFrameInfo {
     float    minValidSceneZ       = 0.0f;
     bool     flipDepthY           = false;
     int      diagBucket           = 0;
+    uint32_t vpX                  = 0;
+    uint32_t vpY                  = 0;
+    uint32_t vpW                  = 0;
+    uint32_t vpH                  = 0;
 };
 
 struct PassResult {

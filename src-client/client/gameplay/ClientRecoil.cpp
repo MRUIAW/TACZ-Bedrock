@@ -1,4 +1,5 @@
 #include "client/gameplay/ClientRecoil.h"
+#include "client/compat/PlaybackCompat.h"
 
 #include <atomic>
 #include <chrono>
@@ -81,7 +82,7 @@ void clear() {
 }
 void shot(pack::GunRecoil const& data, pack::ResourceId const& gun, int64_t triggerTimestamp, bool burstRound) {
     auto world = shooter::worldToken();
-    if (!world || !focused.load()) return;
+    if (!world || !focused.load() || !playback_compat::allowsCameraControl()) return;
     if (cancellation.exchange(false)) clear();
     auto aiming = aim::snapshot();
     if (aiming.world != world || aiming.gun != gun) return; // UI/put-away/nonlocal/stale selection
@@ -121,7 +122,7 @@ void shot(pack::GunRecoil const& data, pack::ResourceId const& gun, int64_t trig
 void update(IClientInstance& client, LocalPlayer& player) {
     auto world = shooter::worldToken();
     if (cancellation.exchange(false)) clear();
-    if (!world || !focused.load()) { clear(); return; }
+    if (!world || !focused.load() || !playback_compat::allowsCameraControl()) { clear(); return; }
     if (!camera.active() && !burstShots) return;
     // The caller has already validated the joined-client identity. Retain no native owner;
     // exact world/client/player and selected gun identities are checked again per frame.

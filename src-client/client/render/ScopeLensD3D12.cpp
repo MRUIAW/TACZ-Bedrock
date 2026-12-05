@@ -1,4 +1,5 @@
 #include "client/render/ScopeLensD3D12.h"
+#include "client/compat/PlaybackCompat.h"
 
 #include <array>
 #include <atomic>
@@ -848,7 +849,7 @@ void installComHooksOnce(void* devicePtr, void* swapChainPtr) {
         presentTgt,
         reinterpret_cast<ll::memory::FuncPtr>(&detourPresent),
         reinterpret_cast<ll::memory::FuncPtr*>(&gOrigPresent),
-        ll::memory::HookPriority::Normal
+        ll::memory::HookPriority::Highest
     );
     int rcPres1 = -1;
     if (present1Tgt && present1Tgt != presentTgt) {
@@ -856,7 +857,7 @@ void installComHooksOnce(void* devicePtr, void* swapChainPtr) {
             present1Tgt,
             reinterpret_cast<ll::memory::FuncPtr>(&detourPresent1),
             reinterpret_cast<ll::memory::FuncPtr*>(&gOrigPresent1),
-            ll::memory::HookPriority::Normal
+            ll::memory::HookPriority::Highest
         );
     }
     int const rcCreateDsv = devCreateDsvTgt
@@ -1685,9 +1686,56 @@ LL_TYPE_INSTANCE_HOOK(
         ? (core::getCurrentBackBufferIndex(this->m_swapChain) % 4u)
         : (this->m_backBufferColorIdx % 4u);
     gLastConsumedBbIdx.store(bbIdx, std::memory_order_relaxed);
-    std::lock_guard lock(gFlipMutex);
+    std::unique_lock lock(gFlipMutex);
     gLastFrameHadLens.store(pending && !pending->slots.empty(), std::memory_order_relaxed);
     if (pending && !pending->slots.empty() && this->m_device && this->m_swapChain) {
+        if (_render) {
+            auto const& res = this->m_resolution.get();
+            uint32_t bestArea = 0;
+            bool     bestIsBb = false;
+            for (int vi = 0; vi < 256; ++vi) {
+                auto const& view = _render->m_view[vi].get();
+                struct RawRect {
+                    uint16_t x, y, w, h;
+                } rect{};
+                std::memcpy(&rect, &view.m_rect.get(), sizeof(rect));
+                if (rect.w < 128 || rect.h < 128) continue;
+                float proj[16]{};
+                std::memcpy(proj, &view.m_proj.get(), sizeof(proj));
+                if (!std::isfinite(proj[5]) || !std::isfinite(proj[10]) || !std::isfinite(proj[14])
+                    || std::abs(proj[15]) >= 1e-4f || std::abs(std::abs(proj[11]) - 1.0f) >= 0.01f
+                    || std::abs(proj[14]) <= 1e-5f) {
+                    continue;
+                }
+                uint16_t fbh = 0;
+                std::memcpy(&fbh, &view.m_fbh.get(), sizeof(fbh));
+                bool const     isBb = (fbh == 0xFFFFu);
+                uint32_t const area = static_cast<uint32_t>(rect.w) * static_cast<uint32_t>(rect.h);
+                if ((isBb && !bestIsBb) || (isBb == bestIsBb && area > bestArea)) {
+                    bestIsBb               = isBb;
+                    bestArea               = area;
+                    capturedWorldDepth.vpX = rect.x;
+                    capturedWorldDepth.vpY = rect.y;
+                    capturedWorldDepth.vpW = rect.w;
+                    capturedWorldDepth.vpH = rect.h;
+                }
+            }
+            if (playback_compat::isReplaying()) {
+                static std::atomic<bool> loggedReplayVp{false};
+                if (!loggedReplayVp.exchange(true, std::memory_order_relaxed)) {
+                    logger().info(
+                        "[scope-lens-d3d12] replay-viewport vp=({},{},{}x{}) res={}x{} isBb={}",
+                        capturedWorldDepth.vpX,
+                        capturedWorldDepth.vpY,
+                        capturedWorldDepth.vpW,
+                        capturedWorldDepth.vpH,
+                        res.width,
+                        res.height,
+                        bestIsBb
+                    );
+                }
+            }
+        }
         capturedWorldDepth.fullAds = pending->fullAds;
         if (gThermalReadbackManual.exchange(false, std::memory_order_acq_rel)) {
             capturedWorldDepth.forceReadback = true;
@@ -1721,6 +1769,10 @@ LL_TYPE_INSTANCE_HOOK(
         }
     } else {
         gPendingByBbIdx[bbIdx].reset();
+    }
+    if (playback_compat::isReplaying() && this->m_swapChain) {
+        lock.unlock();
+        runPendingPass(this->m_swapChain, "BgfxSubmit");
     }
 }
 

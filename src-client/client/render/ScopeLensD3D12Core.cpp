@@ -1610,10 +1610,14 @@ PassResult renderPass(
         pd.startVertex = cursorVert;
         pd.vertexCount = count;
         if (slot.mode == DrawMode::OpticalLens) {
+            float const vpX = (worldDepth.vpW > 0 && worldDepth.vpH > 0) ? static_cast<float>(worldDepth.vpX) : 0.0f;
+            float const vpY = (worldDepth.vpW > 0 && worldDepth.vpH > 0) ? static_cast<float>(worldDepth.vpY) : 0.0f;
+            float const vpW = (worldDepth.vpW > 0 && worldDepth.vpH > 0) ? static_cast<float>(worldDepth.vpW) : static_cast<float>(bbDesc.Width);
+            float const vpH = (worldDepth.vpW > 0 && worldDepth.vpH > 0) ? static_cast<float>(worldDepth.vpH) : static_cast<float>(bbDesc.Height);
             pd.params[0]  = static_cast<float>(bbDesc.Width);
             pd.params[1]  = static_cast<float>(bbDesc.Height);
-            pd.params[2]  = slot.lensCenterU;
-            pd.params[3]  = slot.lensCenterV;
+            pd.params[2]  = (vpX + slot.lensCenterU * vpW) / static_cast<float>(bbDesc.Width);
+            pd.params[3]  = (vpY + slot.lensCenterV * vpH) / static_cast<float>(bbDesc.Height);
             pd.params[4]  = slot.distortion;
             pd.params[5]  = slot.aberration;
             pd.params[6]  = slot.edgeWidth;
@@ -1669,15 +1673,24 @@ PassResult renderPass(
         return out;
     }
 
+    float const vpX = (worldDepth.vpW > 0 && worldDepth.vpH > 0) ? static_cast<float>(worldDepth.vpX) : 0.0f;
+    float const vpY = (worldDepth.vpW > 0 && worldDepth.vpH > 0) ? static_cast<float>(worldDepth.vpY) : 0.0f;
+    float const vpW = (worldDepth.vpW > 0 && worldDepth.vpH > 0) ? static_cast<float>(worldDepth.vpW) : static_cast<float>(bbDesc.Width);
+    float const vpH = (worldDepth.vpW > 0 && worldDepth.vpH > 0) ? static_cast<float>(worldDepth.vpH) : static_cast<float>(bbDesc.Height);
     D3D12_VIEWPORT vp{
-        0.0f,
-        0.0f,
-        static_cast<float>(bbDesc.Width),
-        static_cast<float>(bbDesc.Height),
+        vpX,
+        vpY,
+        vpW,
+        vpH,
         0.0f,
         1.0f
     };
-    D3D12_RECT scissor{0, 0, static_cast<LONG>(bbDesc.Width), static_cast<LONG>(bbDesc.Height)};
+    D3D12_RECT scissor{
+        static_cast<LONG>(vpX),
+        static_cast<LONG>(vpY),
+        static_cast<LONG>(vpX + vpW),
+        static_cast<LONG>(vpY + vpH)
+    };
     D3D12_VERTEX_BUFFER_VIEW vbv{};
     vbv.BufferLocation = frame.vbUpload->GetGPUVirtualAddress();
     vbv.SizeInBytes    = cursorVert * static_cast<uint32_t>(sizeof(model::scope::ScopeLensClipVertex));

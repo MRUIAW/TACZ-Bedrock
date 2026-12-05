@@ -30,6 +30,12 @@ void interruptInspect();
 // Java LocalPlayerMelee: fired at local key accept (before the server reply).
 void meleeStart(gun::melee::Source source,bool stock);
 void fireSelect();
+// Triggers a state machine input directly during Playback replay (without re-recording).
+void replayTrigger(std::string const& input);
+// Drives walk/run/idle movement transitions during Playback replay from recorded FpState.
+void replayMovementTick();
+// Records tick-boundary FpState for Playback on ClientLevelTickEvent (20 Hz).
+void recordPlaybackTick();
 // M3 action acknowledgement hook; M4 owns clip/sound dispatch.
 void meleeAction(bool accepted,gun::melee::Source source,uint64_t sequence);
 void movementTick();

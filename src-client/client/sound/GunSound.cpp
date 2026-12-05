@@ -1,4 +1,5 @@
 #include "client/sound/GunSound.h"
+#include "client/compat/PlaybackCompat.h"
 #include "client/BulletExperiment.h"
 
 #include <algorithm>
@@ -406,31 +407,73 @@ void resolveDisplaySoundParams(
 
 } // namespace
 
-bool play(pack::ResourceId const& soundId, float volume, float pitch, Category category, bool temporaryBase) {
+bool playInternal(
+    pack::ResourceId const& soundId,
+    float                   volume,
+    float                   pitch,
+    Category                category,
+    bool                    temporaryBase,
+    bool                    fromReplay
+) {
+    if (!playback_compat::shouldPlayEffects()) return false;
+    if (!fromReplay && playback_compat::isReplaying()) return false;
     auto world = shooter::worldToken();
     if (!world) return false;
     auto client = ll::service::getClientInstance();
     if (!client || !shooter::ownsClient(&*client)) return false;
     auto player = client->getLocalPlayer();
-    if (!player || player->isSilent()) return false;
+    if (!player || (!fromReplay && player->isSilent())) return false;
     auto data = load(soundId);
     auto engine = client->getSoundEngine();
     if (!data) {
         if (soundId.ns == "minecraft" && !soundId.path.empty()) {
             uint64_t const uh = engine->playUI(soundId.path, volume, pitch);
-            return isValidSoundHandle(uh);
+            bool const ok = isValidSoundHandle(uh);
+            if (ok && !fromReplay && playback_compat::isRecording()) {
+                playback_compat::recordLocalSound(
+                    static_cast<int64_t>(player->getRuntimeID().rawID),
+                    soundId,
+                    volume,
+                    pitch,
+                    category,
+                    temporaryBase
+                );
+            }
+            return ok;
         }
         if (temporaryBase) { std::lock_guard lock(mutex); playback.forgetTemporary(); }
         return false;
     }
-    std::lock_guard lock(mutex);
-    ensureScope(*engine, world, *player);
-    auto name = "tacz_2d/" + soundId.ns + "/" + soundId.path;
-    auto handle = playback.play(trackedOwner->runtimeId, soundId, liveLimit(category), temporaryBase,
-        [&](auto h) { return engine->isPlayingSound(h); }, [&](auto h) { engine->stop(h); }, [&](size_t slot) {
-            return playMemory2D(*engine, Core::Path(name + "#" + std::to_string(slot)), *data, volume, pitch);
-        });
-    return isValidSoundHandle(handle);
+    bool ok = false;
+    {
+        std::lock_guard lock(mutex);
+        ensureScope(*engine, world, *player);
+        auto name = "tacz_2d/" + soundId.ns + "/" + soundId.path;
+        auto handle = playback.play(trackedOwner->runtimeId, soundId, liveLimit(category), temporaryBase,
+            [&](auto h) { return engine->isPlayingSound(h); }, [&](auto h) { engine->stop(h); }, [&](size_t slot) {
+                return playMemory2D(*engine, Core::Path(name + "#" + std::to_string(slot)), *data, volume, pitch);
+            });
+        ok = isValidSoundHandle(handle);
+    }
+    if (ok && !fromReplay && playback_compat::isRecording()) {
+        playback_compat::recordLocalSound(
+            static_cast<int64_t>(player->getRuntimeID().rawID),
+            soundId,
+            volume,
+            pitch,
+            category,
+            temporaryBase
+        );
+    }
+    return ok;
+}
+
+bool play(pack::ResourceId const& soundId, float volume, float pitch, Category category, bool temporaryBase) {
+    return playInternal(soundId, volume, pitch, category, temporaryBase, false);
+}
+
+bool playFromReplay(pack::ResourceId const& soundId, float volume, float pitch, Category category, bool temporaryBase) {
+    return playInternal(soundId, volume, pitch, category, temporaryBase, true);
 }
 
 void configureVoiceChannelLocked(Tracked3DVoice& v, FmodVec const& pos) {
@@ -479,6 +522,7 @@ void bindUnboundVoiceLocked(SoundEngine& engine, Tracked3DVoice& v) {
 
 bool playAt(uint64_t ownerRuntimeId, pack::ResourceId const& soundId, glm::vec3 pos, float volume, float pitch, float maxDistance, Category category, bool temporaryBase) {
     (void)maxDistance;
+    if (!playback_compat::shouldPlayEffects()) return false;
     auto world = shooter::worldToken();
     if (!world || !ownerRuntimeId) return false;
     auto client = ll::service::getClientInstance();

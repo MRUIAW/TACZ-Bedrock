@@ -1,4 +1,5 @@
 #include "client/gameplay/ClientAim.h"
+#include "client/compat/PlaybackCompat.h"
 
 #include <atomic>
 #include <algorithm>
@@ -128,6 +129,7 @@ LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendere
     // Preserve every existing early return and release cameraMutex before observation.
     auto returned = [&]() -> float {
     if (!shooter::worldToken() || !variable) return base;
+    if (!playback_compat::allowsCameraControl() && !playback_compat::isViewingRecordedFirstPerson()) return base;
     auto state = snapshot();
     if (!state.world || !state.gun || state.client != reinterpret_cast<uintptr_t>(&mClientInstance)) return base;
     if (!std::isfinite(base) || base <= 0 || base >= 180) return base;
@@ -166,6 +168,7 @@ LL_TYPE_INSTANCE_HOOK(AimSensitivityHook, ll::memory::HookPriority::Normal, Loca
     // Camera recoil is already in degrees with its own ADS modifier, NOT mouse motion.
     // Scope is tied to this exact player/call and restores automatically on exceptions.
     if (recoil::isApplyingTurn(*this)) { origin(delta); return; }
+    if (!playback_compat::allowsCameraControl()) { origin(delta); return; }
     if (!shooter::worldToken()) { origin(delta); return; }
     auto state = snapshot();
     if (!state.world || state.player != reinterpret_cast<uintptr_t>(this)) { origin(delta); return; }
@@ -480,6 +483,66 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     std::lock_guard lock(publishMutex);
     published = std::move(next);
 }
+void replayFrame(
+    IClientInstance&                 client,
+    LocalPlayer&                     player,
+    std::optional<pack::ResourceId>  gun,
+    pack::GunData const*             data,
+    pack::GunDisplay const*          display,
+    float                            progress,
+    bool                             aiming,
+    gun::InstalledAttachments const& attachments,
+    int                              scopeZoomNumber
+) {
+    Snapshot next;
+    auto const world = shooter::worldToken();
+    if (world && gun && data && display) {
+        auto const   clamped = std::clamp(progress, 0.f, 1.f);
+        double const dtSec   = static_cast<double>(playback_compat::frameDtSeconds());
+        static std::optional<pack::ResourceId> lastReplayGun;
+        if (lastReplayGun != gun) {
+            view.reset();
+            lastReplayGun = gun;
+        }
+        float visual = clamped;
+        if (dtSec > 0.0) {
+            visual = view.update(clamped, dtSec);
+        } else if (playback_compat::isReplayPaused()) {
+            view.reset();
+            visual = clamped;
+        } else {
+            // previewPartialTick() briefly clamped at 1.0 before the next tick;
+            // hold the filtered pose instead of hard-resetting and snapping backward.
+            visual = view.update(clamped, 0.0);
+        }
+        auto const& packs = TaczMod::getInstance().gunPacks();
+        auto const scope = gun::scopeView(
+            pack::installedScope(packs, *data, attachments),
+            display->ironZoom,
+            display->zoomModelFov,
+            scopeZoomNumber
+        );
+        next = {
+            world,
+            reinterpret_cast<uintptr_t>(&client),
+            reinterpret_cast<uintptr_t>(&player),
+            gun,
+            aiming,
+            clamped,
+            visual,
+            scope.zoom,
+            scope.modelFov
+        };
+        next.ads             = display->ads;
+        next.resources       = packs.generation();
+        next.resetSerial     = aimResetSerial;
+        next.scopeZoomNumber = scopeZoomNumber;
+        next.scopeViewIndex  = scope.viewIndex;
+        next.attachments     = attachments;
+    }
+    std::lock_guard lock(publishMutex);
+    published = std::move(next);
+}
 void tick() {
     if (!shooter::worldToken()) return;
     auto now = Clock::now();
@@ -488,6 +551,7 @@ void tick() {
     previous = current;
     current = tickValid ? model::advanceAimProgress(current, target, elapsed, adsSeconds) : 0;
 }
+float tickProgress() noexcept { return current; }
 Snapshot snapshot() {
     auto world = shooter::worldToken();
     if (!world) return {};

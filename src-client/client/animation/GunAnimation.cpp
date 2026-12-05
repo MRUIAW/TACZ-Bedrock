@@ -25,7 +25,11 @@
 
 #include "client/gameplay/ClientShooter.h"
 #include "client/gameplay/ClientAim.h"
+#include "client/compat/PlaybackCompat.h"
 #include "client/sound/GunSound.h"
+#include "mc/client/multiplayer/ClientLevel.h"
+#include "mc/legacy/ActorRuntimeID.h"
+#include "mc/world/actor/Actor.h"
 #include "lua/AnimationStateMachine.h"
 #include "gun/DrawRules.h"
 #include "gun/LaserColor.h"
@@ -45,7 +49,7 @@
 namespace tacz::client::anim {
 namespace {
 using Clock = std::chrono::steady_clock;
-double nowSeconds() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
+double nowSeconds() { return playback_compat::animationTimeSeconds(); }
 int64_t timestamp() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
@@ -139,6 +143,102 @@ void refresh() {
     if (shellDimension && *shellDimension!=dimension) resetShells();
     shellDimension=dimension;
     session->dimension=dimension;
+
+    if (playback_compat::isReplaying()) {
+        float const rAlpha = playback_compat::replayFrameAlpha();
+        auto fp = playback_compat::sampleFpState(rAlpha);
+        session->renderClient = reinterpret_cast<uintptr_t>(static_cast<IClientInstance*>(&*client));
+        session->cameraAllowed = playback_compat::isViewingRecordedFirstPerson();
+        auto& c = session->context;
+        auto const& data = session->entry->data;
+        c.allowedAttachmentTypes = &data.allowAttachmentTypes;
+        c.putAwayTime = data.putAwayTime;
+        c.partialTicks = rAlpha;
+        c.canSlide = data.canSlide;
+        c.timestamp = static_cast<int64_t>(nowSeconds() * 1000.0);
+        session->posePlayer = reinterpret_cast<uintptr_t>(player);
+        session->poseWorld = shooter::worldToken();
+
+        // Try to read the recorded player's carried item from the replay world for attachments/NBT.
+        if (!hand.puttingAway) {
+            if (auto const recId = playback_compat::recordedPlayerRuntimeId(); recId != 0) {
+                if (auto* level = client->getLevel()) {
+                    if (auto* recActor = level->getRuntimeEntity(ActorRuntimeID{static_cast<uint64_t>(recId)}, false)) {
+                        auto const& carried = recActor->getCarriedItem();
+                        if (auto recGun = nbt::readGun(carried); recGun && recGun->gunId == currentGun) {
+                            session->itemState = recGun;
+                            auto const& tag = carried.mUserData;
+                            gun::NbtReader read = [&](auto const& path, auto const& key, int mode) {
+                                return nbt::readNbt(tag.get(), path, key, mode);
+                            };
+                            session->gunLaserColor = gun::laser::stored(read, "");
+                            auto const& packs = TaczMod::getInstance().gunPacks();
+                            auto generation = packs.generation();
+                            auto previous = session->itemNbt.get();
+                            auto compoundChanged = [&](std::string const& key) {
+                                bool before = previous && previous->contains(key, Tag::Compound);
+                                bool after = tag && tag->contains(key, Tag::Compound);
+                                return before != after || (before && !(*previous)[key].get<CompoundTag>().equals((*tag)[key].get<CompoundTag>()));
+                            };
+                            bool changed = session->attachmentGeneration != generation || compoundChanged(std::string(gun::adapter::StoreKey));
+                            for (size_t i = 0; !changed && i < gun::RenderAttachmentSlots; ++i) {
+                                changed = compoundChanged("Attachment" + std::string(gun::AttachmentTypes[i].constant));
+                            }
+                            if (changed) {
+                                auto installed = gun::readInstalledAttachments(&data.allowAttachmentTypes, read);
+                                session->attachments = pack::resolveRenderAttachments(packs, data, installed);
+                                session->slotAdapters = {};
+                                auto gunIdStr = recGun->gunId.toString();
+                                for (size_t i = 0; i < installed.size(); ++i) {
+                                    auto slotType = gun::AttachmentTypes[i].constant;
+                                    session->attachmentLaserColors[i] = session->attachments[i]
+                                        ? gun::laser::stored(read, slotType) : std::nullopt;
+                                    if (session->attachments[i]) {
+                                        auto effective = gun::adapter::effective(
+                                            gunIdStr, slotType, session->attachments[i]->toString(),
+                                            read, packs.ruleTags(), packs.adapterRules()
+                                        );
+                                        auto id = effective ? pack::ResourceId::parse(*effective) : std::nullopt;
+                                        if (id && packs.slotAdapter(*id)) session->slotAdapters[i] = std::move(id);
+                                    }
+                                }
+                                session->attachmentGeneration = generation;
+                            }
+                            session->itemNbt = tag ? tag->clone() : nullptr;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (fp) {
+            c.overHeat = fp->overHeat;
+            c.heatProgress = fp->heatProgress;
+            c.ammo = fp->ammo;
+            c.barrel = fp->barrel;
+            session->ammoCount = c.ammo + (c.barrel ? 1 : 0);
+            c.magExtent = fp->magExtent;
+            c.fireMode = fp->fireMode;
+            c.reloadState = fp->reloadState;
+            c.aiming = !hand.puttingAway && fp->isAiming;
+            c.aimingProgress = !hand.puttingAway ? fp->aimProgress : 0.f;
+            c.crouching = fp->crouching;
+            c.crawling = fp->crawling;
+            c.movingSlowly = c.crouching || c.crawling;
+            c.sprinting = fp->sprinting;
+            c.onGround = fp->onGround;
+            c.walkDist = fp->walkDist;
+            c.moveMagnitude = fp->moveMagnitude;
+            c.inputAvailable = true;
+            c.inputUp = (fp->inputMask & 0x01u) != 0;
+            c.inputDown = (fp->inputMask & 0x02u) != 0;
+            c.inputLeft = (fp->inputMask & 0x04u) != 0;
+            c.inputRight = (fp->inputMask & 0x08u) != 0;
+            c.inputJumping = (fp->inputMask & 0x10u) != 0;
+        }
+        return;
+    }
+
     auto gun = hand.puttingAway ? session->itemState : nbt::readGun(player->getSelectedItem());
     if (!gun || gun->gunId != currentGun) return;
     session->renderClient = reinterpret_cast<uintptr_t>(static_cast<IClientInstance*>(&*client));
@@ -255,6 +355,7 @@ void refresh() {
 }
 
 void playSounds(std::string const& name, double from, double to) {
+    if (!playback_compat::shouldPlayEffects() || playback_compat::isReplaying()) return;
     if (!session || !session->clips || from == to) return;
     auto it = session->clips->find(name);
     if (it == session->clips->end() || it->second.sounds.empty()) return;
@@ -275,11 +376,20 @@ void trigger(std::string const& input) {
     refresh();
     session->machine->setTime(nowSeconds());
     session->machine->trigger(input);
+    if (playback_compat::isRecording() && !playback_compat::isReplaying()) {
+        if (auto client = ll::service::getClientInstance()) {
+            if (auto* player = client->getLocalPlayer()) {
+                playback_compat::recordFpTrigger(static_cast<int64_t>(player->getRuntimeID().rawID), input);
+            }
+        }
+    }
 }
 } // namespace
 
 void reveal() {
-    sound::stopTemporary(); // AnimateGeoItemRenderer.triggerDraw:372
+    if (!playback_compat::isReplaying()) {
+        sound::stopTemporary(); // AnimateGeoItemRenderer.triggerDraw:372
+    }
     session.reset();
     currentGun = hand.visible.gun;
     auto const& gun = currentGun;
@@ -324,6 +434,7 @@ void reveal() {
     // The Lua call, not a shot/pellet observer, timestamps and samples each shell.
     session->context.emitShell=[settings=display->shell,shellWindows,gun=*gun](int window) {
         if (hand.puttingAway) return; // selected-item switch already invalidated this model's effects
+        if (!playback_compat::shouldPlayEffects()) return;
         int64_t at=timestamp();
         std::lock_guard lock(mutex);
         bool diagnostic=shellDiagnostics.take(shooter::worldToken(),at);
@@ -343,11 +454,28 @@ void reveal() {
             logger().info("[shell-unavailable] gun={} missing shell locator index={}",gun.toString(),window);
         }
     };
-    session->machine->initialize(nowSeconds());
-    session->machine->trigger("draw");
-    if (auto client = ll::service::getClientInstance(); !client || !client->getLocalPlayer() || !client->getLocalPlayer()->isSilent()) {
-        auto displayId = session->itemState ? session->itemState->displayId : std::nullopt;
-        sound::playGunSound(*gun, displayId, "draw", 1.f, 1.f, true);
+    if (playback_compat::isReplaying()) {
+        double const now = nowSeconds();
+        auto fp = playback_compat::sampleFpState(playback_compat::replayFrameAlpha());
+        if (fp && !fp->lastTrigger.empty() && fp->lastTriggerTime >= 0.0
+            && now >= fp->lastTriggerTime && (now - fp->lastTriggerTime) < 15.0) {
+            double const preDraw = std::max(0.0, fp->lastTriggerTime - 1.0);
+            session->machine->initialize(preDraw);
+            session->machine->trigger("draw");
+            session->machine->update(fp->lastTriggerTime);
+            session->machine->setTime(fp->lastTriggerTime);
+            session->machine->trigger(fp->lastTrigger);
+        } else {
+            session->machine->initialize(now);
+            session->machine->trigger("draw");
+        }
+    } else {
+        session->machine->initialize(nowSeconds());
+        session->machine->trigger("draw");
+        if (auto client = ll::service::getClientInstance(); !client || !client->getLocalPlayer() || !client->getLocalPlayer()->isSilent()) {
+            auto displayId = session->itemState ? session->itemState->displayId : std::nullopt;
+            sound::playGunSound(*gun, displayId, "draw", 1.f, 1.f, true);
+        }
     }
     logger().info("[anim] {}: Lua {}, {} clips", gun->toString(), script.toString(), session->clips->size());
 }
@@ -359,13 +487,18 @@ bool held(std::optional<pack::ResourceId> const& gun, int slot) {
     auto next = gun ? packs.gun(*gun) : nullptr;
     auto selection = gun::HandSelection{gun, slot};
     bool changed = selection != hand.selected;
-    if (changed) resetShells();
+    if (changed) {
+        resetShells();
+        if (!playback_compat::isReplaying()) playback_compat::clearRecordedTrigger();
+    }
     auto now = static_cast<int64_t>(nowSeconds() * 1000);
     auto event = hand.select(selection, now,
         session ? gun::animationMillis(session->entry->data.putAwayTime) : 0,
         next ? gun::animationMillis(next->data.drawTime) : 0);
     if (event == gun::HandSwitch::Event::PutAway) {
-        sound::stopTemporary(); // LocalPlayerDraw:84 / renderer.triggerPutAway:382
+        if (!playback_compat::isReplaying()) {
+            sound::stopTemporary(); // LocalPlayerDraw:84 / renderer.triggerPutAway:382
+        }
         std::optional<pack::ResourceId> oldDisplayId;
         if (session && session->machine) {
             refresh(); // uses the immutable old item, not the incoming selected slot
@@ -475,6 +608,76 @@ void cancelReload() { trigger("cancel_reload"); }
 void inspect() { trigger("inspect"); }
 void interruptInspect() { trigger("inspect_break_out"); }
 void fireSelect() { trigger("fire_select"); }
+void replayTrigger(std::string const& input) {
+    if (!session || !session->machine || hand.puttingAway || input.empty()) return;
+    refresh();
+    session->machine->setTime(nowSeconds());
+    session->machine->trigger(input);
+}
+void replayMovementTick() {
+    if (!session || !session->machine || hand.puttingAway) return;
+    auto fp = playback_compat::sampleFpState(playback_compat::replayFrameAlpha());
+    if (!fp) return;
+    std::string input = "idle";
+    if (!fp->crouching && !fp->crawling) {
+        if (fp->sprinting) input = "run";
+        else if (fp->moveMagnitude > 0.01f) input = "walk";
+    }
+    static std::string lastInput;
+    static void const* lastMachine = nullptr;
+    if (lastMachine != session->machine.get() || input != lastInput) {
+        lastMachine = session->machine.get();
+        lastInput   = input;
+        refresh();
+        session->machine->setTime(nowSeconds());
+        session->machine->trigger(input);
+    }
+}
+void recordPlaybackTick() {
+    if (!playback_compat::isRecording() || playback_compat::isReplaying()) return;
+    auto client = ll::service::getClientInstance();
+    auto* player = client ? client->getLocalPlayer() : nullptr;
+    if (!player) return;
+    auto const actorId = static_cast<int64_t>(player->getRuntimeID().rawID);
+    if (!session || !session->itemState || hand.puttingAway) {
+        playback_compat::recordFpState(
+            actorId,
+            playback_compat::FpState{.slot = player->getSelectedItemSlot()}
+        );
+        return;
+    }
+    auto const& c = session->context;
+    uint8_t mask = 0;
+    if (c.inputUp) mask |= 0x01u;
+    if (c.inputDown) mask |= 0x02u;
+    if (c.inputLeft) mask |= 0x04u;
+    if (c.inputRight) mask |= 0x08u;
+    if (c.inputJumping) mask |= 0x10u;
+    playback_compat::recordFpState(
+        actorId,
+        playback_compat::FpState{
+            .gunId         = session->itemState->gunId.toString(),
+            .displayId     = session->itemState->displayId ? session->itemState->displayId->toString() : std::string{},
+            .slot          = player->getSelectedItemSlot(),
+            .aimProgress   = aim::tickProgress(),
+            .isAiming      = c.aiming,
+            .ammo          = c.ammo,
+            .barrel        = c.barrel,
+            .overHeat      = c.overHeat,
+            .heatProgress  = c.heatProgress,
+            .magExtent     = c.magExtent,
+            .fireMode      = c.fireMode,
+            .reloadState   = c.reloadState,
+            .crouching     = c.crouching,
+            .sprinting     = c.sprinting,
+            .crawling      = c.crawling,
+            .onGround      = c.onGround,
+            .walkDist      = walk.current,
+            .moveMagnitude = c.moveMagnitude,
+            .inputMask     = mask,
+        }
+    );
+}
 void meleeStart(gun::melee::Source source,bool stock) {
     // Java INPUT_BAYONET_*; only the gun-body (Default) source exists until M5.
     trigger(source==gun::melee::Source::Muzzle ? "bayonet_muzzle" : stock ? "bayonet_stock" : "bayonet_push");

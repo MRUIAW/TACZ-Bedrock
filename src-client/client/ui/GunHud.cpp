@@ -1,4 +1,5 @@
 #include "client/ui/GunHud.h"
+#include "client/compat/PlaybackCompat.h"
 #include "client/ui/UiImages.h"
 #include "client/render/ScopeLensD3D12.h"
 #include "client/render/WorkbenchRenderer.h"
@@ -3037,6 +3038,7 @@ void enable() {
     listener=ll::event::EventBus::getInstance().emplaceListener<ll::event::AfterUIRenderEvent>([](ll::event::AfterUIRenderEvent& event) {
         if (tooltipDiagUntil.load(std::memory_order_relaxed)) tooltipTrace("frame","UI",shooter::tooltipShiftHeld());
         if (!shooter::worldToken()) return;
+        if (!playback_compat::shouldRenderModHud()) return;
         auto const& tree=event.screenView().mVisualTree;
         if (!tree || !std::string_view(*tree->mRootControlName).ends_with(".hud_screen")) return;
         try { draw(event.uiRenderContext()); }

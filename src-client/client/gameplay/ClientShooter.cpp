@@ -1,4 +1,5 @@
 #include "client/gameplay/ClientShooter.h"
+#include "client/compat/PlaybackCompat.h"
 #include "config/RuntimeConfig.h"
 #include "client/render/BulletHoles.h"
 #include "client/BulletExperiment.h"
@@ -868,6 +869,79 @@ void frame() {
     auto* player = client->getLocalPlayer();
     if (!player) return;
     inventoryOwner=player;
+
+    playback_compat::advanceFrameClock(client->getFrameAlpha());
+    if (playback_compat::isReplaying()) {
+        {
+            std::lock_guard lock(inputhandoff::mutex());
+            physicalLeft = false;
+            if (inputhandoff::enabled()) triggerDown = false;
+            aim::resetPhysical();
+        }
+        recoil::clear();
+        pendingShots.clear();
+        if (playback_compat::isCatchingUp()) {
+            return;
+        }
+        if (playback_compat::isViewingRecordedFirstPerson()) {
+            float const rAlpha = playback_compat::replayFrameAlpha();
+            auto fp = playback_compat::sampleFpState(rAlpha);
+            std::optional<pack::ResourceId> replayGun;
+            int replaySlot = -1;
+            if (fp && !fp->gunId.empty()) {
+                replayGun = pack::ResourceId::parse(fp->gunId);
+                replaySlot = fp->slot >= 0 ? fp->slot : 0;
+            }
+            anim::held(replayGun, replayGun ? replaySlot : -1);
+            if (fp && replayGun) {
+                anim::replayMovementTick();
+                auto const& packs = TaczMod::getInstance().gunPacks();
+                auto const* entry = packs.gun(*replayGun);
+                pack::GunDisplay const* replayDisplay = nullptr;
+                if (entry) {
+                    if (!fp->displayId.empty()) {
+                        if (auto did = pack::ResourceId::parse(fp->displayId)) {
+                            replayDisplay = packs.gunDisplay(*did);
+                        }
+                    }
+                    if (!replayDisplay && entry->index.display) {
+                        replayDisplay = packs.gunDisplay(*entry->index.display);
+                    }
+                }
+                gun::InstalledAttachments recAttachments{};
+                int recScopeZoom = 0;
+                if (auto const recId = playback_compat::recordedPlayerRuntimeId(); recId != 0) {
+                    if (auto* level = client->getLevel()) {
+                        if (auto* recActor = level->getRuntimeEntity(ActorRuntimeID{static_cast<uint64_t>(recId)}, false)) {
+                            if (auto recState = nbt::readGun(recActor->getCarriedItem()); recState && recState->gunId == *replayGun) {
+                                recAttachments = recState->attachments;
+                                recScopeZoom = recState->scopeZoomNumber;
+                            }
+                        }
+                    }
+                }
+                aim::replayFrame(
+                    *client,
+                    *player,
+                    replayGun,
+                    entry ? &entry->data : nullptr,
+                    replayDisplay,
+                    fp->aimProgress,
+                    fp->isAiming,
+                    recAttachments,
+                    recScopeZoom
+                );
+            } else {
+                aim::clear();
+            }
+        } else {
+            anim::held(std::nullopt, -1);
+            aim::clear();
+        }
+        sound::drainRemoteInbox();
+        sound::updateTrackedPositions();
+        return;
+    }
     DWORD foregroundProcess=0;
     auto foreground=GetForegroundWindow();
     if (foreground) GetWindowThreadProcessId(foreground,&foregroundProcess);
@@ -909,9 +983,15 @@ void frame() {
     sprintSelection = selection; // actual gun identity even if pack data/display is unavailable
     auto gun = heldGun(true);
     bool selectionChanged = anim::held(gun ? std::optional{gun->state.gunId} : std::nullopt, player->getSelectedItemSlot());
+    if (!gun && playback_compat::isRecording()) {
+        playback_compat::recordFpState(
+            static_cast<int64_t>(player->getRuntimeID().rawID),
+            playback_compat::FpState{.slot = player->getSelectedItemSlot()}
+        );
+    }
     {
         std::lock_guard lock(inputhandoff::mutex());
-        bool gameplay = inGameplay() && appFocused.load() && life.usable;
+        bool gameplay = inGameplay() && appFocused.load() && life.usable && playback_compat::allowsPlayerInput();
         bool switchedToGun = sprintSelectionChanged && mainHand.has_value();
         aim::handoff(switchedToGun, gameplay);
         auto decision = input::handoffDecision(physicalLeft.load(), leftSwallowed.load(), switchedToGun,
@@ -972,6 +1052,7 @@ void frame() {
     if (completedTick && autoBoltTickGate.tryAcquire(completedTick)) tickAutoBolt(mainHand);
     if (inGameplay()) measureFrameRate();
     anim::movementTick();
+    if (playback_compat::isRecording()) anim::recordPlaybackTick();
 
     // Consume unload before pending-cycle presentation and charge forwarding.
     bool wantsUnload=unloadPressed.exchange(false);
@@ -1665,6 +1746,7 @@ void enable() {
         endWorld(&event.self());
     });
     listeners[3] = bus.emplaceListener<ll::event::ClientLevelTickEvent>([](ll::event::ClientLevelTickEvent& event) {
+        playback_compat::tick();
         holes::tick();
         if (int ticks = pendingInteractReleaseTicks.load(std::memory_order_acquire); ticks > 0) {
             if (ticks == 1) {
@@ -1680,6 +1762,7 @@ void enable() {
         if (worldSession.current()) clientTickCount.fetch_add(1, std::memory_order_release);
         turn::tick(); // one fixed bob step per real client tick, even without a gun
         anim::captureMovementTick();
+        anim::recordPlaybackTick();
         crawltrial::refresh();
         crawltrial::tick(event.level(),clientTickCount.load(std::memory_order_acquire));
         crawlintent::refresh();
@@ -1712,6 +1795,7 @@ void enable() {
     aim::enable();
     recoil::enable();
     sound::enable();
+    playback_compat::enable();
     leaveHooked = LeaveWorldHook::hook() == 0;
     if (!leaveHooked) logger().warn("Cannot hook request-leave; event and GPU-generation fallbacks remain active");
     if (!hooked) logger().warn("Cannot hook MinecraftGame::update; guns cannot fire");
@@ -1730,6 +1814,7 @@ void disable() {
     if (leaveHooked) LeaveWorldHook::unhook();
     recoil::disable();
     sound::disable();
+    playback_compat::disable();
     hooked = false;
     leaveHooked = false;
     auto& bus = ll::event::EventBus::getInstance();

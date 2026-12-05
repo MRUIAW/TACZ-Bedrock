@@ -233,7 +233,8 @@ TEST_CASE("Attachment lock, reload, and streamlined /tacz command production wir
     CHECK(commands.find("TaczMod::getInstance().reloadGunPacks()") != std::string::npos);
     CHECK(commands.find("nbt::onPackReload()") != std::string::npos);
     CHECK(commands.find("shooter::onPackReload()") != std::string::npos);
-    CHECK(commands.find("net::ReloadGunPacksPacket{seq}.sendTo(target)") != std::string::npos);
+    CHECK(commands.find("net::ReloadGunPacksPacket{seq}.sendTo(*sender)") != std::string::npos);
+    CHECK(commands.find("pkt.sendTo(*sender)") != std::string::npos);
     CHECK(commands.find("client::reload::markLocalSequence(seq)") != std::string::npos);
     CHECK(commands.find("client::reload::onPackReload()") != std::string::npos);
     CHECK(commands.find("Reloaded gun packs in {:.3f} ms") != std::string::npos);
