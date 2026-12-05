@@ -15,10 +15,15 @@ struct GunItemDataAccessor : public IGun {
     static constexpr std::string_view GUN_ATTACHMENT_BASE       = "Attachment";
     static constexpr std::string_view GUN_ATTACHMENT_LOCK       = "AttachmentLock";
     static constexpr std::string_view GUN_DISPLAY_ID_TAG        = "GunDisplayId";
-    static constexpr std::string_view GUN_DUMMY_AMMO_AMOUNT     = "DummyAmmoAmount";
-    static constexpr std::string_view GUN_MAX_DUMMY_AMMO_AMOUNT = "MaxDummyAmmoAmount";
-    static constexpr std::string_view GUN_OVERHEAT_TAG          = "OverHeated";
-    static constexpr std::string_view GUN_HEAT_AMOUNT_TAG       = "HeatAmount";
+    static constexpr std::string_view GUN_EXP_TAG               = "GunLevelExp";
+    static constexpr std::string_view GUN_DUMMY_AMMO            = "DummyAmmo";
+    static constexpr std::string_view GUN_MAX_DUMMY_AMMO        = "MaxDummyAmmo";
+    static constexpr std::string_view GUN_OVERHEAT_TAG          = "HeatAmount";
+    static constexpr std::string_view GUN_OVERHEAT_LOCK_TAG     = "OverHeated";
+    // Earlier SDK names, kept as aliases of the Java keys above.
+    static constexpr std::string_view GUN_DUMMY_AMMO_AMOUNT     = GUN_DUMMY_AMMO;
+    static constexpr std::string_view GUN_MAX_DUMMY_AMMO_AMOUNT = GUN_MAX_DUMMY_AMMO;
+    static constexpr std::string_view GUN_HEAT_AMOUNT_TAG       = GUN_OVERHEAT_TAG;
     static constexpr std::string_view LASER_COLOR_TAG           = "LaserColor";
 };
 

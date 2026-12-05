@@ -2,7 +2,6 @@
 
 #include <optional>
 
-#include "ll/api/event/Cancellable.h"
 #include "ll/api/event/Event.h"
 
 #include "tacz/api/Macro.h"
@@ -13,10 +12,10 @@ class ItemStack;
 
 namespace tacz::api::event::client {
 
-// Mirrors com.tacz.guns.api.client.event.BeforeRenderHandEvent (cancellable).
-// Fired on the client before TaCZ renders a first-person gun in hand.
-// Cancelling this event skips TaCZ's custom first-person gun render pass for the current frame.
-class BeforeRenderHandEvent final : public ll::event::Cancellable<ll::event::Event> {
+// Mirrors com.tacz.guns.api.client.event.BeforeRenderHandEvent (not cancellable).
+// Fired on the client every first-person hand render, before the hands are drawn
+// (ItemInHandRendererMixin, renderHandsWithItems HEAD).
+class BeforeRenderHandEvent final : public ll::event::Event {
     LocalPlayer*                    mPlayer;
     ItemStack const*                mGunItemStack;
     std::optional<ResourceLocation> mGunId;
@@ -31,9 +30,6 @@ public:
     [[nodiscard]] LocalPlayer*                           getPlayer() const noexcept { return mPlayer; }
     [[nodiscard]] ItemStack const*                       getGunItemStack() const noexcept { return mGunItemStack; }
     [[nodiscard]] std::optional<ResourceLocation> const& getGunId() const noexcept { return mGunId; }
-
-    [[nodiscard]] bool isCanceled() { return isCancelled(); }
-    void               setCanceled(bool canceled) { setCancelled(canceled); }
 };
 
 } // namespace tacz::api::event::client

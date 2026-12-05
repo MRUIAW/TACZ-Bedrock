@@ -5,6 +5,8 @@
 #include "tacz/api/item/builder/GunItemBuilder.h"
 
 #include "mc/deps/nbt/ByteTag.h"
+#include "mc/deps/nbt/CompoundTagVariant.h"
+#include "mc/deps/nbt/IntTag.h"
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/deps/nbt/StringTag.h"
 #include "mc/world/item/ItemStack.h"
@@ -18,6 +20,9 @@
 #include "tacz/api/item/IAttachment.h"
 #include "tacz/api/item/IBlock.h"
 #include "tacz/api/item/IGun.h"
+#include "tacz/api/item/nbt/AmmoBoxItemDataAccessor.h"
+
+#include <limits>
 
 namespace tacz::api::item::builder {
 namespace {
@@ -35,9 +40,12 @@ void writeAttachmentCompound(
     ResourceLocation const& attachmentId,
     bool                    virtualOem
 ) {
+    // GunItemDataAccessor.installAttachment: only attachments the gun allows, stored under Attachment<TYPE>.
     if (type == AttachmentType::NONE || attachmentId.empty()) return;
-    auto const typeName = attachmentTypeToName(type);
-    if (typeName.empty()) return;
+    ItemStack attachmentStack = AttachmentItemBuilder::create().setId(attachmentId).build();
+    if (attachmentStack.isNull() || !IGun::allowAttachment(gun, attachmentStack)) return;
+    if (IAttachment::getType(attachmentStack) != type) return;
+    auto const typeName = attachment::attachmentTypeToTagSuffix(type);
     auto& root = ensureUserData(gun);
 
     CompoundTag attCompound{};
@@ -65,11 +73,13 @@ ItemStack GunItemBuilder::forceBuild() const {
     if (mHeatData) {
         IGun::setHeatAmount(gun, 0.0f);
     }
+    // GunItemBuilder.installAttachments: virtual OEM first, skipped where a real attachment is given.
+    for (auto const& [type, id] : mVirtualAttachments) {
+        if (mAttachments.contains(type)) continue;
+        writeAttachmentCompound(gun, type, id, true);
+    }
     for (auto const& [type, id] : mAttachments) {
         writeAttachmentCompound(gun, type, id, false);
-    }
-    for (auto const& [type, id] : mVirtualAttachments) {
-        writeAttachmentCompound(gun, type, id, true);
     }
     return gun;
 }
@@ -114,17 +124,21 @@ ItemStack AmmoBoxItemBuilder::build() const {
     ItemStack stack{};
     stack.reinit("tacz:ammo_box", mCount, 0);
     if (stack.isNull()) return {};
-    IAmmoBox::setAmmoLevel(stack, mAmmoLevel);
+    // Written once with the AmmoBoxItemDataAccessor keys, so a plain box keeps its id and count.
+    auto& tag = ensureUserData(stack);
+    tag[std::string(nbt::AmmoBoxItemDataAccessor::LEVEL_TAG)] = IntTag{mAmmoLevel};
     if (mAllTypeCreative) {
-        IAmmoBox::setCreative(stack, true);
+        tag[std::string(nbt::AmmoBoxItemDataAccessor::ALL_TYPE_CREATIVE_TAG)] = ByteTag{1};
     } else if (mCreative) {
-        IAmmoBox::setCreative(stack, false);
+        tag[std::string(nbt::AmmoBoxItemDataAccessor::CREATIVE_TAG)] = ByteTag{1};
     }
     if (mAmmoId && !mAmmoId->empty()) {
-        IAmmoBox::setAmmoId(stack, *mAmmoId);
+        tag[std::string(nbt::AmmoBoxItemDataAccessor::AMMO_ID_TAG)] = StringTag{mAmmoId->toString()};
     }
-    if (mAmmoCount > 0) {
-        IAmmoBox::setAmmoCount(stack, mAmmoCount);
+    if (mAllTypeCreative || mCreative) {
+        tag[std::string(nbt::AmmoBoxItemDataAccessor::AMMO_COUNT_TAG)] = IntTag{std::numeric_limits<int>::max()};
+    } else if (mAmmoCount > 0) {
+        tag[std::string(nbt::AmmoBoxItemDataAccessor::AMMO_COUNT_TAG)] = IntTag{mAmmoCount};
     }
     return stack;
 }

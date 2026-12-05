@@ -193,7 +193,9 @@ struct ShooterState {
     std::optional<glm::dvec2> apiRotation;
 };
 
-std::mutex                                     mutex;
+// Recursive: API events (Shoot/Reload/FireSelect/Draw/Fire/FinishReload...) are published synchronously
+// while it is held, and their listeners may call IGunOperator back on the same thread, as in Java.
+std::recursive_mutex                           mutex;
 std::unordered_map<int64_t, ShooterState>     states; // by ActorUniqueID
 std::shared_ptr<pack::GunPackRegistry const>   logicPacks;
 std::unique_ptr<lua::GunLogic>                 logic;
@@ -598,14 +600,16 @@ void meleeTrace(Player& player,gun::melee::State& state,char const* event,char c
     logger().info("[meleediag] {} reason={} sequence={} action={} tick={} player={} gun={} prep={}",
         event,reason,state.requestSequence,state.actionSequence,recoilPushTick,keyOf(player),state.scope.gunId,state.prep.remaining);
 }
-void handleMelee(Player& player,gun::melee::Request const& request) {
+// fromApi: IGunOperator.melee (LivingEntityMelee.melee) has no client request, so it bypasses the
+// network replay ledger and sends no action reply.
+void handleMelee(Player& player,gun::melee::Request const& request,bool fromApi=false) {
     using namespace gun::melee;
     auto const ownerKey=keyOf(player);
     std::unique_lock lock(mutex);
     auto& s=stateOf(player);
     observeSelection(player,s);
     auto scope=meleeScope(player,s);
-    Reason reason=s.meleeLedger.consume(request,recoilPushTick);
+    Reason reason=fromApi ? Reason::None : s.meleeLedger.consume(request,recoilPushTick);
     if (reason==Reason::Budget) return; // bounded replies/logs as well as execution
     auto item=nbt::readGun(player.getSelectedItem());
     auto entry=item ? gunEntry(item->gunId) : nullptr;
@@ -645,7 +649,7 @@ void handleMelee(Player& player,gun::melee::Request const& request) {
     auto currentState=states.find(ownerKey);
     if (currentState==states.end()) return;
     auto& finalState=currentState->second;
-    if (reason==Reason::None && finalState.meleeLedger.highest!=request.sequence) reason=Reason::Replay;
+    if (!fromApi && reason==Reason::None && finalState.meleeLedger.highest!=request.sequence) reason=Reason::Replay;
     if (reason==Reason::None) {
         auto currentItem=nbt::readGun(player.getSelectedItem());
         auto currentEntry=currentItem ? gunEntry(currentItem->gunId) : nullptr;
@@ -654,7 +658,7 @@ void handleMelee(Player& player,gun::melee::Request const& request) {
                 && !player.getEntityContext().tryGetComponent<PlayerChangeDimensionRequestComponent>(),
             currentEntry && drawing(finalState,*currentEntry),finalState.isBolting);
     }
-    if (!scope.life || !sequenceValid(request.sequence) || nextMeleeAction==UINT64_MAX) return;
+    if (!scope.life || (!fromApi && !sequenceValid(request.sequence)) || nextMeleeAction==UINT64_MAX) return;
     auto sequence=++nextMeleeAction;
     if (reason==Reason::None) {
         if (finalState.melee.begin(*action,scope,meleeNowMs(),recoilPushTick,request.sequence,sequence)) {
@@ -668,7 +672,7 @@ void handleMelee(Player& player,gun::melee::Request const& request) {
     }
     Result result{scope.world,scope.life,scope.dimension,request.sequence,sequence,player.getRuntimeID().rawID,
         request.gunId,action ? action->source : Source::Default,reason==Reason::None,reason};
-    if (valid(result)) net::MeleeActionPacket{result}.sendTo(player); // owner only, M4 tracking deferred
+    if (!fromApi && valid(result)) net::MeleeActionPacket{result}.sendTo(player); // owner only, M4 tracking deferred
 }
 
 void tickMelee(Player& player,ShooterState& s,std::vector<melee::Strike>& strikes) {
@@ -710,18 +714,21 @@ uint64_t effectiveAmmo(nbt::GunItemState const& item, pack::GunData const& data)
     return uint64_t(std::max(0, item.ammo)) + int(gun::hasChamberedRound(data.bolt,item.barrel));
 }
 
-void handleUnload(Player& player, gun::unload::Request const& request) {
+// fromApi: IGunOperator.unloadAmmo (LivingEntityUnload.unloadAmmo) runs directly, without the
+// client scope/sequence replay ledger or a result reply.
+void handleUnload(Player& player, gun::unload::Request const& request, bool fromApi = false) {
     using namespace gun::unload;
     std::lock_guard lock(mutex); // same serial boundary as all existing gun actions
     auto& s = stateOf(player);
     observeSelection(player, s);
     observeUnloadScope(player, s);
     Result refused{request.scope, request.sequence, Status::Cannot, request.gunId, {}};
-    if (request.scope != s.unloadScope || !invwatch::matches(player, s.unloadStamp)) {
+    if (fromApi && (!s.unloadScope || !invwatch::matches(player, s.unloadStamp))) return;
+    if (!fromApi && (request.scope != s.unloadScope || !invwatch::matches(player, s.unloadStamp))) {
         net::UnloadResultPacket{refused}.sendTo(player);
         return;
     }
-    auto result = s.unloadLedger.handle(request, [&] {
+    auto execute = [&] {
         Result out = refused;
         auto item = nbt::readGun(player.getSelectedItem());
         auto entry = item ? gunEntry(item->gunId) : nullptr;
@@ -770,7 +777,9 @@ void handleUnload(Player& player, gun::unload::Request const& request) {
         }
         if (out.status == Status::Error) logger().warn("[unload] failed scope={} sequence={} observedRemoved={} partial native effects are retained; no retry",request.scope,request.sequence,out.removed);
         return out;
-    });
+    };
+    if (fromApi) { (void)execute(); return; }
+    auto result = s.unloadLedger.handle(request, execute);
     net::UnloadResultPacket{result.value_or(refused)}.sendTo(player);
 }
 
@@ -1519,7 +1528,14 @@ void tick(Level& level) {
         crawlprobe::tick(player);
         return true;
     });
-    for (auto& [id, s] : states) {
+    // Key snapshot: event listeners re-entering the API may add shooter states mid-loop.
+    std::vector<int64_t> stateKeys;
+    stateKeys.reserve(states.size());
+    for (auto const& entry : states) stateKeys.push_back(entry.first);
+    for (auto id : stateKeys) {
+        auto stateIt = states.find(id);
+        if (stateIt == states.end()) continue;
+        auto& s = stateIt->second;
         Actor* actor = level.fetchEntity(ActorUniqueID{id}, false);
         if (!actor || !actor->isPlayer()) {
             if (logic) logic->clearTasks(id);
@@ -1939,34 +1955,22 @@ std::optional<gun::sync::Snapshot> syncedSnapshot(Actor const& actor) {
 }
 
 namespace {
+// handleShoot refusals are Java ShootResult names (LivingEntityShoot.shoot); unmatched ones are UNKNOWN_FAIL.
 api::entity::ShootResult mapRefusalToShootResult(char const* refused) {
-    if (!refused) return api::entity::ShootResult::SUCCESS;
+    using R = api::entity::ShootResult;
+    if (!refused) return R::SUCCESS;
+    static constexpr std::pair<std::string_view, R> table[] = {
+        {"COOL_DOWN", R::COOL_DOWN},       {"NO_AMMO", R::NO_AMMO},           {"NOT_DRAW", R::NOT_DRAW},
+        {"NOT_GUN", R::NOT_GUN},           {"ID_NOT_EXIST", R::ID_NOT_EXIST}, {"NEED_BOLT", R::NEED_BOLT},
+        {"IS_RELOADING", R::IS_RELOADING}, {"IS_DRAWING", R::IS_DRAWING},     {"IS_BOLTING", R::IS_BOLTING},
+        {"IS_MELEE", R::IS_MELEE},         {"IS_SPRINTING", R::IS_SPRINTING}, {"NETWORK_FAIL", R::NETWORK_FAIL},
+        {"EVENT_CANCELLED", R::FORGE_EVENT_CANCEL}, {"OVERHEATED", R::OVERHEATED},
+    };
     std::string_view const r{refused};
-    if (r.find("cooldown") != std::string_view::npos || r.find("rate") != std::string_view::npos)
-        return api::entity::ShootResult::COOL_DOWN;
-    if (r.find("ammo") != std::string_view::npos || r.find("empty") != std::string_view::npos)
-        return api::entity::ShootResult::NO_AMMO;
-    if (r.find("not a gun") != std::string_view::npos || r.find("no gun") != std::string_view::npos)
-        return api::entity::ShootResult::NOT_GUN;
-    if (r.find("unknown gun") != std::string_view::npos)
-        return api::entity::ShootResult::ID_NOT_EXIST;
-    if (r.find("bolt") != std::string_view::npos)
-        return api::entity::ShootResult::NEED_BOLT;
-    if (r.find("reload") != std::string_view::npos)
-        return api::entity::ShootResult::IS_RELOADING;
-    if (r.find("draw") != std::string_view::npos)
-        return api::entity::ShootResult::IS_DRAWING;
-    if (r.find("melee") != std::string_view::npos)
-        return api::entity::ShootResult::IS_MELEE;
-    if (r.find("sprint") != std::string_view::npos)
-        return api::entity::ShootResult::IS_SPRINTING;
-    if (r.find("network") != std::string_view::npos || r.find("timestamp") != std::string_view::npos)
-        return api::entity::ShootResult::NETWORK_FAIL;
-    if (r.find("cancel") != std::string_view::npos)
-        return api::entity::ShootResult::FORGE_EVENT_CANCEL;
-    if (r.find("heat") != std::string_view::npos)
-        return api::entity::ShootResult::OVERHEATED;
-    return api::entity::ShootResult::UNKNOWN_FAIL;
+    for (auto const& [name, result] : table) {
+        if (r == name) return result;
+    }
+    return R::UNKNOWN_FAIL; // NOT_ALIVE, NOT_CHARGED (Java: unreasonable charge progress)
 }
 } // namespace
 
@@ -1974,9 +1978,14 @@ void apiInitialData(Actor& actor) {
     if (!actor.isPlayer()) return;
     auto& player = static_cast<Player&>(actor);
     std::lock_guard lock(mutex);
-    auto const id = player.getOrCreateUniqueID().rawID;
-    states.erase(id);
-    observeSelection(player, stateOf(player));
+    // ShooterDataHolder.initialData: reset in place (callers up the stack may hold this state);
+    // the connection-lifetime replay ledger and sprint owner identity survive.
+    auto& s = stateOf(player);
+    ShooterState fresh;
+    fresh.meleeLedger = s.meleeLedger;
+    fresh.sprintOwner = s.sprintOwner;
+    s = std::move(fresh);
+    observeSelection(player, s);
 }
 
 void apiDraw(Actor& actor) {
@@ -2006,7 +2015,7 @@ void apiUnloadAmmo(Actor& actor) {
     req.sequence = 0;
     req.slot = player.getSelectedItemSlot();
     req.gunId = item->gunId.toString();
-    handleUnload(player, req);
+    handleUnload(player, req, true);
 }
 
 void apiCancelReload(Actor& actor) {
@@ -2052,7 +2061,7 @@ void apiMelee(Actor& actor) {
     gun::melee::Request req{};
     req.slot  = player.getSelectedItemSlot();
     req.gunId = item->gunId.toString();
-    handleMelee(player, req);
+    handleMelee(player, req, true);
 }
 
 api::entity::ShootResult apiShoot(Actor& actor, float pitch, float yaw, int64_t timestamp) {

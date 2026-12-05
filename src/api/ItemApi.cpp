@@ -11,6 +11,7 @@
 #include "tacz/api/item/nbt/GunItemDataAccessor.h"
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 
 #include "mc/deps/nbt/ByteTag.h"
@@ -169,7 +170,7 @@ int IGun::getDummyAmmoAmount(ItemStackBase const& gun) {
 
 void IGun::setDummyAmmoAmount(ItemStackBase& gun, int amount) {
     if (gun.isNull()) return;
-    ensureTag(gun)[nbt::GunItemDataAccessor::GUN_DUMMY_AMMO_AMOUNT] = std::max(0, amount);
+    ensureTag(gun)[nbt::GunItemDataAccessor::GUN_DUMMY_AMMO] = std::max(0, amount);
 }
 
 int IGun::getMaxDummyAmmoAmount(ItemStackBase const& gun) {
@@ -179,7 +180,7 @@ int IGun::getMaxDummyAmmoAmount(ItemStackBase const& gun) {
 
 void IGun::setMaxDummyAmmoAmount(ItemStackBase& gun, int amount) {
     if (gun.isNull()) return;
-    ensureTag(gun)[nbt::GunItemDataAccessor::GUN_MAX_DUMMY_AMMO_AMOUNT] = std::max(0, amount);
+    ensureTag(gun)[nbt::GunItemDataAccessor::GUN_MAX_DUMMY_AMMO] = std::max(0, amount);
 }
 
 std::optional<ResourceLocation> IGun::getAttachmentId(ItemStackBase const& gun, AttachmentType type) {
@@ -202,10 +203,8 @@ std::optional<ResourceLocation> IGun::getBuiltInAttachmentId(ItemStackBase const
     auto const* entry = packs->gun(s->gunId);
     if (!entry) return std::nullopt;
     auto const& spec = entry->data.builtInAttachments[static_cast<size_t>(slot)];
-    if (!spec) return std::nullopt;
-    if (spec->defaultAttachment) return fromPackId(*spec->defaultAttachment);
-    if (!spec->attachments.empty()) return fromPackId(spec->attachments.front());
-    return std::nullopt;
+    if (!spec || !spec->displayAttachment) return std::nullopt; // GunItemDataAccessor.getBuiltInAttachmentId
+    return fromPackId(*spec->displayAttachment);
 }
 
 bool IGun::allowAttachmentType(ItemStackBase const& gun, AttachmentType type) {
@@ -305,7 +304,7 @@ float IGun::getHeatAmount(ItemStackBase const& gun) {
 
 void IGun::setHeatAmount(ItemStackBase& gun, float amount) {
     if (gun.isNull()) return;
-    ensureTag(gun)[nbt::GunItemDataAccessor::GUN_HEAT_AMOUNT_TAG] = std::max(0.f, amount);
+    ensureTag(gun)[nbt::GunItemDataAccessor::GUN_OVERHEAT_TAG] = std::max(0.f, amount);
 }
 
 bool IGun::isOverheatLocked(ItemStackBase const& gun) {
@@ -315,7 +314,7 @@ bool IGun::isOverheatLocked(ItemStackBase const& gun) {
 
 void IGun::setOverheatLocked(ItemStackBase& gun, bool locked) {
     if (gun.isNull()) return;
-    ensureTag(gun)[nbt::GunItemDataAccessor::GUN_OVERHEAT_TAG] = static_cast<uchar>(locked ? 1 : 0);
+    ensureTag(gun)[nbt::GunItemDataAccessor::GUN_OVERHEAT_LOCK_TAG] = static_cast<uchar>(locked ? 1 : 0);
 }
 
 // --- IAmmo ---
@@ -414,11 +413,10 @@ std::optional<ResourceLocation> IAmmoBox::getAmmoId(ItemStackBase const& ammoBox
     return ResourceLocation::parse(s->ammoId);
 }
 
+// AmmoBoxItemDataAccessor: every setter writes only its own tag.
 void IAmmoBox::setAmmoId(ItemStackBase& ammoBox, ResourceLocation const& ammoId) {
-    auto s = tacz::nbt::readAmmoBox(ammoBox);
-    if (!s) return;
-    s->ammoId = ammoId.toString();
-    tacz::nbt::writeAmmoBox(ammoBox, *s);
+    if (!isAmmoBox(ammoBox)) return;
+    ensureTag(ammoBox)[nbt::AmmoBoxItemDataAccessor::AMMO_ID_TAG] = ammoId.toString();
 }
 
 int IAmmoBox::getAmmoCount(ItemStackBase const& ammoBox) {
@@ -427,10 +425,9 @@ int IAmmoBox::getAmmoCount(ItemStackBase const& ammoBox) {
 }
 
 void IAmmoBox::setAmmoCount(ItemStackBase& ammoBox, int count) {
-    auto s = tacz::nbt::readAmmoBox(ammoBox);
-    if (!s) return;
-    s->ammoCount = std::max(0, count);
-    tacz::nbt::writeAmmoBox(ammoBox, *s);
+    if (!isAmmoBox(ammoBox)) return;
+    ensureTag(ammoBox)[nbt::AmmoBoxItemDataAccessor::AMMO_COUNT_TAG] =
+        isCreative(ammoBox) ? std::numeric_limits<int>::max() : count;
 }
 
 bool IAmmoBox::isAmmoBoxOfGun(ItemStackBase const& gun, ItemStackBase const& ammoBox) {
@@ -452,10 +449,8 @@ int IAmmoBox::getAmmoLevel(ItemStackBase const& ammoBox) {
 }
 
 void IAmmoBox::setAmmoLevel(ItemStackBase& ammoBox, int ammoLevel) {
-    auto s = tacz::nbt::readAmmoBox(ammoBox);
-    if (!s) return;
-    s->level = model::ammobox::clampLevel(ammoLevel);
-    tacz::nbt::writeAmmoBox(ammoBox, *s);
+    if (!isAmmoBox(ammoBox)) return;
+    ensureTag(ammoBox)[nbt::AmmoBoxItemDataAccessor::LEVEL_TAG] = std::max(ammoLevel, 0);
 }
 
 bool IAmmoBox::isCreative(ItemStackBase const& ammoBox) {
@@ -469,11 +464,11 @@ bool IAmmoBox::isAllTypeCreative(ItemStackBase const& ammoBox) {
 }
 
 void IAmmoBox::setCreative(ItemStackBase& ammoBox, bool isAllType) {
-    auto s = tacz::nbt::readAmmoBox(ammoBox);
-    if (!s) return;
-    s->creative        = true;
-    s->allTypeCreative = isAllType;
-    tacz::nbt::writeAmmoBox(ammoBox, *s);
+    if (!isAmmoBox(ammoBox)) return;
+    auto& tag = ensureTag(ammoBox);
+    tag.erase(isAllType ? nbt::AmmoBoxItemDataAccessor::CREATIVE_TAG : nbt::AmmoBoxItemDataAccessor::ALL_TYPE_CREATIVE_TAG);
+    tag[isAllType ? nbt::AmmoBoxItemDataAccessor::ALL_TYPE_CREATIVE_TAG : nbt::AmmoBoxItemDataAccessor::CREATIVE_TAG] =
+        static_cast<uchar>(1);
 }
 
 // --- IBlock ---

@@ -200,7 +200,7 @@ bus.emplaceListener<tacz::api::event::common::EntityHurtByGunEvent::Pre>(
 - `event/common/GunFireSelectEvent.h`（可取消，切换开火模式前触发）
 - `event/common/GunDrawEvent.h`（切枪时触发，含前后物品）
 - `event/common/GunMeleeEvent.h`（可取消，枪械近战时触发）
-- `event/common/EntityHurtByGunEvent.h`（`::Pre` 可取消并修改伤害/爆头/倍率/目标/攻击者；`::Post` 结算后触发）
+- `event/common/EntityHurtByGunEvent.h`（`::Pre` 可取消并修改伤害/爆头/倍率/目标/攻击者；`::Post` 结算后触发；Java 的 DamageSource 相关接口需等 modAPI，目前留空）
 - `event/common/EntityKillByGunEvent.h`（子弹击杀实体时触发）
 - `event/server/AmmoHitBlockEvent.h`（可取消，子弹命中方块时触发）
 
@@ -225,6 +225,9 @@ if (res == tacz::api::entity::ShootResult::NO_AMMO) {
 - `shoot(pitch, yaw[, timestamp])`：子弹按传入的 pitch/yaw（度）发射，替代玩家视角；省略时间戳时取该射手时钟下的当前时间（同 Java `nowMillis - baseTimestamp`）。
 - `crawl(isCrawl)`：同 Java `LivingEntityCrawl`，满足趴下条件时立即趴下，之后每 tick 照常复查。
 - `nextBulletIsTracer(interval)`：与子弹共用同一个按实体计数的 `shootCount`，每次调用都计数；`interval` 为 -1 时始终返回 false。
+- `shoot` 返回值与 Java `LivingEntityShoot` 一致（`IS_BOLTING`、`OVERHEATED`、`FORGE_EVENT_CANCEL` 等）；玩家已死亡或蓄力不足时为 `UNKNOWN_FAIL`。
+- `unloadAmmo()` / `melee()`：与 Java 一样直接在服务端执行，不经过客户端请求的防重放序号，也不回发结果包。
+- 事件监听器中可以同步回调 `IGunOperator`（例如在 `GunShootEvent` 里调用 `reload()`），不会死锁；命中事件中开火产生的子弹从下一 tick 开始运动。
 
 ### 5.2 客户端操作器 `IClientPlayerGunOperator`
 
@@ -238,12 +241,15 @@ if (cli.isAim()) {
 cli.inspect();
 ```
 
-客户端操作器只对本地玩家生效，各动作走与按键相同的本地流程（开火冷却/弹药/拉栓判定、换弹、近战、退弹、检视）；`aim`/`crawl` 等同于按下对应按键，直到玩家下次实际操作该按键。
+客户端操作器只对本地玩家生效（`isAim()` 对其他玩家返回 false，与 Java `LocalPlayerAim` 一致），各动作走与按键相同的本地流程（开火冷却/弹药/拉栓判定、换弹、近战、退弹、检视）；`aim`/`crawl` 等同于按下对应按键，直到玩家下次实际操作该按键。
 
 ### 5.3 物品构造器（`include/tacz/api/item/builder/`）
 
 - `GunItemBuilder`（`create().setId(...).setAmmoCount(...).setFireMode(...).setAmmoInBarrel(...).putAttachment(...).build()` / `forceBuild()`）；`build()` 未设置开火模式时使用该枪的第一个开火模式（基岩版 NBT 不保存 `UNKNOWN`）。
+  - 配件写入 `Attachment<TYPE>`（如 `AttachmentSCOPE`），只安装该枪允许的配件；同类型已指定真实配件时跳过虚拟配件。
 - `AmmoItemBuilder`、`AttachmentItemBuilder`、`AmmoBoxItemBuilder`、`BlockItemBuilder`
+- NBT 键名与 Java 一致：`DummyAmmo`、`MaxDummyAmmo`、`HeatAmount`（`GUN_OVERHEAT_TAG`）、`OverHeated`（`GUN_OVERHEAT_LOCK_TAG`）、`GunLevelExp`；旧名 `GUN_DUMMY_AMMO_AMOUNT` 等保留为别名。
+- `IGun::getBuiltInAttachmentId` 返回枪包内置配件的 `display` 配件，没有时为空。
 
 ### 5.4 `KnockBackModifier`、`ITargetEntity` 与 `ResourceManager`
 
@@ -289,7 +295,7 @@ tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose"
 
 ### 6.3 客户端渲染事件（`include/tacz/api/event/client/`）
 
-- `BeforeRenderHandEvent`（可取消）：第一人称枪械渲染前触发，调用 `cancel()` 可跳过 TaCZ 第一人称枪械渲染。
+- `BeforeRenderHandEvent`（不可取消，同 Java）：每帧第一人称手部渲染前触发。
 - `SwapItemWithOffHand`：客户端副手交换事件。检测到主副手物品互换（原版或 Lamium 的 F 键等任何方式）时发布，并像 Java 一样对新的主手枪执行一次 draw。
 
 ---

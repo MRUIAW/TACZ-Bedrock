@@ -93,12 +93,9 @@ void IClientPlayerGunOperator::melee() const {
 
 bool IClientPlayerGunOperator::isAim() const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer) return false;
+    if (!isLocal(mPlayer)) return false; // LocalPlayerAim.isAim: only the local player's clientIsAiming
     auto const aimSnap = tacz::client::aim::snapshot();
-    if (aimSnap.world && aimSnap.player == reinterpret_cast<uintptr_t>(mPlayer)) {
-        return aimSnap.aiming;
-    }
-    return tacz::client::shooter::syncedIsAiming();
+    return aimSnap.world && aimSnap.player == reinterpret_cast<uintptr_t>(mPlayer) && aimSnap.aiming;
 #else
     return false;
 #endif

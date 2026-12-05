@@ -7195,7 +7195,6 @@ LL_TYPE_INSTANCE_HOOK(
     auto world = shooter::worldToken();
     bool const   ownsClientPreview  = world && shooter::ownsClient(&context.mClientInstance);
     LocalPlayer* localPlayerPreview = ownsClientPreview ? context.mClientInstance.getLocalPlayer() : nullptr;
-    bool         handRenderCanceled = false;
     if (localPlayerPreview) {
         auto const& heldItem = localPlayerPreview->getSelectedItem();
         auto        gunState = nbt::readGun(heldItem);
@@ -7203,19 +7202,16 @@ LL_TYPE_INSTANCE_HOOK(
         if (gunState) gunId = api::ResourceLocation{gunState->gunId.ns, gunState->gunId.path};
         api::event::client::BeforeRenderHandEvent handEvent{localPlayerPreview, &heldItem, std::move(gunId)};
         ll::event::EventBus::getInstance().publish(handEvent);
-        handRenderCanceled = handEvent.isCancelled();
     }
 
     bool mainHandGun = false;
-    if (!handRenderCanceled) {
-        try {
-            auto handBase = consumeHandTurn(context.mClientInstance, context.mScreenContext); // validate PRE-push, once
-            mainHandGun = drawGun(*this, context, handBase);
-        } catch (std::exception const& e) {
-            logger().error("First-person gun render failed: {}", e.what());
-        } catch (...) {
-            logger().error("First-person gun render failed");
-        }
+    try {
+        auto handBase = consumeHandTurn(context.mClientInstance, context.mScreenContext); // validate PRE-push, once
+        mainHandGun = drawGun(*this, context, handBase);
+    } catch (std::exception const& e) {
+        logger().error("First-person gun render failed: {}", e.what());
+    } catch (...) {
+        logger().error("First-person gun render failed");
     }
 
     bool const   ownsClient    = world && shooter::ownsClient(&context.mClientInstance);

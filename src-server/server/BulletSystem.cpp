@@ -141,8 +141,12 @@ struct Bullet {
     unsigned observedTicks = 0, placements = 0;
 };
 
-std::mutex          mutex;
+// Recursive: hit events (EntityHurtByGun/KillByGun/AmmoHitBlock) are published from tickAll while it is
+// held, and listeners may fire guns on the same thread. Bullets fired then join after the tick loop.
+std::recursive_mutex mutex;
 std::vector<Bullet> bullets;
+bool                ticking = false;
+std::vector<Bullet> firedDuringTick;
 std::mutex tracerMutex; // lifecycle resets can run inside native damage callbacks
 std::unordered_map<int64_t,uint64_t> tracerCounts;
 int                 nextSerial = 1;
@@ -989,6 +993,7 @@ void tickAll(Level& level) {
     };
     level.forEachPlayer([&](Player& player) { sample(player); return true; });
     for (auto const& entity : level.getEntities()) if (auto actor = entity.tryUnwrap()) sample(*actor);
+    ticking = true;
     for (auto it = bullets.begin(); it != bullets.end();) {
         sendVisual(level,*it); // pre-movement velocity, as Java's particle/pose tick
         auto previous=it->motion.pos;
@@ -1009,6 +1014,9 @@ void tickAll(Level& level) {
         sendRemoval(level, *it,it->motion.pos!=previous);
         it = bullets.erase(it);
     }
+    ticking = false;
+    for (auto& b : firedDuringTick) bullets.push_back(std::move(b));
+    firedDuringTick.clear();
     // Whole-map replacement drops despawned actors at the next checkpoint;
     // getOrCreateUniqueID avoids sharing the unassigned legacy sentinel (-1).
     gun::DisplacementHistory explosionHistory;
@@ -1173,11 +1181,12 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
         if (b.experimentDiagnostic)
             logger().info("[bullet-exp-server] serial={} age=0 phase=spawn runtime={} placed=true viewers={} sim=({:.6f},{:.6f},{:.6f})",
                 b.serial,b.runtime,b.viewers.size(),motion.pos.x,motion.pos.y,motion.pos.z);
-        bullets.push_back(std::move(b));
-        sendVisual(shooter.getLevel(),bullets.back());
+        auto& fired = ticking ? firedDuringTick : bullets;
+        fired.push_back(std::move(b));
+        sendVisual(shooter.getLevel(),fired.back());
         logger().info(
             "[bullet #{}] fired at {:.2f} blocks/tick (x{:.2f}), inaccuracy {:.2f}, life {} ticks, damage {:.1f} at the muzzle",
-            bullets.back().serial,
+            fired.back().serial,
             glm::length(motion.vel),
             debug::bulletSpeedScale.load(),
             inaccuracy.value,
@@ -1218,6 +1227,7 @@ void enable() {
         std::lock_guard lock(mutex);
         for (auto& b : bullets) experimentSummary(b,"server-stop");
         bullets.clear();
+        firedDuringTick.clear();
         { std::lock_guard tracerLock(tracerMutex); tracerCounts.clear(); }
         experimentArms.clear();
         targetHistory.clear(); historyLevel = nullptr;
@@ -1238,6 +1248,7 @@ void disable() {
     std::lock_guard lock(mutex);
     for (auto& b : bullets) experimentSummary(b,"disable");
     bullets.clear();
+    firedDuringTick.clear();
     { std::lock_guard tracerLock(tracerMutex); tracerCounts.clear(); }
     experimentArms.clear();
     targetHistory.clear(); historyLevel = nullptr;
