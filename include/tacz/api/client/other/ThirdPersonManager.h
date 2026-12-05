@@ -1,0 +1,40 @@
+#pragma once
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "tacz/api/Macro.h"
+#include "tacz/api/client/other/IThirdPersonAnimation.h"
+
+class Actor;
+
+namespace tacz::api::client::other {
+
+// Mirrors com.tacz.guns.api.client.other.ThirdPersonManager.
+// Built-in animations ("default", "empty", "hold", "minigun") are registered automatically.
+class ThirdPersonManager {
+public:
+    TACZ_API static void registerAnimation(
+        std::string const&                     name,
+        std::shared_ptr<IThirdPersonAnimation> animation
+    );
+
+    TACZ_API static bool unregisterAnimation(std::string_view name);
+
+    [[nodiscard]] TACZ_API static std::shared_ptr<IThirdPersonAnimation> getAnimation(std::string_view name);
+    [[nodiscard]] TACZ_API static bool                                   hasAnimation(std::string_view name);
+    [[nodiscard]] TACZ_API static std::vector<std::string>               getRegisteredNames();
+
+    // Evaluates the named third-person animation (falling back to "default" when unknown, or invalid for "empty").
+    [[nodiscard]] TACZ_API static ThirdPersonPoseContext computeArmPose(
+        std::string_view animationName,
+        Actor const*     entity,
+        float            headPitchDeg,
+        float            headYawDeg,
+        float            aimProgress
+    );
+};
+
+} // namespace tacz::api::client::other

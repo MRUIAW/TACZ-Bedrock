@@ -28,6 +28,7 @@
 #include "mod/TaczMod.h"
 #include "model/ThirdPersonPose.h"
 #include "nbt/GunItem.h"
+#include "tacz/api/client/other/ThirdPersonManager.h"
 
 namespace tacz::client::render {
 namespace {
@@ -112,8 +113,15 @@ LL_TYPE_INSTANCE_HOOK(
     std::size_t bonesUpdated = 0;
     for (auto& [hierarchy, bones] : destBoneOrientationMap) {
         auto head = headAngles(player, bones);
-        auto pose = model::computeThirdPersonArmPose(animation, head.x, head.y, aimProgress);
-        if (!pose.valid) continue;
+        auto apiPose = api::client::other::ThirdPersonManager::computeArmPose(
+            animation, &player, head.x, head.y, aimProgress
+        );
+        if (!apiPose.valid) continue;
+        model::ArmPoseDeg pose{
+            {apiPose.rightArmDeg[0], apiPose.rightArmDeg[1], apiPose.rightArmDeg[2]},
+            {apiPose.leftArmDeg[0], apiPose.leftArmDeg[1], apiPose.leftArmDeg[2]},
+            true
+        };
 
         for (auto& bone : bones) {
             auto const& name = bone.mName->getString();

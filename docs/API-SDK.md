@@ -245,3 +245,43 @@ cli.inspect();
 - `entity/ITargetEntity.h`：通过 `TargetEntityRegistry::registerHandler(actorTypeId, handler)` 响应自定义/非生物目标实体受击。
 - `resource/ResourceManager.h`：附属模组通过 `registerExportResource(modName, folderPath)` 注册额外枪包目录，在启动与 `/tacz reload` 时自动加载。
 - `item/IGun.h`：`allowAttachment` 已对齐原生标签（`#tag`）与槽位转接座规则，并新增 `getMaxAmmoCount(gun)` 查询计入扩容弹匣后的实际弹匣容量。
+
+---
+
+## 6. 第 3 期新增：配件属性修正器与客户端渲染/第三人称姿态
+
+### 6.1 配件属性修正器（`include/tacz/api/modifier/`）
+
+- `Modifier.h`、`CacheValue.h`、`JsonProperty.h`、`ParameterizedCache.h`、`ParameterizedCachePair.h`、`IAttachmentModifier.h`：对齐 Java `com.tacz.guns.api.modifier.*`。
+- `AttachmentPropertyManager.h`：
+  - `registerModifier` / `unregisterModifier` / `getModifier` / `getAllModifiers`：注册与管理自定义配件修正器。
+  - `eval(modifiers, defaultValue)`：执行 TaCZ 算术 + Lua `function` 脚本求值。
+  - `computeGunSnapshot(gun)`：一次性计算枪械应用全部已安装配件后的有效属性快照（RPM、伤害、有效射程、爆头倍率、穿甲、弹速、瞄准时间、重量、消音距离、实际弹匣容量）。
+
+### 6.2 第三人称姿态与手持渲染（`include/tacz/api/client/other/`）
+
+```cpp
+#include "tacz/api/client/other/ThirdPersonManager.h"
+
+class CustomPose : public tacz::api::client::other::IThirdPersonAnimation {
+public:
+    void animateGunHold(Actor const*, tacz::api::client::other::ThirdPersonPoseContext& ctx) const override {
+        ctx.rightArmDeg = {-70.0f, ctx.headYawDeg - 15.0f, 0.0f};
+        ctx.leftArmDeg  = {-70.0f, ctx.headYawDeg + 40.0f, 0.0f};
+        ctx.valid       = true;
+    }
+    void animateGunAim(Actor const*, tacz::api::client::other::ThirdPersonPoseContext& ctx, float) const override {
+        animateGunHold(nullptr, ctx);
+    }
+};
+
+tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose", std::make_shared<CustomPose>());
+```
+
+- `ThirdPersonManager` 内置 `"default"`、`"empty"`、`"hold"`、`"minigun"`，注册的自定义姿态会自动被枪包 `third_person_animation` 驱动。
+- `KeepingItemRenderer`：管理客户端切枪过渡期的手持物品保持状态。
+
+### 6.3 客户端渲染事件（`include/tacz/api/event/client/`）
+
+- `BeforeRenderHandEvent`（可取消）：第一人称枪械渲染前触发，调用 `cancel()` 可跳过 TaCZ 第一人称枪械渲染。
+- `SwapItemWithOffHand`：客户端副手交换事件。

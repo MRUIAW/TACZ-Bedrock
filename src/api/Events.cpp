@@ -1,3 +1,5 @@
+#include "tacz/api/event/client/BeforeRenderHandEvent.h"
+#include "tacz/api/event/client/SwapItemWithOffHand.h"
 #include "tacz/api/event/common/EntityHurtByGunEvent.h"
 #include "tacz/api/event/common/EntityKillByGunEvent.h"
 #include "tacz/api/event/common/GunDrawEvent.h"
@@ -157,3 +159,18 @@ AmmoHitBlockEvent::AmmoHitBlockEvent(
   mAmmoId(std::move(ammoId)) {}
 
 } // namespace tacz::api::event::server
+
+namespace tacz::api::event::client {
+
+BeforeRenderHandEvent::BeforeRenderHandEvent(
+    LocalPlayer*                    player,
+    ItemStack const*                gunItemStack,
+    std::optional<ResourceLocation> gunId
+)
+: mPlayer(player),
+  mGunItemStack(gunItemStack),
+  mGunId(std::move(gunId)) {}
+
+SwapItemWithOffHand::SwapItemWithOffHand(LocalPlayer* player) : mPlayer(player) {}
+
+} // namespace tacz::api::event::client

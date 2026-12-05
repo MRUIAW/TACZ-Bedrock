@@ -7,6 +7,9 @@
 #include "tacz/api/ResourceLocation.h"
 #include "tacz/api/TimelessAPI.h"
 #include "tacz/api/client/gameplay/IClientPlayerGunOperator.h"
+#include "tacz/api/client/other/IThirdPersonAnimation.h"
+#include "tacz/api/client/other/KeepingItemRenderer.h"
+#include "tacz/api/client/other/ThirdPersonManager.h"
 #include "tacz/api/entity/IGunOperator.h"
 #include "tacz/api/entity/ITargetEntity.h"
 #include "tacz/api/entity/KnockBackModifier.h"
@@ -35,6 +38,13 @@
 #include "tacz/api/item/nbt/BlockItemDataAccessor.h"
 #include "tacz/api/item/nbt/GunItemDataAccessor.h"
 #include "tacz/api/item/nbt/ItemDataAccessor.h"
+#include "tacz/api/modifier/AttachmentPropertyManager.h"
+#include "tacz/api/modifier/CacheValue.h"
+#include "tacz/api/modifier/IAttachmentModifier.h"
+#include "tacz/api/modifier/JsonProperty.h"
+#include "tacz/api/modifier/Modifier.h"
+#include "tacz/api/modifier/ParameterizedCache.h"
+#include "tacz/api/modifier/ParameterizedCachePair.h"
 #include "tacz/api/resource/ResourceManager.h"
 
 TEST_CASE("Public API ResourceLocation parsing and defaults") {
@@ -166,4 +176,42 @@ TEST_CASE("Public API Phase 2 ShootResult, builders, and stubs") {
     CHECK(GunItemManager::isRegisteredGunItemType("modern_kinetic"));
     CHECK_FALSE(GunItemManager::isRegisteredGunItemType("unknown_type"));
     CHECK(GunItemManager::getBedrockItemId("modern_kinetic") == "tacz:modern_kinetic_gun");
+}
+
+TEST_CASE("Public API Phase 3 modifiers and third-person types") {
+    using namespace tacz::api::modifier;
+    using namespace tacz::api::client::other;
+
+    CacheValue<int> cv{42};
+    CHECK(cv.getValue() == 42);
+    cv.setValue(99);
+    CHECK(cv.getValue() == 99);
+
+    JsonProperty<double> jp{1.5};
+    CHECK(jp.getValue() == doctest::Approx(1.5));
+    CHECK(jp.getComponents().empty());
+
+    std::vector<Modifier> mods{
+        Modifier{2.0, 0.25, 1.0, {}},
+        Modifier{0.0, 0.25, 0.5, {}},
+    };
+    auto cache = ParameterizedCache<double>::of(mods, 10.0);
+    // (10 + 2) * (1 + 0.5) * 0.5 = 9.0
+    CHECK(cache.evalArithmetic() == doctest::Approx(9.0));
+    CHECK(cache.evalArithmetic(20.0) == doctest::Approx(16.5));
+
+    auto pair = ParameterizedCachePair<float, float>::of(
+        {Modifier{1.0, 0.0, 1.0, {}}},
+        {Modifier{0.0, -0.5, 1.0, {}}},
+        4.0f,
+        8.0f
+    );
+    auto [l, r] = pair.evalArithmetic();
+    CHECK(l == doctest::Approx(5.0f));
+    CHECK(r == doctest::Approx(4.0f));
+
+    ThirdPersonPoseContext poseCtx{};
+    poseCtx.headPitchDeg = -10.0f;
+    poseCtx.headYawDeg   = 15.0f;
+    CHECK_FALSE(poseCtx.valid);
 }
