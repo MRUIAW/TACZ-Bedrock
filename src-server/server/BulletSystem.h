@@ -8,6 +8,7 @@
 #include "gun/HitInput.h"
 #include "gun/ScriptSpread.h"
 
+class Actor;
 class Player;
 
 // Server-driven bullets: each shot spawns a tacz:bullet entity (behavior pack) that the mod
@@ -25,6 +26,8 @@ std::string experimentStatus();
 void armDiagnostic(Player& player, unsigned bullets);
 // initialData/draw and entity lifecycle reset this entity's tracer sequence.
 void resetTracer(Player& player);
+// IGunOperator.nextBulletIsTracer on that sequence.
+bool nextTracer(Actor& shooter, int interval);
 
 struct RoundAim {
     gun::AuthInputRing input;

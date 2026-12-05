@@ -24,6 +24,8 @@
 #include <chrono>
 #include <deque>
 #include <mutex>
+#include <optional>
+#include <utility>
 
 namespace tacz::client::crawlintent {
 namespace {
@@ -44,6 +46,7 @@ bool sent=false,withoutGun=false,wasActive=false;
 unsigned requiredModifiers=0;
 struct Key { bool down,eligible; };
 std::deque<Key> keys;
+std::optional<bool> apiRequest; // IClientPlayerGunOperator.crawl, resolved on the next client tick
 gun::crawltrial::diagnostics::IntentLogBudget budget;
 debug::crawlprobe::ProcessRate processRate;
 uint64_t sequence=0,completedTick=0,lastState=0;
@@ -82,7 +85,7 @@ void release(char const* reason) {
     overrideActive.store(false,std::memory_order_release);
     server::crawlintent::setClientCrawlOverride(0,0,false);
     if (sent || input.desired) send(false,reason);
-    sent=false; input.clear(); keys.clear();
+    sent=false; input.clear(); keys.clear(); apiRequest.reset();
 }
 void applyEffectiveConfigLocked() {
     bool const effEnable=serverConfig ? serverConfig->enableCrawl : localConfig.enableCrawl;
@@ -240,6 +243,12 @@ void refresh() {
     bound=scope;
 }
 
+void request(bool isCrawl) {
+    if (!active()) return;
+    std::lock_guard lock(mutex);
+    apiRequest=isCrawl;
+}
+
 void key(bool down,bool eligible,gun::crawltrial::diagnostics::Gates gates) {
     if (!active()) return;
     std::lock_guard lock(mutex);
@@ -299,6 +308,16 @@ void tick(Level& level,uint64_t completed) {
         }
     }
     keys.clear();
+    if (auto want=std::exchange(apiRequest,std::nullopt)) {
+        // LocalPlayerCrawl.crawl: leaving is never gated; entering needs canCrawl and the 10-tick cooldown.
+        if (!*want) {
+            if (input.desired) { input.desired=false; send(false,"api"); }
+        } else if (!input.desired && rules.allowed()
+            && (!input.hasEnter || (completed>=input.lastEnter && completed-input.lastEnter>=10))) {
+            input.desired=true; input.hasEnter=true; input.lastEnter=completed;
+            if (!send(true,"api")) input.clear();
+        }
+    }
     if (input.hold && input.down && requiredModifiers!=0
         && (liveModifiers() & requiredModifiers)!=requiredModifiers) {
         release("modifier-release");

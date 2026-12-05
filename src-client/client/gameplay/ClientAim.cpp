@@ -68,6 +68,7 @@ static_assert(std::is_same_v<decltype(&LocalPlayer::$setSprinting), void (LocalP
 std::atomic<bool> rightDown{false}, swallowed{false}, focusReset{false};
 std::atomic<bool> physicalRight{false};
 std::atomic<unsigned> togglePresses{0};
+std::atomic<int> apiAimRequest{-1}; // IClientPlayerGunOperator.aim: -1 none, else held until the next physical aim edge
 std::atomic<bool> holdToAimAtomic{true};
 std::atomic<float> screenDistanceAtomic{1.33f}, sensitivityMultiplierAtomic{1.f};
 size_t aimConfigListenerId = 0;
@@ -325,6 +326,7 @@ bool mouse(bool down, bool gameplay, bool gunHeld) {
     physicalRight = down && gameplay;
     bool was = rightDown.exchange(down && gameplay);
     bool swallowPress = down && gameplay && gunHeld;
+    if (was != (down && gameplay)) apiAimRequest = -1;
     auto decision = gun::swallowDecision(down, swallowPress, swallowed.load());
     swallowed = decision.pressSwallowed;
     if (swallowPress && !was) ++togglePresses;
@@ -334,6 +336,7 @@ void resetPhysical() {
     std::lock_guard lock(inputhandoff::mutex());
     physicalRight = rightDown = false;
     togglePresses = 0;
+    apiAimRequest = -1;
 }
 void handoff(bool switchedToGun, bool gameplay) {
     std::lock_guard lock(inputhandoff::mutex());
@@ -347,6 +350,7 @@ void handoff(bool switchedToGun, bool gameplay) {
         toggleHandoffPending = true;
     }
 }
+void requestAim(bool isAim) { apiAimRequest = isAim ? 1 : 0; }
 void predictZoom(pack::ResourceId const& gun, int slot, int baseZoomNumber, int nextZoomNumber) {
     std::lock_guard lock(publishMutex);
     int const observed = (predictedZoom && predictedZoom->gun == gun && predictedZoom->slot == slot)
@@ -425,7 +429,10 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
         display ? display->ironZoom : 1.f,display ? display->zoomModelFov : 70.f, effectiveZoom);
     if (usable) toggleHandoffPending = false;
     if (blockAim) { toggled = false; toggleHandoffPending = false; }
-    setTarget(usable && !blockAim && (holdToAimAtomic.load(std::memory_order_relaxed) ? rightDown.load() : toggled));
+    int const apiAim = usable ? apiAimRequest.load() : (apiAimRequest = -1, -1);
+    if (apiAim >= 0) toggled = apiAim != 0;
+    setTarget(usable && !blockAim && (apiAim >= 0 ? apiAim != 0
+        : holdToAimAtomic.load(std::memory_order_relaxed) ? rightDown.load() : toggled));
     tickValid = usable;
     adsSeconds = data ? model::effectiveAdsTime(held ? nbt::adsTime(*held,*data) : data->aimTime) : .2f;
     if (!usable) {

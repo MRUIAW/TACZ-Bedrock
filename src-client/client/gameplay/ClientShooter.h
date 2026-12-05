@@ -10,6 +10,7 @@
 #include "pack/GunData.h"
 #include "gun/HeatRules.h"
 #include "pack/ResourceId.h"
+#include "tacz/api/entity/ShootResult.h"
 
 class IClientInstance;
 class Player;
@@ -44,6 +45,14 @@ bool tooltipShiftHeld(); // physical key state, foreground process + active worl
 // The refit screen's S button: switches the held gun's fire mode at the next frame, like G but also while the
 // screen is open. Refused (like Java fireSelect) while the state lock or a charge is active.
 void requestFireSelect();
+// Public IClientPlayerGunOperator actions; main (frame) thread only.
+api::entity::ShootResult apiShoot();
+void apiBolt();
+void apiReload();
+void apiUnload();
+void apiInspect();
+void apiMelee();
+void apiDraw();
 // The mode to display for a gun: the locally predicted one for a short while after a switch, else `actual`.
 std::optional<pack::FireMode> displayedFireMode(pack::ResourceId const& gun, int slot, std::optional<pack::FireMode> actual);
 void inventoryAction(Player const& player,int slot);

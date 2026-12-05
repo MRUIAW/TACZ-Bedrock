@@ -99,6 +99,7 @@
 #include "nbt/GunItem.h"
 #include "net/GunPackets.h"
 #include "server/BulletSystem.h"
+#include "server/CrawlIntent.h"
 
 namespace tacz::server::shooter {
 namespace {
@@ -188,6 +189,8 @@ struct ShooterState {
     gun::sync::Baseline  syncBaseline;
     std::optional<uint64_t> publishedRuntimeId;
     std::optional<int> observedDimension;
+    // IGunOperator.shoot(pitch, yaw): picked up by the next scriptApi, like Java's pitch/yaw suppliers.
+    std::optional<glm::dvec2> apiRotation;
 };
 
 std::mutex                                     mutex;
@@ -262,6 +265,7 @@ struct HeldContext {
     uint64_t unloadScope = 0;
     std::shared_ptr<bool> unloadInvalid;
     gun::unload::ExecutionGuard unloadGuard;
+    std::optional<glm::dvec2> rotation; // API pitch/yaw replacing the player's view for every round
 };
 
 bool sameHold(int64_t key, HeldContext const& context) {
@@ -309,6 +313,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     auto context = std::make_shared<HeldContext>(HeldContext{item, TaczMod::getInstance().gunPacksSnapshot(), {}, {s.selectionGeneration, player.getSelectedItemSlot(), item.gunId}});
     context->actor = reinterpret_cast<uintptr_t>(&player);
     context->dimension = static_cast<int>(player.getDimensionId());
+    context->rotation = s.apiRotation;
     if (unloadInvalid) {
         context->unloadStamp = s.unloadStamp;
         context->unloadScope = s.unloadScope;
@@ -872,6 +877,10 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
         context->item = *refreshed;
     }
     auto round = bullet::roundAim(player); // exactly one unspread aim/input snapshot per cycle
+    if (context->rotation) {
+        round.rotation      = *context->rotation;
+        round.aim.direction = gun::directionFromRotation(*context->rotation);
+    }
     applyRecoilPush(player, data, context->item.attachments, round.aim);
     // Synchronous same-VM calls; only numeric offsets cross into BulletSystem.
     // Capture cycle rotation once above and retain preparation-time inaccuracy.
@@ -1015,7 +1024,7 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
 }
 
 // LivingEntityShoot.shoot. Returns a reason when the trigger pull is refused.
-char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequence) {
+char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequence, std::optional<glm::dvec2> rotation = {}) {
     auto item = nbt::readGun(player.getSelectedItem());
     if (!item) return "NOT_GUN";
     auto const* entry = gunEntry(item->gunId);
@@ -1030,6 +1039,8 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
     if (chargeData && !s.charge.accepts(chargeSequence)) return "NOT_CHARGED";
     if (drawing(s, *entry)) return "IS_DRAWING";
     if (gunLogic().pendingShots(keyOf(player))) return "COOL_DOWN";
+    // IGunOperator.shoot default: now in this shooter's clock (Java: nowMillis - baseTimestamp).
+    if (timestamp < 0) timestamp = serverNowMs() - s.clockOffset.value_or(0);
     if (shootCooldownCheckEnabled.load(std::memory_order_relaxed)
         && gun::serverCooldownMs(data, item->fireMode, timestamp, s.lastShot, item->heat.value_or(gun::HeatState{}).amount, rpmOf(*item, data)) > 0) return "COOL_DOWN";
 
@@ -1082,7 +1093,9 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
     s.lastShot = timestamp;
     if (chargeData) s.charge.fired(*chargeData);
     else s.charge.firedProgress = 0;
+    s.apiRotation = rotation;
     auto api = scriptApi(player, *item, *entry, s);
+    s.apiRotation.reset();
     gunLogic().shoot(api, timestamp, recoilPushTick);
     api.commitView();
     // Bounded trigger observation, not a client rotation override.
@@ -2042,11 +2055,11 @@ void apiMelee(Actor& actor) {
     handleMelee(player, req);
 }
 
-api::entity::ShootResult apiShoot(Actor& actor, int64_t timestamp) {
+api::entity::ShootResult apiShoot(Actor& actor, float pitch, float yaw, int64_t timestamp) {
     if (!actor.isPlayer()) return api::entity::ShootResult::UNKNOWN_FAIL;
+    if (!std::isfinite(pitch) || !std::isfinite(yaw)) return api::entity::ShootResult::UNKNOWN_FAIL;
     auto& player = static_cast<Player&>(actor);
-    int64_t const ts = timestamp >= 0 ? timestamp : serverNowMs();
-    return mapRefusalToShootResult(handleShoot(player, ts, 0));
+    return mapRefusalToShootResult(handleShoot(player, timestamp, 0, glm::dvec2{pitch, yaw}));
 }
 
 bool apiNeedCheckAmmo(Actor const& actor) {
@@ -2080,19 +2093,12 @@ void apiAim(Actor& actor, bool isAim) {
 }
 
 void apiCrawl(Actor& actor, bool isCrawl) {
-    (void)actor;
-    (void)isCrawl;
-    // Server crawl state is driven by client CrawlIntentPacket and PlayerBoundingBoxStateUpdateSystem.
+    if (!actor.isPlayer()) return;
+    crawlintent::apiCrawl(static_cast<Player&>(actor), isCrawl);
 }
 
 bool apiNextBulletIsTracer(Actor& actor, int tracerCountInterval) {
-    if (tracerCountInterval <= 0) return false;
-    static std::mutex tracerMutex;
-    static std::unordered_map<int64_t, uint64_t> tracerCounts;
-    auto const id = actor.getOrCreateUniqueID().rawID;
-    std::lock_guard lock(tracerMutex);
-    auto const n = ++tracerCounts[id];
-    return (n % static_cast<uint64_t>(tracerCountInterval)) == 0;
+    return bullet::nextTracer(actor, tracerCountInterval);
 }
 
 } // namespace tacz::server::shooter

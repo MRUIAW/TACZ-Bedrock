@@ -222,6 +222,10 @@ if (res == tacz::api::entity::ShootResult::NO_AMMO) {
 }
 ```
 
+- `shoot(pitch, yaw[, timestamp])`：子弹按传入的 pitch/yaw（度）发射，替代玩家视角；省略时间戳时取该射手时钟下的当前时间（同 Java `nowMillis - baseTimestamp`）。
+- `crawl(isCrawl)`：同 Java `LivingEntityCrawl`，满足趴下条件时立即趴下，之后每 tick 照常复查。
+- `nextBulletIsTracer(interval)`：与子弹共用同一个按实体计数的 `shootCount`，每次调用都计数；`interval` 为 -1 时始终返回 false。
+
 ### 5.2 客户端操作器 `IClientPlayerGunOperator`
 
 ```cpp
@@ -234,14 +238,16 @@ if (cli.isAim()) {
 cli.inspect();
 ```
 
+客户端操作器只对本地玩家生效，各动作走与按键相同的本地流程（开火冷却/弹药/拉栓判定、换弹、近战、退弹、检视）；`aim`/`crawl` 等同于按下对应按键，直到玩家下次实际操作该按键。
+
 ### 5.3 物品构造器（`include/tacz/api/item/builder/`）
 
-- `GunItemBuilder`（`create().setId(...).setAmmoCount(...).setFireMode(...).setAmmoInBarrel(...).putAttachment(...).build()` / `forceBuild()`）
+- `GunItemBuilder`（`create().setId(...).setAmmoCount(...).setFireMode(...).setAmmoInBarrel(...).putAttachment(...).build()` / `forceBuild()`）；`build()` 未设置开火模式时使用该枪的第一个开火模式（基岩版 NBT 不保存 `UNKNOWN`）。
 - `AmmoItemBuilder`、`AttachmentItemBuilder`、`AmmoBoxItemBuilder`、`BlockItemBuilder`
 
 ### 5.4 `KnockBackModifier`、`ITargetEntity` 与 `ResourceManager`
 
-- `entity/KnockBackModifier.h`：覆盖单个实体受到子弹击中时的击退强度（`setKnockBackStrength` / `resetKnockBackStrength`）。
+- `entity/KnockBackModifier.h`：覆盖单个实体受到子弹击中时的击退强度（`setKnockBackStrength` / `resetKnockBackStrength`）。与 Java 一致，子弹命中生物时会先设为该子弹的击退值，结算后重置，因此外部设置的值只在本次伤害结算期间有效。
 - `entity/ITargetEntity.h`：通过 `TargetEntityRegistry::registerHandler(actorTypeId, handler)` 响应自定义/非生物目标实体受击。
 - `resource/ResourceManager.h`：附属模组通过 `registerExportResource(modName, folderPath)` 注册额外枪包目录，在启动与 `/tacz reload` 时自动加载。
 - `item/IGun.h`：`allowAttachment` 已对齐原生标签（`#tag`）与槽位转接座规则，并新增 `getMaxAmmoCount(gun)` 查询计入扩容弹匣后的实际弹匣容量。
@@ -279,12 +285,12 @@ tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose"
 ```
 
 - `ThirdPersonManager` 内置 `"default"`、`"empty"`、`"hold"`、`"minigun"`，注册的自定义姿态会自动被枪包 `third_person_animation` 驱动。
-- `KeepingItemRenderer`：管理客户端切枪过渡期的手持物品保持状态。
+- `KeepingItemRenderer`：管理客户端切枪过渡期的手持物品保持状态。`keep` 在已有未过期的保持时被忽略；`getCurrentGunId()` 在保持期间返回保持的枪，否则返回收枪动画中的枪或主手枪。
 
 ### 6.3 客户端渲染事件（`include/tacz/api/event/client/`）
 
 - `BeforeRenderHandEvent`（可取消）：第一人称枪械渲染前触发，调用 `cancel()` 可跳过 TaCZ 第一人称枪械渲染。
-- `SwapItemWithOffHand`：客户端副手交换事件。
+- `SwapItemWithOffHand`：客户端副手交换事件。检测到主副手物品互换（原版或 Lamium 的 F 键等任何方式）时发布，并像 Java 一样对新的主手枪执行一次 draw。
 
 ---
 

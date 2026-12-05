@@ -11,5 +11,6 @@ void clear();
 void onFocusLost();
 void refresh();
 void key(bool down,bool eligible,gun::crawltrial::diagnostics::Gates gates);
+void request(bool isCrawl); // public API, like LocalPlayerCrawl.crawl
 void tick(Level&,uint64_t completed);
 } // namespace tacz::client::crawlintent

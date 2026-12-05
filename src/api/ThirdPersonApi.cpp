@@ -9,6 +9,15 @@
 #include "model/ThirdPersonPose.h"
 #include "nbt/GunItem.h"
 
+#ifdef TACZ_CLIENT
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/ClientInstance.h"
+#include "mc/client/player/LocalPlayer.h"
+
+#include "client/animation/GunAnimation.h"
+#include "client/gameplay/ClientShooter.h"
+#endif
+
 namespace tacz::api::client::other {
 
 namespace {
@@ -153,23 +162,46 @@ ThirdPersonPoseContext ThirdPersonManager::computeArmPose(
     return ctx;
 }
 
+namespace {
+// Caller holds st.mutex. An expired keep is dropped on read, as ItemInHandRendererMixin does.
+bool keepActiveLocked(KeepingState& st) {
+    if (st.gunId && steadyNowMs() < st.endTimeMs) return true;
+    st.gunId.reset();
+    st.endTimeMs = 0;
+    return false;
+}
+
+// What the hand renderer shows when nothing is kept: the put-away gun while TaCZ's own put-away
+// animation runs, else the main-hand gun (Java getCurrentItem -> mainHandItem).
+std::optional<ResourceLocation> rendererGunId(bool* puttingAway) {
+    if (puttingAway) *puttingAway = false;
+#ifdef TACZ_CLIENT
+    auto const hud = ::tacz::client::anim::hudState();
+    if (hud.world && hud.puttingAway && hud.gun) {
+        if (puttingAway) *puttingAway = true;
+        return ResourceLocation{hud.gun->ns, hud.gun->path};
+    }
+    if (!::tacz::client::shooter::worldToken()) return std::nullopt;
+    auto client = ll::service::getClientInstance();
+    auto* player = client ? client->getLocalPlayer() : nullptr;
+    if (!player) return std::nullopt;
+    if (auto gun = ::tacz::nbt::readGun(player->getSelectedItem())) return ResourceLocation{gun->gunId.ns, gun->gunId.path};
+#endif
+    return std::nullopt;
+}
+} // namespace
+
 void KeepingItemRenderer::keep(ItemStackBase const& stack, int64_t timeMs) {
     auto gun = ::tacz::nbt::readGun(stack);
-    if (!gun) {
-        clear();
-        return;
-    }
+    if (!gun) return; // only gun stacks can be kept here
     keepById(ResourceLocation{gun->gunId.ns, gun->gunId.path}, timeMs);
 }
 
 void KeepingItemRenderer::keepById(ResourceLocation const& gunId, int64_t timeMs) {
     auto&           st = keepingState();
     std::lock_guard lock(st.mutex);
-    if (timeMs <= 0) {
-        st.gunId.reset();
-        st.endTimeMs = 0;
-        return;
-    }
+    // ItemInHandRendererMixin.keep: a running keep is not replaced or extended.
+    if (keepActiveLocked(st) || timeMs <= 0) return;
     st.gunId     = gunId;
     st.endTimeMs = steadyNowMs() + timeMs;
 }
@@ -182,32 +214,29 @@ void KeepingItemRenderer::clear() {
 }
 
 bool KeepingItemRenderer::isKeeping() {
-    auto&           st = keepingState();
-    std::lock_guard lock(st.mutex);
-    if (!st.gunId) return false;
-    if (steadyNowMs() >= st.endTimeMs) {
-        st.gunId.reset();
-        st.endTimeMs = 0;
-        return false;
+    {
+        auto&           st = keepingState();
+        std::lock_guard lock(st.mutex);
+        if (keepActiveLocked(st)) return true;
     }
-    return true;
+    bool puttingAway = false;
+    (void)rendererGunId(&puttingAway);
+    return puttingAway;
 }
 
 int64_t KeepingItemRenderer::getKeepEndTimeMs() {
     auto&           st = keepingState();
     std::lock_guard lock(st.mutex);
-    return st.endTimeMs;
+    return keepActiveLocked(st) ? st.endTimeMs : 0;
 }
 
 std::optional<ResourceLocation> KeepingItemRenderer::getCurrentGunId() {
-    auto&           st = keepingState();
-    std::lock_guard lock(st.mutex);
-    if (!st.gunId || steadyNowMs() >= st.endTimeMs) {
-        st.gunId.reset();
-        st.endTimeMs = 0;
-        return std::nullopt;
+    {
+        auto&           st = keepingState();
+        std::lock_guard lock(st.mutex);
+        if (keepActiveLocked(st)) return st.gunId;
     }
-    return st.gunId;
+    return rendererGunId(nullptr);
 }
 
 } // namespace tacz::api::client::other

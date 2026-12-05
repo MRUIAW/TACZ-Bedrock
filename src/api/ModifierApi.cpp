@@ -16,6 +16,7 @@
 #include "lua/ModifierScript.h"
 #include "mod/TaczMod.h"
 #include "nbt/GunItem.h"
+#include "pack/AttachmentEffects.h"
 #include "pack/GunPackLoader.h"
 
 namespace tacz::api::modifier {
@@ -103,98 +104,37 @@ GunModifierSnapshot AttachmentPropertyManager::computeGunSnapshot(ItemStackBase 
     auto                state = ::tacz::nbt::readGun(gun);
     if (!state) return snap;
 
-    auto const* packs = &::tacz::TaczMod::getInstance().gunPacks();
-    auto const* entry = packs->gun(state->gunId);
+    auto const packsRef = ::tacz::TaczMod::getInstance().gunPacksSnapshot();
+    if (!packsRef) return snap;
+    auto const& packs = *packsRef;
+    auto const* entry = packs.gun(state->gunId);
     if (!entry) return snap;
 
-    auto const& data = entry->data;
-    snap.valid       = true;
+    auto const& data      = entry->data;
+    auto const& installed = state->attachments;
+    snap.valid            = true;
 
-    int const baseRpm = ::tacz::gun::roundsPerMinute(data, state->fireMode);
-    auto      dmg     = ::tacz::gun::BulletDamage::from(data, state->fireMode);
-    float     baseDmg = dmg.table.empty() ? data.bullet.damage : dmg.table.front().damage;
-    float     baseSpd = data.bullet.speed;
-    if (auto const* adj = data.fireModeAdjustFor(state->fireMode)) {
-        baseSpd += adj->speed;
-    }
-
-    std::vector<::tacz::gun::StaticModifier> rpmMods;
-    std::vector<::tacz::gun::StaticModifier> dmgMods;
-    std::vector<::tacz::gun::StaticModifier> rangeMods;
-    std::vector<::tacz::gun::StaticModifier> headshotMods;
-    std::vector<::tacz::gun::StaticModifier> armorMods;
-    std::vector<::tacz::gun::StaticModifier> speedMods;
-    std::vector<::tacz::gun::StaticModifier> adsMods;
-    std::vector<::tacz::gun::StaticModifier> weightMods;
-    std::vector<::tacz::gun::StaticModifier> silenceDistMods;
-
-    int  extMagLevel    = 0;
-    bool silenced       = false;
-    float extraWeight   = 0.0f;
-
-    CompoundTag const*     tag  = gun.mUserData.get();
-    ::tacz::gun::NbtReader read = [tag](std::vector<std::string> const& path, std::string const& key, int mode) {
-        return ::tacz::nbt::readNbt(tag, path, key, mode);
-    };
-    auto installed = ::tacz::gun::readInstalledAttachments(&data.allowAttachmentTypes, read);
-    for (auto const& attIdStr : installed) {
-        if (attIdStr.empty()) continue;
-        auto attId = ::tacz::pack::ResourceId::parse(attIdStr);
-        if (!attId) continue;
-        auto const* attEntry = packs->attachment(*attId);
-        if (!attEntry) continue;
-
-        auto const& attData = attEntry->data;
-        extraWeight += attData.weight;
-        if (attData.extendedMagLevel > extMagLevel) {
-            extMagLevel = attData.extendedMagLevel;
-        }
-        auto const& raw = attData.raw;
-        if (::tacz::gun::useSilenceSound(&raw)) silenced = true;
-
-        auto pushIfActive = [](std::vector<::tacz::gun::StaticModifier>& list, ::tacz::gun::StaticModifier const& m) {
-            if (m.addend != 0.0 || m.percent != 0.0 || m.multiplier != 1.0 || m.scripted) {
-                list.push_back(m);
-            }
-        };
-        pushIfActive(rpmMods, ::tacz::gun::propertyModifier(raw, "rpm", "rpm_addend"));
-        pushIfActive(dmgMods, ::tacz::gun::propertyModifier(raw, "damage", "damage_addend"));
-        pushIfActive(rangeMods, ::tacz::gun::propertyModifier(raw, "effective_range", "effective_range_addend"));
-        pushIfActive(headshotMods, ::tacz::gun::propertyModifier(raw, "head_shot", "head_shot_addend"));
-        pushIfActive(armorMods, ::tacz::gun::propertyModifier(raw, "armor_ignore", "armor_ignore_addend"));
-        pushIfActive(speedMods, ::tacz::gun::propertyModifier(raw, "ammo_speed", "ammo_speed_addend"));
-        pushIfActive(adsMods, ::tacz::gun::propertyModifier(raw, "ads", "ads_addend"));
-        pushIfActive(weightMods, ::tacz::gun::propertyModifier(raw, "weight_modifier", "weight"));
-        pushIfActive(silenceDistMods, ::tacz::gun::silenceDistanceModifier(&raw));
-    }
-
-    snap.rpm = std::clamp(
-        ::tacz::gun::roundToInt(::tacz::gun::evaluateModifiers(baseRpm, rpmMods)),
-        1,
-        1200
-    );
-    snap.damage = std::max(0.0f, static_cast<float>(::tacz::gun::evaluateModifiers(baseDmg, dmgMods)));
-    snap.effectiveRange =
-        std::max(0.0f, static_cast<float>(::tacz::gun::evaluateModifiers(dmg.effectiveRange, rangeMods)));
-    snap.headshotMultiplier =
-        std::max(0.0f, static_cast<float>(::tacz::gun::evaluateModifiers(dmg.headShot, headshotMods)));
-    snap.armorIgnore = std::clamp(
-        static_cast<float>(::tacz::gun::evaluateModifiers(dmg.armorIgnore, armorMods)),
-        0.0f,
-        1.0f
-    );
-    snap.ammoSpeed = std::max(0.0f, static_cast<float>(::tacz::gun::evaluateModifiers(baseSpd, speedMods)));
-    snap.aimTime   = std::max(0.0f, static_cast<float>(::tacz::gun::evaluateModifiers(data.aimTime, adsMods)));
-    snap.weight =
-        std::max(0.0f, static_cast<float>(::tacz::gun::evaluateModifiers(data.weight + extraWeight, weightMods)));
-    snap.useSilenceSound = silenced;
+    auto const shot = ::tacz::pack::attachmentShot(packs, data, installed, state->fireMode);
+    snap.rpm        = std::clamp(::tacz::pack::attachmentRpm(packs, data, installed, state->fireMode), 1, 1200);
+    snap.damage     = shot.damage.table.empty() ? 0.0f : std::max(0.0f, shot.damage.table.front().damage);
+    snap.effectiveRange     = std::max(0.0f, shot.damage.effectiveRange);
+    snap.headshotMultiplier = shot.damage.headShot;
+    snap.armorIgnore        = shot.damage.armorIgnore;
+    snap.ammoSpeed = std::max(0.0f, static_cast<float>(::tacz::pack::attachmentProperty(
+        packs, data, installed,
+        data.bullet.speed + (data.fireModeAdjustFor(state->fireMode) ? data.fireModeAdjustFor(state->fireMode)->speed : 0.0f),
+        "ammo_speed"
+    )));
+    snap.aimTime = std::max(0.0f, static_cast<float>(
+        ::tacz::pack::attachmentProperty(packs, data, installed, data.aimTime, "ads", "ads_addend")
+    ));
+    snap.weight          = std::max(0.0f, ::tacz::pack::attachmentWeight(packs, data, installed));
+    snap.useSilenceSound = ::tacz::pack::attachmentUseSilenceSound(packs, data, installed);
     int const baseSoundDist =
-        silenced ? ::tacz::gun::DefaultGunSilenceSoundDistance : ::tacz::gun::DefaultGunFireSoundDistance;
-    snap.silenceDistance = std::max(
-        0,
-        ::tacz::gun::roundToInt(::tacz::gun::evaluateModifiers(baseSoundDist, silenceDistMods))
-    );
-    snap.maxAmmoCount = ::tacz::gun::attachmentCapacity(data, extMagLevel);
+        snap.useSilenceSound ? ::tacz::gun::DefaultGunSilenceSoundDistance : ::tacz::gun::DefaultGunFireSoundDistance;
+    snap.silenceDistance = ::tacz::pack::attachmentBroadcastSoundDistance(packs, data, installed, baseSoundDist);
+    snap.maxAmmoCount =
+        ::tacz::gun::attachmentCapacity(data, ::tacz::pack::attachmentMagLevel(packs, data, installed));
     return snap;
 }
 

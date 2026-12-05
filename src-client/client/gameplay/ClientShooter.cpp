@@ -108,6 +108,7 @@
 #include "events/GunMeleeEvent.h"
 #include "net/ChargeInputPacket.h"
 #include "client/CrawlIntent.h"
+#include "tacz/api/event/client/SwapItemWithOffHand.h"
 
 namespace tacz::client::shooter {
 namespace {
@@ -182,6 +183,9 @@ gun::sync::Snapshot const& localSyncedState() { return syncedEntities.local(worl
 gun::ReloadStateType reloadType() { return localSyncedState().reload().type; }
 std::optional<gun::SprintIntentScope> sprintLife;
 std::optional<gun::HandSelection> sprintSelection;
+// Main/off-hand stacks of the previous frame, to see a swap however it was made (vanilla, Lamium's F key...).
+struct HandPair { uintptr_t player = 0; int slot = -1; ItemStack main, off; };
+std::optional<HandPair> lastHands;
 std::optional<bool> previousAlive;
 std::atomic<uint64_t> clientTickCount{0}; // tick listener may run on another thread
 gun::ClientTickGate reloadCancelTickGate; // frame-owned; never gates shooting itself
@@ -841,6 +845,7 @@ void frame() {
         localRuntimeId = 0;
         sprintLife.reset();
         sprintSelection.reset();
+        lastHands.reset();
         previousAlive.reset();
         reloadCancelTickGate.reset();
         autoBoltTickGate.reset();
@@ -981,8 +986,31 @@ void frame() {
     gun::HandSelection selection{mainHand ? std::optional{mainHand->gunId} : std::nullopt, player->getSelectedItemSlot()};
     bool sprintSelectionChanged = !sprintSelection || *sprintSelection != selection;
     sprintSelection = selection; // actual gun identity even if pack data/display is unavailable
+    // ServerPlayNetHandlerMixin + InventoryEvent.onPlayerSwapMainHand: a main/off-hand swap publishes
+    // SwapItemWithOffHand and draws the new main-hand item.
+    bool swappedHands = false;
+    {
+        auto const& mainStack = player->getSelectedItem();
+        auto const& offStack  = player->getOffhandSlot();
+        auto const  owner     = reinterpret_cast<uintptr_t>(player);
+        int const   slot      = player->getSelectedItemSlot();
+        if (lastHands && lastHands->player == owner && lastHands->slot == slot
+            && !(lastHands->main == lastHands->off)
+            && mainStack == lastHands->off && offStack == lastHands->main) {
+            swappedHands = true;
+        }
+        if (!lastHands || lastHands->player != owner || lastHands->slot != slot
+            || !(lastHands->main == mainStack) || !(lastHands->off == offStack)) {
+            lastHands = HandPair{owner, slot, mainStack, offStack};
+        }
+    }
+    if (swappedHands) {
+        api::event::client::SwapItemWithOffHand swapEvent{player};
+        ll::event::EventBus::getInstance().publish(swapEvent);
+    }
     auto gun = heldGun(true);
     bool selectionChanged = anim::held(gun ? std::optional{gun->state.gunId} : std::nullopt, player->getSelectedItemSlot());
+    bool const drawGameplay = selectionChanged || (swappedHands && mainHand.has_value());
     if (!gun && playback_compat::isRecording()) {
         playback_compat::recordFpState(
             static_cast<int64_t>(player->getRuntimeID().rawID),
@@ -999,7 +1027,7 @@ void frame() {
         if (decision.releaseVanilla) inputhandoff::releaseVanilla(MouseAction::ActionLeft);
         if (decision.takeOver) { triggerDown = true; leftSwallowed = true; }
     }
-    if (selectionChanged) {
+    if (drawGameplay) {
         meleeCursor.reset(); meleeInput.pressed=false;
         unloadCursor.reset(); autoReloadSuppressed=false;
         clearChargeView();
@@ -1420,6 +1448,69 @@ InteractTarget currentInteractTarget() {
     return inspectInteractTarget(interactConfig());
 }
 void requestFireSelect() { refitFireSelect = true; }
+namespace {
+LocalPlayer* apiPlayer() {
+    if (!worldSession.current()) return nullptr;
+    auto client = ll::service::getClientInstance();
+    return client && &*client == joinedClient.load() ? client->getLocalPlayer() : nullptr;
+}
+} // namespace
+// IClientPlayerGunOperator: the same local paths as the keys (LocalPlayerShoot/Reload/Melee/...).
+api::entity::ShootResult apiShoot() {
+    using R = api::entity::ShootResult;
+    auto* player = apiPlayer();
+    if (!player || !player->isAlive() || player->isDead() || player->isSpectator()) return R::UNKNOWN_FAIL;
+    auto gun = heldGun(true);
+    if (!gun) return nbt::readGun(player->getSelectedItem()) ? R::ID_NOT_EXIST : R::NOT_GUN;
+    if (gun::isReloading(reloadType())) return R::IS_RELOADING;
+    if (boltLatch.isBolting) return R::IS_BOLTING;
+    if (meleeResponseLock()) return R::IS_MELEE;
+    if (isLockCondition(gun::LockCondition::Draw)) return R::IS_DRAWING;
+    if (gun::sprintBlocksShot(localSyncedState().sprintTime())) return R::IS_SPRINTING;
+    auto const& data = gun->entry->data;
+    bool const consume = !player->isCreative() || config::activeServerConfig().creativePlayerConsumeAmmo;
+    gun::GunAmmo ammo{gun->state.ammo, gun->state.barrel};
+    if (consume && data.reload.type != pack::FeedType::Inventory && gun::availableRounds(*data.bolt, ammo) < 1) return R::NO_AMMO;
+    if (consume && *data.bolt == pack::Bolt::ManualAction && !ammo.barrel && gun::availableRounds(*data.bolt, ammo) > 0) {
+        bolt();
+        return R::NEED_BOLT;
+    }
+    if (data.heat && gun->state.heat && gun->state.heat->locked) return R::OVERHEATED;
+    return shoot(*gun, nowMs(), false) ? R::SUCCESS : R::COOL_DOWN;
+}
+void apiBolt() { if (apiPlayer()) bolt(); }
+void apiReload() {
+    if (!apiPlayer()) return;
+    if (auto gun = heldGun()) reload(*gun);
+}
+void apiUnload() {
+    auto* player = apiPlayer();
+    if (!player) return;
+    if (auto gun = heldGun()) unload(*gun, *player);
+}
+void apiInspect() { inspectPressed = true; } // LocalPlayerInspect runs from frame() with its lock/sound rules
+void apiMelee() {
+    auto* player = apiPlayer();
+    if (!player) return;
+    if (auto gun = heldGun()) (void)melee(*gun, *player);
+}
+void apiDraw() {
+    // LocalPlayerDraw.draw: reset the local action state and tell the server, without a reselect.
+    if (!apiPlayer()) return;
+    meleeCursor.reset(); meleeInput.pressed=false;
+    unloadCursor.reset(); autoReloadSuppressed=false;
+    clearChargeView();
+    recoil::clear();
+    boltLatch.reset();
+    acquireStateLock(gun::LockCondition::Draw);
+    net::DrawPacket{}.sendToServer();
+    pendingShots.clear();
+    lastShotSucceeded = false;
+    lastShot.reset();
+    shotTimestamp.reset();
+    previousShotTimestamp.reset();
+    predictedMode.reset();
+}
 std::optional<pack::FireMode> displayedFireMode(pack::ResourceId const& gun, int slot, std::optional<pack::FireMode> actual) {
     if (!predictedMode) return actual;
     auto const& p = *predictedMode;

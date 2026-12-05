@@ -453,6 +453,17 @@ void tick(Level& level) {
     });
 }
 
+void apiCrawl(Player& p, bool isCrawl) {
+    // LivingEntityCrawl.crawl: setCrawling(isCrawl && canCrawl()), applied right away; tick() keeps re-checking it.
+    std::lock_guard lock(mutex);
+    auto found=entries.find(p.getOrCreateUniqueID().rawID);
+    if (found==entries.end()) return; // not yet bound by tick(); nothing to own
+    auto& e=found->second;
+    auto rules=checks(p, e.authJump);
+    e.state.desired=isCrawl && rules.allowed();
+    if (e.state.desired || e.state.ownedIntent) execute(p,e,p.getLevel().getCurrentTick().tickID,rules);
+}
+
 void erase(Player& p,bool disconnect) {
     uint64_t const currentKey = playerEntityKey(p);
     std::lock_guard lock(mutex);

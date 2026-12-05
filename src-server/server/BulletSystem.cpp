@@ -89,6 +89,7 @@
 #include "tacz/api/DefaultAssets.h"
 #include "tacz/api/entity/ITargetEntity.h"
 #include "tacz/api/entity/KnockBackModifier.h"
+#include "api/KnockBackInternal.h"
 #include "tacz/api/event/common/EntityHurtByGunEvent.h"
 #include "tacz/api/event/common/EntityKillByGunEvent.h"
 #include "tacz/api/event/server/AmmoHitBlockEvent.h"
@@ -771,8 +772,13 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
         }
         return applied;
     };
+    // EntityKineticBullet.onHitEntity: the core living entity carries the bullet's knockback only while it is hurt.
+    auto const knockbackModifier = api::entity::KnockBackModifier::fromLivingEntity(target);
+    bool const livingCore = isMob;
+    if (livingCore) knockbackModifier.setKnockBackStrength(b.knockback);
     bool normal=damagePart(split.normal,normalCause,b.knockback>0,"normal");
     bool piercing=damagePart(split.armorPiercing,pierceCause,false,"piercing");
+    if (livingCore) api::entity::detail::resetKnockBackStrength(targetId.rawID); // the hurt may have retired the actor
     auto* remaining=level.fetchEntity(targetId,false);
     if (!remaining || remaining->getDimensionId()!=b.dimension) return;
     if (auto targetHandler = api::entity::TargetEntityRegistry::findHandler(remaining->getTypeName())) {
@@ -1036,6 +1042,14 @@ std::string experimentStatus() {
     std::lock_guard lock(mutex);
     return fmt::format("server sync=every5 moveMode={} speedScale={} active={}",debug::bulletMoveMode.load(),
         debug::bulletSpeedScale.load(),bullets.size());
+}
+bool nextTracer(Actor& shooter, int interval) {
+    // LivingEntityMixin.nextBulletIsTracer: the same per-entity shootCount the bullets use, counted on every call.
+    std::lock_guard lock(tracerMutex);
+    auto& count = tracerCounts[shooter.getOrCreateUniqueID().rawID];
+    ++count;
+    if (interval < 0) return false;
+    return count % (uint64_t(interval) + 1) == 0;
 }
 void resetTracer(Player& player) {
     std::lock_guard lock(tracerMutex);

@@ -7,23 +7,27 @@
 #include "mc/legacy/ActorRuntimeID.h"
 
 #include "client/CrawlIntent.h"
-#include "client/animation/GunAnimation.h"
 #include "client/gameplay/ClientAim.h"
 #include "client/gameplay/ClientShooter.h"
-#include "net/CrawlIntentPacket.h"
-#include "net/GunPackets.h"
 #endif
 
 namespace tacz::api::client::gameplay {
 
+#ifdef TACZ_CLIENT
+namespace {
+// Only the local player has a client-side operator (Java: LocalPlayerMixin).
+bool isLocal(Player const* player) {
+    if (!player || !tacz::client::shooter::worldToken()) return false;
+    auto client = ll::service::getClientInstance();
+    return client && reinterpret_cast<Player const*>(client->getLocalPlayer()) == player;
+}
+} // namespace
+#endif
+
 entity::ShootResult IClientPlayerGunOperator::shoot() const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer || !tacz::client::shooter::worldToken()) return entity::ShootResult::UNKNOWN_FAIL;
-    auto const snap = tacz::client::shooter::syncedSnapshot(mPlayer->getRuntimeID().rawID);
-    if (snap && snap->shootCoolDown() > 0) return entity::ShootResult::COOL_DOWN;
-    net::ShootPacket{0, 0}.sendToServer();
-    tacz::client::anim::shoot();
-    return entity::ShootResult::SUCCESS;
+    if (!isLocal(mPlayer)) return entity::ShootResult::UNKNOWN_FAIL;
+    return tacz::client::shooter::apiShoot();
 #else
     return entity::ShootResult::UNKNOWN_FAIL;
 #endif
@@ -31,52 +35,43 @@ entity::ShootResult IClientPlayerGunOperator::shoot() const {
 
 void IClientPlayerGunOperator::draw() const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer || !tacz::client::shooter::worldToken()) return;
-    net::DrawPacket{}.sendToServer();
+    if (isLocal(mPlayer)) tacz::client::shooter::apiDraw();
 #endif
 }
 
 void IClientPlayerGunOperator::bolt() const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer || !tacz::client::shooter::worldToken()) return;
-    net::BoltPacket{}.sendToServer();
-    tacz::client::anim::bolt();
+    if (isLocal(mPlayer)) tacz::client::shooter::apiBolt();
 #endif
 }
 
 void IClientPlayerGunOperator::reload() const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer || !tacz::client::shooter::worldToken()) return;
-    net::ReloadPacket{}.sendToServer();
-    tacz::client::anim::reload();
+    if (isLocal(mPlayer)) tacz::client::shooter::apiReload();
 #endif
 }
 
 void IClientPlayerGunOperator::unloadAmmo() const {
 #ifdef TACZ_CLIENT
-    // Unload is mediated by server scope/sequence; no-op when not in active client gameplay.
-    if (!mPlayer || !tacz::client::shooter::worldToken()) return;
+    if (isLocal(mPlayer)) tacz::client::shooter::apiUnload();
 #endif
 }
 
 void IClientPlayerGunOperator::inspect() const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer || !tacz::client::shooter::worldToken()) return;
-    tacz::client::anim::inspect();
+    if (isLocal(mPlayer)) tacz::client::shooter::apiInspect();
 #endif
 }
 
 void IClientPlayerGunOperator::fireSelect() const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer || !tacz::client::shooter::worldToken()) return;
-    tacz::client::shooter::requestFireSelect();
+    if (isLocal(mPlayer)) tacz::client::shooter::requestFireSelect();
 #endif
 }
 
 void IClientPlayerGunOperator::aim(bool isAim) const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer || !tacz::client::shooter::worldToken()) return;
-    net::AimPacket{isAim}.sendToServer();
+    if (isLocal(mPlayer)) tacz::client::aim::requestAim(isAim);
 #else
     (void)isAim;
 #endif
@@ -84,8 +79,7 @@ void IClientPlayerGunOperator::aim(bool isAim) const {
 
 void IClientPlayerGunOperator::crawl(bool isCrawl) const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer || !tacz::client::shooter::worldToken()) return;
-    net::CrawlIntentPacket{isCrawl, 0}.sendToServer();
+    if (isLocal(mPlayer)) tacz::client::crawlintent::request(isCrawl);
 #else
     (void)isCrawl;
 #endif
@@ -93,8 +87,7 @@ void IClientPlayerGunOperator::crawl(bool isCrawl) const {
 
 void IClientPlayerGunOperator::melee() const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer || !tacz::client::shooter::worldToken()) return;
-    tacz::client::anim::meleeStart(gun::melee::Source::Default, false);
+    if (isLocal(mPlayer)) tacz::client::shooter::apiMelee();
 #endif
 }
 

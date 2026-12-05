@@ -182,7 +182,7 @@ std::unique_ptr<AnimationController> Animations::createControllerFromJson(
 
 void Animations::triggerLocalGunAnimation(std::string const& input) {
 #ifdef TACZ_CLIENT
-    ::tacz::client::anim::replayTrigger(input);
+    ::tacz::client::anim::triggerInput(input);
 #else
     (void)input;
 #endif

@@ -608,6 +608,9 @@ void cancelReload() { trigger("cancel_reload"); }
 void inspect() { trigger("inspect"); }
 void interruptInspect() { trigger("inspect_break_out"); }
 void fireSelect() { trigger("fire_select"); }
+void triggerInput(std::string const& input) {
+    if (!input.empty()) trigger(input);
+}
 void replayTrigger(std::string const& input) {
     if (!session || !session->machine || hand.puttingAway || input.empty()) return;
     refresh();

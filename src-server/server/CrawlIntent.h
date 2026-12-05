@@ -9,6 +9,7 @@ void disable();
 void tick(Level&);
 void observeJump(int64_t uniqueId, bool jump);
 void erase(Player&, bool disconnect = false);
+void apiCrawl(Player&, bool isCrawl); // IGunOperator.crawl
 void clear();
 gun::crawlintent::Config config();
 void setCrawlPolicy(bool enableCrawl, bool enableCrawlWithoutGun);

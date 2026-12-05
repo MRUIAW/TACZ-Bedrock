@@ -42,7 +42,7 @@ void                          apiCancelReload(Actor& actor);
 void                          apiFireSelect(Actor& actor);
 void                          apiZoom(Actor& actor);
 void                          apiMelee(Actor& actor);
-api::entity::ShootResult      apiShoot(Actor& actor, int64_t timestamp);
+api::entity::ShootResult      apiShoot(Actor& actor, float pitch, float yaw, int64_t timestamp);
 bool                          apiNeedCheckAmmo(Actor const& actor);
 bool                          apiConsumesAmmoOrNot(Actor const& actor);
 bool                          apiGetProcessedSprintStatus(Actor const& actor, bool sprint);

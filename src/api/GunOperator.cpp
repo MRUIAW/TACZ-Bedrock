@@ -9,6 +9,7 @@
 #include "mc/world/actor/Actor.h"
 
 #include "gun/SyncedShooterData.h"
+#include "api/KnockBackInternal.h"
 #include "server/Shooter.h"
 
 #ifdef TACZ_CLIENT
@@ -39,6 +40,13 @@ std::mutex                                                      gTargetEntityMut
 std::unordered_map<std::string, std::shared_ptr<ITargetEntity>> gTargetEntityHandlers;
 
 } // namespace
+
+namespace detail {
+void resetKnockBackStrength(int64_t uniqueId) {
+    std::lock_guard lock(gKnockBackMutex);
+    gKnockBackOverrides.erase(uniqueId);
+}
+} // namespace detail
 
 int64_t IGunOperator::getSynShootCoolDown() const {
     if (auto s = snapshotFor(mActor)) return s->shootCoolDown();
@@ -117,16 +125,13 @@ void IGunOperator::melee() const {
 }
 
 ShootResult IGunOperator::shoot(float pitch, float yaw) const {
-    (void)pitch;
-    (void)yaw;
+    // Java default: GunTime.nowMillis() - baseTimestamp, resolved by the server state.
     return shoot(pitch, yaw, -1);
 }
 
 ShootResult IGunOperator::shoot(float pitch, float yaw, int64_t timestamp) const {
-    (void)pitch;
-    (void)yaw;
     if (!mActor) return ShootResult::UNKNOWN_FAIL;
-    return server::shooter::apiShoot(*mActor, timestamp);
+    return server::shooter::apiShoot(*mActor, pitch, yaw, timestamp);
 }
 
 bool IGunOperator::needCheckAmmo() const {

@@ -30,6 +30,8 @@ void interruptInspect();
 // Java LocalPlayerMelee: fired at local key accept (before the server reply).
 void meleeStart(gun::melee::Source source,bool stock);
 void fireSelect();
+// Public API: a plain state machine input on the local gun (recorded for Playback like the built-in inputs).
+void triggerInput(std::string const& input);
 // Triggers a state machine input directly during Playback replay (without re-recording).
 void replayTrigger(std::string const& input);
 // Drives walk/run/idle movement transitions during Playback replay from recorded FpState.
