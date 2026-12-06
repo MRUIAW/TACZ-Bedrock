@@ -1,4 +1,5 @@
 #include "server/ServerProbe.h"
+#include "server/ApiTest.h"
 
 #include <algorithm>
 #include <atomic>
@@ -646,6 +647,8 @@ void registerCommands(CommandRegistry const* target = nullptr) {
             player->sendMessage("[TACZ] Gave 1 x " + args.id->toString());
             output.success("Gave attachment: " + args.id->toString());
         });
+
+    apitest::registerServerCommand(command);
 }
 
 ll::event::ListenerPtr commandListener;
@@ -671,6 +674,7 @@ void enable() {
 
 void disable() {
     invwatch::disable();
+    apitest::shutdown();
     if (commandListener) ll::event::EventBus::getInstance().removeListener(commandListener);
     commandListener = nullptr;
     registeredRegistry = nullptr;

@@ -21,6 +21,7 @@
 #include "lua/ModifierScript.h"
 #include "block/WorkbenchBlock.h"
 #ifdef TACZ_CLIENT
+#include "client/ClientApiTest.h"
 #include "client/ClientProbe.h"
 #include "client/BulletExperiment.h"
 #include "client/gameplay/ClientShooter.h"
@@ -125,6 +126,7 @@ bool TaczMod::enable() {
     server::collabpainting::enable();
 #ifdef TACZ_CLIENT
     client::probe::enable();
+    client::apitest::enable();
     client::shooter::enable();
     client::bullet::enable();
     client::render::enable();
@@ -162,6 +164,7 @@ bool TaczMod::disable() {
     client::render::disable();
     client::shooter::disable();
     client::bullet::disable();
+    client::apitest::disable();
     client::probe::disable();
 #endif
     server::collabpainting::disable();

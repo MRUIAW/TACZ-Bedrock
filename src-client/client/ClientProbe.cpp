@@ -35,14 +35,15 @@ void enable() {
         [](ll::event::ClientCommandRegisterEvent& event) {
             auto const& registry = event.commandRegistry();
             TaczMod::getInstance().getSelf().getLogger().info(
-                "[cmd-audit] sigs={} rules={} tables={} cliversion={} time={} tacz={} taczprobe={}",
+                "[cmd-audit] sigs={} rules={} tables={} cliversion={} time={} tacz={} taczprobe={} taczapi={}",
                 registry.mSignatures.size(),
                 registry.mRules.size(),
                 registry.mParseTables.size(),
                 signatureSummary(registry, "cliversion"),
                 signatureSummary(registry, "time"),
                 signatureSummary(registry, "tacz"),
-                signatureSummary(registry, "taczprobe")
+                signatureSummary(registry, "taczprobe"),
+                signatureSummary(registry, "taczapi")
             );
         },
         ll::event::EventPriority::Lowest
