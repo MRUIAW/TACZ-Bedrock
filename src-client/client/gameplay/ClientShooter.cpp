@@ -1370,10 +1370,12 @@ void updateCameraRecoil() {
 }
 
 // Main-thread, frame-accurate adapter. This is OUTSIDE MinecraftGame::update's native
-// registry scopes; animations must not construct engine inventory objects here.
+// registry scopes, so the client level's item registry is scoped here: frame() and the
+// API event listeners it calls copy and build ItemStacks, which assert without one.
 LL_TYPE_INSTANCE_HOOK(ShooterFrameHook, ll::memory::HookPriority::Normal, MinecraftGame, &MinecraftGame::$update, void) {
     origin();
     try {
+        ClientItemRegistryScope itemRegistryScope;
         frame();
         updateCameraRecoil();
         anim::update();

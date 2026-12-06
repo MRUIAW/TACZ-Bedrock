@@ -104,6 +104,7 @@ public:
         auto copy = std::make_shared<net::GunEventPacket>(packet);
         auto world = shooter::worldToken();
         ll::thread::ClientThreadExecutor::getDefault().execute([copy, world] {
+            ClientItemRegistryScope itemRegistryScope;
             if (world && world == shooter::worldToken()) dispatch(*copy);
         });
     }
@@ -116,6 +117,7 @@ public:
         auto copy = std::make_shared<net::GunHitEventPacket>(packet);
         auto world = shooter::worldToken();
         ll::thread::ClientThreadExecutor::getDefault().execute([copy, world] {
+            ClientItemRegistryScope itemRegistryScope;
             if (world && world == shooter::worldToken()) dispatchHit(*copy);
         });
     }
