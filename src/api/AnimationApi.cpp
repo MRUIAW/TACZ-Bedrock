@@ -101,6 +101,7 @@ struct AnimationController::Impl {
     std::unique_ptr<::tacz::animation::Controller>           controller;
     std::shared_ptr<AnimationListenerSupplier>               supplier;
     std::map<ListenerKey, std::shared_ptr<AnimationListener>> listeners;
+    DiscreteTrackArray const*                                updatingTrackArray = nullptr;
 
     Impl(::tacz::animation::AnimationFile animFile, std::shared_ptr<AnimationListenerSupplier> listenerSupplier,
         SoundCallback onSound)
@@ -237,6 +238,18 @@ bool AnimationController::hasAnimationPrototype(std::string const& name) const {
     return (mImpl && mImpl->controller) ? mImpl->controller->hasAnimationPrototype(name) : false;
 }
 
+void AnimationController::setUpdatingTrackArray(DiscreteTrackArray const* array) {
+    if (mImpl) mImpl->updatingTrackArray = array;
+}
+
+DiscreteTrackArray const* AnimationController::getUpdatingTrackArray() const {
+    return mImpl ? mImpl->updatingTrackArray : nullptr;
+}
+
+bool AnimationController::isTrackIdle(int track, bool interruptHolding) const {
+    return (mImpl && mImpl->controller) ? mImpl->controller->idle(track, interruptHolding) : true;
+}
+
 TrackStatus AnimationController::getTrackStatus(int track) const {
     TrackStatus out;
     if (!mImpl || !mImpl->controller) return out;
@@ -247,6 +260,7 @@ TrackStatus AnimationController::getTrackStatus(int track) const {
     out.stopped       = info.stopped;
     out.pausing       = info.pausing;
     out.transitioning = info.transitioning;
+    out.exists        = info.exists;
     return out;
 }
 
@@ -255,16 +269,26 @@ std::vector<BonePoseEntry> AnimationController::update() {
     auto* impl = mImpl.get();
     return guarded(
         [&] {
-            return convertPose(impl->controller->update(now(), [impl](auto const& values, bool blend, bool transition) {
-                impl->push(values, blend, transition);
-            }));
+            std::vector<int>        order;
+            std::vector<int> const* orderPtr = nullptr;
+            if (impl->updatingTrackArray) {
+                order    = impl->updatingTrackArray->tracks();
+                orderPtr = &order;
+            }
+            auto hook = [impl](auto const& values, bool blend, bool transition) { impl->push(values, blend, transition); };
+            return convertPose(impl->controller->update(now(), hook, orderPtr));
         },
         std::vector<BonePoseEntry>{}
     );
 }
 
 void AnimationController::updateSoundOnly() {
-    if (mImpl && mImpl->controller) guarded([&] { (void)mImpl->controller->update(now()); });
+    if (!mImpl || !mImpl->controller) return;
+    guarded([&] {
+        std::vector<int> order(static_cast<size_t>(mImpl->controller->getTrackCount()));
+        for (size_t i = 0; i < order.size(); ++i) order[i] = static_cast<int>(i);
+        (void)mImpl->controller->update(now(), {}, &order);
+    });
 }
 
 void AnimationController::clear() {

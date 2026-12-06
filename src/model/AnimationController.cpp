@@ -211,11 +211,15 @@ int Controller::assignNewTrack(int line) {
 int Controller::findIdleTrack(int line, bool interruptHolding) {
     mImpl->checkLine(line);
     for (auto t : mImpl->lines[line]) {
-        auto r = mImpl->root(t);
-        if (!r || r->stopped || (interruptHolding && r->holding)) return t;
+        if (idle(t, interruptHolding)) return t;
     }
     return assignNewTrack(line);
 }
+bool Controller::idle(int track, bool interruptHolding) const {
+    auto r = mImpl->root(track);
+    return !r || r->stopped || (interruptHolding && r->holding);
+}
+int Controller::getTrackCount() const { return static_cast<int>(mImpl->tracks.size()); }
 void Controller::ensureTracksAmount(int line, int amount) {
     mImpl->checkLine(line);
     if (amount < 0 || amount > 4096) throw std::out_of_range("animation track amount");
@@ -227,7 +231,12 @@ int Controller::getTrack(int line, int index) const {
 }
 int Controller::getAsSingletonTrack(int line) { return getTrack(line, 0) < 0 ? assignNewTrack(line) : getTrack(line, 0); }
 void Controller::runAnimation(std::string const& name, int track, bool blend, PlayType type, float transition) {
-    if (track < 0 || track >= static_cast<int>(mImpl->tracks.size())) throw std::out_of_range("animation track");
+    if (track < 0 || track >= 4096) throw std::out_of_range("animation track");
+    // AnimationController.setBlending / run grow the track arrays on demand.
+    if (track >= static_cast<int>(mImpl->tracks.size())) {
+        mImpl->tracks.resize(track + 1);
+        mImpl->blending.resize(track + 1, false);
+    }
     // AnimationStateContext calls setBlending even when runAnimation finds no prototype.
     mImpl->blending[track] = blend;
     auto it = mImpl->animations.find(name);
@@ -272,16 +281,19 @@ bool Controller::hasAnimationPrototype(std::string const& name) const { return m
 Controller::TrackInfo Controller::info(int track) const {
     TrackInfo result;
     if (auto r = mImpl->target(track)) {
-        result = {r->name, r->progress, r->holding, r->stopped, r->pausing, mImpl->root(track)->transitioning};
+        result = {r->name, r->progress, r->holding, r->stopped, r->pausing, mImpl->root(track)->transitioning, true};
     }
     return result;
 }
-Pose Controller::update(double now, TrackFn const& onTrack) {
+Pose Controller::update(double now, TrackFn const& onTrack, std::vector<int> const* order) {
     setTime(now);
     auto const* hook = onTrack ? &onTrack : nullptr;
     Pose pose;
-    for (auto const& line : mImpl->lines) {
+    std::vector<std::vector<int>> explicitOrder;
+    if (order) explicitOrder.push_back(*order);
+    for (auto const& line : order ? explicitOrder : mImpl->lines) {
         for (int t : line) {
+            if (t < 0 || t >= static_cast<int>(mImpl->tracks.size())) continue;
             auto& root = mImpl->tracks[t];
             if (!root) continue;
             bool blend = mImpl->blending[t];

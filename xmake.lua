@@ -219,6 +219,8 @@ target("tacz-tests")
     add_files("src-client/client/render/TrailBreadcrumb.cpp")
     -- Only sources that do not touch the game or LeviLamina.
     add_files("src/pack/**.cpp", "src/model/**.cpp", "src/lua/**.cpp", "tests/**.cpp")
+    -- Without TACZ_CLIENT the public AnimationController only wraps src/model.
+    add_files("src/api/AnimationApi.cpp")
     add_defines(format('TACZ_PROJECT_DIR="%s"', os.projectdir():gsub("\\", "/")))
     -- The reference TACZ checkout supplies the default gun pack for integration tests.
     add_defines(format('TACZ_DEFAULT_PACK_DIR="%s"',

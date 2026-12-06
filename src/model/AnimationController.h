@@ -20,6 +20,7 @@ public:
         bool stopped = true;
         bool pausing = false;
         bool transitioning = false;
+        bool exists = false; // the track has a runner (AnimationController.getAnimation != null)
     };
 
     explicit Controller(AnimationFile const& animations, SoundFn sounds = {});
@@ -46,10 +47,14 @@ public:
     void adjustAnimationProgress(int track, float progress, bool normalized);
     bool hasAnimationPrototype(std::string const& name) const;
     TrackInfo info(int track) const;
+    // AnimationStateContext.findIdleTrack's test on the track's current (root) runner.
+    bool idle(int track, bool interruptHolding) const;
+    int getTrackCount() const;
     // `onTrack` receives each runner's own values before they are composed, in update order, with
     // its track's blend flag; `transition` is true for a runner's transition/recovery values.
     using TrackFn = std::function<void(Pose const& values, bool blend, bool transition)>;
-    Pose update(double now, TrackFn const& onTrack = {});
+    // `order` replaces the track lines with an explicit update order (AnimationController.updatingTrackArray).
+    Pose update(double now, TrackFn const& onTrack = {}, std::vector<int> const* order = nullptr);
     void clear();
 
 private:

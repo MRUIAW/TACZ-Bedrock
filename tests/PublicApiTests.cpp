@@ -319,11 +319,26 @@ TEST_CASE("Public API Phase 4 animation interpolators, state machine, and glTF t
         }
     };
 
-    TestCtx                       ctx;
-    AnimationStateMachine<TestCtx> sm;
-    sm.setContext(&ctx);
-    sm.setInitialStates({std::make_shared<StateA>()});
+    auto controller = tacz::api::client::animation::Animations::createControllerFromJson(
+        R"({"animations":{"idle":{"loop":true,"bones":{"root":{"position":[16,0,0]}}}}})"
+    );
+    REQUIRE(controller);
+    TestCtx                        ctx;
+    AnimationStateMachine<TestCtx> sm(*controller);
+    CHECK_THROWS_AS(sm.initialize(), std::logic_error); // no context
+    CHECK_THROWS_AS(ctx.runAnimation("idle", 0, false, 2, 0), std::logic_error); // not bound
+    sm.setContext(ctx);
+    CHECK(ctx.getStateMachine() == &sm);
+    CHECK(controller->getUpdatingTrackArray() == &ctx.getTrackArray());
+    int suppliedTimes = 0;
+    sm.setStatesSupplier([&] {
+        ++suppliedTimes;
+        return std::vector<std::shared_ptr<AnimationState<TestCtx>>>{std::make_shared<StateA>()};
+    });
+    CHECK_THROWS_AS(sm.exit(), std::logic_error); // not initialized
     sm.initialize();
+    CHECK_THROWS_AS(sm.initialize(), std::logic_error);
+    CHECK_THROWS_AS(sm.setContext(ctx), std::logic_error); // initialized
     CHECK(sm.isInitialized());
     CHECK(ctx.entries == 1);
     sm.trigger("go");
@@ -331,8 +346,84 @@ TEST_CASE("Public API Phase 4 animation interpolators, state machine, and glTF t
     CHECK(ctx.entries == 2);
     sm.update();
     CHECK(ctx.updates == 1);
+    sm.visualUpdate();
+    CHECK(ctx.updates == 2);
     sm.exit();
     CHECK_FALSE(sm.isInitialized());
+    sm.initialize(); // fresh states from the supplier
+    CHECK(suppliedTimes == 2);
+    CHECK(ctx.entries == 3);
+    sm.exit();
+
+    // The context's own track array drives the controller
+    int line  = ctx.addTrackLine();
+    int track = ctx.getAsSingletonTrack(line);
+    CHECK(track == 0);
+    CHECK(ctx.getTrack(line, 0) == 0);
+    CHECK(ctx.getTrack(line, 1) == -1);
+    CHECK(ctx.isStopped(track));
+    CHECK(ctx.findIdleTrack(line, false) == track);
+    ctx.runAnimation("idle", track, false, 2, 0);
+    CHECK_THROWS_AS(ctx.runAnimation("idle", track, false, 3, 0), std::out_of_range);
+    CHECK_FALSE(ctx.isStopped(track));
+    CHECK(ctx.isPause(track)); // Java: !isPausing
+    CHECK(ctx.hasAnimationPrototype("idle"));
+    CHECK(ctx.findIdleTrack(line, false) == 1); // busy -> a new track
+    struct RootListener final : tacz::api::client::animation::AnimationListener {
+        std::vector<float> last;
+        int                pushes = 0;
+        void update(std::vector<float> const& values, bool) override { last = values, ++pushes; }
+        std::vector<float> initialValue() const override { return {0, 0, 0}; }
+        tacz::api::client::animation::ChannelType getType() const override {
+            return tacz::api::client::animation::ChannelType::TRANSLATION;
+        }
+    };
+    auto pose = controller->update();
+    REQUIRE(pose.size() == 1);
+    CHECK((*pose[0].pose.translation)[0] == doctest::Approx(1.0f));
+    sm.setExitingTime(500);
+    CHECK(sm.getExitingTime() >= AnimationStateMachine<TestCtx>::nowMillis() + 400);
+
+    // Another machine cannot take a bound context; destroying the machine unbinds it
+    {
+        AnimationStateMachine<TestCtx> other(*controller);
+        CHECK_THROWS_AS(other.setContext(ctx), std::logic_error);
+    }
+    {
+        TestCtx temp;
+        {
+            AnimationStateMachine<TestCtx> owner(*controller);
+            owner.setContext(temp);
+            CHECK(controller->getUpdatingTrackArray() == &temp.getTrackArray());
+            CHECK_THROWS_AS(ctx.addTrackLine(), TrackArrayMismatchException); // the controller follows `temp`
+        }
+        CHECK(temp.getStateMachine() == nullptr);
+        CHECK(controller->getUpdatingTrackArray() == nullptr);
+    }
+
+    // AnimationListenerSupplier: one listener per channel, a push per track update
+    struct Supplier final : tacz::api::client::animation::AnimationListenerSupplier {
+        std::shared_ptr<RootListener> root = std::make_shared<RootListener>();
+        std::shared_ptr<tacz::api::client::animation::AnimationListener>
+        supplyListeners(std::string_view node, tacz::api::client::animation::ChannelType type) override {
+            return node == "root" && type == tacz::api::client::animation::ChannelType::TRANSLATION ? root : nullptr;
+        }
+    };
+    auto supplier  = std::make_shared<Supplier>();
+    auto listening = tacz::api::client::animation::Animations::createControllerFromJson(
+        R"({"animations":{"idle":{"loop":true,"bones":{"root":{"position":[16,0,0]}}}}})", supplier
+    );
+    REQUIRE(listening);
+    int lt = listening->assignNewTrack(listening->addTrackLine());
+    listening->runAnimation("idle", lt, true, tacz::api::client::animation::PlayType::LOOP);
+    (void)listening->update();
+    CHECK(supplier->root->pushes == 1);
+    REQUIRE(supplier->root->last.size() == 3);
+    CHECK(supplier->root->last[0] == doctest::Approx(1.0f));
+    listening->updateSoundOnly();
+    CHECK(supplier->root->pushes == 1);
+    CHECK_FALSE(tacz::api::client::animation::Animations::createControllerFromJson("{}"));
+    CHECK_FALSE(tacz::api::client::animation::Animations::createControllerFromJson("not json"));
 
     // glTF data view smoke check
     AnimationModel gltfAnim;

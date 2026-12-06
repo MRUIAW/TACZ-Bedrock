@@ -65,6 +65,7 @@ struct TrackStatus {
     bool        stopped       = true;
     bool        pausing       = false;
     bool        transitioning = false;
+    bool        exists        = false; // the track has a runner
 };
 
 } // namespace tacz::api::client::animation

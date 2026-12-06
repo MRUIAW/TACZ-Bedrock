@@ -11,6 +11,7 @@
 #include "tacz/api/Macro.h"
 #include "tacz/api/ResourceLocation.h"
 #include "tacz/api/client/animation/AnimationListener.h"
+#include "tacz/api/client/animation/DiscreteTrackArray.h"
 
 namespace tacz::api::client::animation {
 
@@ -19,6 +20,9 @@ namespace tacz::api::client::animation {
 // Like Java it runs on its own monotonic clock (System.nanoTime): runAnimation and resumeAnimation
 // start from "now", and update() advances every track to "now".
 // Invalid arguments (unknown line/track, non-finite numbers) are ignored instead of throwing.
+// The track-line methods (addTrackLine ... getAsSingletonTrack) are a TaCZ extension backed by a
+// track array built into the controller. A statemachine::AnimationStateContext brings its own
+// DiscreteTrackArray instead, as in Java; do not mix the two on one controller.
 class AnimationController {
 public:
     using SoundCallback = std::function<void(std::string const& animation, double fromSec, double toSec)>;
@@ -39,6 +43,12 @@ public:
     [[nodiscard]] TACZ_API int getTrack(int line, int index) const;
     TACZ_API int               getAsSingletonTrack(int line);
 
+    // AnimationController.setUpdatingTrackArray: when set, update() advances exactly these tracks in
+    // the array's order instead of the built-in track lines. The array must outlive the binding.
+    TACZ_API void                                   setUpdatingTrackArray(DiscreteTrackArray const* array);
+    [[nodiscard]] TACZ_API DiscreteTrackArray const* getUpdatingTrackArray() const;
+
+    // Any track number >= 0 may be used, as in Java; the controller grows its runner list on demand.
     TACZ_API void runAnimation(
         std::string const& animationName,
         int                track,
@@ -55,11 +65,15 @@ public:
 
     [[nodiscard]] TACZ_API bool                       hasAnimationPrototype(std::string const& name) const;
     [[nodiscard]] TACZ_API TrackStatus getTrackStatus(int track) const;
+    // True when the track has no runner, its runner is stopped, or (interruptHolding) holding;
+    // the test AnimationStateContext.findIdleTrack makes on AnimationController.getAnimation(track).
+    [[nodiscard]] TACZ_API bool isTrackIdle(int track, bool interruptHolding) const;
     // AnimationController.update: advances the tracks line by line, pushes each track's values to the
     // AnimationListeners (rotation is Euler radians, or a quaternion [x, y, z, w] while a track is
     // transitioning, as in Java) and plays sound keys. Also returns the composed pose (TaCZ extension).
     TACZ_API std::vector<BonePoseEntry> update();
-    // AnimationController.updateSoundOnly: advances the tracks and plays sound keys, no listener updates.
+    // AnimationController.updateSoundOnly: advances every track (in track number order, ignoring the
+    // updating track array, as in Java) and plays sound keys, no listener updates.
     TACZ_API void updateSoundOnly();
     TACZ_API void clear();
 
