@@ -54,6 +54,7 @@
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/deps/nbt/CompoundTagVariant.h"
 #include "mc/world/item/Item.h"
+#include "mc/world/item/SaveContext.h"
 #include "mc/world/item/ItemTag.h"
 #include "mc/world/phys/HitResult.h"
 #include "mc/world/actor/Actor.h"
@@ -191,8 +192,22 @@ gun::sync::Snapshot const& localSyncedState() { return syncedEntities.local(worl
 gun::ReloadStateType reloadType() { return localSyncedState().reload().type; }
 std::optional<gun::SprintIntentScope> sprintLife;
 std::optional<gun::HandSelection> sprintSelection;
+// Value key of a stack. Frames must not keep ItemStack copies: joining a server rebuilds the item
+// registry after the LocalPlayer exists, and an old copy then crashes when it is copied or destroyed.
+struct StackKey {
+    short    id = 0, aux = 0;
+    int      count = 0;
+    bool     hasTag = false;
+    uint64_t tagHash = 0;
+    static StackKey of(ItemStackBase const& stack) {
+        if (stack.isNull()) return {};
+        auto const* tag = stack.mUserData.get();
+        return {stack.getId(), stack.getAuxValue(), stack.mCount, tag != nullptr, tag ? tag->hash() : 0};
+    }
+    bool operator==(StackKey const&) const = default;
+};
 // Main/off-hand stacks of the previous frame, to see a swap however it was made (vanilla, Lamium's F key...).
-struct HandPair { uintptr_t player = 0; int slot = -1; ItemStack main, off; };
+struct HandPair { uintptr_t player = 0; int slot = -1; StackKey main, off; };
 std::optional<HandPair> lastHands;
 std::optional<bool> previousAlive;
 std::atomic<uint64_t> clientTickCount{0}; // tick listener may run on another thread
@@ -272,7 +287,22 @@ struct PendingShot {
 };
 std::vector<PendingShot> pendingShots;
 bool shootEventCancelled = false; // the last shoot() was refused by GunShootEvent (ShootResult.FORGE_EVENT_CANCEL)
-ItemStack previousMainStack;      // LocalPlayerDraw's lastItem
+// LocalPlayerDraw's lastItem, kept as NBT (see StackKey) and rebuilt for GunDrawEvent.
+StackKey    previousMainKey;
+std::string previousMainNbt;
+void rememberPreviousMain(ItemStackBase const& stack) {
+    auto key = StackKey::of(stack);
+    if (key == previousMainKey) return;
+    previousMainKey = key;
+    previousMainNbt.clear();
+    if (stack.isNull()) return;
+    if (auto saved = stack.save(SaveContext{})) previousMainNbt = saved->toBinaryNbt();
+}
+ItemStack previousMainItem() {
+    if (previousMainNbt.empty()) return ItemStack{};
+    auto tag = CompoundTag::fromBinaryNbt(previousMainNbt);
+    return tag ? ItemStack::fromTag(*tag) : ItemStack{};
+}
 
 // Local prediction publishes the common events with LogicalSide::CLIENT, as LocalPlayer* do in Java.
 template <class Event, class... Args>
@@ -1036,8 +1066,8 @@ void frame() {
     // SwapItemWithOffHand and draws the new main-hand item.
     bool swappedHands = false;
     {
-        auto const& mainStack = player->getSelectedItem();
-        auto const& offStack  = player->getOffhandSlot();
+        auto const  mainStack = StackKey::of(player->getSelectedItem());
+        auto const  offStack  = StackKey::of(player->getOffhandSlot());
         auto const  owner     = reinterpret_cast<uintptr_t>(player);
         int const   slot      = player->getSelectedItemSlot();
         if (lastHands && lastHands->player == owner && lastHands->slot == slot
@@ -1081,8 +1111,8 @@ void frame() {
         boltLatch.reset(); // LocalPlayerDraw.java:115-116
         acquireStateLock(gun::LockCondition::Draw); // LocalPlayerDraw.java:104-116
         net::DrawPacket{}.sendToServer();
-        if (nbt::readGun(previousMainStack) || mainHand)
-            publishClient<api::event::common::GunDrawEvent>(*player, previousMainStack, player->getSelectedItem());
+        if (auto previous = previousMainItem(); nbt::readGun(previous) || mainHand)
+            publishClient<api::event::common::GunDrawEvent>(*player, previous, player->getSelectedItem());
         pendingShots.clear(); // do not kick the newly selected gun with an old burst
         lastShotSucceeded = false;
         lastShot.reset();
@@ -1091,7 +1121,7 @@ void frame() {
         predictedMode.reset();
         postChangeEvent(*player); // LocalPlayerDraw.java:61
     }
-    if (!(previousMainStack == player->getSelectedItem())) previousMainStack = player->getSelectedItem();
+    rememberPreviousMain(player->getSelectedItem());
     auto const* display = gun && gun->entry->index.display
         ? TaczMod::getInstance().gunPacks().gunDisplay(*gun->entry->index.display) : nullptr;
     applyServerData(*player);
@@ -1400,7 +1430,8 @@ void endWorld(IClientInstance const* client) {
     sound::stopAllTracked(); // SoundPlayManager:315-322, before world token closes
     reload::resetLocalSequence();
     api::modifier::internal::clear(api::LogicalSide::CLIENT);
-    previousMainStack = ItemStack{};
+    previousMainKey = {};
+    previousMainNbt.clear();
     bullet::clear();
     holes::clear();
     hitinput::clear();
