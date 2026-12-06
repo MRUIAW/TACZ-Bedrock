@@ -35,7 +35,9 @@
 | `Actor::hurt`, ChildActorSource, EnchantUtils::getEnchantLevel | 伤害/来源/附魔查询 MCAPI；构造/析构均使用完整 SDK 类 | 使用 EntityExplosion 保留护甲/爆炸保护处理；不使用未导出的 getTotalProtectionLevels(MCNAPI) |
 | `Actor::lerpMotion`, `sendMotionPacketIfNeeded` | Actor.h:394、546 正式虚接口，MCNAPI `$` thunk 不直接调用 | 正常虚调用，编译器处理 this/vtable；无次基类 reinterpret_cast、无手工 vtable |
 
-取舍：Bedrock 原生伤害随爆炸强度变化，其公式/遮挡不是 Java 自定义 power/radius。故实体只由 Java 公式 hurt；原生组件负责方块/粒子/声音。方块抗爆、掉落、粒子大小/可见距离采用 Bedrock 原生语义，不保证 Java 同块破坏集合或 192 格可见距离。特别需要实机确认 zero scaling 没有原生二次伤害/击退，以及玩家速度同步；双端链接证明接口可用，不等于已经实机验证零缩放语义。
+取舍：Bedrock 原生伤害随爆炸强度变化，其公式/遮挡不是 Java 自定义 power/radius。故实体只由 Java 公式 hurt；原生组件负责方块/粒子（声音见下）。
+
+声音（后续修正）：原生爆炸声近处衰减过快、远处拖到 64 格以外，与 Java 不符。现关闭原生组件声音（`LevelSoundEvent::Undefined`），由服务端照 Java 播放：`ExplosiveAmmoVisibleDistance`（默认 192）内的玩家收到 `tacz.explode`，音调 `(1 + (r1 - r2) * 0.2) * 0.7`，音量按玩家头部距离线性衰减（0 格 1.0，64 格 0，即 Java 的 volume 4、LINEAR 衰减）；半径 ≤ 0 不出声。`tacz.explode` 定义在 `tacz_rp/sounds/sound_definitions.json`，关闭引擎距离衰减，引用原版 `sounds/random/explode1-4`，不带音频文件。差异：资源包直接替换这 4 个音频文件会生效（同 Java）；只改 `random.explode` 定义指向其它文件则不会影响 TaCZ 爆炸声（Java 改 `entity.generic.explode` 会生效）。Java 1.2.0 `ExplosionData` 无音效字段，枪包不能自定义爆炸声。方块抗爆、掉落、粒子大小/可见距离采用 Bedrock 原生语义，不保证 Java 同块破坏集合或 192 格可见距离。特别需要实机确认 zero scaling 没有原生二次伤害/击退，以及玩家速度同步；双端链接证明接口可用，不等于已经实机验证零缩放语义。
 
 没有新增 hook、RVA 运行时调用、占位类型按值传参、手写 vtable 或 LL 符号申请。原生爆炸执行器只使用传引用的真实 aggregate。局部 build/native-analysis 的只读探索不属于生产实现；未修改安装 SDK 缓存或其它 worktree。
 

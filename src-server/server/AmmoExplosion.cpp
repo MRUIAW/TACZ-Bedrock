@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <random>
 #include <type_traits>
 #include <vector>
 
@@ -13,6 +14,8 @@
 #include "mc/deps/shared_types/legacy/actor/ActorDamageCause.h"
 #include "mc/deps/shared_types/legacy/actor/ArmorSlot.h"
 #include "mc/entity/components_json_legacy/ExplodeComponent.h"
+#include "mc/network/packet/PlaySoundPacket.h"
+#include "sound/SoundConcurrency.h"
 #include "mc/world/actor/Actor.h"
 #include "mc/world/actor/ActorCategory.h"
 #include "mc/world/actor/ActorDamageByChildActorSource.h"
@@ -65,6 +68,39 @@ int blastProtection(Actor const& actor) {
     for (auto slot:{Slot::Head,Slot::Torso,Slot::Legs,Slot::Feet})
         highest=std::max(highest,EnchantUtils::getEnchantLevel(Enchant::Type::BlastProtection,actor.getArmor(slot)));
     return highest;
+}
+// ExplodeUtil sends ClientboundExplodePacket to players closer than ExplosiveAmmoVisibleDistance; the client's
+// Explosion.finalizeExplosion then plays GENERIC_EXPLODE (BLOCKS) at volume 4, pitch (1 + (r1 - r2) * 0.2) * 0.7.
+// Java's gain is clamp(volume, 0, 1) = 1 with LINEAR attenuation to max(volume, 1) * 16 = 64 blocks.
+// Bedrock's random.explode falls off far faster near the source and reaches past 64 blocks, so
+// tacz.explode (the same files, no engine rolloff) gets the Java gain per listener, like the target block.
+constexpr int ExplosionSoundDistance = 64;
+void playExplosionSound(Level& level, int dimension, glm::dvec3 center, int visibleDistance) {
+    thread_local std::mt19937 rng{std::random_device{}()};
+    std::uniform_real_distribution<float> unit(0.f, 1.f);
+    float const r1 = unit(rng), r2 = unit(rng);
+    float const pitch = (1.0f + (r1 - r2) * 0.2f) * 0.7f;
+    BlockPos const wirePos{static_cast<int>(std::floor(center.x * 8)), static_cast<int>(std::floor(center.y * 8)),
+        static_cast<int>(std::floor(center.z * 8))};
+    double const visible = static_cast<double>(std::max(visibleDistance, 0));
+    level.forEachPlayer([&](Player& viewer) {
+        if (static_cast<int>(viewer.getDimensionId()) != dimension) return true;
+        auto const p = viewer.getPosition();
+        if (glm::length(glm::dvec3{p.x - center.x, p.y - center.y, p.z - center.z}) >= visible) return true;
+        auto const hp = viewer.getHeadPos();
+        float const gain = tacz::sound::targetHitLinearGain(
+            glm::length(glm::dvec3{hp.x - center.x, hp.y - center.y, hp.z - center.z}), ExplosionSoundDistance);
+        if (gain <= 1.0e-4f) return true;
+        PlaySoundPacket packet;
+        packet.mName                     = "tacz.explode";
+        packet.mPos                      = wirePos;
+        packet.mVolume                   = gain;
+        packet.mPitch                    = pitch;
+        packet.mLoopCount                = 0;
+        packet.mBypassListenerRangeCheck = true;
+        packet.sendTo(viewer);
+        return true;
+    });
 }
 }
 
@@ -164,9 +200,11 @@ void explodeAmmo(Level& level,AmmoExplosion const& request,gun::DisplacementHist
     effect.mAllowUnderwater=true;
     effect.mTogglesBlocks=false;
     effect.mParticleType=SharedTypes::Legacy::LevelEvent::ParticlesExplosion;
-    effect.mSoundEffect=SharedTypes::Legacy::LevelSoundEvent::Explode;
+    // The sound is sent below exactly like Java; the native one is far quieter and shorter.
+    effect.mSoundEffect=SharedTypes::Legacy::LevelSoundEvent::Undefined;
     if (auto* source=level.fetchEntity(request.bullet,false);source && source->getDimensionId()==request.dimension)
         effect.explode(*source,vec(center));
+    if (radius>0) playExplosionSound(level,static_cast<int>(request.dimension),center,serverCfg.explosiveAmmoVisibleDistance);
     // Native callbacks have completed; fetch again rather than retain a stale pointer.
     if (auto* remaining=level.fetchEntity(request.bullet,false)) remaining->remove();
 }

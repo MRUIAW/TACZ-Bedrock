@@ -1,6 +1,17 @@
 {
   "format_version": "1.14.0",
   "sound_definitions": {
+    "tacz.explode": {
+      "category": "block",
+      "min_distance": 10000.0,
+      "max_distance": 20000.0,
+      "sounds": [
+        "sounds/random/explode1",
+        "sounds/random/explode2",
+        "sounds/random/explode3",
+        "sounds/random/explode4"
+      ]
+    },
     "tacz.target_block_hit": {
       "category": "block",
       "min_distance": 10000.0,
