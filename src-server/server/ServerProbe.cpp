@@ -425,9 +425,11 @@ void emitCommandKeyWithArg(
 
 CommandRegistry const* registeredRegistry = nullptr;
 
-void registerCommands(CommandRegistry const* target = nullptr) {
+// `force`: every ServerCommandRegisterEvent is a fresh registry, even when a new single-player world
+// reuses the old address, so the pointer guard only stops enable() from registering twice.
+void registerCommands(CommandRegistry const* target, bool force) {
     auto registry = target ? target : ll::service::getCommandRegistry(false).operator->();
-    if (!registry || registeredRegistry == registry) return;
+    if (!registry || (!force && registeredRegistry == registry)) return;
     registeredRegistry = registry;
     auto& command = ll::command::CommandRegistrar::getServerInstance().getOrCreateCommand(
         "tacz",
@@ -660,7 +662,7 @@ void subscribeCommands() {
     // Register during ServerCommandRegisterEvent per LeviLamina standard; guard against duplicate registration
     // for the same CommandRegistry pointer while still handling fresh registries on single-player world loads.
     commandListener = ll::event::EventBus::getInstance().emplaceListener<ll::event::ServerCommandRegisterEvent>(
-        [](ll::event::ServerCommandRegisterEvent& event) { registerCommands(&event.commandRegistry()); }
+        [](ll::event::ServerCommandRegisterEvent& event) { registerCommands(&event.commandRegistry(), true); }
     );
 }
 
@@ -669,7 +671,7 @@ void load() { subscribeCommands(); }
 void enable() {
     subscribeCommands();
     // On BDS or hot-reload the registry may already exist without having fired ServerCommandRegisterEvent to this listener.
-    if (auto registry = ll::service::getCommandRegistry(false)) registerCommands(&*registry);
+    if (auto registry = ll::service::getCommandRegistry(false)) registerCommands(&*registry, false);
 }
 
 void disable() {

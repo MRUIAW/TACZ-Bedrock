@@ -309,8 +309,9 @@ void cacheChecks(Report& r, Player& player) {
     int  posted   = 0;
     auto listener = ll::event::EventBus::getInstance().emplaceListener<ev::AttachmentPropertyEvent>(
         [&posted](ev::AttachmentPropertyEvent&) { ++posted; });
+    r.check("AttachmentPropertyEvent listener added", listener != nullptr);
     AttachmentPropertyManager::postChangeEvent(player, stack);
-    ll::event::EventBus::getInstance().removeListener(listener);
+    if (listener) ll::event::EventBus::getInstance().removeListener(listener);
     r.check("postChangeEvent posts AttachmentPropertyEvent once", posted == 1, fmt::format("{}", posted));
     auto op    = IGunOperator::fromLivingEntity(player);
     auto cache = op.getCacheProperty();
@@ -325,7 +326,9 @@ void cacheChecks(Report& r, Player& player) {
         auto back = op.getCacheProperty();
         r.check("IGunOperator.updateCacheProperty round trip", back && near(back->weight, edited.weight));
         AttachmentPropertyManager::postChangeEvent(player, stack);
-        r.info("cache restored with postChangeEvent");
+        auto restored = op.getCacheProperty();
+        r.check("postChangeEvent rebuilds the cache", restored && near(restored->weight, cache->weight),
+            restored ? fmt::format("weight={:.2f}", restored->weight) : std::string("none"));
     }
 }
 

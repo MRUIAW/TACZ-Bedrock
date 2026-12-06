@@ -139,8 +139,10 @@ void sendLocal(std::string const& line) {
 CommandRegistry const* registeredRegistry = nullptr;
 ll::event::ListenerPtr commandListener;
 
-void registerCommands(CommandRegistry const* registry) {
-    if (!registry || registeredRegistry == registry) return;
+// `force`: every ClientCommandRegisterEvent is a fresh registry, even when it reuses the old address
+// (joining a server does), so the pointer guard only stops enable() from registering twice.
+void registerCommands(CommandRegistry const* registry, bool force) {
+    if (!registry || (!force && registeredRegistry == registry)) return;
     registeredRegistry = registry;
     auto& command = ll::command::CommandRegistrar::getClientInstance().getOrCreateCommand(
         "taczapi",
@@ -189,11 +191,11 @@ void registerCommands(CommandRegistry const* registry) {
 void enable() {
     if (!commandListener) {
         commandListener = ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>(
-            [](ll::event::ClientCommandRegisterEvent& event) { registerCommands(&event.commandRegistry()); },
+            [](ll::event::ClientCommandRegisterEvent& event) { registerCommands(&event.commandRegistry(), true); },
             ll::event::EventPriority::Low
         );
     }
-    if (auto registry = ll::service::getCommandRegistry(true)) registerCommands(&*registry);
+    if (auto registry = ll::service::getCommandRegistry(true)) registerCommands(&*registry, false);
 }
 
 void disable() {
