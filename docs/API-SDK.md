@@ -314,6 +314,7 @@ tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose"
 ```
 
 - `ThirdPersonManager` 与 Java 一致只内置 `"default"` 和 `"minigun"`；`"default"` 不能被覆盖或注销，未注册的名字（包括枪包默认的 `"empty"`）回落到 `"default"`。注册的自定义姿态会自动被枪包 `third_person_animation` 驱动。姿态只写手臂的 x/y 旋转，保留原版 z 摆动；睡觉、攀爬、游泳、鞘翅滑翔时不应用；瞄准进度 `<= 0` 时调用 `animateGunHold`。
+  - `ThirdPersonPoseContext::bodyDeg` 对应 Java 的 `body` ModelPart：传入当前躯干旋转，姿态可以改写它（内置 `"minigun"` 与 Java 一样设为 `head.yRot + 0.8`）。所有旋转都和 Java 一样相对模型根，而不是相对父骨骼：躯干转动时 TaCZ 会从手臂上扣掉这部分（基岩版里手臂挂在躯干下），头保持原版朝向。腿、披风、背上的枪不跟着躯干转，与 Java 一致；鞘翅在基岩版里会跟着转。
 - `GltfInterpolation` 序号与 Java 相同：`STEP=0`、`LINEAR=1`、`SPLINE=2`（`CUBICSPLINE` 是 `SPLINE` 的别名）。
 - `KeepingItemRenderer`：管理客户端切枪过渡期的手持物品保持状态。`keep` 在已有未过期的保持时被忽略；`getCurrentGunId()` 在保持期间返回保持的枪，否则返回收枪动画中的枪或主手枪。
 

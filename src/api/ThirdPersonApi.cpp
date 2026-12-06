@@ -36,11 +36,14 @@ public:
 
 private:
     void apply(ThirdPersonPoseContext& ctx, float aimProgress) const {
-        auto pose = ::tacz::model::computeThirdPersonArmPose(mName, ctx.headPitchDeg, ctx.headYawDeg, aimProgress);
+        auto pose = ::tacz::model::computeThirdPersonArmPose(
+            mName, ctx.headPitchDeg, ctx.headYawDeg, aimProgress, {ctx.bodyDeg[0], ctx.bodyDeg[1], ctx.bodyDeg[2]}
+        );
         ctx.valid = pose.valid;
         if (pose.valid) {
             ctx.rightArmDeg = {pose.rightArm.x, pose.rightArm.y, pose.rightArm.z};
             ctx.leftArmDeg  = {pose.leftArm.x, pose.leftArm.y, pose.leftArm.z};
+            ctx.bodyDeg     = {pose.body.x, pose.body.y, pose.body.z};
         }
     }
 
@@ -139,11 +142,13 @@ ThirdPersonPoseContext ThirdPersonManager::computeArmPose(
     Actor const*     entity,
     float            headPitchDeg,
     float            headYawDeg,
-    float            aimProgress
+    float            aimProgress,
+    std::array<float, 3> const& bodyDeg
 ) {
     ThirdPersonPoseContext ctx;
     ctx.headPitchDeg = headPitchDeg;
     ctx.headYawDeg   = headYawDeg;
+    ctx.bodyDeg      = bodyDeg;
     // CACHE.getOrDefault(name, DEFAULT): "empty" (the display default) also gets DEFAULT.
     auto anim = getAnimation(animationName);
     if (!anim) {

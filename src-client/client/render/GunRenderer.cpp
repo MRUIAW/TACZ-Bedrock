@@ -5951,7 +5951,10 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
             glm::vec3 feet{position.x - camera.x, feetY - camera.y, position.z - camera.z};
             auto const& show = hotbarSlot ? visual->hotbarShow.at(*hotbarSlot) : visual->offhandShow;
             placement = model::offhandGunShowTransform(feet, entity->getInterpolatedBodyRot(alpha),
-                readSlungBodyPose(*entity, alpha), show.pos, show.rotate, show.scale)
+                readSlungBodyPose(*entity, alpha), show.pos, show.rotate, show.scale,
+                entity->isPlayer()
+                    ? ActorRenderData::getDamageOrGlidingXYRotation(static_cast<Player const&>(*entity), alpha, false)
+                    : std::nullopt)
                 * model::fixedPlacement(visual->model, visual->fixedScale);
         } else {
             placement = model::thirdPersonJavaHandMatrix(rawTop)

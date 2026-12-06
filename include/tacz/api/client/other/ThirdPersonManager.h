@@ -34,7 +34,8 @@ public:
         Actor const*     entity,
         float            headPitchDeg,
         float            headYawDeg,
-        float            aimProgress
+        float            aimProgress,
+        std::array<float, 3> const& bodyDeg = {0.0f, 0.0f, 0.0f}
     );
 };
 

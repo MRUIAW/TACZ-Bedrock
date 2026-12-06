@@ -125,10 +125,19 @@ inline glm::mat4 layerGunShowInModelSpace(bool sneaking,
     return layerGunShowInModelSpace(SlungBodyPose{.sneaking = sneaking}, pos, rotate, scale);
 }
 
+// `damageOrGlidingXYDeg` is ActorRenderData::getDamageOrGlidingXYRotation, the whole-model tilt that
+// Java's PlayerRenderer.setupRotations applies while fall flying; the layer sits under it.
 inline glm::mat4 offhandGunShowTransform(glm::vec3 entityFeetRelCamera, float bodyYawDeg, SlungBodyPose const& pose,
-    std::array<float, 3> const& pos, std::array<float, 3> const& rotate, std::array<float, 3> const& scale) {
+    std::array<float, 3> const& pos, std::array<float, 3> const& rotate, std::array<float, 3> const& scale,
+    std::optional<std::pair<float, float>> damageOrGlidingXYDeg = std::nullopt) {
     auto matrix = glm::translate(glm::mat4(1.f), entityFeetRelCamera);
     matrix = glm::rotate(matrix, glm::radians(180.f - bodyYawDeg), {0, 1, 0});
+    if (damageOrGlidingXYDeg) {
+        float rotX = std::isfinite(damageOrGlidingXYDeg->first) ? damageOrGlidingXYDeg->first : 0.f;
+        float rotY = std::isfinite(damageOrGlidingXYDeg->second) ? damageOrGlidingXYDeg->second : 0.f;
+        if (rotX != 0.f) matrix = glm::rotate(matrix, glm::radians(rotX), {1, 0, 0});
+        if (rotY != 0.f) matrix = glm::rotate(matrix, glm::radians(rotY), {0, 1, 0});
+    }
     matrix = glm::scale(matrix, glm::vec3(ThirdPersonPlayerScale));
     // Java's two X/Y flips cancel in scale. The first flip also maps the layer
     // translation to (pos.x/16, pos.y/16 + 0.001, pos.z/16) above the feet.

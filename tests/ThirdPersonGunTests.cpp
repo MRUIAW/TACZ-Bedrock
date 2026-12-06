@@ -306,6 +306,28 @@ TEST_CASE("Third-person minigun holds at hip level through full aim") {
     CHECK(aimed.leftArm == unaimed.leftArm);
 }
 
+TEST_CASE("Third-person minigun turns the body and the arms follow it as Bedrock body children") {
+    constexpr float headYawDeg = -20.f;
+    glm::vec3 const before{5.f, 0.f, 0.f};
+    auto const pose = model::computeThirdPersonArmPose("minigun", 15.f, headYawDeg, 0.f, before);
+    REQUIRE(pose.valid);
+    // MINI_GUN: body.yRot = head.yRot + 0.8, body.xRot untouched
+    CHECK(pose.body.y == doctest::Approx(headYawDeg + glm::degrees(0.8f)));
+    CHECK(pose.body.x == doctest::Approx(5.f));
+    // Children lose the body's change: arms keep only their own -1.0 / -0.1 yaw, the head turns back
+    auto right = model::bodyChildRotation(pose.rightArm, before, pose.body);
+    auto left  = model::bodyChildRotation(pose.leftArm, before, pose.body);
+    CHECK(right.y == doctest::Approx(-glm::degrees(1.0f)));
+    CHECK(left.y == doctest::Approx(-glm::degrees(0.1f)));
+    CHECK(right.x == doctest::Approx(-glm::degrees(0.1f)));
+    auto head = model::bodyChildRotation({15.f, headYawDeg, 0.f}, before, pose.body);
+    CHECK(head.y == doctest::Approx(-glm::degrees(0.8f)));
+    // The default pose leaves the body alone, so nothing changes for its children
+    auto const def = model::computeThirdPersonArmPose("default", 15.f, headYawDeg, 0.f, before);
+    CHECK(def.body == before);
+    CHECK(model::bodyChildRotation(def.rightArm, before, def.body) == def.rightArm);
+}
+
 TEST_CASE("Unknown third-person animations use the default aim pose") {
     auto const aimed = model::computeThirdPersonArmPose("default", 15.f, -20.f, 1.f);
     auto const unknown = model::computeThirdPersonArmPose("unknown", 15.f, -20.f, 1.f);
@@ -540,6 +562,24 @@ TEST_CASE("Offhand gun placement follows body yaw around the feet on the world Y
 
     auto const offset = glm::vec3(zeroYaw[3]) - feetRelCamera;
     checkVector(glm::vec3(quarterTurn[3]) - feetRelCamera, {-offset.z, offset.y, offset.x});
+}
+
+TEST_CASE("Offhand gun placement tilts with the whole model while gliding, around the feet") {
+    constexpr glm::vec3 feetRelCamera(1.5f, -2.f, 0.75f);
+    constexpr pack::LayerGunShow show{};
+    model::SlungBodyPose const pose{};
+    auto const upright = model::offhandGunShowTransform(feetRelCamera, 0.f, pose, show.pos, show.rotate, show.scale);
+    auto const level = model::offhandGunShowTransform(feetRelCamera, 0.f, pose, show.pos, show.rotate, show.scale,
+        std::pair{-90.f, 0.f});
+    auto const none = model::offhandGunShowTransform(feetRelCamera, 0.f, pose, show.pos, show.rotate, show.scale,
+        std::pair{0.f, 0.f});
+    checkFinitePlacement(level);
+    CHECK(none == upright);
+    // Rx(-90) about the feet: a point above the feet moves out horizontally, at the feet height.
+    auto const up = glm::vec3(upright[3]) - feetRelCamera;
+    auto const tilted = glm::vec3(level[3]) - feetRelCamera;
+    CHECK(glm::length(tilted) == doctest::Approx(glm::length(up)).epsilon(1e-4));
+    CHECK(std::abs(tilted.y) < std::abs(up.y));
 }
 
 TEST_CASE("Offhand gun placement lowers and tilts with the crouching body") {
