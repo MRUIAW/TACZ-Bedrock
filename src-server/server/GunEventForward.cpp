@@ -1,4 +1,7 @@
 #include "server/GunEventForward.h"
+#include <algorithm>
+#include "ll/api/service/Bedrock.h"
+#include "mc/network/ServerNetworkHandler.h"
 #include "mc/deps/nbt/CompoundTag.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/world/actor/Actor.h"
@@ -8,6 +11,16 @@
 #include "mc/world/level/Level.h"
 
 namespace tacz::server::gunevents {
+namespace {
+// ChunkMap.TrackedEntity.updatePlayer (1.20.1): min(player tracking range 32 * 16, viewDistance * 16) with
+// ChunkMap.setViewDistance's clamp(view-distance, 2, 32). Bedrock's server.properties view-distance is
+// ServerNetworkHandler.mMaxChunkRadius; there is no entity-broadcast-range-percentage (100 %).
+double trackingRange(Player const& viewer) {
+    auto handler = ll::service::getServerNetworkHandler();
+    int chunks = handler ? static_cast<int>(handler->mMaxChunkRadius) : static_cast<int>(viewer.mChunkRadius);
+    return std::min(32 * 16, std::clamp(chunks, 2, 32) * 16);
+}
+} // namespace
 
 std::string encodeItem(ItemStack const& item) {
     if (item.isNull()) return {};
@@ -28,10 +41,11 @@ void forward(net::GunEventKind kind, Actor const& shooter, ItemStack const& curr
             return true;
         }
         if (other.getDimensionId() != dimension) return true;
+        // Horizontal distance only, as Java (vec3.x * vec3.x + vec3.z * vec3.z).
         auto const op = other.getPosition();
-        double const range = static_cast<double>(other.mChunkRadius) * 16.0;
-        double const dx = op.x - pos.x, dy = op.y - pos.y, dz = op.z - pos.z;
-        if (dx * dx + dy * dy + dz * dz <= range * range) packet.sendTo(other);
+        double const range = trackingRange(other);
+        double const dx = op.x - pos.x, dz = op.z - pos.z;
+        if (dx * dx + dz * dz <= range * range) packet.sendTo(other);
         return true;
     });
 }
