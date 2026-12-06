@@ -16,6 +16,7 @@
 #include "net/UnloadPackets.h"
 #include "net/MeleePackets.h"
 #include "net/RefitPackets.h"
+#include "net/GunEventPackets.h"
 #include "net/WorkbenchPackets.h"
 
 namespace tacz::net {
@@ -61,6 +62,8 @@ static_assert(RefitRequestPacket::Side == PacketSide::Server && RefitRequestPack
 static_assert(RefitResultPacket::Side == PacketSide::Client && RefitResultPacket::Optional);
 static_assert(RefitRequestPacket::PacketVersion == gun::refit::Revision && gun::refit::Revision == 3);
 static_assert(RefitResultPacket::PacketVersion == RefitRequestPacket::PacketVersion);
+static_assert(GunEventPacket::Side == PacketSide::Client && GunEventPacket::Optional);
+static_assert(GunHitEventPacket::Side == PacketSide::Client && GunHitEventPacket::Optional);
 static_assert(MeleeRequestPacket::Side == PacketSide::Server && MeleeRequestPacket::Optional);
 static_assert(MeleeActionPacket::Side == PacketSide::Client && MeleeActionPacket::Optional);
 static_assert(MeleeRequestPacket::PacketVersion == gun::melee::Revision && gun::melee::Revision == 1);

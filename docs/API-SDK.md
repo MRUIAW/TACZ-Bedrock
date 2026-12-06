@@ -208,6 +208,12 @@ bus.emplaceListener<tacz::api::event::common::EntityHurtByGunEvent::Pre>(
 - `event/common/EntityKillByGunEvent.h`（子弹击杀实体时触发）
 - `event/server/AmmoHitBlockEvent.h`（可取消，子弹命中方块时触发）
 
+事件的 `getLogicalSide()` 与 Java 相同：
+- `SERVER`：服务端逻辑发布。
+- `CLIENT`（客户端 Mod 才会收到）有两个来源：
+  - 本地玩家的预测：按键或 `IClientPlayerGunOperator` 触发 Shoot / Fire / FirePost / Reload / FireSelect / Draw / Melee。可取消的事件被取消后，本地动作也取消（`shoot()` 返回 `FORGE_EVENT_CANCEL`；`GunFireEvent` 取消只跳过该发的本地后坐、动画和音效）。
+  - 服务端转发：服务端事件未被取消时，把 Shoot / Fire / FirePost / Reload / FinishReload / FireSelect / Draw / Melee 转发给附近的其他玩家（FinishReload 也发给自己），把 `EntityHurtByGunEvent::Post` / `EntityKillByGunEvent` 发给同维度所有玩家，客户端以 `CLIENT` 重新发布。转发来的事件取消无效，`Post`/`Kill` 的 DamageSource 为空，与 Java 一致。
+
 ---
 
 ## 5. 第 2 期新增：操作器、物品构造器、击退/目标与外部枪包注册

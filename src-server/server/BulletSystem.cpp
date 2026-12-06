@@ -108,6 +108,7 @@
 #include "gun/Explosion.h"
 #include "server/AmmoExplosion.h"
 #include "server/BulletKnockback.h"
+#include "server/GunEventForward.h"
 #include "gun/BulletKnockback.h"
 #include "mc/world/attribute/AttributeInstance.h"
 #include "mc/world/attribute/AttributeInstanceConstRef.h"
@@ -726,6 +727,8 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
                 api::LogicalSide::SERVER
             };
             ll::event::EventBus::getInstance().publish(postEvent);
+            gunevents::forwardHit(false, &bulletActor, target, shooter, b.gunId.toString(),
+                postEvent.getGunDisplayId().toString(), totalDamage, false, 1.f); // TargetMinecart: ServerMessageGunHurt
         }
         reportHit(
             shooter,
@@ -841,6 +844,8 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
                 api::LogicalSide::SERVER
             };
             ll::event::EventBus::getInstance().publish(killEvent);
+            gunevents::forwardHit(true, postBullet, *remaining, postAttacker, preEvent.getGunId().toString(),
+                apiDisplayId.toString(), finalTotal, isHeadshot, headshotMultiplier); // ServerMessageGunKill
         } else {
             api::event::common::EntityHurtByGunEvent::Post postEvent{
                 postBullet,
@@ -854,6 +859,8 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
                 api::LogicalSide::SERVER
             };
             ll::event::EventBus::getInstance().publish(postEvent);
+            gunevents::forwardHit(false, postBullet, *remaining, postAttacker, preEvent.getGunId().toString(),
+                apiDisplayId.toString(), finalTotal, isHeadshot, headshotMultiplier); // ServerMessageGunHurt
         }
     }
     if (isMob && (normal || piercing) && shooter && shooter->isPlayer())

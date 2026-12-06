@@ -110,6 +110,13 @@
 #include "net/ChargeInputPacket.h"
 #include "client/CrawlIntent.h"
 #include "tacz/api/event/client/SwapItemWithOffHand.h"
+#include "tacz/api/event/common/GunDrawEvent.h"
+#include "tacz/api/event/common/GunFireEvent.h"
+#include "tacz/api/event/common/GunFirePostEvent.h"
+#include "tacz/api/event/common/GunFireSelectEvent.h"
+#include "tacz/api/event/common/GunMeleeEvent.h"
+#include "tacz/api/event/common/GunReloadEvent.h"
+#include "tacz/api/event/common/GunShootEvent.h"
 
 namespace tacz::client::shooter {
 namespace {
@@ -264,6 +271,17 @@ struct PendingShot {
     std::optional<pack::ResourceId> displayId;
 };
 std::vector<PendingShot> pendingShots;
+bool shootEventCancelled = false; // the last shoot() was refused by GunShootEvent (ShootResult.FORGE_EVENT_CANCEL)
+ItemStack previousMainStack;      // LocalPlayerDraw's lastItem
+
+// Local prediction publishes the common events with LogicalSide::CLIENT, as LocalPlayer* do in Java.
+template <class Event, class... Args>
+bool publishClient(Args&&... args) {
+    Event event{std::forward<Args>(args)..., api::LogicalSide::CLIENT};
+    ll::event::EventBus::getInstance().publish(event);
+    if constexpr (requires { event.isCancelled(); }) return !event.isCancelled();
+    else return true;
+}
 
 struct PredictedMode {
     pack::ResourceId gun;
@@ -538,6 +556,7 @@ void reload(HeldGun const& gun) {
 
     acquireStateLock(gun::LockCondition::Reload);
     clearChargeView();
+    if (!publishClient<api::event::common::GunReloadEvent>(*player, player->getSelectedItem())) return;
     net::ReloadPacket{}.sendToServer();
     bool noAmmo = data.bolt == pack::Bolt::OpenBolt ? gun.state.ammo <= 0 : !gun.state.barrel;
     sound::stopTemporary(); // LocalPlayerReload.java:106, not animation keyframes
@@ -598,6 +617,10 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     if (shouldConsumeAmmo && *data.bolt == pack::Bolt::ManualAction && !ammo.barrel) { bolt(); return false; }
     // Java checks the server-synced value after preCheck, before shot effects.
     if (gun::sprintBlocksShot(localSyncedState().sprintTime())) return false;
+    if (shootPlayer && !publishClient<api::event::common::GunShootEvent>(*shootPlayer, shootPlayer->getSelectedItem())) {
+        shootEventCancelled = true;
+        return false;
+    }
 
     int64_t interval = gun::triggerIntervalMs(data, mode, heat.amount, rpmOf(gun));
     // A stall longer than an interval (loading, alt-tab) restarts the rhythm instead of
@@ -612,9 +635,14 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     auto chargeSequence = data.chargeDataFor(mode) ? localSyncedState().chargeSequence() : 0;
     net::ShootPacket{shotAt, inputTick, chargeSequence}.sendToServer();
     if (chargeSequence) consumedChargeSequence = chargeSequence;
-    recoil::shot(data.recoil, gun.state.gunId, shotAt);
-    anim::shoot();
-    auto muzzleEpoch=anim::presentedShot(gun.state.gunId);
+    // LocalPlayerShoot.java:321-338: each round's GunFireEvent gates its local effects, then GunFirePostEvent.
+    bool const fire = !shootPlayer || publishClient<api::event::common::GunFireEvent>(*shootPlayer, shootPlayer->getSelectedItem());
+    uint64_t muzzleEpoch = 0;
+    if (fire) {
+        recoil::shot(data.recoil, gun.state.gunId, shotAt);
+        anim::shoot();
+        muzzleEpoch=anim::presentedShot(gun.state.gunId);
+    }
 
     // Burst: one packet, `count` authoritative rounds; client follow-ups predict only
     // presentation (animation, sound and camera recoil), not damage/ammo consumption.
@@ -623,8 +651,8 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
     char const* soundKey = gun::shootSoundKey(silenced);
     float const soundVolume = silenced ? 0.6f : 0.8f;
     auto shootSound = displaySound(gun, soundKey);
-    if (auto inspect = displaySound(gun, "inspect")) sound::stopTemporary(*inspect); // Java:302 (not inspect_empty)
-    if (shootSound) {
+    if (auto inspect = displaySound(gun, "inspect"); fire && inspect) sound::stopTemporary(*inspect); // Java:302 (not inspect_empty)
+    if (fire && shootSound) {
         if (auto client = ll::service::getClientInstance()) {
             if (auto* lp = client->getLocalPlayer(); lp && !lp->isSilent()) {
                 sound::playGunSound(
@@ -639,6 +667,7 @@ bool shoot(HeldGun const& gun, int64_t now, bool chained) {
             }
         }
     }
+    if (fire && shootPlayer) publishClient<api::event::common::GunFirePostEvent>(*shootPlayer, shootPlayer->getSelectedItem());
     int  burst  = mode == pack::FireMode::Burst ? std::min(std::max(data.burst.count, 1), rounds) : 1;
     auto period = std::chrono::milliseconds(gun::burstShootIntervalMs(data));
     for (int i = 1; i < burst; ++i) {
@@ -743,6 +772,7 @@ bool melee(HeldGun const& gun,LocalPlayer& player) {
     events::GunMeleeEvent event{player.getOrCreateUniqueID().rawID,request.gunId,action->source,false};
     ll::event::EventBus::getInstance().publish(event);
     if (event.isCancelled()) return false;
+    if (!publishClient<api::event::common::GunMeleeEvent>(player, player.getSelectedItem())) return false;
     meleeCursor.expect(request,meleeLocalScope(player),nowMs());
     // Java LocalPlayerMelee: sound, request, then animation input, all at key accept.
     auto view = gun::melee::presentation(action->source, gun.entry->data.melee->defaultMelee);
@@ -1051,6 +1081,8 @@ void frame() {
         boltLatch.reset(); // LocalPlayerDraw.java:115-116
         acquireStateLock(gun::LockCondition::Draw); // LocalPlayerDraw.java:104-116
         net::DrawPacket{}.sendToServer();
+        if (nbt::readGun(previousMainStack) || mainHand)
+            publishClient<api::event::common::GunDrawEvent>(*player, previousMainStack, player->getSelectedItem());
         pendingShots.clear(); // do not kick the newly selected gun with an old burst
         lastShotSucceeded = false;
         lastShot.reset();
@@ -1059,6 +1091,7 @@ void frame() {
         predictedMode.reset();
         postChangeEvent(*player); // LocalPlayerDraw.java:61
     }
+    if (!(previousMainStack == player->getSelectedItem())) previousMainStack = player->getSelectedItem();
     auto const* display = gun && gun->entry->index.display
         ? TaczMod::getInstance().gunPacks().gunDisplay(*gun->entry->index.display) : nullptr;
     applyServerData(*player);
@@ -1111,6 +1144,10 @@ void frame() {
             ++i;
             continue;
         }
+        if (!publishClient<api::event::common::GunFireEvent>(*player, player->getSelectedItem())) {
+            pendingShots.erase(pendingShots.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
         if (gun) if (auto inspect = displaySound(*gun, "inspect")) sound::stopTemporary(*inspect);
         if (pendingShots[i].sound && !player->isSilent()) {
             char const* soundKey = gun::shootSoundKey(pendingShots[i].silenced);
@@ -1129,6 +1166,7 @@ void frame() {
         anim::shoot();
         if (gun && pendingShots[i].muzzleEpoch) anim::presentedShot(gun->state.gunId,pendingShots[i].muzzleEpoch);
         pendingShots.erase(pendingShots.begin() + static_cast<std::ptrdiff_t>(i));
+        publishClient<api::event::common::GunFirePostEvent>(*player, player->getSelectedItem());
     }
 
     bool wantsReload     = reloadKeyPressed.exchange(false);
@@ -1147,6 +1185,7 @@ void frame() {
         chargeInput(*gun, player->getSelectedItemSlot(), active, active && triggerDown.load());
     }
     auto selectFireMode = [&] {
+        if (!publishClient<api::event::common::GunFireSelectEvent>(*player, player->getSelectedItem())) return;
         if (!player->isSilent() && displaySound(*gun, "fire_select")) {
             sound::playGunSound(gun->state.gunId, gun->state.displayId, "fire_select", 1.0f, 1.0f);
         }
@@ -1361,6 +1400,7 @@ void endWorld(IClientInstance const* client) {
     sound::stopAllTracked(); // SoundPlayManager:315-322, before world token closes
     reload::resetLocalSequence();
     api::modifier::internal::clear(api::LogicalSide::CLIENT);
+    previousMainStack = ItemStack{};
     bullet::clear();
     holes::clear();
     hitinput::clear();
@@ -1495,7 +1535,9 @@ api::entity::ShootResult apiShoot() {
         return R::NEED_BOLT;
     }
     if (data.heat && gun->state.heat && gun->state.heat->locked) return R::OVERHEATED;
-    return shoot(*gun, nowMs(), false) ? R::SUCCESS : R::COOL_DOWN;
+    shootEventCancelled = false;
+    if (shoot(*gun, nowMs(), false)) return R::SUCCESS;
+    return shootEventCancelled ? R::FORGE_EVENT_CANCEL : R::COOL_DOWN;
 }
 void apiBolt() { if (apiPlayer()) bolt(); }
 void apiReload() {

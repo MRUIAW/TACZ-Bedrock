@@ -101,6 +101,7 @@
 #include "nbt/GunItem.h"
 #include "net/GunPackets.h"
 #include "server/BulletSystem.h"
+#include "server/GunEventForward.h"
 #include "server/CrawlIntent.h"
 
 namespace tacz::server::shooter {
@@ -602,6 +603,7 @@ void observeSelection(Player& player, ShooterState& s) {
     if (nbt::readGun(prevStack) || item) {
         api::event::common::GunDrawEvent drawEvent{player, prevStack, curStack, api::LogicalSide::SERVER};
         ll::event::EventBus::getInstance().publish(drawEvent);
+        gunevents::forward(net::GunEventKind::Draw, player, curStack, &prevStack); // ServerMessageGunDraw
     }
     // LivingEntityDrawGun.draw: AttachmentPropertyManager.postChangeEvent after GunDrawEvent.
     postChangeEvent(player);
@@ -664,6 +666,8 @@ void handleMelee(Player& player,gun::melee::Request const& request,bool fromApi=
         if (found==states.end() || owner!=&player) return;
         // No use of pre-callback state references until membership was rechecked.
         auto& refreshed=found->second;
+        if (!event.isCancelled() && !apiEvent.isCancelled())
+            gunevents::forward(net::GunEventKind::Melee, player, meleeStack); // ServerMessageGunMelee
         if (event.isCancelled() || apiEvent.isCancelled()) reason=Reason::EventCancelled;
         else if (meleeScope(player,refreshed)!=scope || !player.isAlive() || player.isDead()) reason=Reason::Identity;
         else if (!enabled.load()) reason=Reason::Disabled;
@@ -890,6 +894,7 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
         api::event::common::GunFireEvent fireEvent{player, fireStack, api::LogicalSide::SERVER};
         ll::event::EventBus::getInstance().publish(fireEvent);
         if (fireEvent.isCancelled()) return true;
+        gunevents::forward(net::GunEventKind::Fire, player, fireStack); // ServerMessageGunFire
         if (!player.isAlive() || player.isDead() || !sameHold(key, *context)) return false;
         item = nbt::readGun(player.getSelectedItem());
         if (!item || !gunEntry(item->gunId)) return false;
@@ -952,6 +957,7 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
         ItemStack const& postStack = player.getSelectedItem();
         api::event::common::GunFirePostEvent postEvent{player, postStack, api::LogicalSide::SERVER};
         ll::event::EventBus::getInstance().publish(postEvent);
+        gunevents::forward(net::GunEventKind::FirePost, player, postStack); // ServerMessageGunFirePost
     }
     if (!spread.failed) {
         auto const& packs = TaczMod::getInstance().gunPacks();
@@ -1134,6 +1140,7 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
         api::event::common::GunShootEvent shootEvent{player, shootStack, api::LogicalSide::SERVER};
         ll::event::EventBus::getInstance().publish(shootEvent);
         if (shootEvent.isCancelled()) return "EVENT_CANCELLED";
+        gunevents::forward(net::GunEventKind::Shoot, player, shootStack); // ServerMessageGunShoot
     }
 
     s.previousShot = s.lastShot.value_or(-1);
@@ -1193,6 +1200,7 @@ char const* handleReload(Player& player) {
         api::event::common::GunReloadEvent reloadEvent{player, reloadStack, api::LogicalSide::SERVER};
         ll::event::EventBus::getInstance().publish(reloadEvent);
         if (reloadEvent.isCancelled()) return "EVENT_CANCELLED";
+        gunevents::forward(net::GunEventKind::Reload, player, reloadStack); // ServerMessageGunReload
     }
 
     gun::GunAmmo ammo{item->ammo, item->barrel};
@@ -1287,6 +1295,8 @@ void tickReload(Player& player, ShooterState& s) {
         ItemStack const& finishedStack = player.getSelectedItem();
         api::event::common::GunFinishReloadEvent finishEvent{player, finishedStack, api::LogicalSide::SERVER};
         ll::event::EventBus::getInstance().publish(finishEvent);
+        // ServerMessageGunFinishReload goes to the trackers and the shooter itself.
+        gunevents::forward(net::GunEventKind::FinishReload, player, finishedStack, nullptr, true);
     }
 }
 
@@ -1739,6 +1749,7 @@ public:
             api::event::common::GunFireSelectEvent selectEvent{*player, selectStack, api::LogicalSide::SERVER};
             ll::event::EventBus::getInstance().publish(selectEvent);
             if (selectEvent.isCancelled()) return;
+            gunevents::forward(net::GunEventKind::FireSelect, *player, selectStack); // ServerMessageGunFireSelect
         }
         item->fireMode = gun::nextFireMode(entry->data.fireModes, item->fireMode);
         s.charge.clear();
@@ -2129,6 +2140,7 @@ void apiFireSelect(Actor& actor) {
         api::event::common::GunFireSelectEvent selectEvent{player, selectStack, api::LogicalSide::SERVER};
         ll::event::EventBus::getInstance().publish(selectEvent);
         if (selectEvent.isCancelled()) return;
+        gunevents::forward(net::GunEventKind::FireSelect, player, selectStack); // ServerMessageGunFireSelect
     }
     item->fireMode = gun::nextFireMode(entry->data.fireModes, item->fireMode);
     s.charge.clear();
