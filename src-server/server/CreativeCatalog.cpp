@@ -152,7 +152,8 @@ LL_TYPE_INSTANCE_HOOK(
     void,
     CraftingItemCatalogMergeResult const& craftingItemCatalogMergeResult
 ) {
-    auto& logger = TaczMod::getInstance().getSelf().getLogger();
+    auto& mod    = TaczMod::getInstance();
+    auto& logger = mod.getSelf().getLogger();
 
     // Never construct or destroy CraftingItemCatalogMergeResult (~CraftingItemCatalogMergeResult
     // is MCNAPI). Borrow the mutable view and roll back every appended Group before returning.
@@ -173,7 +174,9 @@ LL_TYPE_INSTANCE_HOOK(
     size_t injectedBlocks      = 0;
 
     try {
-        auto packs   = TaczMod::getInstance().gunPacksSnapshot();
+        // BDS can build its catalog before LeviLamina enables the mods.
+        mod.refreshStartupGunPacks();
+        auto packs   = mod.gunPacksSnapshot();
         auto plan    = pack::buildCreativeCatalog(*packs);
         {
             auto boxes = pack::builtinAmmoBoxCreativeItems();

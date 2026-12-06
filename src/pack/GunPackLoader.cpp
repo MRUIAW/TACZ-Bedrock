@@ -159,7 +159,9 @@ std::unique_ptr<PackSource> openFolderPack(fs::path const& root) {
     sortedPaths.reserve(files.size());
     for (auto const& [k, _] : files) sortedPaths.push_back(k);
 
-    return std::make_unique<FolderPack>(toUtf8(root.filename()), std::move(files), std::move(sortedPaths));
+    auto namePath = root;
+    while (namePath.has_relative_path() && !namePath.has_filename()) namePath = namePath.parent_path();
+    return std::make_unique<FolderPack>(toUtf8(namePath.filename()), std::move(files), std::move(sortedPaths));
 }
 
 std::string validateGun(GunIndexData const& index, GunData& data) {
@@ -219,40 +221,66 @@ std::string GunPackRegistry::packDisplayName(ResourceId const& id,std::string co
 }
 
 void GunPackRegistry::loadFolder(fs::path const& folder, LogFn const& info, LogFn const& warn) {
-    std::vector<std::unique_ptr<PackSource>> packs;
-    std::error_code                          ec;
+    loadFolders(folder, {}, info, warn);
+}
+
+void GunPackRegistry::loadFolders(
+    fs::path const& folder, std::span<fs::path const> extraFolders, LogFn const& info, LogFn const& warn
+) {
+    std::vector<PackCandidate> packs;
+    std::error_code ec;
     if (!fs::is_directory(folder, ec)) {
         fs::create_directories(folder, ec);
         if (ec) warn("Failed to create gun pack directory " + toUtf8(folder) + ": " + ec.message());
     }
-    info("Start scanning for gun packs in " + toUtf8(folder));
-    std::vector<fs::path> entries;
-    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) entries.push_back(it->path());
     // Match Files.newDirectoryStream: preserve the filesystem enumeration order.
-    // Sorting files inside one pack is separate and does not set pack priority.
-    for (auto const& entry : entries) {
-        if (fs::is_directory(entry, ec)) {
-            if (fs::is_regular_file(entry / "gunpack.meta.json", ec)) packs.push_back(openFolderPack(entry));
-        } else if (fs::is_regular_file(entry, ec)) {
-            auto ext = entry.extension().string();
-            std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (ext == ".zip") {
-                if (auto zip = openZipPack(entry)) {
-                    if (zip->contains("gunpack.meta.json")) packs.push_back(std::move(zip));
-                } else {
-                    warn("Failed to open zip gun pack " + toUtf8(entry.filename()));
+    auto scanChildren = [&](fs::path const& parent) {
+        info("Start scanning for gun packs in " + toUtf8(parent));
+        std::error_code scanError;
+        for (fs::directory_iterator it(parent, scanError), end; !scanError && it != end; it.increment(scanError)) {
+            auto const& entry = it->path();
+            std::error_code entryError;
+            if (fs::is_directory(entry, entryError)) {
+                if (fs::is_regular_file(entry / "gunpack.meta.json", entryError))
+                    packs.push_back({openFolderPack(entry), parent});
+            } else if (fs::is_regular_file(entry, entryError)) {
+                auto ext = toUtf8(entry.extension());
+                std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (ext == ".zip") {
+                    if (auto zip = openZipPack(entry)) {
+                        if (zip->contains("gunpack.meta.json")) packs.push_back({std::move(zip), parent});
+                    } else {
+                        warn("Failed to open zip gun pack " + toUtf8(entry.filename()));
+                    }
                 }
             }
         }
+    };
+    scanChildren(folder);
+    for (auto const& extra : extraFolders) {
+        if (!fs::is_directory(extra, ec)) continue;
+        if (fs::is_regular_file(extra / "gunpack.meta.json", ec)) {
+            info("Loading registered gun pack " + toUtf8(extra));
+            packs.push_back({openFolderPack(extra), extra});
+        } else {
+            scanChildren(extra);
+        }
     }
-    load(std::move(packs), info, warn);
+    loadSources(std::move(packs), info, warn);
 }
 
 void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn const& info, LogFn const& warn) {
+    std::vector<PackCandidate> candidates;
+    candidates.reserve(packs.size());
+    for (auto& pack : packs) candidates.push_back({std::move(pack), {}});
+    loadSources(std::move(candidates), info, warn);
+}
+
+void GunPackRegistry::loadSources(std::vector<PackCandidate> packs, LogFn const& info, LogFn const& warn) {
     clear();
     // gunpack.meta.json gates whether a pack is used at all.
     auto& valid = mSources;
-    for (auto& pack : packs) {
+    for (auto& [pack, scanFolder] : packs) {
         auto text = pack->read("gunpack.meta.json");
         if (!text) {
             warn("Failed to read info json: " + pack->name());
@@ -266,7 +294,7 @@ void GunPackRegistry::load(std::vector<std::unique_ptr<PackSource>> packs, LogFn
                 info("- " + pack->name() + " declares mod dependencies; they are not checked on Bedrock");
             }
             info("- " + pack->name() + ", Main namespace: " + meta.ns);
-            mPacks.push_back({pack->name(), std::move(meta)});
+            mPacks.push_back({pack->name(), std::move(meta), std::move(scanFolder)});
             valid.push_back(std::move(pack));
         } catch (ParseError const& e) {
             warn("Failed to read info json: " + pack->name() + ": " + e.what());
@@ -715,24 +743,25 @@ std::optional<std::string> GunPackRegistry::readFile(std::string_view path,Resou
 
 std::vector<ResolvedResource> GunPackRegistry::resolve(std::string_view path,ResourceLookup mode) const {
     std::vector<ResolvedResource> out;
-    auto append=[&](auto const& source) {
+    auto append=[&](size_t index) {
+        auto const& source = mSources[index];
         if (!source->contains(path)) return false;
-        out.push_back({source->name(),source->read(path)});
+        out.push_back({source->name(), source->read(path), false, index});
         return true;
     };
     if (mode==ResourceLookup::Direct) {
-        for (auto const& source:mSources) if (append(source)) return out;
+        for (size_t i = 0; i < mSources.size(); ++i) if (append(i)) return out;
     } else if (mode==ResourceLookup::Listed) {
-        for (auto it=mSources.rbegin();it!=mSources.rend();++it) if (append(*it)) return out;
+        for (size_t i = mSources.size(); i > 0; --i) if (append(i - 1)) return out;
     } else if (mode==ResourceLookup::ListedStack) {
-        for (auto const& source:mSources) append(source);
+        for (size_t i = 0; i < mSources.size(); ++i) append(i);
     } else {
         // Forge getResourceStack expands children, then reverses the collected
         // list. Within this single delegating pack its children are reversed.
-        for (auto it=mSources.rbegin();it!=mSources.rend();++it) append(*it);
+        for (size_t i = mSources.size(); i > 0; --i) append(i - 1);
     }
     if (auto text=builtinAsset(path)) {
-        ResolvedResource fallback{"<builtin>",std::string(*text),true};
+        ResolvedResource fallback{"<builtin>", std::string(*text), true, std::nullopt};
         if (mode==ResourceLookup::ListedStack || mode==ResourceLookup::ResourceStack) out.insert(out.begin(),std::move(fallback));
         else out.push_back(std::move(fallback));
     }

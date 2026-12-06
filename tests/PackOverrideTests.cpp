@@ -91,6 +91,56 @@ TEST_CASE("Folder discovery preserves native enumeration, not a portable sorted-
     REQUIRE(packs.packs().size()==expected.size());
     for (size_t i=0;i<expected.size();++i) CHECK(packs.packs()[i].name==expected[i]);
 }
+TEST_CASE("Default and external pack folders load in one resource stack") {
+    namespace fs = std::filesystem;
+    auto root = fs::temp_directory_path()
+        / ("tacz-folders-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+    } cleanup{root};
+
+    auto const defaultFolder = root / "default";
+    auto const extraParent = root / "z-parent";
+    auto const extraRoot = root / "a-standalone";
+    auto const missing = root / "missing";
+    std::vector<fs::path> const extras{extraParent, missing, extraRoot / ""};
+    std::string const probe = "data/fixture/scripts/probe.lua";
+    auto write = [](fs::path const& path, std::string_view text) {
+        fs::create_directories(path.parent_path());
+        std::ofstream(path) << text;
+    };
+    auto writePack = [&](fs::path const& path, std::string_view text) {
+        write(path / "gunpack.meta.json", R"({"namespace":"fixture"})");
+        write(path / probe, text);
+    };
+    writePack(defaultFolder / "duplicate-name", "return 'default'");
+    writePack(extraParent / "duplicate-name", "return 'parent'");
+    writePack(extraRoot, "return 'root'");
+    write(defaultFolder / "duplicate-name/data/fixture/data/guns/shared.json",
+        R"({"ammo":"fixture:round","fire_mode":["semi"]})");
+    write(extraParent / "duplicate-name/data/fixture/index/guns/shared.json",
+        R"({"type":"rifle","data":"fixture:shared"})");
+    write(extraRoot / "data/fixture/scripts/unique.lua", "return 'unique'");
+
+    pack::GunPackRegistry packs;
+    for (int load = 0; load < 2; ++load) {
+        packs.loadFolders(defaultFolder, extras, [](auto const&) {}, [](auto const&) {});
+        REQUIRE(packs.packs().size() == 3);
+        CHECK(packs.packs()[0].scanFolder == defaultFolder);
+        CHECK(packs.packs()[1].scanFolder == extraParent);
+        CHECK(packs.packs()[2].scanFolder == extras.back());
+        CHECK(packs.packs()[2].name == "a-standalone");
+        CHECK_FALSE(fs::exists(missing));
+        CHECK(packs.gun({"fixture", "shared"}) != nullptr);
+        CHECK(packs.dataScripts().at({"fixture", "probe"}) == "return 'root'");
+        CHECK(packs.dataScripts().contains({"fixture", "unique"}));
+        CHECK(packs.readFile(probe) == "return 'default'");
+        auto selected = packs.resolve("data/fixture/index/guns/shared.json", pack::ResourceLookup::Listed);
+        REQUIRE(selected.size() == 1);
+        CHECK(selected.front().packIndex == 1);
+    }
+}
 TEST_CASE("Index and display use listed resources while textures and pack info use direct resources") {
     std::vector<std::unique_ptr<pack::PackSource>> sources;
     sources.push_back(source("first",{

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -46,14 +47,21 @@ public:
     [[nodiscard]] std::shared_ptr<pack::GunPackRegistry const> gunPacksSnapshot() const;
 
     void reloadGunPacks();
+    // Collect registrations made during dependent mods' load() before game consumers read the startup registry.
+    void refreshStartupGunPacks(bool finishStartup = false);
+    [[nodiscard]] bool initialGunPacksRetained() const;
 
 private:
+    void loadGunPacks(std::vector<std::filesystem::path> const& extraFolders);
+
     ll::mod::NativeMod&                                         mSelf;
     mutable std::mutex                                          mGunPacksMutex;
     std::mutex                                                  mReloadMutex;
     std::shared_ptr<pack::GunPackRegistry const>                mGunPacks;
     std::atomic<pack::GunPackRegistry const*>                   mGunPacksRaw{nullptr};
     std::vector<std::shared_ptr<pack::GunPackRegistry const>>   mRetiredPacks;
+    std::size_t                                                 mLoadedExtraFolders = 0;
+    bool                                                        mStartupGunPacks = true;
 };
 
 } // namespace tacz

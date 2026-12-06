@@ -25,10 +25,13 @@ void ResourceManager::registerExportResource(
         [&](ExtraEntry const& e) { return e.srcPath == extraFolderPath; }
     );
     if (dup != gExtraEntries.end()) return;
+    auto namePath = extraFolderPath.lexically_normal();
+    if (namePath.has_relative_path() && !namePath.has_filename()) namePath = namePath.parent_path();
+    auto const name = namePath.filename().u8string();
     gExtraEntries.push_back(ExtraEntry{
         .modName      = modName,
         .srcPath      = extraFolderPath,
-        .extraDirName = extraFolderPath.filename().string(),
+        .extraDirName = std::string(reinterpret_cast<char const*>(name.data()), name.size()),
     });
 }
 

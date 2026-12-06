@@ -1,9 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -24,7 +26,7 @@
 // and loads their common data. Mirrors GunPackLoader + CommonAssetsManager.
 namespace tacz::pack {
 
-// Read-only view of one gun pack (folder today; zip later).
+// Read-only view of one gun pack (folder or ZIP).
 class PackSource {
 public:
     virtual ~PackSource() = default;
@@ -56,6 +58,7 @@ struct AmmoEntry {
 struct LoadedPack {
     std::string name;
     PackMeta    meta;
+    std::filesystem::path scanFolder;
 };
 
 struct AttachmentEntry {
@@ -73,6 +76,7 @@ struct ResolvedResource {
     std::string pack;
     std::optional<std::string> bytes; // selected supplier may fail to open
     bool builtin=false;
+    std::optional<std::size_t> packIndex; // index in packs(); built-in resources have no pack
 };
 struct LanguageOrigin {
     std::string nameSpace,pack,path;
@@ -82,9 +86,17 @@ class GunPackRegistry {
 public:
     using LogFn = std::function<void(std::string const&)>;
 
-    // Scans `folder` for sub-folders containing gunpack.meta.json, then loads every pack.
+    // Scans `folder` for child folders and ZIPs containing gunpack.meta.json, then loads every pack.
     // Problems are reported through `warn` and the offending entry is skipped, like TACZ does.
     void loadFolder(std::filesystem::path const& folder, LogFn const& info, LogFn const& warn);
+
+    // Scan the default parent folder first, then the registered roots/parents in order.
+    void loadFolders(
+        std::filesystem::path const&           folder,
+        std::span<std::filesystem::path const> extraFolders,
+        LogFn const&                          info,
+        LogFn const&                          warn
+    );
 
     // Loads already-opened packs in the supplied delegate order. Precedence is
     // determined by the consumer's retrieval operation, not the pack's name.
@@ -165,6 +177,13 @@ public:
     [[nodiscard]] std::map<ResourceId, std::string> const& assetScripts() const { return mAssetScripts; }
 
 private:
+    struct PackCandidate {
+        std::unique_ptr<PackSource> source;
+        std::filesystem::path       scanFolder;
+    };
+
+    void loadSources(std::vector<PackCandidate> packs, LogFn const& info, LogFn const& warn);
+
     uint64_t mGeneration=0;
     std::vector<std::unique_ptr<PackSource>> mSources; // packs with a valid gunpack.meta.json
     std::vector<LoadedPack>                  mPacks;

@@ -43,6 +43,17 @@
 #endif
 
 namespace tacz {
+namespace {
+
+std::vector<std::filesystem::path> extraGunPackFolders() {
+    auto const entries = api::resource::ResourceManager::getExtraEntries();
+    std::vector<std::filesystem::path> folders;
+    folders.reserve(entries.size());
+    for (auto const& entry : entries) folders.push_back(entry.srcPath);
+    return folders;
+}
+
+} // namespace
 
 TaczMod& TaczMod::getInstance() {
     static TaczMod instance;
@@ -57,6 +68,11 @@ TaczMod::TaczMod()
 std::shared_ptr<pack::GunPackRegistry const> TaczMod::gunPacksSnapshot() const {
     std::lock_guard lock(mGunPacksMutex);
     return mGunPacks;
+}
+
+bool TaczMod::initialGunPacksRetained() const {
+    std::lock_guard lock(mGunPacksMutex);
+    return !mRetiredPacks.empty() && mRetiredPacks.front()->generation() == 0;
 }
 
 bool TaczMod::load() {
@@ -84,37 +100,41 @@ bool TaczMod::load() {
 
 void TaczMod::reloadGunPacks() {
     std::lock_guard reloadLock(mReloadMutex);
+    loadGunPacks(extraGunPackFolders());
+}
+
+void TaczMod::refreshStartupGunPacks(bool finishStartup) {
+    std::lock_guard reloadLock(mReloadMutex);
+    if (!mStartupGunPacks) return;
+    auto folders = extraGunPackFolders();
+    if (folders.size() != mLoadedExtraFolders) loadGunPacks(folders);
+    if (finishStartup) mStartupGunPacks = false;
+}
+
+void TaczMod::loadGunPacks(std::vector<std::filesystem::path> const& extraFolders) {
     auto& logger = getSelf().getLogger();
     // Build the fresh immutable registry completely off the reader/swap lock.
     auto next = std::make_shared<pack::GunPackRegistry>();
-    next->loadFolder(
+    next->loadFolders(
         gunPackDir(),
+        extraFolders,
         [&](std::string const& msg) { logger.info("{}", msg); },
         [&](std::string const& msg) { logger.warn("{}", msg); }
     );
-    for (auto const& extra : api::resource::ResourceManager::getExtraEntries()) {
-        if (!extra.srcPath.empty() && std::filesystem::exists(extra.srcPath)) {
-            next->loadFolder(
-                extra.srcPath,
-                [&](std::string const& msg) { logger.info("{}", msg); },
-                [&](std::string const& msg) { logger.warn("{}", msg); }
-            );
-        }
-    }
     {
         std::lock_guard lock(mGunPacksMutex);
-        if (mGunPacks && mGunPacks->generation() > 0) {
-            mRetiredPacks.push_back(std::move(mGunPacks));
-        }
+        mRetiredPacks.push_back(mGunPacks);
         mGunPacks = std::move(next);
         mGunPacksRaw.store(mGunPacks.get(), std::memory_order_release);
         // Invalidate captured melee source values atomically with the new registry.
         gun::melee::packEpoch.fetch_add(1, std::memory_order_acq_rel);
     }
+    mLoadedExtraFolders = extraFolders.size();
 }
 
 bool TaczMod::enable() {
     getSelf().getLogger().debug("Enabling...");
+    refreshStartupGunPacks(true);
     getSelf().getLogger().info("[api] {} event ids registered on the event bus", api::event::registerEventIds());
     nbt::enablePackItems();
     nbt::enableStackLimitProbe();
