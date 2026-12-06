@@ -123,7 +123,8 @@ struct Runner {
         transitionProgress = 0;
     }
 
-    void update(double now, bool blend, Pose& pose, Controller::SoundFn const& sounds, Pose const* suppressed = nullptr) {
+    void update(double now, bool blend, Pose& pose, Controller::SoundFn const& sounds, Pose const* suppressed = nullptr,
+        Controller::TrackFn const* onTrack = nullptr) {
         double delta = std::max(now-lastUpdate, 0.0);
         lastUpdate = now;
         double previous = progress;
@@ -139,10 +140,14 @@ struct Runner {
             }
         }
         Pose result;
+        bool fromTransition = false;
         if (transitioning) {
             transitionProgress += delta;
             if (transitionProgress >= transitionTime) transitioning = false;
-            else result = transitionPose();
+            else {
+                result         = transitionPose();
+                fromTransition = true;
+            }
         } else {
             result = sample();
             if (sounds && previous != progress) sounds(name, previous, progress);
@@ -155,6 +160,7 @@ struct Runner {
                 }
             }
         }
+        if (onTrack && *onTrack) (*onTrack)(result, blend, fromTransition);
         compose(result, pose, blend);
     }
 };
@@ -270,17 +276,20 @@ Controller::TrackInfo Controller::info(int track) const {
     }
     return result;
 }
-Pose Controller::update(double now) {
+Pose Controller::update(double now, TrackFn const& onTrack) {
     setTime(now);
+    auto const* hook = onTrack ? &onTrack : nullptr;
     Pose pose;
     for (auto const& line : mImpl->lines) {
         for (int t : line) {
             auto& root = mImpl->tracks[t];
             if (!root) continue;
             bool blend = mImpl->blending[t];
-            if (root->running || root->holding || root->pausing || root->transitioning) root->update(now, blend, pose, mImpl->sounds);
+            if (root->running || root->holding || root->pausing || root->transitioning) {
+                root->update(now, blend, pose, mImpl->sounds, nullptr, hook);
+            }
             if (root->to) {
-                root->to->update(now, blend, pose, mImpl->sounds, root->transitioning ? &root->from : nullptr);
+                root->to->update(now, blend, pose, mImpl->sounds, root->transitioning ? &root->from : nullptr, hook);
                 if (!root->transitioning) {
                     auto next = std::move(root->to);
                     root = std::move(next);

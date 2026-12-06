@@ -330,7 +330,11 @@ tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose"
 
 - `AnimationListener.h`：定义 `ChannelType`、`PlayType`、`AnimationListener`、`AnimationListenerSupplier`、`BonePose`、`TrackStatus`。
 - `AnimationController.h`：
-  - `Animations::createControllerFromJson(json, onSound)`：从 Bedrock/TaCZ 动画 JSON 创建独立多轨 `AnimationController`，支持轨道行管理、混合、进度跳转与姿态求值。
+  - `Animations::createControllerFromJson(json, listeners, onSound)`：从 Bedrock/TaCZ 动画 JSON 创建独立多轨 `AnimationController`，支持轨道行管理、混合、进度跳转与姿态求值。JSON 无效或缺少 `animations` 时返回空指针。
+  - 与 Java 一样，控制器用自己的单调时钟：`runAnimation` / `resumeAnimation` 从调用时刻开始计时，`update()` 把所有轨道推进到当前时刻；`updateSoundOnly()` 只推进并播放声音、不通知监听器。
+  - `listeners`（`AnimationListenerSupplier`）的用法同 Java：每次 `runAnimation` 都为该动画的每个通道向它要一个监听器（类型不符的会被忽略）；`update()` 时每条轨道单独推送一次，带上该轨道的混合标记。旋转值是欧拉角（弧度），轨道过渡期间是四元数 `[x, y, z, w]`，与 Java 相同。`update()` 另外返回合成后的姿态（TaCZ 扩展）。
+  - 非法参数（不存在的轨道行/轨道、非有限数值）会被忽略，不会抛异常。
+  - 动画时长与 Java 一样计入骨骼、声音和 `particle_effects` 关键帧的最晚时间（TaCZ 基岩版暂不播放动画粒子）。
   - `Animations::triggerLocalGunAnimation(input)` / `hasLocalGunStateMachine()` / `getLocalGunAnimationSnapshot()`：向本地客户端持枪状态机发送触发器或读取当前第一人称骨骼姿态快照。
 
 ### 7.2 插值器、状态机与 glTF 模型视图

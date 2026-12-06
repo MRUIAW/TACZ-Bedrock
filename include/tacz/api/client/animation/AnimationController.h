@@ -16,6 +16,9 @@ namespace tacz::api::client::animation {
 
 // Mirrors com.tacz.guns.api.client.animation.AnimationController + DiscreteTrackArray.
 // Wraps TaCZ's multi-track skeletal animation controller with a stable ABI.
+// Like Java it runs on its own monotonic clock (System.nanoTime): runAnimation and resumeAnimation
+// start from "now", and update() advances every track to "now".
+// Invalid arguments (unknown line/track, non-finite numbers) are ignored instead of throwing.
 class AnimationController {
 public:
     using SoundCallback = std::function<void(std::string const& animation, double fromSec, double toSec)>;
@@ -25,8 +28,6 @@ public:
     AnimationController& operator=(AnimationController const&) = delete;
     TACZ_API AnimationController(AnimationController&&) noexcept;
     TACZ_API AnimationController& operator=(AnimationController&&) noexcept;
-
-    TACZ_API void setTime(double seconds);
 
     TACZ_API int               addTrackLine();
     TACZ_API void              ensureTrackLineSize(int size);
@@ -53,9 +54,14 @@ public:
     TACZ_API void adjustAnimationProgress(int track, float progress, bool normalized);
 
     [[nodiscard]] TACZ_API bool                       hasAnimationPrototype(std::string const& name) const;
-    [[nodiscard]] TACZ_API TrackStatus                getTrackStatus(int track) const;
-    [[nodiscard]] TACZ_API std::vector<BonePoseEntry> update(double seconds);
-    TACZ_API void                                     clear();
+    [[nodiscard]] TACZ_API TrackStatus getTrackStatus(int track) const;
+    // AnimationController.update: advances the tracks line by line, pushes each track's values to the
+    // AnimationListeners (rotation is Euler radians, or a quaternion [x, y, z, w] while a track is
+    // transitioning, as in Java) and plays sound keys. Also returns the composed pose (TaCZ extension).
+    TACZ_API std::vector<BonePoseEntry> update();
+    // AnimationController.updateSoundOnly: advances the tracks and plays sound keys, no listener updates.
+    TACZ_API void updateSoundOnly();
+    TACZ_API void clear();
 
 private:
     friend class Animations;
@@ -81,9 +87,13 @@ struct LocalGunAnimationSnapshot {
 class Animations {
 public:
     // Creates a standalone multi-track AnimationController from Bedrock/TaCZ animation JSON text.
+    // `listeners` plays the role of Java's AnimationListenerSupplier: each runAnimation asks it for a
+    // listener per channel of the started animation (nullptr = none). Returns nullptr when the JSON is
+    // not valid or has no "animations" object.
     [[nodiscard]] TACZ_API static std::unique_ptr<AnimationController> createControllerFromJson(
-        std::string_view                   animationJson,
-        AnimationController::SoundCallback onSound = {}
+        std::string_view                           animationJson,
+        std::shared_ptr<AnimationListenerSupplier> listeners = {},
+        AnimationController::SoundCallback         onSound   = {}
     );
 
     // Sends a raw state-machine input trigger (e.g. "shoot", "reload", "inspect") to the local player's gun animator.

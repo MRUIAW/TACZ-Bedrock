@@ -46,7 +46,10 @@ public:
     void adjustAnimationProgress(int track, float progress, bool normalized);
     bool hasAnimationPrototype(std::string const& name) const;
     TrackInfo info(int track) const;
-    Pose update(double now);
+    // `onTrack` receives each runner's own values before they are composed, in update order, with
+    // its track's blend flag; `transition` is true for a runner's transition/recovery values.
+    using TrackFn = std::function<void(Pose const& values, bool blend, bool transition)>;
+    Pose update(double now, TrackFn const& onTrack = {});
     void clear();
 
 private:

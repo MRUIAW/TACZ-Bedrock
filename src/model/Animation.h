@@ -45,7 +45,7 @@ using Pose = std::map<std::string, BonePose>;
 struct Animation {
     std::vector<Channel> channels;
     std::vector<pack::AnimationSound> sounds;
-    float               duration = 0; // ObjectAnimation.maxEndTimeS, including sound keys
+    float               duration = 0; // ObjectAnimation.maxEndTimeS, including sound and particle keys
     PlayType            playType = PlayType::Stop;
 };
 using AnimationFile = std::map<std::string, Animation>;

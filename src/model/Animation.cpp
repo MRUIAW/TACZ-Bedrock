@@ -147,8 +147,11 @@ AnimationFile parseAnimationFile(json const& json, LogFn const& warn) {
         }
         // Animations.java ignores animation_length; ObjectAnimation uses the last channel /
         // sound key instead. Do not extend/trim a timeline to the Bedrock metadata length.
-        if (auto sounds = value.find("sound_effects"); sounds != value.end() && sounds->is_object()) {
-            for (auto const& [time, sound] : sounds->items()) {
+        // ObjectAnimation.setParticleChannel: particle_effects keys extend the timeline too.
+        for (auto const* key : {"sound_effects", "particle_effects"}) {
+            auto keys = value.find(key);
+            if (keys == value.end() || !keys->is_object()) continue;
+            for (auto const& [time, effect] : keys->items()) {
                 try {
                     float t = std::stof(time);
                     if (std::isfinite(t)) animation.duration = std::max(animation.duration, t);

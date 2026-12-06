@@ -1,5 +1,9 @@
 #include "tacz/api/client/animation/AnimationController.h"
 
+#include <chrono>
+#include <cmath>
+#include <exception>
+#include <map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -49,15 +53,95 @@ std::vector<BonePoseEntry> convertPose(::tacz::animation::Pose const& pose) {
     return out;
 }
 
+// System.nanoTime: the controller's own monotonic clock, in seconds.
+double now() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+ChannelType toApiChannel(::tacz::animation::ChannelType type) noexcept {
+    switch (type) {
+    case ::tacz::animation::ChannelType::Translation: return ChannelType::TRANSLATION;
+    case ::tacz::animation::ChannelType::Rotation: return ChannelType::ROTATION;
+    default: return ChannelType::SCALE;
+    }
+}
+
+// MathUtil.toQuaternion(pitch, yaw, roll)
+std::vector<float> toQuaternion(float pitch, float yaw, float roll) {
+    double cy = std::cos(roll * 0.5), sy = std::sin(roll * 0.5);
+    double cp = std::cos(yaw * 0.5), sp = std::sin(yaw * 0.5);
+    double cr = std::cos(pitch * 0.5), sr = std::sin(pitch * 0.5);
+    return {static_cast<float>(cy * cp * sr - sy * sp * cr), static_cast<float>(sy * cp * sr + cy * sp * cr),
+        static_cast<float>(sy * cp * cr - cy * sp * sr), static_cast<float>(cy * cp * cr + sy * sp * sr)};
+}
+
+// Runs `fn`; the public API never lets an exception out (bad tracks, non-finite numbers...).
+template <class Fn>
+auto guarded(Fn&& fn, decltype(fn()) fallback) noexcept -> decltype(fn()) {
+    try {
+        return fn();
+    } catch (...) {
+        return fallback;
+    }
+}
+template <class Fn>
+void guarded(Fn&& fn) noexcept {
+    try {
+        fn();
+    } catch (...) {}
+}
+
 } // namespace
 
 struct AnimationController::Impl {
-    ::tacz::animation::AnimationFile               file;
-    std::unique_ptr<::tacz::animation::Controller> controller;
+    using ListenerKey = std::pair<std::string, ::tacz::animation::ChannelType>;
 
-    Impl(::tacz::animation::AnimationFile animFile, SoundCallback onSound)
+    ::tacz::animation::AnimationFile                         file;
+    std::unique_ptr<::tacz::animation::Controller>           controller;
+    std::shared_ptr<AnimationListenerSupplier>               supplier;
+    std::map<ListenerKey, std::shared_ptr<AnimationListener>> listeners;
+
+    Impl(::tacz::animation::AnimationFile animFile, std::shared_ptr<AnimationListenerSupplier> listenerSupplier,
+        SoundCallback onSound)
     : file(std::move(animFile)),
-      controller(std::make_unique<::tacz::animation::Controller>(file, std::move(onSound))) {}
+      controller(std::make_unique<::tacz::animation::Controller>(file, std::move(onSound))),
+      supplier(std::move(listenerSupplier)) {
+        controller->setTime(now());
+    }
+
+    // ObjectAnimation.applyAnimationListeners, called by AnimationController.run for each new runner.
+    void applyListeners(std::string const& animation) {
+        if (!supplier) return;
+        auto it = file.find(animation);
+        if (it == file.end()) return;
+        for (auto const& channel : it->second.channels) {
+            auto listener = supplier->supplyListeners(channel.bone, toApiChannel(channel.type));
+            // ObjectAnimationChannel.addListener rejects a listener of another channel type.
+            if (listener && listener->getType() != toApiChannel(channel.type)) listener = nullptr;
+            if (listener) listeners[{channel.bone, channel.type}] = std::move(listener);
+        }
+    }
+
+    // ObjectAnimationChannel.update / ObjectAnimationRunner.updateTransition: one push per runner.
+    void push(::tacz::animation::Pose const& values, bool blend, bool transition) {
+        if (listeners.empty()) return;
+        for (auto const& [bone, pose] : values) {
+            for (auto type : {::tacz::animation::ChannelType::Translation, ::tacz::animation::ChannelType::Rotation,
+                     ::tacz::animation::ChannelType::Scale}) {
+                auto const& v = type == ::tacz::animation::ChannelType::Translation ? pose.translation
+                              : type == ::tacz::animation::ChannelType::Rotation    ? pose.rotation
+                                                                                    : pose.scale;
+                if (!v) continue;
+                auto it = listeners.find({bone, type});
+                if (it == listeners.end()) continue;
+                std::vector<float> out = transition && type == ::tacz::animation::ChannelType::Rotation
+                                           ? toQuaternion(v->x, v->y, v->z)
+                                           : std::vector<float>{v->x, v->y, v->z};
+                it->second->update(out, blend);
+            }
+        }
+    }
 };
 
 AnimationController::AnimationController(std::unique_ptr<Impl> impl) noexcept : mImpl(std::move(impl)) {}
@@ -65,16 +149,13 @@ AnimationController::~AnimationController()                                     
 AnimationController::AnimationController(AnimationController&&) noexcept                   = default;
 AnimationController& AnimationController::operator=(AnimationController&&) noexcept        = default;
 
-void AnimationController::setTime(double seconds) {
-    if (mImpl && mImpl->controller) mImpl->controller->setTime(seconds);
-}
-
 int AnimationController::addTrackLine() {
-    return (mImpl && mImpl->controller) ? mImpl->controller->addTrackLine() : -1;
+    if (!mImpl || !mImpl->controller) return -1;
+    return guarded([&] { return mImpl->controller->addTrackLine(); }, -1);
 }
 
 void AnimationController::ensureTrackLineSize(int size) {
-    if (mImpl && mImpl->controller) mImpl->controller->ensureTrackLineSize(size);
+    if (mImpl && mImpl->controller) guarded([&] { mImpl->controller->ensureTrackLineSize(size); });
 }
 
 int AnimationController::getTrackLineSize() const {
@@ -82,15 +163,17 @@ int AnimationController::getTrackLineSize() const {
 }
 
 int AnimationController::assignNewTrack(int line) {
-    return (mImpl && mImpl->controller) ? mImpl->controller->assignNewTrack(line) : -1;
+    if (!mImpl || !mImpl->controller) return -1;
+    return guarded([&] { return mImpl->controller->assignNewTrack(line); }, -1);
 }
 
 int AnimationController::findIdleTrack(int line, bool interruptHolding) {
-    return (mImpl && mImpl->controller) ? mImpl->controller->findIdleTrack(line, interruptHolding) : -1;
+    if (!mImpl || !mImpl->controller) return -1;
+    return guarded([&] { return mImpl->controller->findIdleTrack(line, interruptHolding); }, -1);
 }
 
 void AnimationController::ensureTracksAmount(int line, int amount) {
-    if (mImpl && mImpl->controller) mImpl->controller->ensureTracksAmount(line, amount);
+    if (mImpl && mImpl->controller) guarded([&] { mImpl->controller->ensureTracksAmount(line, amount); });
 }
 
 int AnimationController::getTrack(int line, int index) const {
@@ -98,7 +181,8 @@ int AnimationController::getTrack(int line, int index) const {
 }
 
 int AnimationController::getAsSingletonTrack(int line) {
-    return (mImpl && mImpl->controller) ? mImpl->controller->getAsSingletonTrack(line) : -1;
+    if (!mImpl || !mImpl->controller) return -1;
+    return guarded([&] { return mImpl->controller->getAsSingletonTrack(line); }, -1);
 }
 
 void AnimationController::runAnimation(
@@ -108,15 +192,13 @@ void AnimationController::runAnimation(
     PlayType           playType,
     float              transitionSeconds
 ) {
-    if (mImpl && mImpl->controller) {
-        mImpl->controller->runAnimation(
-            animationName,
-            track,
-            blending,
-            toInternalPlayType(playType),
-            transitionSeconds
-        );
-    }
+    if (!mImpl || !mImpl->controller) return;
+    guarded([&] {
+        // AnimationController.run: the new runner starts now.
+        mImpl->controller->setTime(now());
+        mImpl->controller->runAnimation(animationName, track, blending, toInternalPlayType(playType), transitionSeconds);
+        mImpl->applyListeners(animationName);
+    });
 }
 
 void AnimationController::stopAnimation(int track) {
@@ -132,15 +214,23 @@ void AnimationController::pauseAnimation(int track) {
 }
 
 void AnimationController::resumeAnimation(int track) {
-    if (mImpl && mImpl->controller) mImpl->controller->resumeAnimation(track);
+    if (!mImpl || !mImpl->controller) return;
+    guarded([&] {
+        mImpl->controller->setTime(now());
+        mImpl->controller->resumeAnimation(track);
+    });
 }
 
 void AnimationController::setAnimationProgress(int track, float progress, bool normalized) {
-    if (mImpl && mImpl->controller) mImpl->controller->setAnimationProgress(track, progress, normalized);
+    if (mImpl && mImpl->controller) {
+        guarded([&] { mImpl->controller->setAnimationProgress(track, progress, normalized); });
+    }
 }
 
 void AnimationController::adjustAnimationProgress(int track, float progress, bool normalized) {
-    if (mImpl && mImpl->controller) mImpl->controller->adjustAnimationProgress(track, progress, normalized);
+    if (mImpl && mImpl->controller) {
+        guarded([&] { mImpl->controller->adjustAnimationProgress(track, progress, normalized); });
+    }
 }
 
 bool AnimationController::hasAnimationPrototype(std::string const& name) const {
@@ -160,9 +250,21 @@ TrackStatus AnimationController::getTrackStatus(int track) const {
     return out;
 }
 
-std::vector<BonePoseEntry> AnimationController::update(double seconds) {
+std::vector<BonePoseEntry> AnimationController::update() {
     if (!mImpl || !mImpl->controller) return {};
-    return convertPose(mImpl->controller->update(seconds));
+    auto* impl = mImpl.get();
+    return guarded(
+        [&] {
+            return convertPose(impl->controller->update(now(), [impl](auto const& values, bool blend, bool transition) {
+                impl->push(values, blend, transition);
+            }));
+        },
+        std::vector<BonePoseEntry>{}
+    );
+}
+
+void AnimationController::updateSoundOnly() {
+    if (mImpl && mImpl->controller) guarded([&] { (void)mImpl->controller->update(now()); });
 }
 
 void AnimationController::clear() {
@@ -170,14 +272,19 @@ void AnimationController::clear() {
 }
 
 std::unique_ptr<AnimationController> Animations::createControllerFromJson(
-    std::string_view                   animationJson,
-    AnimationController::SoundCallback onSound
+    std::string_view                           animationJson,
+    std::shared_ptr<AnimationListenerSupplier> listeners,
+    AnimationController::SoundCallback         onSound
 ) {
     auto parsed = nlohmann::json::parse(animationJson.begin(), animationJson.end(), nullptr, false);
     if (parsed.is_discarded()) return nullptr;
-    auto animFile = ::tacz::animation::parseAnimationFile(parsed);
-    auto impl     = std::make_unique<AnimationController::Impl>(std::move(animFile), std::move(onSound));
-    return std::unique_ptr<AnimationController>(new AnimationController(std::move(impl)));
+    try {
+        auto animFile = ::tacz::animation::parseAnimationFile(parsed);
+        auto impl = std::make_unique<AnimationController::Impl>(std::move(animFile), std::move(listeners), std::move(onSound));
+        return std::unique_ptr<AnimationController>(new AnimationController(std::move(impl)));
+    } catch (std::exception const&) {
+        return nullptr; // e.g. no "animations" object
+    }
 }
 
 void Animations::triggerLocalGunAnimation(std::string const& input) {

@@ -9,6 +9,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "model/Animation.h"
+#include "model/AnimationController.h"
 #include "model/GeoModel.h"
 #include "model/GunModelRules.h"
 #include "pack/GunAnimations.h"
@@ -149,14 +150,52 @@ TEST_CASE("Animation: file loop metadata and duration follow TACZ maxEndTime not
     auto file = animation::parseAnimationFile(pack::parseJsonText(R"({"animations":{
       "loop":{"loop":true, "animation_length":99, "bones":{"root":{"scale":{"0":[1,1,1],"2":[2,2,2]}}}},
       "hold":{"loop":"hold_on_last_frame", "sound_effects":{"3":{"effect":"tacz:test"}}},
-      "stop":{"loop":false}, "absent":{}
+      "stop":{"loop":false}, "absent":{},
+      "particles":{"bones":{"root":{"scale":{"0":[1,1,1],"1":[2,2,2]}}}, "particle_effects":{"2.5":{"effect":"tacz:smoke"}}}
     }})"));
+    CHECK(file.at("particles").duration == 2.5f); // ObjectAnimation.setParticleChannel
     CHECK(file.at("loop").playType == animation::PlayType::Loop);
     CHECK(file.at("loop").duration == 2);
     CHECK(file.at("hold").playType == animation::PlayType::Hold);
     CHECK(file.at("hold").duration == 3);
     CHECK(file.at("stop").playType == animation::PlayType::Stop);
     CHECK(file.at("absent").playType == animation::PlayType::Stop);
+}
+
+TEST_CASE("Animation: controller reports each runner's own values with its blend and transition flags") {
+    auto file = animation::parseAnimationFile(pack::parseJsonText(R"({"animations":{
+      "a":{"loop":true, "bones":{"root":{"position":{"0":[16,0,0],"1":[16,0,0]}}}},
+      "b":{"loop":true, "bones":{"root":{"position":{"0":[32,0,0],"1":[32,0,0]}}, "arm":{"scale":[2,2,2]}}}
+    }})"));
+    animation::Controller controller(file);
+    int line   = controller.addTrackLine();
+    int first  = controller.assignNewTrack(line);
+    int second = controller.assignNewTrack(line);
+    controller.setTime(0);
+    controller.runAnimation("a", first, false, animation::PlayType::Loop, 0);
+    controller.runAnimation("b", second, true, animation::PlayType::Loop, 0);
+    struct Push { animation::Pose values; bool blend, transition; };
+    std::vector<Push> pushes;
+    auto record = [&](animation::Pose const& values, bool blend, bool transition) { pushes.push_back({values, blend, transition}); };
+    controller.update(0.25, record);
+    REQUIRE(pushes.size() == 2);
+    CHECK_FALSE(pushes[0].blend);
+    CHECK(pushes[0].values.at("root").translation->x == doctest::Approx(1.f));
+    CHECK(pushes[1].blend);
+    CHECK(pushes[1].values.at("root").translation->x == doctest::Approx(2.f));
+    CHECK(pushes[1].values.at("arm").scale->x == doctest::Approx(2.f));
+    // A transition: the old runner pushes the blended channels flagged as transition values, and the
+    // target pushes only what the transition does not cover.
+    pushes.clear();
+    controller.setTime(0.25);
+    controller.runAnimation("b", first, false, animation::PlayType::Loop, 1.0f);
+    controller.update(0.5, record);
+    REQUIRE(pushes.size() == 3);
+    CHECK(pushes[0].transition);
+    CHECK(pushes[0].values.contains("root"));
+    CHECK_FALSE(pushes[1].transition);
+    CHECK_FALSE(pushes[1].values.at("root").translation.has_value());
+    CHECK(pushes[1].values.at("arm").scale.has_value());
 }
 
 TEST_CASE("Animation: additive tracks keep missing channels and multiply scale") {
