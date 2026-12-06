@@ -53,6 +53,7 @@
 #include "tacz/api/item/builder/AttachmentItemBuilder.h"
 #include "tacz/api/item/builder/BlockItemBuilder.h"
 #include "tacz/api/item/builder/GunItemBuilder.h"
+#include "tacz/api/item/nbt/AttachmentItemDataAccessor.h"
 #include "tacz/api/modifier/AttachmentPropertyManager.h"
 
 namespace tacz::server::apitest {
@@ -254,6 +255,37 @@ void itemChecks(Report& r) {
             r.info(fmt::format("getRPM={} fireMode={} display={} maxAmmo={} canCrawl={} scopeAllowed={}", IGun::getRPM(gun),
                 fireModeToName(IGun::getFireMode(gun)), IGun::getGunDisplayId(gun).toString(), IGun::getMaxAmmoCount(gun),
                 IGun::isCanCrawl(gun), IGun::allowAttachmentType(gun, AttachmentType::SCOPE)));
+            r.check("IGun.getLaserColor default red", !IGun::hasCustomLaserColor(gun) && IGun::getLaserColor(gun) == 0xFF0000);
+            IGun::setLaserColor(gun, 0x00FF00);
+            r.check("IGun.set/getLaserColor", IGun::hasCustomLaserColor(gun) && IGun::getLaserColor(gun) == 0x00FF00);
+            r.check("IGun level curve is all zero (Java 1.2.0)", IGun::getMaxLevel() == 0 && IGun::getLevel(gun) == 0
+                && IGun::getExp(gun) == 0 && IGun::getExpToNextLevel(gun) == 0 && IGun::getExpCurrentLevel(gun) == 0);
+            IGun::setDummyAmmoAmount(gun, 7);
+            IGun::setMaxDummyAmmoAmount(gun, 9);
+            IGun::addDummyAmmoAmount(gun, 5);
+            r.check("IGun.addDummyAmmoAmount caps at MaxDummyAmmo", IGun::hasMaxDummyAmmo(gun) && IGun::getDummyAmmoAmount(gun) == 9,
+                fmt::format("{}", IGun::getDummyAmmoAmount(gun)));
+            r.info(fmt::format("getAimingZoom={:.3f} lerpRPM={:.3f} lerpInaccuracy={:.3f}", IGun::getAimingZoom(gun),
+                IGun::lerpRPM(gun), IGun::lerpInaccuracy(gun)));
+            bool tested = false;
+            for (auto const& [attId, attIndex] : TimelessAPI::getAllCommonAttachmentIndex()) {
+                ItemStack att = AttachmentItemBuilder::create().setId(attId).build();
+                if (att.isNull() || !IGun::allowAttachment(gun, att)) continue;
+                auto const type = IAttachment::getType(att);
+                IGun::installAttachment(gun, att);
+                ItemStack back = IGun::getAttachment(gun, type);
+                r.check("IGun.installAttachment -> getAttachment/getAttachmentId",
+                    !back.isNull() && IAttachment::getAttachmentId(back) == attId && IGun::getAttachmentId(gun, type) == attId,
+                    fmt::format("{} {}", attachmentTypeToName(type), attId.toString()));
+                r.check("IGun.getAttachmentTag", nbt::AttachmentItemDataAccessor::getAttachmentIdFromTag(
+                    IGun::getAttachmentTag(gun, type)) == attId);
+                IGun::unloadAttachment(gun, type);
+                r.check("IGun.unloadAttachment", IGun::getAttachment(gun, type).isNull() && !IGun::getAttachmentId(gun, type)
+                    && !IGun::getAttachmentTag(gun, type));
+                tested = true;
+                break;
+            }
+            if (!tested) r.info("no attachment allowed on this gun: install/unload checks skipped");
         }
     }
     r.check("GunItemBuilder.build unknown id -> empty",

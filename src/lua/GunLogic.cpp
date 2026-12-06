@@ -150,6 +150,7 @@ struct GunLogic::Impl {
     sol::protected_function      unloadCapability;
     sol::protected_function      spreadDispatch;
     sol::protected_function      modifyDispatch;
+    sol::protected_function      propertyDispatch;
     bool                         spreading = false;
 
     std::unordered_map<std::string, std::optional<sol::table>> scripts;      // by module name
@@ -324,6 +325,16 @@ struct GunLogic::Impl {
                 if type(fn) ~= 'function' then error('bad argument: function or nil expected, got ' .. type(fn)) end
                 fn(api, id, value)
                 return true
+            end
+        )", sol::script_pass_on_error).get<sol::protected_function>();
+        // IGun.modifyProperty: as modifyDispatch, but the function's first result is kept.
+        propertyDispatch = lua.safe_script(R"(
+            local type, error = type, error
+            return function(api, module, name, id, value)
+                local fn = module[name]
+                if fn == nil then return false end
+                if type(fn) ~= 'function' then error('bad argument: function or nil expected, got ' .. type(fn)) end
+                return true, fn(api, id, value)
             end
         )", sol::script_pass_on_error).get<sol::protected_function>();
         unloadDispatch = lua.safe_script(R"(
@@ -694,7 +705,31 @@ void GunLogic::modifyCachedProperties(ScriptApi& api, api::modifier::AttachmentC
         auto result = mImpl->call(api, mImpl->modifyDispatch, "modify_cached_property", *table, "modify_cached_property", id, value);
         (void)result; // Java discards the modified value here
     }
-}void GunLogic::diagnosticPump(uint64_t tick) {
+}
+std::optional<PropertyValue> GunLogic::modifyProperty(ScriptApi& api, std::string const& method, std::string const& id,
+    PropertyValue value) {
+    api.logic = this;
+    auto table = api.data && api.data->script ? mImpl->script(*api.data->script) : std::nullopt;
+    if (!table) return std::nullopt;
+    // CoerceJavaToLua of the boxed value.
+    auto arg = std::visit([&](auto v) {
+        if constexpr (std::is_same_v<decltype(v), float>) return sol::make_object(mImpl->lua, static_cast<double>(v));
+        else return sol::make_object(mImpl->lua, v);
+    }, value);
+    auto result = mImpl->call(api, mImpl->propertyDispatch, method.c_str(), *table, method, id, arg);
+    if (!result.valid() || result.return_count() < 1 || !result.get<bool>(0)) return std::nullopt;
+    sol::object out = result.return_count() > 1 ? result.get<sol::object>(1) : sol::make_object(mImpl->lua, sol::lua_nil);
+    // CoerceLuaToJava.coerce(luaValue, type): nil and non-numbers become 0 / false, never the original.
+    return std::visit([&](auto v) -> PropertyValue {
+        using T = decltype(v);
+        if constexpr (std::is_same_v<T, bool>) return luaJBoolean(out);
+        else if constexpr (std::is_same_v<T, int>) return luaJInt(out);
+        else if constexpr (std::is_same_v<T, int64_t>) return luaJLong(out);
+        else if constexpr (std::is_same_v<T, float>) return static_cast<float>(luaJDouble(out));
+        else return luaJDouble(out);
+    }, value);
+}
+void GunLogic::diagnosticPump(uint64_t tick) {
     if (!debug::scripttaskdiag::enabled.load(std::memory_order_relaxed)) return;
     auto& m = *mImpl;
     auto revision = debug::scripttaskdiag::revision.load(std::memory_order_relaxed);

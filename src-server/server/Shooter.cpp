@@ -88,6 +88,7 @@
 #include "pack/AttachmentEffects.h"
 #include "pack/AttachmentCache.h"
 #include "api/AttachmentCacheInternal.h"
+#include "api/GunScriptInternal.h"
 #include "gun/HeatSync.h"
 #include "gun/RecoilPush.h"
 #include "gun/RecoilMotionPacket.h"
@@ -385,7 +386,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
             valid, a.dummyAmmo, [&](int count) {
                 if (!unloadCheck(key, *context,gun::unload::Checkpoint::Return)) return 0;
                 debug::invwatch::ModWriteScope modWrite{"unload-return",-1,&p->getInventory()};
-                return nbt::giveAmmo(*p, *data->ammoId, count,[&] { return unloadCheck(key,*context,gun::unload::Checkpoint::Return); });
+                return nbt::returnAmmo(*p, *data->ammoId, count,[&] { return unloadCheck(key,*context,gun::unload::Checkpoint::Return); });
             }, context->item.maxDummyAmmo);
         // Only unload owns this mutation. Ordinary extractAmmo already commits
         // its reserve; a general commit of a stale read-only API view would undo it.
@@ -1889,6 +1890,23 @@ void enable() {
             gunLogic().modifyCachedProperties(api, value);
             api.commitView();
         });
+    // IGun.modifyProperty: ModernKineticGunItem.modifyProperty's script call with this shooter's data.
+    api::item::internal::setPropertyScriptHook(
+        [](Actor& actor, ItemStackBase const& gun, std::string const& method, std::string const& id, lua::PropertyValue value)
+            -> std::optional<lua::PropertyValue> {
+            if (!actor.isPlayer() || actor.isClientSide()) return std::nullopt;
+            auto& player = static_cast<Player&>(actor);
+            auto item = nbt::readGun(gun);
+            auto const* entry = item ? gunEntry(item->gunId) : nullptr;
+            if (!entry || !entry->data.script) return std::nullopt;
+            std::lock_guard lock(mutex);
+            auto api = scriptApi(player, *item, *entry, stateOf(player));
+            auto result = gunLogic().modifyProperty(api, method, id, value);
+            // The script view is the held gun's; only commit it back when that is the gun asked about.
+            auto const& held = player.getSelectedItem();
+            if (held.mUserData && gun.mUserData && held.mUserData->equals(*gun.mUserData)) api.commitView();
+            return result;
+        });
     if (!shooterServerConfigListenerId) shooterServerConfigListenerId = config::addServerListener(applyServerChecksConfig);
     invwatch::enable();
     sprintHooked=ServerAimSprint::hook()==0;
@@ -2012,6 +2030,7 @@ void disable() {
     states.clear();
     cache::clear(api::LogicalSide::SERVER);
     cache::setScriptHook(api::LogicalSide::SERVER, {});
+    api::item::internal::setPropertyScriptHook({});
     if (meleeWorld!=UINT64_MAX) ++meleeWorld;
     meleeClock={};
     { std::lock_guard syncLock(syncQueueMutex); pendingFullSync.clear(); }

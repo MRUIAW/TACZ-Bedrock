@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <variant>
 
 #include "gun/Reload.h"
 #include "gun/CycleTasks.h"
@@ -23,6 +25,9 @@ namespace tacz::lua {
 // Java initializes reload state before calling start_reload. Only an explicit
 // false resets it; an exception leaves it started, without becoming a success.
 enum class ReloadStartResult { Started, Refused, Error };
+
+// A Java property value of IGun.modifyProperty: Boolean, Integer, Long, Float or Double.
+using PropertyValue = std::variant<bool, int, int64_t, float, double>;
 
 class GunLogic {
 public:
@@ -51,6 +56,10 @@ public:
     // for every @CacheModifiableByScript property, in Java's HashMap order. As in Java the return values are
     // discarded, so the hook can only observe (or use script data); errors warn once.
     void modifyCachedProperties(ScriptApi& api, api::modifier::AttachmentCacheProperty& cache);
+    // ModernKineticGunItem.modifyProperty's script step: `method(api, id, value)`, its result coerced to the
+    // value's type like LuaJ. nullopt when the script has no such function or it fails (warns once).
+    std::optional<PropertyValue> modifyProperty(ScriptApi& api, std::string const& method, std::string const& id,
+        PropertyValue value);
     // Existing server tick and projectile emission call sites; no native hooks.
     void diagnosticPump(uint64_t tick);
     void diagnosticShot(int64_t shooterKey);

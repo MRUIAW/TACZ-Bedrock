@@ -24,6 +24,12 @@ int extractAmmo(Player& player, pack::ResourceId const& ammoId, int needed, std:
 
 // Gives per-ammo-sized stacks; drops overflow like /give. Returns inserted+dropped.
 int giveAmmo(Player& player, pack::ResourceId const& ammoId, int count, std::function<bool()> const& valid = {});
+
+// GunAmmoUnloadHelper.returnToAmmoBoxes: tops up same-ammo, non-creative ammo boxes in the inventory.
+// Returns the rounds stored.
+int returnToAmmoBoxes(Player& player, pack::ResourceId const& ammoId, int count, std::function<bool()> const& valid = {});
+// GunAmmoUnloadHelper.unloadAmmo's return step: ammo boxes first, the rest as ammo stacks (giveAmmo).
+int returnAmmo(Player& player, pack::ResourceId const& ammoId, int count, std::function<bool()> const& valid = {});
 void enableAmmoInventory();
 void disableAmmoInventory();
 

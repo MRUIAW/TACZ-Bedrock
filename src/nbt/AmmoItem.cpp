@@ -23,6 +23,7 @@
 #include "nbt/InventorySync.h"
 #include "pack/PackItems.h"
 #include "mod/TaczMod.h"
+#include "config/RuntimeConfig.h"
 #ifdef TACZ_CLIENT
 #include "client/gameplay/ClientShooter.h"
 #endif
@@ -218,6 +219,42 @@ int giveAmmo(Player& player, pack::ResourceId const& ammoId, int count, std::fun
     }
     TaczMod::getInstance().getSelf().getLogger().info("[ammo-stack] give id={} requested={} inserted={} dropped={} limit={}",ammoId.toString(),count,given,dropped,limit);
     return given+dropped;
+}
+
+int returnToAmmoBoxes(Player& player, pack::ResourceId const& ammoId, int count, std::function<bool()> const& valid) {
+    auto const& packs=TaczMod::getInstance().gunPacks();
+    auto ammo=packs.ammo(ammoId); if (!ammo || count<=0) return 0;
+    int const limit=pack::ammoStackLimit(ammo->index.stackSize);
+    int const stacksPerLevel=config::serverConfig().ammoBoxStackSize;
+    auto& inventory=player.getInventory();
+    int remaining=count;
+    for (int slot=0;slot<inventory.getContainerSize() && remaining>0;++slot) {
+        if (valid && !valid()) break;
+        auto const& item=inventory.getItem(slot);
+        auto box=readAmmoBox(item);
+        // GunAmmoUnloadHelper.returnToAmmoBoxes: same ammo, not creative, not a corrupt negative count.
+        if (!box || box->creative || box->allTypeCreative || pack::ResourceId::parse(box->ammoId)!=ammoId) continue;
+        if (box->ammoCount<0) continue;
+        int const capacity=model::ammobox::maxCapacity(limit,box->level,stacksPerLevel);
+        int const accepted=std::min(std::max(0,capacity-box->ammoCount),remaining);
+        if (accepted<=0) continue;
+        int before=item.mCount;
+        box->ammoCount+=accepted;
+        ItemStack updated(item);
+        writeAmmoBox(updated,*box);
+        { debug::invwatch::ModWriteScope modWrite{"ammo-box-return",slot,&inventory};
+          inventory.setItemWithForceBalance(slot,updated,true); }
+        remaining-=accepted;
+        sendTrackedInventorySlot(player,slot,before,"return-box");
+    }
+    return count-remaining;
+}
+
+int returnAmmo(Player& player, pack::ResourceId const& ammoId, int count, std::function<bool()> const& valid) {
+    if (count<=0) return 0;
+    int boxed=returnToAmmoBoxes(player,ammoId,count,valid);
+    if (boxed>=count || (valid && !valid())) return boxed;
+    return boxed+giveAmmo(player,ammoId,count-boxed,valid);
 }
 
 } // namespace tacz::nbt

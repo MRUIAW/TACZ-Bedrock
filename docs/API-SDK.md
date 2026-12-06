@@ -258,6 +258,9 @@ cli.inspect();
 
 客户端操作器只对本地玩家生效（`isAim()` / `isCrawl()` 对其他玩家返回 false，`getClientShootCoolDown()` 返回 -1，与 Java 一致）。`getClientAimingProgress(partialTicks)` 按 `lerp(partialTicks, 上一 tick, 当前 tick)` 插值；`getClientShootCoolDown()` 按本地上次开枪时间实时计算，非枪返回 -1；`isCrawl()` 只算 TaCZ 自己的趴下，不含原版缝隙趴下。各动作走与按键相同的本地流程（开火冷却/弹药/拉栓判定、换弹、近战、退弹、检视）；`aim`/`crawl` 等同于按下对应按键，直到玩家下次实际操作该按键。
 
+- 蓄力：`chargeShoot(isCharge)` 对应 Java 每 tick 调用的蓄力输入。基岩版的蓄力进度由服务端推进（防作弊），所以它只把"按住/松开"发给服务端，返回服务端给出的"现在可以开火"许可（AUTO：按住且蓄满；HOLD：蓄力后松开）。状态锁期间返回 false；没有蓄力数据的枪直接返回 `isCharge`；按住但被拒绝时会打断换弹（同 Java）。`getChargeProgress()` / `isCharging()` 读服务端同步值。
+- `isReadyToDraw()` 恒为 false、`resetDraw()` 无效果：Java 1.2.0 里这个标志从未被置为 true。
+
 ### 5.3 物品构造器（`include/tacz/api/item/builder/`）
 
 - `GunItemBuilder`（`create().setId(...).setAmmoCount(...).setFireMode(...).setAmmoInBarrel(...).putAttachment(...).build()` / `forceBuild()`）；`build()` 未设置开火模式时使用该枪的第一个开火模式（基岩版 NBT 不保存 `UNKNOWN`）。
@@ -266,6 +269,15 @@ cli.inspect();
 - NBT 键名与 Java 一致：`DummyAmmo`、`MaxDummyAmmo`、`HeatAmount`（`GUN_OVERHEAT_TAG`）、`OverHeated`（`GUN_OVERHEAT_LOCK_TAG`）、`GunLevelExp`；旧名 `GUN_DUMMY_AMMO_AMOUNT` 等保留为别名。
 - `IGun::getBuiltInAttachmentId` 返回枪包内置配件的 `display` 配件，没有时为空。
 - `IGun::getRPM` 同 Java：只看枪本身与开火模式（不计配件），有热量数据时乘以截断为整数的热量系数，找不到枪时返回 300；`hasHeatData` 看 NBT 是否有 `HeatAmount`；`reduceCurrentAmmoCount` 对背包供弹枪不扣弹。
+- `IGun` 其余与 Java 一致的接口：
+  - `addDummyAmmoAmount` / `hasMaxDummyAmmo`；激光颜色 `hasCustomLaserColor` / `getLaserColor`（默认 `0xFF0000`）/ `setLaserColor`；热量系数 `lerpRPM` / `lerpInaccuracy`（无热量数据为 1）。
+  - 等级经验 `getLevel` / `getExp` / `getMaxLevel` / `getExpToNextLevel` / `getExpCurrentLevel`：Java 1.2.0 还没有等级系统，等级曲线全为 0，只有 `GunLevelExp` 标签是真实值。
+  - 配件：`getAttachment` / `getBuiltinAttachment`（返回新的 `ItemStack`，请在游戏线程调用）、`getAttachmentTag`、`installAttachment`（通过 `allowAttachment` 才写入整个配件物品；与 Java 相同，不从背包拿走、不退回旧配件、不刷新配件缓存）、`unloadAttachment`（写入空物品）。`AttachmentItemDataAccessor` 新增 `isAttachmentLike` / `getAttachmentIdFromTag` / `getZoomNumberFromTag` / `setZoomNumberToTag`。
+  - `getAimingZoom`：已装瞄具按其 `ZoomNumber` 取倍率（有变体时优先变体的倍率）；内置瞄具与 Java 相同固定取第 0 档；没有瞄具时为枪显示的 `iron_zoom`。
+  - `hasInventoryAmmo(shooter, gun, needCheckAmmo)`：同 Java，非背包供弹枪返回 false。
+  - `dropAllAmmo(player, gun)`（Java 在更换/拆下扩容弹匣时调用）：虚拟备弹枪退回虚拟备弹，创造模式补满，生存模式先回填背包里同种弹药的非创造弹药盒，剩下的按堆叠上限给弹药物品。**与 Java 不同**：全部子弹都会退回（Java 弹量超过约两组时会少退）。只在服务端生效，`gun` 原地修改，需要自己写回背包。
+  - `modifyProperty<T>(gun, shooter, [luaMethodName,] id, original)`：先做默认修改（扩容弹匣带 `#tacz:intrinsic/slug` 时 `bullet_amount` 为 1），再调用枪脚本的 `modify_property`（或指定函数）`(api, id, value)`，返回值按 LuaJ 规则转成 `T`（`nil` 变 0 / false）。`T` 为 `bool` / `int` / `int64_t` / `float` / `double`。脚本只对服务端玩家射手运行；脚本出错时返回默认修改后的值。
+- 退弹（R 键、Lua `unloadAmmo`、`dropAllAmmo`）与 Java 1.2.0 一样，先回填背包里同种弹药的非创造弹药盒，装不下的再给弹药物品。
 - `DefaultAssets`：默认配件/配件皮肤改为 `tacz:sight_sro_dot` / `tacz:sight_sro_dot_blue`（与 Java 一致，**旧值为 `tacz:empty`**），新增 `emptyAttachmentSkinId`；`GunTabType` 新增 `DMR`；`fireModeFromName` 大小写不敏感。
 - `AmmoItemBuilder` / `AttachmentItemBuilder` / `BlockItemBuilder` 不设 id 时默认 `tacz:762x39` / `tacz:sight_sro_dot` / `tacz:gun_smith_table`。
 

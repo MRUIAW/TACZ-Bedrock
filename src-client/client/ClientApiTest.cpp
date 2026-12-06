@@ -130,6 +130,12 @@ constexpr Action ClientActions[] = {
     {"aimoff", [](IClientPlayerGunOperator const& op) { op.aim(false); return std::string("called"); }},
     {"crawlon", [](IClientPlayerGunOperator const& op) { op.crawl(true); return std::string("called"); }},
     {"crawloff", [](IClientPlayerGunOperator const& op) { op.crawl(false); return std::string("called"); }},
+    {"chargeon", [](IClientPlayerGunOperator const& op) {
+         return fmt::format("canShoot={} progress={:.3f} charging={}", op.chargeShoot(true), op.getChargeProgress(), op.isCharging());
+     }},
+    {"chargeoff", [](IClientPlayerGunOperator const& op) {
+         return fmt::format("canShoot={} progress={:.3f} charging={}", op.chargeShoot(false), op.getChargeProgress(), op.isCharging());
+     }},
 };
 
 void sendLocal(std::string const& line) {

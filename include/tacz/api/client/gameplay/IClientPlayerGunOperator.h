@@ -51,6 +51,19 @@ public:
     TACZ_NDAPI int64_t             getClientShootCoolDown() const;
     TACZ_NDAPI entity::ReloadState getClientReloadState() const;
     TACZ_NDAPI float               getClientSprintTimeS() const;
+
+    // LocalPlayerDraw.readyToDraw: never set in Java 1.2.0, so always false; resetDraw clears it.
+    TACZ_NDAPI bool isReadyToDraw() const;
+    TACZ_API void   resetDraw() const;
+    // One tick of trigger input for a charge gun (Java ShootKey calls it every tick): sends held/released to
+    // the server, which advances the charge (unlike Java, the client does not count it itself). Returns
+    // whether the server's charge grant allows a shot now (AUTO: held and full; HOLD: released after
+    // charging). False while the state lock is held; a gun without charge data returns isCharge. A refused
+    // charge while held interrupts a reload, as in Java. The key's own input is sent again next frame.
+    TACZ_API bool   chargeShoot(bool isCharge) const;
+    // The server-synced charge progress and charging flag of the local player's current gun.
+    TACZ_NDAPI float getChargeProgress() const;
+    TACZ_NDAPI bool  isCharging() const;
 };
 
 } // namespace tacz::api::client::gameplay

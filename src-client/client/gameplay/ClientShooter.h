@@ -55,6 +55,10 @@ void apiMelee();
 void apiDraw();
 // LocalPlayerShoot.getClientShootCoolDown: -1 without a known gun, otherwise the live local cooldown.
 int64_t apiShootCoolDown();
+// LocalPlayerMixin.chargeShoot over the server-side charge: forwards the input, returns the charge grant.
+bool apiChargeShoot(bool isCharge);
+float apiChargeProgress();
+bool apiIsCharging();
 // AttachmentPropertyManager.postChangeEvent for the local player's main hand (client cache).
 void refreshAttachmentCache();
 // The mode to display for a gun: the locally predicted one for a short while after a switch, else `actual`.

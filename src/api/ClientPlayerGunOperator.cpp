@@ -150,4 +150,31 @@ float IClientPlayerGunOperator::getClientSprintTimeS() const {
     return 0.f;
 }
 
+bool IClientPlayerGunOperator::isReadyToDraw() const { return false; }
+
+void IClientPlayerGunOperator::resetDraw() const {}
+
+bool IClientPlayerGunOperator::chargeShoot(bool isCharge) const {
+#ifdef TACZ_CLIENT
+    if (isLocal(mPlayer)) return tacz::client::shooter::apiChargeShoot(isCharge);
+#else
+    (void)isCharge;
+#endif
+    return false;
+}
+
+float IClientPlayerGunOperator::getChargeProgress() const {
+#ifdef TACZ_CLIENT
+    if (isLocal(mPlayer)) return tacz::client::shooter::apiChargeProgress();
+#endif
+    return 0.f;
+}
+
+bool IClientPlayerGunOperator::isCharging() const {
+#ifdef TACZ_CLIENT
+    if (isLocal(mPlayer)) return tacz::client::shooter::apiIsCharging();
+#endif
+    return false;
+}
+
 } // namespace tacz::api::client::gameplay

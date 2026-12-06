@@ -1610,6 +1610,38 @@ int64_t apiShootCoolDown() {
     auto heat = gun->state.heat.value_or(gun::HeatState{}).amount;
     return gun::clientCooldownMs(gun->entry->data, gun->state.fireMode, nowMs(), lastShot, heat, rpmOf(*gun));
 }
+bool apiChargeShoot(bool isCharge) {
+    auto* player = apiPlayer();
+    if (!player) return false;
+    if (stateLocked()) return false;
+    if (isCharge) autoReloadSuppressed = false;
+    auto gun = heldGun();
+    if (!gun) return false;
+    auto const* charge = gun->entry->data.chargeDataFor(gun->state.fireMode);
+    if (!charge) return isCharge;
+    bool const active = inGameplay() && appFocused.load() && player->isAlive() && !player->isDead();
+    chargeInput(*gun, player->getSelectedItemSlot(), active, active && isCharge);
+    auto const& synced = localSyncedState();
+    bool const typeAllows = !((charge->type == pack::ChargeType::Auto && !isCharge)
+        || (charge->type == pack::ChargeType::Hold && isCharge));
+    bool const canShoot = typeAllows && synced.chargeReady() && synced.chargeScope() == chargeScope
+        && synced.chargeSequence() != consumedChargeSequence;
+    if (isCharge && !canShoot && gun::isReloading(reloadType())) {
+        net::CancelReloadPacket{}.sendToServer();
+        anim::cancelReload();
+    }
+    return canShoot;
+}
+float apiChargeProgress() {
+    if (!apiPlayer()) return 0.f;
+    auto const& synced = localSyncedState();
+    return synced.chargeScope() == chargeScope ? synced.chargeProgress() : 0.f;
+}
+bool apiIsCharging() {
+    if (!apiPlayer()) return false;
+    auto const& synced = localSyncedState();
+    return synced.chargeScope() == chargeScope && synced.isCharging();
+}
 // ServerMessageRefreshRefitScreen.updateScreen / ClientIndexManager.reload.
 void refreshAttachmentCache() {
     if (auto* player = apiPlayer()) postChangeEvent(*player);

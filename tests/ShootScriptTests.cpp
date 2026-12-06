@@ -856,6 +856,41 @@ TEST_CASE("Figura LuaJ numeric coercion saturates long narrows int and defaults 
     f.shoot(); f.tick(1101); CHECK(f.shots.size() == 1); CHECK(f.warnings.empty());
 }
 
+TEST_CASE("IGun.modifyProperty calls the named script function and coerces its result like LuaJ") {
+    Fixture f(R"(return {
+        modify_property=function(a, id, value)
+            if id == "inaccuracy" then return value * 2 end
+            if id == "bullet_amount" then return "7" end
+            if id == "nil" then return nil end
+            return value
+        end,
+        custom=function(a, id, value) return not value end,
+        broken=function(a, id, value) error("boom") end,
+        notfn=5,
+    })");
+    auto a = f.api();
+    auto inaccuracy = f.logic->modifyProperty(a, "modify_property", "inaccuracy", lua::PropertyValue{1.5f});
+    REQUIRE(inaccuracy);
+    CHECK(std::get<float>(*inaccuracy) == 3.f);
+    auto bullets = f.logic->modifyProperty(a, "modify_property", "bullet_amount", lua::PropertyValue{1});
+    REQUIRE(bullets);
+    CHECK(std::get<int>(*bullets) == 7);
+    // CoerceLuaToJava: nil becomes 0, not the original.
+    auto none = f.logic->modifyProperty(a, "modify_property", "nil", lua::PropertyValue{int64_t{9}});
+    REQUIRE(none);
+    CHECK(std::get<int64_t>(*none) == 0);
+    auto flag = f.logic->modifyProperty(a, "custom", "x", lua::PropertyValue{true});
+    REQUIRE(flag);
+    CHECK(std::get<bool>(*flag) == false);
+    CHECK(f.warnings.empty());
+    CHECK_FALSE(f.logic->modifyProperty(a, "missing", "x", lua::PropertyValue{1.0}));
+    CHECK(f.warnings.empty());
+    CHECK_FALSE(f.logic->modifyProperty(a, "broken", "x", lua::PropertyValue{1.0}));
+    CHECK(f.warnings.size() == 1);
+    CHECK_FALSE(f.logic->modifyProperty(a, "notfn", "x", lua::PropertyValue{1.0}));
+    CHECK(f.warnings.size() == 2);
+}
+
 TEST_CASE("modify_cached_property sees every script-modifiable cache value and getCachedProperty reads the cache") {
     Fixture f(R"(return {modify_cached_property=function(a, id, value)
         local seen = a:getCachedScriptData() or {}
