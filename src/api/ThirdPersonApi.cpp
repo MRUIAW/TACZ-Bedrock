@@ -150,6 +150,8 @@ ThirdPersonPoseContext ThirdPersonManager::computeArmPose(
         ctx.valid = false;
         return ctx;
     }
+    // A registered animation always applies, as in Java; it may still clear `valid` itself.
+    ctx.valid = true;
     // InnerThirdPersonManager.playVanillaAnimation: hold when aimingProgress <= 0.
     if (aimProgress > 0) {
         anim->animateGunAim(entity, ctx, aimProgress);

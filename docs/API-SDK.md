@@ -162,7 +162,7 @@ if (IGun::isGun(stack)) {
 
 ### 3.3 监听与取消事件（`ll::event::EventBus`）
 
-所有事件直接发布到 LeviLamina 的全局事件总线：
+所有事件直接发布到 LeviLamina 的全局事件总线。TaCZ 在自己的 `load()` 里把全部事件 id 注册到总线（LeviLamina 只接受已注册 id 的监听器，未注册时 `emplaceListener` 返回空指针），所以你的模组要在清单里依赖 TaCZ，并在 `load()` 或之后添加监听器：
 
 ```cpp
 #include "ll/api/event/EventBus.h"

@@ -3,6 +3,7 @@
 
 #include "ll/api/mod/RegisterHelper.h"
 
+#include "api/EventRegistry.h"
 #include "config/RuntimeConfig.h"
 
 #include "server/BulletSystem.h"
@@ -59,6 +60,7 @@ std::shared_ptr<pack::GunPackRegistry const> TaczMod::gunPacksSnapshot() const {
 }
 
 bool TaczMod::load() {
+    api::event::registerEventIds();
     gun::modifierScriptEval() = &lua::evalModifierScript;
     lua::setModifierScriptLog([this](std::string const& message) { getSelf().getLogger().warn("[modifier] {}", message); });
     auto const cfgDir = getSelf().getModDir() / "config";
@@ -113,6 +115,7 @@ void TaczMod::reloadGunPacks() {
 
 bool TaczMod::enable() {
     getSelf().getLogger().debug("Enabling...");
+    getSelf().getLogger().info("[api] {} event ids registered on the event bus", api::event::registerEventIds());
     nbt::enablePackItems();
     nbt::enableStackLimitProbe();
     server::probe::enable();

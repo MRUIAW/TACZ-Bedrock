@@ -13,6 +13,51 @@
 #include "tacz/api/event/common/GunShootEvent.h"
 #include "tacz/api/event/server/AmmoHitBlockEvent.h"
 
+#include <memory>
+
+#include "ll/api/event/EmitterBase.h"
+#include "ll/api/event/EventBus.h"
+
+#include "api/EventRegistry.h"
+
+namespace tacz::api::event {
+namespace {
+
+// The events are published directly by TaCZ; the emitter only makes the id known to the bus.
+class PublishedEventEmitter final : public ll::event::EmitterBase {};
+
+std::unique_ptr<ll::event::EmitterBase> publishedEventEmitter() { return std::make_unique<PublishedEventEmitter>(); }
+
+template <class... Ts>
+int registerAll() {
+    auto& bus = ll::event::EventBus::getInstance();
+    (bus.setEventEmitter<Ts>(publishedEventEmitter), ...);
+    return (int(bus.hasEvent(ll::event::getEventId<Ts>)) + ...);
+}
+
+} // namespace
+
+int registerEventIds() {
+    return registerAll<
+        common::AttachmentPropertyEvent,
+        common::EntityHurtByGunEvent::Pre,
+        common::EntityHurtByGunEvent::Post,
+        common::EntityKillByGunEvent,
+        common::GunDrawEvent,
+        common::GunFinishReloadEvent,
+        common::GunFireEvent,
+        common::GunFirePostEvent,
+        common::GunFireSelectEvent,
+        common::GunMeleeEvent,
+        common::GunReloadEvent,
+        common::GunShootEvent,
+        server::AmmoHitBlockEvent,
+        client::BeforeRenderHandEvent,
+        client::SwapItemWithOffHand>();
+}
+
+} // namespace tacz::api::event
+
 namespace tacz::api::event::common {
 
 AttachmentPropertyEvent::AttachmentPropertyEvent(ItemStackBase const& gunItem, modifier::AttachmentCacheProperty& cacheProperty)
