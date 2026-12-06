@@ -5,15 +5,23 @@
 
 namespace tacz::api::item::gun {
 
-// Mirrors com.tacz.guns.api.item.gun.FireMode.
+/// 枪械开火模式，存放在枪械 NBT 的 `GunFireMode` 字符串标签中（写入的是 `fireModeToName` 的大写名字）。
+/// 纯数据类型，双端可用。
+/// 与 Java 不同：底层数值不是 Java 的 ordinal（Java 里 `UNKNOWN` 排在最后），不要拿数值与 Java 互通，请用名字。
+/// 对应 Java：com.tacz.guns.api.item.gun.FireMode
 enum class FireMode : uint8_t {
+    /// 未知的其他情况：NBT 中没有或无法识别开火模式时使用。
     UNKNOWN = 0,
+    /// 全自动。
     AUTO    = 1,
+    /// 半自动。
     SEMI    = 2,
+    /// 多连发。
     BURST   = 3,
 };
 
-// FireMode.fromName: case-insensitive (Locale.ENGLISH upper case).
+/// 对应 `FireMode.fromName`：按名字解析开火模式，忽略大小写（等价于 Java 的 `toUpperCase(Locale.ENGLISH)` 后比较）。
+/// 只识别 `AUTO` / `SEMI` / `BURST`，其余（包括 `"UNKNOWN"` 和空串）都返回 `FireMode::UNKNOWN`。
 [[nodiscard]] inline constexpr FireMode fireModeFromName(std::string_view name) noexcept {
     auto is = [name](std::string_view upper) {
         if (name.size() != upper.size()) return false;
@@ -30,6 +38,8 @@ enum class FireMode : uint8_t {
     return FireMode::UNKNOWN;
 }
 
+/// 返回开火模式的大写名字（等价于 Java 的 `FireMode.name()`），即写入 `GunFireMode` 标签的字符串；
+/// 越界值返回 `"UNKNOWN"`。
 [[nodiscard]] inline constexpr std::string_view fireModeToName(FireMode mode) noexcept {
     switch (mode) {
     case FireMode::AUTO:
@@ -45,6 +55,7 @@ enum class FireMode : uint8_t {
 
 } // namespace tacz::api::item::gun
 
+/// 把 `gun` 子命名空间里的开火模式类型和函数导出到 `tacz::api::item`，方便直接使用。
 namespace tacz::api::item {
 using gun::FireMode;
 using gun::fireModeFromName;
