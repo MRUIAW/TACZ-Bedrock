@@ -418,6 +418,10 @@ void consumeResults(LocalPlayer&, std::string const& locale) {
     std::vector<proto::Result> results;
     { std::lock_guard lock(inboxMutex); results.swap(inbox); }
     for (auto const& result : results) {
+        // ServerMessageRefreshRefitScreen: every successful change except the laser colour
+        // (ClientMessageLaserColor sends none) refreshes the client attachment cache.
+        if (result.status == proto::Status::Success && result.kind != proto::Kind::SetLaserColor)
+            shooter::refreshAttachmentCache();
         if (!pending.accept(result)) continue;
         ++stats.results[static_cast<size_t>(result.status)];
         switch (result.status) {

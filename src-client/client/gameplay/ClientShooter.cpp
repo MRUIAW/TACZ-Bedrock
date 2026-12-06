@@ -1059,20 +1059,6 @@ void frame() {
         predictedMode.reset();
         postChangeEvent(*player); // LocalPlayerDraw.java:61
     }
-    {
-        // ServerMessageRefreshRefitScreen and ClientIndexManager.reload also refresh the local cache:
-        // here, when the held gun's attachments or the loaded packs change without a reselection.
-        static gun::InstalledAttachments cachedAttachments{};
-        static int cachedRevision = 0;
-        static pack::GunPackRegistry const* cachedPacks = nullptr;
-        auto const* packs = &TaczMod::getInstance().gunPacks();
-        bool const changed = mainHand && (mainHand->attachments != cachedAttachments
-            || mainHand->attachmentRevision != cachedRevision || packs != cachedPacks);
-        cachedAttachments = mainHand ? mainHand->attachments : gun::InstalledAttachments{};
-        cachedRevision = mainHand ? mainHand->attachmentRevision : 0;
-        cachedPacks = packs;
-        if (changed && !drawGameplay) postChangeEvent(*player);
-    }
     auto const* display = gun && gun->entry->index.display
         ? TaczMod::getInstance().gunPacks().gunDisplay(*gun->entry->index.display) : nullptr;
     applyServerData(*player);
@@ -1543,6 +1529,10 @@ void apiDraw() {
     shotTimestamp.reset();
     previousShotTimestamp.reset();
     predictedMode.reset();
+    if (auto* player = apiPlayer()) postChangeEvent(*player);
+}
+// ServerMessageRefreshRefitScreen.updateScreen / ClientIndexManager.reload.
+void refreshAttachmentCache() {
     if (auto* player = apiPlayer()) postChangeEvent(*player);
 }
 std::optional<pack::FireMode> displayedFireMode(pack::ResourceId const& gun, int slot, std::optional<pack::FireMode> actual) {

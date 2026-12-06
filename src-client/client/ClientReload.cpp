@@ -47,6 +47,7 @@ void invalidateCachesOnClientThread() {
     blockrender::onPackReload();
     hud::onPackReload();
     recoil::requestClear();
+    shooter::refreshAttachmentCache(); // ClientIndexManager.reload:78
     if (auto client = ll::service::getClientInstance()) {
         server::creative::onGunPacksReloadedClient(*client);
     }

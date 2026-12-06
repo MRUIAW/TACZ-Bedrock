@@ -53,6 +53,8 @@ void apiUnload();
 void apiInspect();
 void apiMelee();
 void apiDraw();
+// AttachmentPropertyManager.postChangeEvent for the local player's main hand (client cache).
+void refreshAttachmentCache();
 // The mode to display for a gun: the locally predicted one for a short while after a switch, else `actual`.
 std::optional<pack::FireMode> displayedFireMode(pack::ResourceId const& gun, int slot, std::optional<pack::FireMode> actual);
 void inventoryAction(Player const& player,int slot);
