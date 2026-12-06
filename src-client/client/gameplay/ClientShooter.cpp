@@ -55,6 +55,7 @@
 #include "mc/deps/nbt/CompoundTagVariant.h"
 #include "mc/world/item/Item.h"
 #include "mc/world/item/SaveContext.h"
+#include "client/gameplay/ClientItemStack.h"
 #include "mc/world/item/ItemTag.h"
 #include "mc/world/phys/HitResult.h"
 #include "mc/world/actor/Actor.h"
@@ -298,11 +299,7 @@ void rememberPreviousMain(ItemStackBase const& stack) {
     if (stack.isNull()) return;
     if (auto saved = stack.save(SaveContext{})) previousMainNbt = saved->toBinaryNbt();
 }
-ItemStack previousMainItem() {
-    if (previousMainNbt.empty()) return ItemStack{};
-    auto tag = CompoundTag::fromBinaryNbt(previousMainNbt);
-    return tag ? ItemStack::fromTag(*tag) : ItemStack{};
-}
+ItemStack previousMainItem() { return stackFromSavedNbt(previousMainNbt); }
 
 // Local prediction publishes the common events with LogicalSide::CLIENT, as LocalPlayer* do in Java.
 template <class Event, class... Args>

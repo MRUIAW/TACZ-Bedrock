@@ -13,6 +13,7 @@
 #include "mc/world/actor/ActorCategory.h"
 #include "mc/world/item/ItemStack.h"
 #include "mc/world/level/Level.h"
+#include "client/gameplay/ClientItemStack.h"
 #include "client/gameplay/ClientShooter.h"
 #include "net/GunEventPackets.h"
 #include "tacz/api/DefaultAssets.h"
@@ -35,11 +36,7 @@ namespace {
 namespace ev = api::event::common;
 using api::LogicalSide;
 
-ItemStack decodeItem(std::string const& bytes) {
-    if (bytes.empty()) return ItemStack{};
-    auto tag = CompoundTag::fromBinaryNbt(bytes);
-    return tag ? ItemStack::fromTag(*tag) : ItemStack{};
-}
+ItemStack decodeItem(std::string const& bytes) { return stackFromSavedNbt(bytes); }
 
 Level* clientLevel() {
     auto client = ll::service::getClientInstance();
