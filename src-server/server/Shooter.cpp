@@ -316,8 +316,11 @@ std::optional<int> rpmOf(int64_t key) {
     return c ? std::optional<int>{c->rpm} : std::nullopt;
 }
 
+uint64_t postedChangeEvents = 0;
+
 // AttachmentPropertyManager.postChangeEvent for a server player and its main-hand gun.
 void postChangeEvent(Player& player) {
+    ++postedChangeEvents;
     cache::postChangeEvent(player, player.getSelectedItem(), api::LogicalSide::SERVER);
 }
 
@@ -2033,6 +2036,15 @@ api::entity::ShootResult mapRefusalToShootResult(char const* refused) {
     return R::UNKNOWN_FAIL; // NOT_ALIVE, NOT_CHARGED (Java: unreasonable charge progress)
 }
 } // namespace
+
+void onRefitChanged(Player& player) {
+    std::lock_guard lock(mutex);
+    // The attachment-change observation resets the action state and posts the change itself; when it
+    // sees nothing new (variant / adapter writes keep the attachment set), post it here.
+    auto const before = postedChangeEvents;
+    observeSelection(player, stateOf(player));
+    if (postedChangeEvents == before) postChangeEvent(player);
+}
 
 void apiInitialData(Actor& actor) {
     if (!actor.isPlayer()) return;

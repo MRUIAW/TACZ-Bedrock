@@ -24,6 +24,7 @@
 #include "nbt/GunItem.h"
 #include "nbt/RefitChange.h"
 #include "net/RefitPackets.h"
+#include "server/Shooter.h"
 
 namespace tacz::server::refit {
 namespace {
@@ -95,6 +96,10 @@ void handleRequest(Player& player, gun::refit::Request const& request) {
         if (!guards[player.getOrCreateUniqueID().rawID].accept(request.sequence)) return; // replayed or reordered
     }
     auto verdict = execute(player, request);
+    // ClientMessageRefitGun / UnloadAttachment / InstallVirtualAttachment / SetAttachmentVariant /
+    // SetSlotAdapter: AttachmentPropertyManager.postChangeEvent right after the change
+    // (ClientMessageLaserColor has none).
+    if (verdict.status == Status::Success && request.kind != Kind::SetLaserColor) shooter::onRefitChanged(player);
     if (verdict.status == Status::Success)
         logger().info("[refit] {} {} success gun={}", player.getRealName(), kindName(request.kind), request.gunId);
     else

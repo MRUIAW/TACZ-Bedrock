@@ -7,6 +7,7 @@
 #include "tacz/api/entity/ShootResult.h"
 
 class Actor;
+class Player;
 
 // Server-side gun operation for players, after TACZ's LivingEntityShoot / LivingEntityFireSelect
 // / LivingEntityReload and ModernKineticGunScriptAPI.shootOnce:
@@ -33,6 +34,8 @@ bool shootCooldownCheck();
 std::optional<gun::sync::Snapshot> syncedSnapshot(Actor const& actor);
 
 // Server-side operator actions for tacz::api::entity::IGunOperator.
+// AttachmentPropertyManager.postChangeEvent after a successful refit change (server cache).
+void onRefitChanged(Player& player);
 void                          apiInitialData(Actor& actor);
 void                          apiDraw(Actor& actor);
 void                          apiBolt(Actor& actor);
