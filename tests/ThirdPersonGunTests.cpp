@@ -251,9 +251,14 @@ TEST_CASE("Third-person gun rendering requires a world pass without first-person
     CHECK_FALSE(model::isThirdPersonPaperDollPass(0));
 }
 
-TEST_CASE("Third-person arm pose is invalid for empty animations") {
-    CHECK_FALSE(model::computeThirdPersonArmPose("empty", 15.f, -20.f, 1.f).valid);
-    CHECK_FALSE(model::computeThirdPersonArmPose("", 15.f, -20.f, 1.f).valid);
+TEST_CASE("Third-person empty animation name falls back to the default pose") {
+    auto const aimed = model::computeThirdPersonArmPose("default", 15.f, -20.f, 1.f);
+    for (auto name : {"empty", ""}) {
+        auto const pose = model::computeThirdPersonArmPose(name, 15.f, -20.f, 1.f);
+        REQUIRE(pose.valid);
+        checkVector(pose.rightArm, aimed.rightArm);
+        checkVector(pose.leftArm, aimed.leftArm);
+    }
 }
 
 TEST_CASE("Default third-person arm pose interpolates with aim and follows the head angles") {
@@ -279,12 +284,12 @@ TEST_CASE("Default third-person arm pose interpolates with aim and follows the h
     }
 }
 
-TEST_CASE("Third-person hold animation uses the unaimed pose at full aim") {
-    auto const unaimed = model::computeThirdPersonArmPose("default", 15.f, -20.f, 0.f);
+TEST_CASE("Third-person hold is not built in and aims like the default") {
+    auto const aimed = model::computeThirdPersonArmPose("default", 15.f, -20.f, 1.f);
     auto const hold = model::computeThirdPersonArmPose("hold", 15.f, -20.f, 1.f);
     REQUIRE(hold.valid);
-    checkVector(hold.rightArm, unaimed.rightArm);
-    checkVector(hold.leftArm, unaimed.leftArm);
+    checkVector(hold.rightArm, aimed.rightArm);
+    checkVector(hold.leftArm, aimed.leftArm);
 }
 
 TEST_CASE("Third-person minigun holds at hip level through full aim") {

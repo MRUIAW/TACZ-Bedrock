@@ -103,33 +103,28 @@ bool IClientPlayerGunOperator::isAim() const {
 
 bool IClientPlayerGunOperator::isCrawl() const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer) return false;
-    return mPlayer->isCrawling() || tacz::client::crawlintent::isOverrideActive();
+    // LocalPlayerCrawl.isCrawling: only TaCZ's own crawl of the local player, not vanilla's.
+    return isLocal(mPlayer) && tacz::client::crawlintent::isOverrideActive();
 #else
     return false;
 #endif
 }
 
 float IClientPlayerGunOperator::getClientAimingProgress(float partialTicks) const {
-    (void)partialTicks;
 #ifdef TACZ_CLIENT
     if (!mPlayer) return 0.f;
-    auto const aimSnap = tacz::client::aim::snapshot();
-    if (aimSnap.world && aimSnap.player == reinterpret_cast<uintptr_t>(mPlayer)) {
-        return aimSnap.progress;
-    }
+    if (isLocal(mPlayer)) return tacz::client::aim::tickProgress(partialTicks);
+    // Extension: other players have no LocalPlayerAim; their synced progress.
     return tacz::client::shooter::syncedAimingProgress(mPlayer->getRuntimeID().rawID);
 #else
+    (void)partialTicks;
     return 0.f;
 #endif
 }
 
 int64_t IClientPlayerGunOperator::getClientShootCoolDown() const {
 #ifdef TACZ_CLIENT
-    if (!mPlayer) return -1;
-    if (auto s = tacz::client::shooter::syncedSnapshot(mPlayer->getRuntimeID().rawID)) {
-        return s->shootCoolDown();
-    }
+    if (isLocal(mPlayer)) return tacz::client::shooter::apiShootCoolDown();
 #endif
     return -1;
 }

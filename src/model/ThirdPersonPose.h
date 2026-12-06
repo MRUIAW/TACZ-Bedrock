@@ -17,8 +17,6 @@ struct ArmPoseDeg {
 inline ArmPoseDeg computeThirdPersonArmPose(
     std::string_view animationName, float headPitchDeg, float headYawDeg, float aimProgress
 ) {
-    if (animationName.empty() || animationName == "empty") return {};
-
     auto clampFinite = [](float value, float min, float max) {
         return std::isfinite(value) ? std::clamp(value, min, max) : 0.f;
     };
@@ -34,7 +32,7 @@ inline ArmPoseDeg computeThirdPersonArmPose(
     }
 
     auto headPitch = clampFinite(headPitchDeg, -90.f, 90.f);
-    auto aim = animationName == "hold" ? 0.f : clampFinite(aimProgress, 0.f, 1.f);
+    auto aim = clampFinite(aimProgress, 0.f, 1.f);
 
     // TaCZ ThirdPersonManager.DEFAULT, converted to Bedrock Euler degrees.
     auto armPitch = headPitch - glm::degrees(std::lerp(1.4f, 1.6f, aim));

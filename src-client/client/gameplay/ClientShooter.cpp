@@ -1573,6 +1573,13 @@ void apiDraw() {
     predictedMode.reset();
     if (auto* player = apiPlayer()) postChangeEvent(*player);
 }
+int64_t apiShootCoolDown() {
+    if (!apiPlayer()) return -1;
+    auto gun = heldGun();
+    if (!gun) return -1;
+    auto heat = gun->state.heat.value_or(gun::HeatState{}).amount;
+    return gun::clientCooldownMs(gun->entry->data, gun->state.fireMode, nowMs(), lastShot, heat, rpmOf(*gun));
+}
 // ServerMessageRefreshRefitScreen.updateScreen / ClientIndexManager.reload.
 void refreshAttachmentCache() {
     if (auto* player = apiPlayer()) postChangeEvent(*player);

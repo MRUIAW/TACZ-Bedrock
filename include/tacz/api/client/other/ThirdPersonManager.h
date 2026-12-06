@@ -13,7 +13,8 @@ class Actor;
 namespace tacz::api::client::other {
 
 // Mirrors com.tacz.guns.api.client.other.ThirdPersonManager.
-// Built-in animations ("default", "empty", "hold", "minigun") are registered automatically.
+// Built-in animations "default" and "minigun" are registered automatically; "default" cannot be
+// replaced or unregistered.
 class ThirdPersonManager {
 public:
     TACZ_API static void registerAnimation(
@@ -27,7 +28,7 @@ public:
     [[nodiscard]] TACZ_API static bool                                   hasAnimation(std::string_view name);
     [[nodiscard]] TACZ_API static std::vector<std::string>               getRegisteredNames();
 
-    // Evaluates the named third-person animation (falling back to "default" when unknown, or invalid for "empty").
+    // Evaluates the named third-person animation, falling back to "default" for unknown names (as Java).
     [[nodiscard]] TACZ_API static ThirdPersonPoseContext computeArmPose(
         std::string_view animationName,
         Actor const*     entity,

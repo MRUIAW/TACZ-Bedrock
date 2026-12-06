@@ -256,7 +256,7 @@ if (cli.isAim()) {
 cli.inspect();
 ```
 
-客户端操作器只对本地玩家生效（`isAim()` 对其他玩家返回 false，与 Java `LocalPlayerAim` 一致），各动作走与按键相同的本地流程（开火冷却/弹药/拉栓判定、换弹、近战、退弹、检视）；`aim`/`crawl` 等同于按下对应按键，直到玩家下次实际操作该按键。
+客户端操作器只对本地玩家生效（`isAim()` / `isCrawl()` 对其他玩家返回 false，`getClientShootCoolDown()` 返回 -1，与 Java 一致）。`getClientAimingProgress(partialTicks)` 按 `lerp(partialTicks, 上一 tick, 当前 tick)` 插值；`getClientShootCoolDown()` 按本地上次开枪时间实时计算，非枪返回 -1；`isCrawl()` 只算 TaCZ 自己的趴下，不含原版缝隙趴下。各动作走与按键相同的本地流程（开火冷却/弹药/拉栓判定、换弹、近战、退弹、检视）；`aim`/`crawl` 等同于按下对应按键，直到玩家下次实际操作该按键。
 
 ### 5.3 物品构造器（`include/tacz/api/item/builder/`）
 
@@ -313,7 +313,8 @@ public:
 tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose", std::make_shared<CustomPose>());
 ```
 
-- `ThirdPersonManager` 内置 `"default"`、`"empty"`、`"hold"`、`"minigun"`，注册的自定义姿态会自动被枪包 `third_person_animation` 驱动。
+- `ThirdPersonManager` 与 Java 一致只内置 `"default"` 和 `"minigun"`；`"default"` 不能被覆盖或注销，未注册的名字（包括枪包默认的 `"empty"`）回落到 `"default"`。注册的自定义姿态会自动被枪包 `third_person_animation` 驱动。姿态只写手臂的 x/y 旋转，保留原版 z 摆动；睡觉、攀爬、游泳、鞘翅滑翔时不应用；瞄准进度 `<= 0` 时调用 `animateGunHold`。
+- `GltfInterpolation` 序号与 Java 相同：`STEP=0`、`LINEAR=1`、`SPLINE=2`（`CUBICSPLINE` 是 `SPLINE` 的别名）。
 - `KeepingItemRenderer`：管理客户端切枪过渡期的手持物品保持状态。`keep` 在已有未过期的保持时被忽略；`getCurrentGunId()` 在保持期间返回保持的枪，否则返回收枪动画中的枪或主手枪。
 
 ### 6.3 客户端渲染事件（`include/tacz/api/event/client/`）

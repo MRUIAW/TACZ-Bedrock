@@ -83,6 +83,8 @@ LL_TYPE_INSTANCE_HOOK(
     auto const& player = static_cast<Player const&>(*actor);
     auto gun = nbt::readGun(player.getSelectedItem());
     if (!gun) return;
+    // PlayerAnimatorCompat.canPlayAnimation: not while sleeping, climbing, swimming or gliding.
+    if (player.isSleeping() || player.onClimbableBlock() || player.isSwimming() || player.isGliding()) return;
 
     auto client = ll::service::getClientInstance();
     if (!client || !shooter::ownsClient(&*client)) return;
@@ -96,18 +98,9 @@ LL_TYPE_INSTANCE_HOOK(
     if (!display && entry->index.display) display = packs.gunDisplay(*entry->index.display);
     if (!display) return;
     auto const& animation = display->thirdPersonAnimation;
-    if (animation.empty() || animation == "empty") return;
 
-    float aimProgress = 0.f;
-    if (local) {
-        auto aimState = aim::snapshot();
-        if (aimState.world == world && aimState.player == reinterpret_cast<std::uintptr_t>(&player)
-            && aimState.gun == gun->gunId) {
-            aimProgress = aimState.progress;
-        }
-    } else {
-        aimProgress = shooter::syncedAimingProgress(player.getRuntimeID().rawID);
-    }
+    // InnerThirdPersonManager: operator.getSynAimingProgress() for every player, the local one included.
+    float aimProgress = local ? shooter::syncedAimingProgress() : shooter::syncedAimingProgress(player.getRuntimeID().rawID);
 
     model::ArmPoseDeg appliedPose;
     std::size_t bonesUpdated = 0;
@@ -132,7 +125,9 @@ LL_TYPE_INSTANCE_HOOK(
                 rotation = &pose.leftArm;
             }
             if (!rotation) continue;
-            bone.mTransform->mData[Rotation] = Vec3{rotation->x, rotation->y, rotation->z};
+            // Java sets only xRot / yRot; the vanilla zRot (arm sway) stays.
+            auto& current = bone.mTransform->mData[Rotation].get();
+            bone.mTransform->mData[Rotation] = Vec3{rotation->x, rotation->y, current.z};
             if (bonesUpdated++ == 0) appliedPose = pose;
         }
     }

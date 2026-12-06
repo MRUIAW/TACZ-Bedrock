@@ -8,10 +8,12 @@
 namespace tacz::api::client::animation::gltf {
 
 // Mirrors com.tacz.guns.api.client.animation.gltf.AnimationModel.Interpolation.
+// Same order as Java: STEP, LINEAR, SPLINE. CUBICSPLINE (the glTF name) is an alias of SPLINE.
 enum class GltfInterpolation : uint8_t {
-    LINEAR      = 0,
-    STEP        = 1,
-    CUBICSPLINE = 2
+    STEP        = 0,
+    LINEAR      = 1,
+    SPLINE      = 2,
+    CUBICSPLINE = SPLINE
 };
 
 // Mirrors com.tacz.guns.api.client.animation.gltf.accessor.AccessorModel (simplified value view).

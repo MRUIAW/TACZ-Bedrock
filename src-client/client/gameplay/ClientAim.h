@@ -45,6 +45,8 @@ void replayFrame(IClientInstance& client, LocalPlayer& player, std::optional<pac
     gun::InstalledAttachments const& attachments, int scopeZoomNumber);
 void tick(); // real client tick; no render-frame-dependent progression
 float tickProgress() noexcept; // exact tick-boundary ADS progress (0..1)
+// LocalPlayerAim.getClientAimingProgress: lerp(partialTicks, oldAimingProgress, clientAimingProgress).
+float tickProgress(float partialTicks) noexcept;
 Snapshot snapshot(); // mutex-protected, rejected automatically outside the matching world
 std::optional<float> worldRenderFov(); // read-only last result of the existing variable-FOV hook
 } // namespace tacz::client::aim

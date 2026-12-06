@@ -55,9 +55,8 @@ struct ThirdPersonRegistry {
     void ensureInitializedLocked() {
         if (initialized) return;
         initialized           = true;
+        // ThirdPersonManager.registerDefault: only DEFAULT and MINI_GUN.
         animations["default"] = std::make_shared<BuiltinThirdPersonAnimation>("default");
-        animations["empty"]   = std::make_shared<BuiltinThirdPersonAnimation>("empty");
-        animations["hold"]    = std::make_shared<BuiltinThirdPersonAnimation>("hold");
         animations["minigun"] = std::make_shared<BuiltinThirdPersonAnimation>("minigun");
     }
 };
@@ -91,7 +90,7 @@ void ThirdPersonManager::registerAnimation(
     std::string const&                     name,
     std::shared_ptr<IThirdPersonAnimation> animation
 ) {
-    if (name.empty() || !animation) return;
+    if (name.empty() || name == "default" || !animation) return; // RESERVED_DEFAULT_NAME cannot be replaced
     auto&           reg = thirdPersonRegistry();
     std::lock_guard lock(reg.mutex);
     reg.ensureInitializedLocked();
@@ -99,6 +98,7 @@ void ThirdPersonManager::registerAnimation(
 }
 
 bool ThirdPersonManager::unregisterAnimation(std::string_view name) {
+    if (name == "default") return false;
     auto&           reg = thirdPersonRegistry();
     std::lock_guard lock(reg.mutex);
     reg.ensureInitializedLocked();
@@ -144,17 +144,14 @@ ThirdPersonPoseContext ThirdPersonManager::computeArmPose(
     ThirdPersonPoseContext ctx;
     ctx.headPitchDeg = headPitchDeg;
     ctx.headYawDeg   = headYawDeg;
-    if (animationName.empty() || animationName == "empty") {
-        ctx.valid = false;
-        return ctx;
-    }
-
+    // CACHE.getOrDefault(name, DEFAULT): "empty" (the display default) also gets DEFAULT.
     auto anim = getAnimation(animationName);
     if (!anim) {
         ctx.valid = false;
         return ctx;
     }
-    if (aimProgress > 0.001f) {
+    // InnerThirdPersonManager.playVanillaAnimation: hold when aimingProgress <= 0.
+    if (aimProgress > 0) {
         anim->animateGunAim(entity, ctx, aimProgress);
     } else {
         anim->animateGunHold(entity, ctx);

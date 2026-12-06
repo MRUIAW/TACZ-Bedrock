@@ -564,6 +564,7 @@ void tick() {
     current = tickValid ? model::advanceAimProgress(current, target, elapsed, adsSeconds) : 0;
 }
 float tickProgress() noexcept { return current; }
+float tickProgress(float partialTicks) noexcept { return previous + partialTicks * (current - previous); }
 Snapshot snapshot() {
     auto world = shooter::worldToken();
     if (!world) return {};
