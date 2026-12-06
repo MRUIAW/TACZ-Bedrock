@@ -335,6 +335,6 @@ tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose"
 
 ### 7.2 插值器、状态机与 glTF 模型视图
 
-- `interpolator/Interpolator.h`、`Interpolators.h`：提供 `Linear`、`Step`、`SLerp`（四元数球面插值）、`Spline`（Catmull-Rom 样条）。
+- `interpolator/Interpolator.h`、`Interpolators.h`：与 Java 相同的 `compile(AnimationChannelContent)` / `interpolate(from, to, alpha)` / `clone()` 接口，提供 `Linear`、`Step`、`SLerp`（四元数球面插值，不归一化）、`Spline`、`CustomInterpolator` 和 `fromInterpolation(InterpolatorType)`。`Spline` 在 TaCZ 1.2.0 里是未完成的占位，恒返回 `{0, 0, 0, 1}`；曲线插值请用 `CustomInterpolator`，它按 `AnimationChannelContent::lerpModes` 选择线性、Catmull-Rom、球面线性或 Squad，与 TaCZ 解析基岩版动画时用的一致。未 `compile` 或下标越界时返回空数组（Java 会抛异常）。
 - `statemachine/AnimationStateMachine.h`：提供对齐 Java 的 `AnimationStateContext`、`AnimationState<T>`、`AnimationStateMachine<T>` 模板状态机。
 - `gltf/GltfAnimationData.h`：提供 `AnimationModel`、`ChannelModel`、`SamplerModel`、`AccessorModel`、`NodeModel` 数据视图。

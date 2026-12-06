@@ -1,20 +1,25 @@
 #pragma once
 
-#include <cstddef>
+#include <memory>
 #include <vector>
+
+#include "tacz/api/client/animation/AnimationChannelContent.h"
 
 namespace tacz::api::client::animation::interpolator {
 
 // Mirrors com.tacz.guns.api.client.animation.interpolator.Interpolator.
+// compile() keeps the content (shared, as Java keeps the reference); clone() shares it too.
+// interpolate() before compile(), or with an index outside the content, returns an empty vector
+// (Java throws a NullPointerException / ArrayIndexOutOfBoundsException there).
 class Interpolator {
 public:
     virtual ~Interpolator() = default;
 
-    // Compiles keyframe values (each keyframe has 3, 4, 6, or 8 floats: [pre..., post...]).
-    virtual void compile(std::vector<std::vector<float>> const& valueArray) = 0;
+    virtual void compile(std::shared_ptr<AnimationChannelContent const> content) = 0;
 
-    // Interpolates between keyframes `indexFrom` and `indexTo` at factor `alpha` in [0, 1].
-    virtual void interpolate(size_t indexFrom, size_t indexTo, float alpha, std::vector<float>& result) const = 0;
+    [[nodiscard]] virtual std::vector<float> interpolate(int indexFrom, int indexTo, float alpha) const = 0;
+
+    [[nodiscard]] virtual std::unique_ptr<Interpolator> clone() const = 0;
 };
 
 } // namespace tacz::api::client::animation::interpolator

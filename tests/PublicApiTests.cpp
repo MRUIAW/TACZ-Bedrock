@@ -227,38 +227,79 @@ TEST_CASE("Public API Phase 4 animation interpolators, state machine, and glTF t
     using namespace tacz::api::client::animation::statemachine;
     using namespace tacz::api::client::animation::gltf;
 
-    // Linear interpolator
+    using Content  = tacz::api::client::animation::AnimationChannelContent;
+    using LerpMode = Content::LerpMode;
+    auto content   = [](std::vector<std::vector<float>> values, std::vector<LerpMode> modes = {}) {
+        auto c    = std::make_shared<Content>();
+        c->values = std::move(values);
+        c->lerpModes = std::move(modes);
+        return std::shared_ptr<Content const>(c);
+    };
+
+    // Linear: post of `from` (6-wide), pre of `to`, always three components
     Linear linear;
-    linear.compile({{0.0f, 0.0f, 0.0f}, {10.0f, 20.0f, 30.0f}});
-    std::vector<float> out;
-    linear.interpolate(0, 1, 0.25f, out);
+    CHECK(linear.interpolate(0, 1, 0.5f).empty()); // not compiled
+    linear.compile(content({{9.0f, 9.0f, 9.0f, 0.0f, 0.0f, 0.0f}, {10.0f, 20.0f, 30.0f, 7.0f, 7.0f, 7.0f}}));
+    auto out = linear.interpolate(0, 1, 0.25f);
     REQUIRE(out.size() == 3);
     CHECK(out[0] == doctest::Approx(2.5f));
     CHECK(out[1] == doctest::Approx(5.0f));
     CHECK(out[2] == doctest::Approx(7.5f));
+    CHECK(linear.interpolate(1, 1, 0.5f) == std::vector<float>{7.0f, 7.0f, 7.0f}); // from == to: the post value
+    auto linearCopy = linear.clone();
+    CHECK(linearCopy->interpolate(0, 1, 0.25f) == out);
 
-    // Step interpolator
+    // Step: post of `from` until alpha reaches 1, then pre of `to`
     Step step;
-    step.compile({{1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}});
-    step.interpolate(0, 1, 0.5f, out);
-    CHECK(out[0] == doctest::Approx(1.0f));
-    step.interpolate(0, 1, 1.0f, out);
-    CHECK(out[0] == doctest::Approx(4.0f));
+    step.compile(content({{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}, {7.0f, 8.0f, 9.0f, 0.0f, 0.0f, 0.0f}}));
+    CHECK(step.interpolate(0, 1, 0.5f) == std::vector<float>{4.0f, 5.0f, 6.0f});
+    CHECK(step.interpolate(0, 1, 1.0f) == std::vector<float>{7.0f, 8.0f, 9.0f});
 
-    // SLerp interpolator (identity -> 90deg around Y)
+    // SLerp (identity -> 90deg around Y)
     SLerp slerp;
-    slerp.compile({{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.70710678f, 0.0f, 0.70710678f}});
-    slerp.interpolate(0, 1, 0.5f, out);
+    slerp.compile(content({{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.70710678f, 0.0f, 0.70710678f}}));
+    out = slerp.interpolate(0, 1, 0.5f);
     REQUIRE(out.size() == 4);
     CHECK(out[1] == doctest::Approx(0.38268343f).epsilon(0.001));
     CHECK(out[3] == doctest::Approx(0.92387953f).epsilon(0.001));
 
-    // Spline interpolator (collinear points match midpoint)
+    // Spline is an unfinished stub in TaCZ 1.2.0
     Spline spline;
-    spline.compile({{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, {3.0f, 0.0f, 0.0f}});
-    spline.interpolate(1, 2, 0.5f, out);
+    spline.compile(content({{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}}));
+    CHECK(spline.interpolate(0, 1, 0.5f) == std::vector<float>{0.0f, 0.0f, 0.0f, 1.0f});
+    CHECK(dynamic_cast<Linear*>(fromInterpolation(InterpolatorType::LINEAR).get()));
+    CHECK(dynamic_cast<SLerp*>(fromInterpolation(InterpolatorType::SLERP).get()));
+    CHECK(dynamic_cast<Step*>(fromInterpolation(InterpolatorType::STEP).get()));
+    CHECK(dynamic_cast<Spline*>(fromInterpolation(InterpolatorType::SPLINE).get()));
+
+    // CustomInterpolator
+    CustomInterpolator custom;
+    custom.compile(content({{0.0f, 0.0f, 0.0f}, {1.0f, 2.0f, 3.0f}}, {LerpMode::LINEAR, LerpMode::LINEAR}));
+    out = custom.interpolate(0, 1, 0.5f);
     REQUIRE(out.size() == 3);
-    CHECK(out[0] == doctest::Approx(1.5f));
+    CHECK(out[0] == doctest::Approx(0.5f));
+    CHECK(out[2] == doctest::Approx(1.5f));
+    // Catmull-Rom (Hermite with the neighbours' half differences): collinear keys stay on the line
+    custom.compile(content({{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, {3.0f, 0.0f, 0.0f}},
+        {LerpMode::CATMULLROM, LerpMode::CATMULLROM, LerpMode::CATMULLROM, LerpMode::CATMULLROM}));
+    CHECK(custom.interpolate(1, 2, 0.5f)[0] == doctest::Approx(1.5f));
+    custom.compile(content({{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+        {LerpMode::CATMULLROM, LerpMode::LINEAR, LerpMode::LINEAR}));
+    // from=0 reuses itself as the previous key: y = {0, 0, 1, 0} -> h2 * 1 + h3 * 0.5 at t = 0.5
+    CHECK(custom.interpolate(0, 1, 0.5f)[0] == doctest::Approx(0.5625f));
+    // Spherical linear between two Euler keys becomes a quaternion slerp
+    custom.compile(content({{0.0f, 0.0f, 0.0f}, {0.0f, 1.5707964f, 0.0f}},
+        {LerpMode::SPHERICAL_LINEAR, LerpMode::SPHERICAL_LINEAR}));
+    out = custom.interpolate(0, 1, 0.5f);
+    REQUIRE(out.size() == 4);
+    CHECK(out[1] == doctest::Approx(0.38268343f).epsilon(0.001));
+    // Squad between identical keys stays put
+    custom.compile(content({{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}},
+        {LerpMode::SPHERICAL_SQUAD, LerpMode::SPHERICAL_SQUAD}));
+    out = custom.interpolate(0, 1, 0.3f);
+    REQUIRE(out.size() == 4);
+    CHECK(out[3] == doctest::Approx(1.0f));
+    CHECK(custom.interpolate(0, 5, 0.3f).empty());
 
     // Generic AnimationStateMachine transition
     struct TestCtx : AnimationStateContext {
