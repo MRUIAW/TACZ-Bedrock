@@ -6,6 +6,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -15,9 +16,14 @@
 #include "ll/api/io/Logger.h"
 #include "ll/api/service/Bedrock.h"
 
+#include "mc/deps/nbt/CompoundTag.h"
+#include "mc/deps/nbt/CompoundTagVariant.h"
+#include "mc/deps/nbt/IntTag.h"
+#include "mc/deps/nbt/StringTag.h"
 #include "mc/legacy/ActorUniqueID.h"
 #include "mc/server/commands/CommandOrigin.h"
 #include "mc/server/commands/CommandOutput.h"
+#include "mc/server/commands/CommandRawText.h"
 #include "mc/world/actor/Actor.h"
 #include "mc/world/actor/player/Player.h"
 #include "mc/world/item/ItemStack.h"
@@ -25,9 +31,15 @@
 
 #include "debug/RenderDebug.h"
 #include "mod/TaczMod.h"
+#include "server/ApiTestPacks.h"
+#include "server/ApiTestShooter.h"
+#include "nbt/AmmoBoxItem.h"
+#include "nbt/GunItem.h"
+#include "pack/GunPackLoader.h"
 #include "tacz/api/DefaultAssets.h"
 #include "tacz/api/TimelessAPI.h"
 #include "tacz/api/entity/IGunOperator.h"
+#include "tacz/api/entity/ReloadState.h"
 #include "tacz/api/event/client/SwapItemWithOffHand.h"
 #include "tacz/api/event/common/AttachmentPropertyEvent.h"
 #include "tacz/api/event/common/EntityHurtByGunEvent.h"
@@ -53,7 +65,9 @@
 #include "tacz/api/item/builder/AttachmentItemBuilder.h"
 #include "tacz/api/item/builder/BlockItemBuilder.h"
 #include "tacz/api/item/builder/GunItemBuilder.h"
+#include "tacz/api/item/nbt/AmmoBoxItemDataAccessor.h"
 #include "tacz/api/item/nbt/AttachmentItemDataAccessor.h"
+#include "tacz/api/item/nbt/GunItemDataAccessor.h"
 #include "tacz/api/modifier/AttachmentPropertyManager.h"
 
 namespace tacz::server::apitest {
@@ -217,6 +231,74 @@ void deliver(CommandOrigin const& origin, CommandOutput& output, Report const& r
 
 bool near(float a, float b) { return std::abs(a - b) < 1e-4f; }
 
+void scopeNbtChecks(Report& r) {
+    using namespace api::item;
+    using namespace api::item::builder;
+
+    ItemStack gun;
+    for (auto const& [gunId, index] : api::TimelessAPI::getAllCommonGunIndex()) {
+        auto candidate = GunItemBuilder::create().setId(gunId).forceBuild();
+        if (!candidate.isNull() && IGun::allowAttachmentType(candidate, AttachmentType::SCOPE)) {
+            gun = std::move(candidate);
+            break;
+        }
+    }
+    if (gun.isNull() || !gun.mUserData) {
+        r.check("scope NBT fixture", false, "actual=no scope-capable gun expected=scope-capable gun");
+        return;
+    }
+
+    auto packs = TaczMod::getInstance().gunPacksSnapshot();
+    if (packs) {
+        for (auto const& [id, entry] : packs->attachments()) {
+            if (attachmentTypeFromName(entry.index.type) != AttachmentType::SCOPE || !entry.index.display) continue;
+            auto const* display = packs->attachmentDisplay(*entry.index.display);
+            if (!display || !display->zoom || display->zoom->size() != 2) continue;
+            auto const& zooms = *display->zoom;
+            if (near(zooms.front(), zooms.back())) continue;
+
+            api::ResourceLocation const scopeId{id.ns, id.path};
+            CompoundTag scopeTag;
+            scopeTag["AttachmentId"] = StringTag{id.toString()};
+            CompoundTag saved;
+            saved["tag"] = std::move(scopeTag);
+            (*gun.mUserData)["AttachmentSCOPE"] = std::move(saved);
+            auto const actualId = IGun::getAttachmentId(gun, AttachmentType::SCOPE);
+            r.check("IGun.getAttachmentId from tag only", actualId == scopeId,
+                fmt::format("actual={} expected={}", actualId ? actualId->toString() : "nullopt", id.toString()));
+            auto const rebuilt = IGun::getAttachment(gun, AttachmentType::SCOPE);
+            r.check("IGun.getAttachment from tag only", rebuilt.isNull(),
+                fmt::format("actual={} expected=empty", rebuilt.isNull() ? "empty" : rebuilt.getTypeName()));
+            auto const state = ::tacz::nbt::readGun(gun);
+            auto const gameplayId = state ? state->attachments[0] : "no gun state";
+            r.check("readGun ignores incomplete scope stack", state && gameplayId.empty(),
+                fmt::format("actual={} expected=empty", gameplayId.empty() ? "empty" : gameplayId));
+
+            auto scope = AttachmentItemBuilder::create().setId(scopeId).build();
+            IAttachment::setZoomNumber(scope, -1);
+            auto const actualNumber = IAttachment::getZoomNumber(scope);
+            r.check("IAttachment.set/getZoomNumber", actualNumber == -1,
+                fmt::format("actual={} expected=-1", actualNumber));
+            if (scope.mUserData) {
+                auto& stored = (*gun.mUserData)["AttachmentSCOPE"].get<CompoundTag>();
+                stored["tag"] = *scope.mUserData;
+            }
+            auto const actualZoom = IGun::getAimingZoom(gun);
+            r.check("IGun.getAimingZoom (ZoomNumber=-1)", actualNumber == -1 && near(actualZoom, zooms.front()),
+                fmt::format("actual={} expected={} scope={}", actualZoom, zooms.front(), id.toString()));
+
+            if (auto* stored = IGun::getAttachmentTag(gun, AttachmentType::SCOPE)) {
+                api::item::nbt::AttachmentItemDataAccessor::setZoomNumberToTag(*stored, static_cast<int>(zooms.size() - 1));
+            }
+            auto const lastZoom = IGun::getAimingZoom(gun);
+            r.check("IGun.getAimingZoom (last zoom tier)", near(lastZoom, zooms.back()),
+                fmt::format("actual={} expected={} scope={}", lastZoom, zooms.back(), id.toString()));
+            return;
+        }
+    }
+    r.check("scope NBT fixture", false, "actual=no suitable scope expected=loaded scope with two distinct zoom tiers");
+}
+
 void itemChecks(Report& r) {
     using namespace api::item;
     using namespace api::item::builder;
@@ -277,7 +359,7 @@ void itemChecks(Report& r) {
                 r.check("IGun.installAttachment -> getAttachment/getAttachmentId",
                     !back.isNull() && IAttachment::getAttachmentId(back) == attId && IGun::getAttachmentId(gun, type) == attId,
                     fmt::format("{} {}", attachmentTypeToName(type), attId.toString()));
-                r.check("IGun.getAttachmentTag", nbt::AttachmentItemDataAccessor::getAttachmentIdFromTag(
+                r.check("IGun.getAttachmentTag", api::item::nbt::AttachmentItemDataAccessor::getAttachmentIdFromTag(
                     IGun::getAttachmentTag(gun, type)) == attId);
                 IGun::unloadAttachment(gun, type);
                 r.check("IGun.unloadAttachment", IGun::getAttachment(gun, type).isNull() && !IGun::getAttachmentId(gun, type)
@@ -290,10 +372,73 @@ void itemChecks(Report& r) {
     }
     r.check("GunItemBuilder.build unknown id -> empty",
         GunItemBuilder::create().setId({"apitest", "nope"}).build().isNull());
-    r.check("GunItemBuilder.forceBuild unknown id", !GunItemBuilder::create().setId({"apitest", "nope"}).forceBuild().isNull());
-    r.check("fireModeFromName is case-insensitive",
-        fireModeFromName("auto") == FireMode::AUTO && fireModeFromName("Burst") == FireMode::BURST);
+    auto modeGun = GunItemBuilder::create().setId({"apitest", "nope"}).forceBuild();
+    r.check("GunItemBuilder.forceBuild unknown id", !modeGun.isNull());
+    if (modeGun.mUserData) {
+        auto const key = api::item::nbt::GunItemDataAccessor::GUN_FIRE_MODE_TAG;
+        auto readWrittenMode = [&] {
+            auto const& tag = *modeGun.mUserData;
+            return tag.contains(key, Tag::String) ? static_cast<std::string const&>(tag[key]) : std::string("missing string");
+        };
+        auto const unknown = readWrittenMode();
+        r.check("GunItemBuilder.forceBuild writes UNKNOWN", unknown == "UNKNOWN",
+            fmt::format("actual={} expected=UNKNOWN", unknown));
+        for (std::string_view name : {"auto", "AuTo"}) {
+            (*modeGun.mUserData)[key] = StringTag{name};
+            auto const actual = IGun::getFireMode(modeGun);
+            auto const state = ::tacz::nbt::readGun(modeGun);
+            r.check("GunFireMode NBT casing", actual == FireMode::AUTO && state && state->fireMode == pack::FireMode::Auto,
+                fmt::format("nbt={} API actual={} gameplay actual={} expected=AUTO", name, fireModeToName(actual),
+                    state ? ::tacz::nbt::fireModeName(state->fireMode) : "no gun state"));
+        }
+        IGun::setFireMode(modeGun, FireMode::AUTO);
+        auto const written = readWrittenMode();
+        r.check("IGun.setFireMode NBT casing", written == "AUTO", fmt::format("actual={} expected=AUTO", written));
+    } else {
+        r.check("GunFireMode NBT fixture", false, "actual=no gun NBT expected=gun NBT");
+    }
+    auto const autoMode = fireModeFromName("auto");
+    auto const burstMode = fireModeFromName("Burst");
+    r.check("fireModeFromName is case-insensitive", autoMode == FireMode::AUTO && burstMode == FireMode::BURST,
+        fmt::format("actual={}/{} expected=AUTO/BURST", fireModeToName(autoMode), fireModeToName(burstMode)));
+
+    using api::entity::ReloadState;
+    using State = ReloadState::StateType;
+    ReloadState const idle(State::NOT_RELOADING, 100);
+    ReloadState const same(State::NOT_RELOADING, 100);
+    ReloadState const otherCountDown(State::NOT_RELOADING, 200);
+    ReloadState const otherStage(State::EMPTY_RELOAD_FEEDING, 100);
+    r.check("ReloadState equality (same stage and raw countdown)", idle == same,
+        fmt::format("actual={} expected=true", idle == same));
+    r.check("ReloadState equality (different idle countdowns)", idle != otherCountDown && idle.getCountDown() == -1
+            && otherCountDown.getCountDown() == -1,
+        fmt::format("actual={} expected=false getter={}/{} expected=-1/-1", idle == otherCountDown,
+            idle.getCountDown(), otherCountDown.getCountDown()));
+    r.check("ReloadState equality (different stages)", idle != otherStage,
+        fmt::format("actual={} expected=false", idle == otherStage));
     r.check("DefaultAssets default attachment", DefaultAssets::defaultAttachmentId() == api::ResourceLocation{"tacz", "sight_sro_dot"});
+
+    auto levelBox = AmmoBoxItemBuilder::create().build();
+    if (!levelBox.isNull() && levelBox.mUserData) {
+        IAmmoBox::setAmmoLevel(levelBox, 3);
+        auto const actual = IAmmoBox::getAmmoLevel(levelBox);
+        r.check("IAmmoBox.set/getAmmoLevel(3)", actual == 3, fmt::format("actual={} expected=3", actual));
+        auto const gameplay = ::tacz::nbt::readAmmoBox(levelBox);
+        r.check("readAmmoBox gameplay tier", gameplay && gameplay->level == 2,
+            fmt::format("actual={} expected=2", gameplay ? std::to_string(gameplay->level) : "no box state"));
+        auto const key = api::item::nbt::AmmoBoxItemDataAccessor::LEVEL_TAG;
+        (*levelBox.mUserData)[key] = IntTag{-1};
+        auto const negative = IAmmoBox::getAmmoLevel(levelBox);
+        r.check("IAmmoBox.getAmmoLevel with negative NBT", negative == -1,
+            fmt::format("actual={} expected=-1", negative));
+        levelBox.mUserData->erase(key);
+        auto const missing = IAmmoBox::getAmmoLevel(levelBox);
+        r.check("IAmmoBox.getAmmoLevel without Level", missing == 0, fmt::format("actual={} expected=0", missing));
+    } else {
+        r.check("ammo box NBT fixture", false, "actual=no ammo box NBT expected=ammo box NBT");
+    }
+
+    scopeNbtChecks(r);
 
     auto ammos = TimelessAPI::getAllCommonAmmoIndex();
     if (!ammos.empty()) {
@@ -462,7 +607,41 @@ void shutdown() {
     listeners.clear();
 }
 
+struct PackPathParams { CommandRawText path; };
+
 void registerServerCommand(ll::command::CommandHandle& command) {
+    command.overload().text("apitest").text("packs").execute([](CommandOrigin const& origin, CommandOutput& output) {
+        if (!gate(output)) return;
+        Report r;
+        packChecks(r, originPlayer(origin));
+        deliver(origin, output, r, "packs");
+    });
+    command.overload<PackPathParams>().text("apitest").text("packs").text("register").required("path")
+        .execute([](CommandOrigin const& origin, CommandOutput& output, PackPathParams const& params) {
+            if (!gate(output)) return;
+            std::string text = params.path.mText;
+            if (text.size() >= 2 && text.front() == '"' && text.back() == '"') text = text.substr(1, text.size() - 2);
+            if (text.empty()) return output.error("Usage: /tacz apitest packs register <path>");
+            Report r;
+            registerExtraForTest(r, std::filesystem::path(std::u8string(text.begin(), text.end())));
+            deliver(origin, output, r, "packs register");
+        });
+    command.overload().text("apitest").text("shoot").execute([](CommandOrigin const& origin, CommandOutput& output) {
+        if (!gate(output)) return;
+        auto* player = originPlayer(origin);
+        if (!player) return output.error("[apitest] player only");
+        Report r;
+        shootChecks(r, *player);
+        deliver(origin, output, r, "shoot");
+    });
+    command.overload().text("apitest").text("reloaderror").execute([](CommandOrigin const& origin, CommandOutput& output) {
+        if (!gate(output)) return;
+        auto* player = originPlayer(origin);
+        if (!player) return output.error("[apitest] player only");
+        Report r;
+        reloadErrorChecks(r, *player);
+        deliver(origin, output, r, "reloaderror");
+    });
     command.overload().text("apitest").text("items").execute([](CommandOrigin const& origin, CommandOutput& output) {
         if (!gate(output)) return;
         Report r;

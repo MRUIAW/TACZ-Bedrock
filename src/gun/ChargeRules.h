@@ -50,6 +50,8 @@ struct ChargeState {
     bool ready = false;
     int64_t readySequence = 0;
 
+    bool operator==(ChargeState const&) const = default;
+
     void clear() {
         auto sequence = readySequence; // never reuse a grant after switching
         *this = {};

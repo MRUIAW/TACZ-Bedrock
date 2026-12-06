@@ -46,7 +46,8 @@ public:
         return *this;
     }
 
-    /// 设置子弹盒等级（写入 `Level`，总是写入），负数取 0；构建时不钳上限，读取时会钳到 0..2（铁 / 金 / 钻石）。
+    /// 设置子弹盒等级，始终写入 `Level`。负数取 0，不钳上限。`IAmmoBox::getAmmoLevel` 原样读取存档值。
+    /// 游戏按 0..2（铁 / 金 / 钻石）三档计算容量和外观。
     AmmoBoxItemBuilder& setAmmoLevel(int level) {
         mAmmoLevel = (std::max)(level, 0);
         return *this;

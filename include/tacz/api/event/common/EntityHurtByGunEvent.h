@@ -81,16 +81,16 @@ public:
     [[nodiscard]] ResourceLocation const& getGunId() const noexcept { return mGunId; }
     /// 开火枪械的显示（display）id，取自子弹本身；解析失败时为默认枪械显示 id。`Pre` 无法修改。
     [[nodiscard]] ResourceLocation const& getGunDisplayId() const noexcept { return mGunDisplayId; }
-    /// 基础伤害。`Pre` 中为按距离衰减后的伤害、**未**乘爆头倍率；`Post` 中为最终伤害，**已经**按爆头乘过倍率
-    /// （仅爆头时乘）并钳到不小于 0，即实际造成的普通 + 穿甲伤害之和。
+    /// 基础伤害。`Pre` 中为按距离衰减后的伤害、**未**乘爆头倍率；`Post` 中为已按爆头乘过倍率（仅爆头时乘）
+    /// 并钳到不小于 0 的直击总值，即传给普通和穿甲两段伤害处理的伤害之和（护甲/抗性减免前）。
     [[nodiscard]] float                   getBaseAmount() const noexcept { return mBaseAmount; }
     /// 爆头倍率。`Pre` 中初值为 `max(配件缓存中的爆头倍率, 0)`，与是否爆头无关；只有 `isHeadShot()` 为 true 时才会参与伤害计算。
     [[nodiscard]] float                   getHeadshotMultiplier() const noexcept { return mHeadshotMultiplier; }
     /// 是否爆头。只有生物（训练靶车除外）会被判定为爆头。
     [[nodiscard]] bool                    isHeadShot() const noexcept { return mIsHeadShot; }
     /// 与 Java `EntityHurtByGunEvent.getAmount`（`@Obsolete`）一致：恒为 `baseAmount * headshotMultiplier`，不看是否爆头。
-    /// 因此在 `Pre` 中非爆头时它大于实际伤害；在 `Post` 中爆头时 `baseAmount` 已乘过倍率，这里会再乘一次。
-    /// 请改用 `getBaseAmount()` / `isHeadShot()` / `getHeadshotMultiplier()` 自行计算。
+    /// 因此非爆头时仍会乘倍率（结果可能偏大、偏小或相等）；在 `Post` 中爆头时 `baseAmount` 已乘过倍率，这里会再乘一次。
+    /// `Pre` 请用 `getBaseAmount()` / `isHeadShot()` / `getHeadshotMultiplier()` 计算，`Post` 直接读 `getBaseAmount()`。
     [[nodiscard]] float                   getAmount() const noexcept { return mBaseAmount * mHeadshotMultiplier; }
     /// 发布所在的逻辑端：服务端发布为 `SERVER`；服务端把 `Post` 转发给同维度所有玩家后，客户端以 `CLIENT` 重新发布。
     [[nodiscard]] LogicalSide getLogicalSide() const noexcept { return mLogicalSide; }

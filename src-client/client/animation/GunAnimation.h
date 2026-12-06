@@ -18,7 +18,7 @@
 // Client adapter for TACZ's Lua animation state machine. All VM/controller logic is shared.
 namespace tacz::client::anim {
 
-bool held(std::optional<pack::ResourceId> const& gun, int slot = -1); // true on selection change
+bool held(std::optional<pack::ResourceId> const& gun, int slot = -1, bool swappedHands = false); // true on selection change
 void update(); // called only from MinecraftGame::update, never a 50 ms client tick
 void shoot();
 void bolt();
@@ -75,7 +75,8 @@ Snapshot snapshot();
 std::optional<std::vector<model::shell::Request>> takeShellRequests(uint64_t world,uint64_t epoch);
 void discardShellRequests(); // resource/pipeline reload: clears shell AND muzzle transit; leaves animation/sounds alone
 void armShellDiagnostics(int count); // next 0..64 requests, 20 seconds, current world only
-uint64_t presentedShot(pack::ResourceId const& gun,uint64_t expectedEpoch=0); // successful round; returns effect scope for burst follow-ups
+uint64_t currentEffectEpoch(); // capture before the first round's cancellable event
+void presentedShot(pack::ResourceId const& gun,uint64_t expectedEpoch);
 bool effectScopeCurrent(uint64_t world,uint64_t epoch);
 std::optional<model::muzzle::Request> takeMuzzleRequest(uint64_t world,uint64_t epoch);
 std::vector<int64_t> takeWorldMuzzleShots(uint64_t world, pack::ResourceId const& gun, bool firstPerson = false);

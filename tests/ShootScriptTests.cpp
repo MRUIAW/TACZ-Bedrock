@@ -817,7 +817,7 @@ TEST_CASE("Reload start absent hook defaults true but present non-function or lo
     CHECK(noScript.logic->startReload(a) == Result::Started); CHECK(noScript.warnings.empty());
 }
 
-TEST_CASE("Reload tick runtime error still returns idle and preserves pre-error mutations without retry") {
+TEST_CASE("Reload tick runtime error preserves pre-error mutations and is distinct from successful completion") {
     Fixture f(R"(return {
         start_reload=function(api) api:cacheScriptData({ticks=0}); return true end,
         tick_reload=function(api)
@@ -827,12 +827,59 @@ TEST_CASE("Reload tick runtime error still returns idle and preserves pre-error 
         end,
         start_bolt=function(api) assert(api:getCachedScriptData().ticks == 1); return false end
     })");
-    f.ammo = {}; auto a = f.api(); a.reloadState = gun::ReloadStateType::EmptyFeeding;
-    REQUIRE(f.logic->startReload(a) == lua::ReloadStartResult::Started);
-    for (int tick = 0; tick < 3; ++tick) if (gun::isReloading(a.reloadState)) a.reloadState = f.logic->tickReload(a).type;
-    CHECK(a.reloadState == gun::ReloadStateType::NotReloading); CHECK(f.ammo.magazine == 1);
-    CHECK_FALSE(f.logic->startBolt(a)); // server stops calling tick_reload after the first idle result
-    REQUIRE(f.warnings.size() == 1); CHECK(f.warnings[0].find("tick_reload failed") != std::string::npos);
+    for (bool checked : {true, false}) {
+        CAPTURE(checked);
+        f.ammo = {}; auto a = f.api(); a.reloadState = gun::ReloadStateType::EmptyFeeding;
+        REQUIRE(f.logic->startReload(a) == lua::ReloadStartResult::Started);
+        if (checked) CHECK_FALSE(f.logic->tickReloadChecked(a).has_value());
+        else CHECK(f.logic->tickReload(a).type == gun::ReloadStateType::NotReloading);
+        CHECK(a.ammo.magazine == 1);
+        CHECK(f.ammo.magazine == 1);
+        CHECK_FALSE(f.logic->startBolt(a));
+        REQUIRE(f.warnings.size() == 1); CHECK(f.warnings[0].find("tick_reload failed") != std::string::npos);
+    }
+
+    Fixture finished(R"(return {tick_reload=function(api)
+        api:putAmmoInMagazine(1)
+        return NOT_RELOADING, -1
+    end})");
+    finished.ammo = {}; auto a = finished.api(); a.reloadState = gun::ReloadStateType::EmptyFeeding;
+    auto result = finished.logic->tickReloadChecked(a);
+    REQUIRE(result.has_value());
+    CHECK(result->type == gun::ReloadStateType::NotReloading);
+    CHECK(finished.ammo.magazine == 1);
+    CHECK(finished.warnings.empty());
+}
+
+TEST_CASE("Checked reload tick defaults only for absent hooks and rejects invalid results") {
+    Fixture absent;
+    auto a = absent.api();
+    a.reloadState = gun::ReloadStateType::EmptyFeeding;
+    auto result = absent.logic->tickReloadChecked(a);
+    REQUIRE(result.has_value());
+    CHECK(absent.warnings.empty());
+
+    Fixture numericStrings(R"(return {tick_reload=function() return ' 0 ', '12.9' end})");
+    a = numericStrings.api();
+    result = numericStrings.logic->tickReloadChecked(a);
+    REQUIRE(result.has_value());
+    CHECK(result->type == gun::ReloadStateType::NotReloading);
+    CHECK(result->countDown == 12);
+
+    for (auto script : {
+        "return {tick_reload=false}",
+        "return {tick_reload=function() return NOT_RELOADING end}",
+        "return {tick_reload=function() return 'invalid', -1 end}",
+        "return {tick_reload=function() return 5, -1 end}",
+        "return setmetatable({}, {__index=function() error('lookup failed') end})"
+    }) {
+        CAPTURE(script);
+        Fixture invalid(script);
+        a = invalid.api();
+        CHECK_FALSE(invalid.logic->tickReloadChecked(a).has_value());
+        REQUIRE(invalid.warnings.size() == 1);
+        CHECK(invalid.warnings[0].find("tick_reload failed") != std::string::npos);
+    }
 }
 
 TEST_CASE("Figura LuaJ numeric coercion saturates long narrows int and defaults non-numbers") {

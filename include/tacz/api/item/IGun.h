@@ -56,7 +56,7 @@ public:
     TACZ_API static void               setGunDisplayId(ItemStackBase& gun, ResourceLocation const& displayId);
 
     /// 获取开火模式（NBT `GunFireMode`），不是枪、没有该标签或值无法识别时返回 `FireMode::UNKNOWN`。
-    /// 与 Java 不同：只识别全大写的 `AUTO` / `SEMI` / `BURST`（Java 的 `fromName` 忽略大小写）。
+    /// `AUTO`、`SEMI`、`BURST` 的 ASCII 大小写均可（同 Java 的 `FireMode.fromName`）。
     TACZ_NDAPI static FireMode getFireMode(ItemStackBase const& gun);
     /// 设置开火模式：把 `fireModeToName(fireMode)` 写入 `GunFireMode`。空物品不做任何事。
     /// 不会检查该枪是否支持这种模式，也不会刷新配件属性缓存。
@@ -110,16 +110,15 @@ public:
     /// 获取当前等级已经积累的经验值（等级为 0 时即全部经验值，所以目前等于 `getExp(gun)`）。
     TACZ_NDAPI static int getExpCurrentLevel(ItemStackBase const& gun);
 
-    /// 获取瞄准放大倍率（对应 `GunItemDataAccessor.getAimingZoom`）：
-    /// 装了瞄具时取该瞄具的倍率列表（安装的瞄具带有适用的配件变体时优先用变体的倍率），按瞄具的 `ZoomNumber`
-    /// 取下标（对列表长度取模）；没装瞄具时改用枪的内置瞄具，内置瞄具总是用下标 0（和 Java 一样）；
-    /// 两者都没有时返回枪显示（`GunDisplayId`，找不到则用枪 index 的 display）的 `iron_zoom`。
+    /// 获取瞄准放大倍率（对应 `GunItemDataAccessor.getAimingZoom`）。
+    /// 从 `AttachmentSCOPE.tag` 读取瞄具 ID 和 `ZoomNumber`。完整的瞄具物品存档带有适用变体时优先用变体倍率。
+    /// 计算倍率下标时将负数视为 0，再按倍率列表长度取模。没有有效的瞄具 ID 时改用内置瞄具的第 0 档。
+    /// 两者都没有时返回枪显示的 `iron_zoom`，先查 `GunDisplayId`，找不到则用枪 index 的 display。
     /// 枪包未加载或找不到倍率数据时返回 1。双端可用（读取的是本端的枪包快照）。
     TACZ_NDAPI static float getAimingZoom(ItemStackBase const& gun);
 
-    /// 获取枪上已安装的指定类型配件 ID（来自 `Attachment<TYPE>` 存档里的 `AttachmentId`）。
-    /// 只认完整的物品存档（`Count` > 0 且 `id` 不是空气），且该类型必须被这把枪允许。
-    /// 与 Java 不同：没有安装时返回 `nullopt`（Java 返回 `tacz:empty`）；`NONE` 类型总是 `nullopt`。
+    /// 从允许的槽位读取 `Attachment<TYPE>.tag.AttachmentId`，只需要内层标签和可解析的 ID。
+    /// 槽位不允许、ID 缺失、无法解析或为 `tacz:empty` 时返回 `nullopt`。`NONE` 类型总是返回 `nullopt`。
     TACZ_NDAPI static std::optional<ResourceLocation> getAttachmentId(ItemStackBase const& gun, AttachmentType type);
     /// 获取枪的内置配件 ID：枪包 `builtin_attachments` 中该类型的 `display` 配件。
     /// 与 Java 不同：没有内置配件、不是枪或枪未注册时返回 `nullopt`（Java 返回 `tacz:empty`）。
@@ -141,7 +140,8 @@ public:
     TACZ_NDAPI static ItemStack getAttachment(ItemStackBase const& gun, AttachmentType type);
     /// 用枪的内置配件 ID（见 `getBuiltInAttachmentId`）新建一个配件物品堆，没有内置配件时返回空物品。
     TACZ_NDAPI static ItemStack getBuiltinAttachment(ItemStackBase const& gun, AttachmentType type);
-    /// 获取已安装配件物品堆的 `tag` 复合标签（即 `Attachment<TYPE>.tag`），没有安装或该类型不被允许时为 `nullptr`。
+    /// 获取 `Attachment<TYPE>.tag`。只检查槽位许可和两层复合标签，物品存档不完整时也可能返回标签。
+    /// 槽位不允许或任一复合标签缺失时返回 `nullptr`。
     /// 返回的指针指向枪的 NBT 内部，枪的 NBT 被修改（如重新安装配件）后即失效，不要长期保存。
     TACZ_NDAPI static CompoundTag const* getAttachmentTag(ItemStackBase const& gun, AttachmentType type);
     /// 同上，可写版本：通过它修改会直接改动枪物品上的配件数据（例如 `ZoomNumber`）。

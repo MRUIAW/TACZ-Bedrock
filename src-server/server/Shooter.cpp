@@ -193,8 +193,6 @@ struct ShooterState {
     gun::sync::Baseline  syncBaseline;
     std::optional<uint64_t> publishedRuntimeId;
     std::optional<int> observedDimension;
-    // IGunOperator.shoot(pitch, yaw): picked up by the next scriptApi, like Java's pitch/yaw suppliers.
-    std::optional<glm::dvec2> apiRotation;
 };
 
 // Recursive: API events (Shoot/Reload/FireSelect/Draw/Fire/FinishReload...) are published synchronously
@@ -272,6 +270,7 @@ struct HeldContext {
     std::shared_ptr<bool> unloadInvalid;
     gun::unload::ExecutionGuard unloadGuard;
     std::optional<glm::dvec2> rotation; // API pitch/yaw replacing the player's view for every round
+    std::optional<float> shotChargeProgress;
 };
 
 bool sameHold(int64_t key, HeldContext const& context) {
@@ -328,13 +327,16 @@ void postChangeEvent(Player& player) {
 
 // Every retained closure owns its original item state and resolves the player by
 // key. No player reference, state reference or selected-item NBT pointer escapes.
-lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::GunEntry const& entry, ShooterState const& s, std::shared_ptr<bool> unloadInvalid = {}) {
+lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::GunEntry const& entry,
+    ShooterState const& s, std::shared_ptr<bool> unloadInvalid = {}, std::optional<glm::dvec2> rotation = {},
+    std::optional<float> shotChargeProgress = {}) {
     lua::ScriptApi api;
     auto key = keyOf(player);
     auto context = std::make_shared<HeldContext>(HeldContext{item, TaczMod::getInstance().gunPacksSnapshot(), {}, {s.selectionGeneration, player.getSelectedItemSlot(), item.gunId}});
     context->actor = reinterpret_cast<uintptr_t>(&player);
     context->dimension = static_cast<int>(player.getDimensionId());
-    context->rotation = s.apiRotation;
+    context->rotation = rotation;
+    context->shotChargeProgress = shotChargeProgress;
     if (unloadInvalid) {
         context->unloadStamp = s.unloadStamp;
         context->unloadScope = s.unloadScope;
@@ -359,7 +361,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
     api.reloadTimeMs   = s.reloadStartedMs < 0 ? 0 : api.nowMs - s.reloadStartedMs;
     api.shooterKey     = keyOf(player);
     api.aimingProgress = s.aimingProgress;
-    api.chargeProgress = s.charge.firedProgress;
+    api.chargeProgress = shotChargeProgress ? *shotChargeProgress : s.charge.firedProgress;
     api.isBolting     = s.isBolting;
     api.boltTimestamp = s.boltTimestamp;
     api.boltClock     = boltNowMs;
@@ -434,7 +436,7 @@ lua::ScriptApi scriptApi(Player& player, nbt::GunItemState const& item, pack::Gu
             a.reloadState = state.reloadState;
             a.reloadTimeMs = state.reloadStartedMs < 0 ? 0 : serverNowMs() - state.reloadStartedMs;
             a.aimingProgress = state.aimingProgress;
-            a.chargeProgress = state.charge.firedProgress;
+            a.chargeProgress = context->shotChargeProgress ? *context->shotChargeProgress : state.charge.firedProgress;
             a.isBolting = state.isBolting;
             a.boltTimestamp = state.boltTimestamp;
         }
@@ -919,7 +921,7 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
     if (data.heat) {
         auto found = states.find(key);
         if (found == states.end()) return false;
-        auto api = scriptApi(player, *item, *gunEntry(item->gunId), found->second);
+        auto api = scriptApi(player, *item, *gunEntry(item->gunId), found->second, {}, {}, context->shotChargeProgress);
         bool heated = gunLogic().handleShootHeat(api); // after successful ammo reduction, once per cycle, not per pellet
         api.commitView();
         if (!heated) return false; // Java exception skips projectile emission; pre-error writes persist
@@ -942,7 +944,7 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
     if (data.script) {
         auto found = states.find(key);
         if (found == states.end()) return false;
-        auto api = scriptApi(player, context->item, *entry, found->second);
+        auto api = scriptApi(player, context->item, *entry, found->second, {}, {}, context->shotChargeProgress);
         gun::SpreadBudget budget;
         int pellets = pack::attachmentBulletAmount(TaczMod::getInstance().gunPacks(), data, context->item.attachments);
         for (int i = 0; i < pellets; ++i) {
@@ -1073,7 +1075,8 @@ bool fireRound(int64_t key, std::shared_ptr<HeldContext> const& context,
 }
 
 // LivingEntityShoot.shoot. Returns a reason when the trigger pull is refused.
-char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequence, std::optional<glm::dvec2> rotation = {}) {
+char const* handleShoot(Player& player, int64_t timestamp, std::optional<int64_t> chargeSequence,
+    std::optional<glm::dvec2> rotation = {}) {
     auto item = nbt::readGun(player.getSelectedItem());
     if (!item) return "NOT_GUN";
     auto const* entry = gunEntry(item->gunId);
@@ -1084,8 +1087,8 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
     auto&           s = stateOf(player);
     observeSelection(player, s);
     if (!player.isAlive() || player.isDead() || player.isSpectator()) return "NOT_ALIVE";
-    auto chargeData = data.chargeDataFor(item->fireMode);
-    if (chargeData && !s.charge.accepts(chargeSequence)) return "NOT_CHARGED";
+    auto chargeData = chargeSequence ? data.chargeDataFor(item->fireMode) : nullptr;
+    if (chargeData && !s.charge.accepts(*chargeSequence)) return "NOT_CHARGED";
     if (drawing(s, *entry)) return "IS_DRAWING";
     if (gunLogic().pendingShots(keyOf(player))) return "COOL_DOWN";
     // IGunOperator.shoot default: now in this shooter's clock (Java: nowMillis - baseTimestamp).
@@ -1147,11 +1150,15 @@ char const* handleShoot(Player& player, int64_t timestamp, int64_t chargeSequenc
     s.previousShot = s.lastShot.value_or(-1);
     s.heatTimestamp = boltNowMs();
     s.lastShot = timestamp;
-    if (chargeData) s.charge.fired(*chargeData);
-    else s.charge.firedProgress = 0;
-    s.apiRotation = rotation;
-    auto api = scriptApi(player, *item, *entry, s);
-    s.apiRotation.reset();
+    std::optional<float> shotChargeProgress;
+    if (chargeSequence) {
+        if (chargeData) s.charge.fired(*chargeData);
+        else s.charge.firedProgress = 0;
+    } else {
+        // LivingEntityShoot's overload without charge context exposes zero for this shot only.
+        shotChargeProgress = 0.f;
+    }
+    auto api = scriptApi(player, *item, *entry, s, {}, rotation, shotChargeProgress);
     gunLogic().shoot(api, timestamp, recoilPushTick);
     api.commitView();
     // Bounded trigger observation, not a client rotation override.
@@ -1265,7 +1272,7 @@ void handleCancelReload(Player& player) {
 }
 
 // LivingEntityReload.tickReloadState, once per server tick.
-void tickReload(Player& player, ShooterState& s) {
+void tickReload(Player& player, ShooterState& s, bool simulateScriptError = false) {
     if (!gun::isReloading(s.reloadState)) { s.reloadValue = {}; return; }
     auto item = nbt::readGun(player.getSelectedItem());
     // Switching away from the gun resets the shooter (LivingEntityDrawGun -> initialData).
@@ -1279,7 +1286,7 @@ void tickReload(Player& player, ShooterState& s) {
         return;
     }
     auto api  = scriptApi(player, *item, *entry, s);
-    auto next = gunLogic().tickReload(api);
+    auto next = simulateScriptError ? std::nullopt : gunLogic().tickReloadChecked(api);
     s.boltTimestamp = api.boltTimestamp;
     if (api.ammo != gun::GunAmmo{item->ammo, item->barrel}) {
         item->ammo   = api.ammo.magazine;
@@ -1287,10 +1294,14 @@ void tickReload(Player& player, ShooterState& s) {
         api.commitView(); // writes ammo and heat; the virtual reserve was already written by the API
         logger().info("[reload] {} loaded: {}{} rounds", player.getRealName(), item->ammo, gun::hasChamberedRound(entry->data.bolt, item->barrel) ? "+1" : "");
     }
-    // LivingEntityMixin.java:223,237 publishes tickReloadState's WHOLE result.
-    s.reloadValue = gun::isReloading(next.type) ? next : gun::ReloadState{};
-    s.reloadState = next.type;
-    if (!gun::isReloading(next.type)) {
+    if (!next) {
+        stopReload(player, s, "tick_reload script failed");
+        return;
+    }
+    // LivingEntityMixin publishes tickReloadState's whole result.
+    s.reloadValue = gun::isReloading(next->type) ? *next : gun::ReloadState{};
+    s.reloadState = next->type;
+    if (!gun::isReloading(next->type)) {
         s.reloadStartedMs = -1;
         logger().info("[reload] {} reload finished", player.getRealName());
         ItemStack const& finishedStack = player.getSelectedItem();
@@ -2047,6 +2058,27 @@ std::optional<gun::sync::Snapshot> syncedSnapshot(Actor const& actor) {
     return it->second;
 }
 
+std::optional<gun::ChargeState> chargeStateForApiTest(Player const& player) {
+    std::lock_guard lock(mutex);
+    auto it = states.find(keyOf(player));
+    if (it == states.end()) return std::nullopt;
+    return it->second.charge;
+}
+
+bool failReloadTickForApiTest(Player& player) {
+    if (!debug::debugMode.load(std::memory_order_acquire)) return false;
+    std::lock_guard lock(mutex);
+    auto it = states.find(keyOf(player));
+    if (it == states.end()) return false;
+    auto& s = it->second;
+    auto item = nbt::readGun(player.getSelectedItem());
+    if (!gun::isReloading(s.reloadState) || !item || item->gunId != s.reloadGunId
+        || player.getSelectedItemSlot() != s.reloadSlot || !gunEntry(item->gunId)) return false;
+    tickReload(player, s, true);
+    return s.reloadState == gun::ReloadStateType::NotReloading && s.reloadStartedMs == -1
+        && s.reloadValue.type == gun::ReloadStateType::NotReloading;
+}
+
 namespace {
 // handleShoot refusals are Java ShootResult names (LivingEntityShoot.shoot); unmatched ones are UNKNOWN_FAIL.
 api::entity::ShootResult mapRefusalToShootResult(char const* refused) {
@@ -2063,7 +2095,7 @@ api::entity::ShootResult mapRefusalToShootResult(char const* refused) {
     for (auto const& [name, result] : table) {
         if (r == name) return result;
     }
-    return R::UNKNOWN_FAIL; // NOT_ALIVE, NOT_CHARGED (Java: unreasonable charge progress)
+    return R::UNKNOWN_FAIL; // e.g. NOT_ALIVE
 }
 } // namespace
 
@@ -2190,7 +2222,7 @@ api::entity::ShootResult apiShoot(Actor& actor, float pitch, float yaw, int64_t 
     if (!actor.isPlayer()) return api::entity::ShootResult::UNKNOWN_FAIL;
     if (!std::isfinite(pitch) || !std::isfinite(yaw)) return api::entity::ShootResult::UNKNOWN_FAIL;
     auto& player = static_cast<Player&>(actor);
-    return mapRefusalToShootResult(handleShoot(player, timestamp, 0, glm::dvec2{pitch, yaw}));
+    return mapRefusalToShootResult(handleShoot(player, timestamp, std::nullopt, glm::dvec2{pitch, yaw}));
 }
 
 bool apiNeedCheckAmmo(Actor const& actor) {

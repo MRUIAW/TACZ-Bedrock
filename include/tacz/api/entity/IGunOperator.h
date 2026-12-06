@@ -97,7 +97,8 @@ public:
     /// 从实体的位置，向指定方向开枪。`pitch` 为俯仰角（Java 的 `xRot`），`yaw` 为偏航角（`yRot`），单位为度；
     /// 子弹按传入方向发射而不是玩家视角。冷却按该射手时钟下的当前时间计算（同 Java `nowMillis - baseTimestamp`）。
     /// 返回值与 Java `LivingEntityShoot` 一致；`FORGE_EVENT_CANCEL` 表示 `GunShootEvent` 被取消。
-    /// 与 Java 不同：非玩家实体、`pitch`/`yaw` 不是有限数、玩家已死亡或为旁观者、蓄力枪尚未获得蓄力许可时返回 `UNKNOWN_FAIL`。
+    /// 与 Java 不带蓄力参数的重载一致：跳过蓄力许可检查，本次开火的脚本蓄力进度为 0，玩家现有的蓄力状态不受影响。
+    /// 与 Java 不同：非玩家实体、`pitch`/`yaw` 不是有限数、玩家已死亡或为旁观者时返回 `UNKNOWN_FAIL`。
     TACZ_API ShootResult shoot(float pitch, float yaw) const;
     /// 同上，但计算冷却时使用指定的 `timestamp`（毫秒）。它是偏移时间戳，即相对于该射手 base timestamp 的时间；
     /// 传负数等同于不指定。时间戳与服务端时钟偏差过大（约 -300 ~ +400 毫秒之外）时返回 `NETWORK_FAIL` 并重新对时。

@@ -81,13 +81,6 @@ std::string fireModeName(std::optional<pack::FireMode> mode) {
     return "UNKNOWN";
 }
 
-std::optional<pack::FireMode> parseFireModeName(std::string const& name) {
-    if (name == "AUTO") return pack::FireMode::Auto;
-    if (name == "SEMI") return pack::FireMode::Semi;
-    if (name == "BURST") return pack::FireMode::Burst;
-    return std::nullopt;
-}
-
 std::optional<GunItemState> readGun(ItemStackBase const& item) {
     auto const& tag = item.mUserData;
     if (!tag || !tag->contains(GunId, Tag::String)) return std::nullopt;

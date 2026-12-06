@@ -480,15 +480,15 @@ void reveal() {
     logger().info("[anim] {}: Lua {}, {} clips", gun->toString(), script.toString(), session->clips->size());
 }
 
-bool held(std::optional<pack::ResourceId> const& gun, int slot) {
+bool held(std::optional<pack::ResourceId> const& gun, int slot, bool swappedHands) {
     if (slot < 0) { if (session || currentGun) clear(); return false; }
     auto const& packs = TaczMod::getInstance().gunPacks();
     if (cacheGeneration && cacheGeneration != packs.generation()) clear();
     auto next = gun ? packs.gun(*gun) : nullptr;
     auto selection = gun::HandSelection{gun, slot};
     bool changed = selection != hand.selected;
+    if (changed || swappedHands) resetShells();
     if (changed) {
-        resetShells();
         if (!playback_compat::isReplaying()) playback_compat::clearRecordedTrigger();
     }
     auto now = static_cast<int64_t>(nowSeconds() * 1000);
@@ -783,8 +783,13 @@ void armShellDiagnostics(int count) {
     std::lock_guard lock(mutex);
     shellDiagnostics.arm(shooter::worldToken(),count,timestamp());
 }
-uint64_t presentedShot(pack::ResourceId const& gun,uint64_t expectedEpoch) {
-    if (!shooter::worldToken() || hand.puttingAway || currentGun!=gun) return 0;
+uint64_t currentEffectEpoch() {
+    std::lock_guard lock(mutex);
+    return shellEpoch;
+}
+void presentedShot(pack::ResourceId const& gun,uint64_t expectedEpoch) {
+    auto world=shooter::worldToken();
+    if (!world || hand.puttingAway || currentGun!=gun) return;
     // Java timestamps first, then samples rotation; do not use the cadence/packet clock.
     auto at=timestamp();
     static std::mt19937_64 rng{std::random_device{}()}; // presentation/frame thread only
@@ -792,22 +797,24 @@ uint64_t presentedShot(pack::ResourceId const& gun,uint64_t expectedEpoch) {
     float rotation=static_cast<float>(unit(rng)*360.);
     auto client = ll::service::getClientInstance();
     bool ownsClient = client && shooter::ownsClient(&*client);
-    bool firstPerson = ownsClient && client->getOptions().getPlayerViewPerspective() == 0;
+    auto* player = ownsClient ? client->getLocalPlayer() : nullptr;
+    if (!player || player->getSelectedItemSlot() != hand.selected.slot) return;
+    if (shellDimension && *shellDimension != static_cast<int>(player->getDimensionId())) return;
+    auto selected = nbt::readGun(player->getSelectedItem());
+    if (!selected || selected->gunId != gun) return;
+    bool firstPerson = client->getOptions().getPlayerViewPerspective() == 0;
     std::lock_guard lock(mutex);
-    if (expectedEpoch && expectedEpoch!=shellEpoch) return 0; // no old-dimension scheduled burst flash
-    bool diagnostic=muzzleDiagnostics.take(shooter::worldToken(),at);
+    if (world!=shooter::worldToken() || expectedEpoch!=shellEpoch) return;
+    bool diagnostic=muzzleDiagnostics.take(world,at);
     model::muzzle::Request shot{++muzzleSerial,at,rotation,diagnostic};
     muzzleMailbox.event(model::muzzle::Mailbox::Event::Shot,shot); // Java's shared onShoot mark
     // Retain each burst round for the render pass active when the shot was fired.
-    if (ownsClient) {
-        constexpr size_t MaxPendingWorldShots = 32;
-        auto& shots = firstPerson ? firstPersonMuzzleShots : worldMuzzleShots;
-        if (shots.size() >= MaxPendingWorldShots) shots.erase(shots.begin());
-        shots.push_back(at);
-    }
+    constexpr size_t MaxPendingWorldShots = 32;
+    auto& shots = firstPerson ? firstPersonMuzzleShots : worldMuzzleShots;
+    if (shots.size() >= MaxPendingWorldShots) shots.erase(shots.begin());
+    shots.push_back(at);
     if (diagnostic) logger().info("[muzzle-request] gun={} serial={} triggerMs={} rotation={} origin=awaiting-first-render",
         gun.toString(),shot.serial,at,rotation);
-    return shellEpoch;
 }
 bool effectScopeCurrent(uint64_t world,uint64_t epoch) {
     std::lock_guard lock(mutex);

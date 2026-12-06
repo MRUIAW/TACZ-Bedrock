@@ -5,6 +5,7 @@
 #include <exception>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -109,6 +110,12 @@ struct AnimationController::Impl {
       controller(std::make_unique<::tacz::animation::Controller>(file, std::move(onSound))),
       supplier(std::move(listenerSupplier)) {
         controller->setTime(now());
+    }
+
+    std::vector<int> tracksInNumberOrder() const {
+        std::vector<int> order(static_cast<size_t>(controller->getTrackCount()));
+        std::iota(order.begin(), order.end(), 0);
+        return order;
     }
 
     // ObjectAnimation.applyAnimationListeners, called by AnimationController.run for each new runner.
@@ -269,14 +276,9 @@ std::vector<BonePoseEntry> AnimationController::update() {
     auto* impl = mImpl.get();
     return guarded(
         [&] {
-            std::vector<int>        order;
-            std::vector<int> const* orderPtr = nullptr;
-            if (impl->updatingTrackArray) {
-                order    = impl->updatingTrackArray->tracks();
-                orderPtr = &order;
-            }
+            auto order = impl->updatingTrackArray ? impl->updatingTrackArray->tracks() : impl->tracksInNumberOrder();
             auto hook = [impl](auto const& values, bool blend, bool transition) { impl->push(values, blend, transition); };
-            return convertPose(impl->controller->update(now(), hook, orderPtr));
+            return convertPose(impl->controller->update(now(), hook, &order));
         },
         std::vector<BonePoseEntry>{}
     );
@@ -285,8 +287,7 @@ std::vector<BonePoseEntry> AnimationController::update() {
 void AnimationController::updateSoundOnly() {
     if (!mImpl || !mImpl->controller) return;
     guarded([&] {
-        std::vector<int> order(static_cast<size_t>(mImpl->controller->getTrackCount()));
-        for (size_t i = 0; i < order.size(); ++i) order[i] = static_cast<int>(i);
+        auto order = mImpl->tracksInNumberOrder();
         (void)mImpl->controller->update(now(), {}, &order);
     });
 }

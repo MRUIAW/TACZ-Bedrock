@@ -144,6 +144,7 @@ struct GunLogic::Impl {
     int                          instructionBudget = 0; // per VM, including independent test VMs
     sol::state                   lua;
     sol::protected_function      boltDispatch;
+    sol::protected_function      reloadTickDispatch;
     sol::protected_function      voidDispatch;
     sol::protected_function      asyncDispatch;
     sol::protected_function      unloadDispatch;
@@ -360,6 +361,16 @@ struct GunLogic::Impl {
                 local value = fn(api)
                 if type(value) ~= 'boolean' then error(name .. ': boolean result expected') end
                 return value
+            end
+        )", sol::script_pass_on_error).get<sol::protected_function>();
+
+        reloadTickDispatch = lua.safe_script(R"(
+            local type, error = type, error
+            return function(api, module)
+                local fn = module.tick_reload
+                if fn == nil then return false end
+                if type(fn) ~= 'function' then error('tick_reload: function or nil expected') end
+                return true, fn(api)
             end
         )", sol::script_pass_on_error).get<sol::protected_function>();
 
@@ -663,6 +674,25 @@ gun::ReloadState GunLogic::tickReload(ScriptApi& api) {
     auto type = gun::reloadStateFromOrdinal(static_cast<int>(std::trunc(typeValue.as<double>())));
     if (!type) return {};
     return {*type, static_cast<int64_t>(std::trunc(countValue.as<double>()))};
+}
+
+std::optional<gun::ReloadState> GunLogic::tickReloadChecked(ScriptApi& api) {
+    api.logic = this;
+    auto table = api.data->script ? mImpl->script(*api.data->script) : std::nullopt;
+    if (!table) return defaultTickReload(api);
+    auto result = mImpl->call(api, mImpl->reloadTickDispatch, "tick_reload", *table);
+    if (!result.valid()) return std::nullopt;
+    if (!result.get<bool>(0)) return defaultTickReload(api);
+    if (result.return_count() >= 3) {
+        auto ordinal = luaJNumber(result.get<sol::object>(1));
+        auto count   = luaJNumber(result.get<sol::object>(2));
+        if (ordinal && count) {
+            if (auto type = gun::reloadStateFromOrdinal(luaJInt(*ordinal)))
+                return gun::ReloadState{*type, luaJLong(*count)};
+        }
+    }
+    mImpl->report(api, "tick_reload", "invalid reload state or countdown");
+    return std::nullopt;
 }
 
 void GunLogic::interruptReload(ScriptApi& api) {

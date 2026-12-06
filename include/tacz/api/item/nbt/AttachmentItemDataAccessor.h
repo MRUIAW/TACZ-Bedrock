@@ -27,7 +27,7 @@ struct AttachmentItemDataAccessor : public IAttachment {
     TACZ_NDAPI static ResourceLocation getAttachmentIdFromTag(CompoundTag const* nbt);
     /// 从标签读取 `ZoomNumber`（原样返回，不钳值）；`nbt` 为空或没有该整数标签时返回 0。
     TACZ_NDAPI static int              getZoomNumberFromTag(CompoundTag const* nbt);
-    /// 向标签写入 `ZoomNumber`，原样写入不钳值（同 Java；`IAttachment::setZoomNumber` 则会把负数钳为 0）。
+    /// 向标签原样写入 `ZoomNumber`，包括负数（同 Java 和 `IAttachment::setZoomNumber`）。
     TACZ_API static void               setZoomNumberToTag(CompoundTag& nbt, int zoomNumber);
 };
 

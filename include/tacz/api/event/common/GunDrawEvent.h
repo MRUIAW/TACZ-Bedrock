@@ -11,14 +11,14 @@ class ItemStack;
 
 namespace tacz::api::event::common {
 
-/// 生物开始切换枪械（拔枪）时发布的事件，不可取消。只要切换前或切换后的物品有一个是枪就会发布。
+/// 生物开始切换枪械（拔枪）时发布的事件，不可取消。自动检测切换时，前后物品至少有一个是枪才发布。
 ///
 /// 发布时机与逻辑端：
 /// - `SERVER`：服务端检测到选中物品变化（或调用 `IGunOperator::draw`，即使物品没变也会重新初始化并发布，同 Java
 ///   `LivingEntityDrawGun.draw`）时，在重置射击者状态（中止换弹、清除瞄准等）之后发布；随后刷新配件属性缓存
 ///   （发布 `AttachmentPropertyEvent`），并转发给附近的其他玩家。
-/// - `CLIENT`（本地预测）：本地玩家切换选中物品或主副手互换（见 `SwapItemWithOffHand`）导致主手变化时发布，
-///   之后刷新客户端配件属性缓存。
+/// - `CLIENT`（本地预测）：本地玩家切换选中物品、主副手互换（见 `SwapItemWithOffHand`）或显式调用
+///   `IClientPlayerGunOperator::draw()` 时，在发送切枪包之后、刷新客户端配件属性缓存之前发布。
 /// - `CLIENT`（转发）：在附近其他玩家的客户端重新发布。
 ///
 /// 用 LeviLamina 的 `ll::event::EventBus::getInstance().emplaceListener<GunDrawEvent>(...)` 监听

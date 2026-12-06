@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "pack/GunData.h"
 #include "pack/ResourceId.h"
@@ -9,6 +10,7 @@
 #include "gun/HeatRules.h"
 #include "gun/InstalledAttachments.h"
 #include "nbt/AdminGunEdit.h"
+#include "tacz/api/item/FireMode.h"
 
 class ItemStack;
 class ItemStackBase;
@@ -35,8 +37,18 @@ struct GunItemState {
 };
 
 // "AUTO" / "SEMI" / "BURST" / "UNKNOWN".
-std::string                   fireModeName(std::optional<pack::FireMode> mode);
-std::optional<pack::FireMode> parseFireModeName(std::string const& name);
+std::string fireModeName(std::optional<pack::FireMode> mode);
+
+constexpr std::optional<pack::FireMode> parseFireModeName(std::string_view name) noexcept {
+    using api::item::FireMode;
+    switch (api::item::fireModeFromName(name)) {
+    case FireMode::AUTO: return pack::FireMode::Auto;
+    case FireMode::SEMI: return pack::FireMode::Semi;
+    case FireMode::BURST: return pack::FireMode::Burst;
+    case FireMode::UNKNOWN: return std::nullopt;
+    }
+    return std::nullopt;
+}
 
 // The gun state of an item, or nullopt if it has no valid GunId.
 std::optional<GunItemState> readGun(ItemStackBase const& item);

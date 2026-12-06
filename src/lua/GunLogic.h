@@ -43,6 +43,8 @@ public:
     ReloadStartResult startReload(ScriptApi& api);
     // ModernKineticGunItem.tickReload.
     gun::ReloadState tickReload(ScriptApi& api);
+    // nullopt means the reload tick failed, so the caller must skip completion.
+    std::optional<gun::ReloadState> tickReloadChecked(ScriptApi& api);
     // ModernKineticGunItem.interruptReload (no default behaviour).
     void interruptReload(ScriptApi& api);
 

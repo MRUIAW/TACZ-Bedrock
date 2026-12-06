@@ -93,7 +93,7 @@ ItemStack GunItemBuilder::build() const {
     ItemStack gun = forceBuild();
     if (gun.isNull()) return {};
     if (mFireMode == FireMode::UNKNOWN && !entry->data.fireModes.empty() && entry->data.fireModes.front()) {
-        // Bedrock NBT cannot hold UNKNOWN; use the gun's first mode like a freshly given gun.
+        // Match the first mode used by creative inventory and newly given guns.
         auto const mode = *entry->data.fireModes.front();
         IGun::setFireMode(gun, mode == pack::FireMode::Auto ? FireMode::AUTO
             : mode == pack::FireMode::Burst ? FireMode::BURST : FireMode::SEMI);

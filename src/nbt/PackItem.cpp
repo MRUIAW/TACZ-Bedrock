@@ -388,10 +388,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
             if (identity->kind==pack::ItemKind::Attachment && mUserData->contains("LaserColor",Tag::Int)) state.laserColor=number("LaserColor");
             if (mUserData->contains("DummyAmmo",Tag::Int)) state.dummy=number("DummyAmmo");
             if (mUserData->contains("GunFireMode",Tag::String)) {
-                std::string mode=static_cast<std::string const&>((*mUserData)["GunFireMode"]);
-                if (mode=="AUTO") state.mode=pack::FireMode::Auto;
-                if (mode=="SEMI") state.mode=pack::FireMode::Semi;
-                if (mode=="BURST") state.mode=pack::FireMode::Burst;
+                state.mode=nbt::parseFireModeName(static_cast<std::string const&>((*mUserData)["GunFireMode"]));
             }
         }
         auto const& packs=TaczMod::getInstance().gunPacks();

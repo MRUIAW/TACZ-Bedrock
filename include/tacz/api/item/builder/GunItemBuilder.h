@@ -49,7 +49,7 @@ public:
         return *this;
     }
 
-    /// 设置开火模式（写入 `GunFireMode`）。保持 `UNKNOWN` 时 `build()` 会改用该枪的第一个开火模式，见 `build()`。
+    /// 设置开火模式（写入 `GunFireMode`）。已注册枪的 `build()` 会在模式为 `UNKNOWN` 时采用枪包首个模式（如果有）。
     GunItemBuilder& setFireMode(FireMode fireMode) {
         mFireMode = fireMode;
         return *this;
@@ -89,12 +89,10 @@ public:
         return *this;
     }
 
-    /// 先确认枪械 ID 已在当前加载的枪包注册表中，再构建枪械物品堆（内容同 `forceBuild()`）。
-    /// 枪械 ID 为空、枪包未加载或 ID 未注册时返回空物品。在 `forceBuild()` 的基础上还会：
-    /// - 开火模式为 `UNKNOWN` 时改用该枪的第一个开火模式（基岩版 NBT 不保存 `UNKNOWN`，和新给予的枪一致）；
-    /// - 为还没有配件的槽位装上枪包内置配件的默认配件（带 `VirtualOemAttachment` 标记）。
-    /// 与 Java 不同：Java 的 `build()` 不写热量数据，这里 `setHeatData(true)` 在 `build()` 中同样生效；
-    /// 以上两项补全也是基岩版额外做的。
+    /// 先确认枪械 ID 已在当前枪包中注册，再构建枪械物品堆。ID 为空、枪包未加载或 ID 未注册时返回空物品。
+    /// 模式为 `UNKNOWN` 时使用枪包的首个开火模式（如果有），并为空槽补上枪包配置的默认配件
+    /// （带 `VirtualOemAttachment` 标记），与创造栏和新给予的枪一致。
+    /// `setHeatData(true)` 会写入 `HeatAmount`，修正 Java 1.2.0 的 `build()` 遗漏热量标签的问题。
     TACZ_NDAPI ItemStack build() const;
 
     /// 不检查枪械 ID 是否已注册，直接构建枪械物品堆（可能得到功能不完整的物品）：

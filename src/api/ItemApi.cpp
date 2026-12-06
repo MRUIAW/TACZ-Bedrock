@@ -87,6 +87,27 @@ std::string attachmentKey(AttachmentType type) {
     return std::string(nbt::GunItemDataAccessor::GUN_ATTACHMENT_BASE) + std::string(attachment::attachmentTypeToTagSuffix(type));
 }
 
+CompoundTag const* savedAttachment(ItemStackBase const& gun, AttachmentType type) {
+    if (!IGun::allowAttachmentType(gun, type) || !gun.mUserData) return nullptr;
+    auto const key = attachmentKey(type);
+    auto const& root = *gun.mUserData;
+    return root.contains(key, Tag::Compound) ? &root[key].get<CompoundTag>() : nullptr;
+}
+
+CompoundTag const* attachmentTagOf(CompoundTag const* saved) {
+    return saved && saved->contains("tag", Tag::Compound) ? &(*saved)["tag"].get<CompoundTag>() : nullptr;
+}
+
+std::string_view savedItemName(CompoundTag const& saved) {
+    if (saved.contains("Name", Tag::String)) return static_cast<std::string const&>(saved["Name"]);
+    if (saved.contains("id", Tag::String)) return static_cast<std::string const&>(saved["id"]);
+    return {};
+}
+
+int savedItemCount(CompoundTag const& saved) {
+    return saved.contains("Count", Tag::Byte) ? static_cast<int>(static_cast<schar>(saved["Count"])) : 0;
+}
+
 pack::GunEntry const* gunEntryOf(pack::GunPackRegistry const& packs, ItemStackBase const& gun) {
     auto s = tacz::nbt::readGun(gun);
     return s ? packs.gun(s->gunId) : nullptr;
@@ -213,13 +234,10 @@ void IGun::setMaxDummyAmmoAmount(ItemStackBase& gun, int amount) {
 }
 
 std::optional<ResourceLocation> IGun::getAttachmentId(ItemStackBase const& gun, AttachmentType type) {
-    int slot = toInternalAttachmentSlot(type);
-    if (slot < 0) return std::nullopt;
-    auto s = tacz::nbt::readGun(gun);
-    if (!s) return std::nullopt;
-    auto const& raw = s->attachments[static_cast<size_t>(slot)];
-    if (raw.empty()) return std::nullopt;
-    return ResourceLocation::parse(raw);
+    if (toInternalAttachmentSlot(type) < 0) return std::nullopt;
+    auto id = nbt::AttachmentItemDataAccessor::getAttachmentIdFromTag(getAttachmentTag(gun, type));
+    if (DefaultAssets::isEmptyAttachmentId(id)) return std::nullopt;
+    return id;
 }
 
 std::optional<ResourceLocation> IGun::getBuiltInAttachmentId(ItemStackBase const& gun, AttachmentType type) {
@@ -324,31 +342,31 @@ float IGun::getAimingZoom(ItemStackBase const& gun) {
     float zoom = 1;
     auto packs = TaczMod::getInstance().gunPacksSnapshot();
     if (!packs) return zoom;
-    auto scopeId = getAttachmentId(gun, AttachmentType::SCOPE);
-    bool builtin = false;
-    if (!scopeId || *scopeId == DefaultAssets::emptyAttachmentId()) {
-        scopeId = getBuiltInAttachmentId(gun, AttachmentType::SCOPE);
-        builtin = true;
-    }
-    if (scopeId && !DefaultAssets::isEmptyAttachmentId(*scopeId)) {
-        CompoundTag const* attachmentTag = getAttachmentTag(gun, AttachmentType::SCOPE);
+    auto const* saved = savedAttachment(gun, AttachmentType::SCOPE);
+    auto const* attachmentTag = attachmentTagOf(saved);
+    auto scopeId = nbt::AttachmentItemDataAccessor::getAttachmentIdFromTag(attachmentTag);
+    bool const builtin = DefaultAssets::isEmptyAttachmentId(scopeId);
+    if (builtin) scopeId = getBuiltInAttachmentId(gun, AttachmentType::SCOPE).value_or(ResourceLocation{});
+    if (!DefaultAssets::isEmptyAttachmentId(scopeId)) {
         int const zoomNumber = builtin ? 0 : nbt::AttachmentItemDataAccessor::getZoomNumberFromTag(attachmentTag);
         std::optional<std::vector<float>> const* zooms = nullptr;
-        // TimelessAPI.getClientAttachmentVariantIndex(installed scope stack): a stored variant that applies to it.
+        // Java resolves a variant from the reconstructed stack. Check its saved item fields here without creating a stack.
         if (!builtin && attachmentTag && attachmentTag->contains(::tacz::gun::variant::StoreKey, Tag::String)) {
-            auto const variantId = pack::ResourceId::parse(
-                static_cast<std::string const&>((*attachmentTag)[::tacz::gun::variant::StoreKey]));
-            auto const installedId = nbt::AttachmentItemDataAccessor::getAttachmentIdFromTag(attachmentTag);
+            auto const name = savedItemName(*saved);
+            auto const hasScopeStack = savedItemCount(*saved) > 0 && !name.empty() && name != "minecraft:air"
+                && (!name.starts_with("tacz:") || name == pack::itemType(pack::ItemKind::Attachment));
+            auto const variantId = hasScopeStack ? pack::ResourceId::parse(
+                static_cast<std::string const&>((*attachmentTag)[::tacz::gun::variant::StoreKey])) : std::nullopt;
             auto const* variant = variantId ? packs->variant(*variantId) : nullptr;
             auto rule = variantId ? packs->variantRules().find(variantId->toString()) : packs->variantRules().end();
             if (variant && rule != packs->variantRules().end() && variant->index.display
-                && ::tacz::gun::variant::appliesTo(rule->second, installedId.toString(), packs->ruleTags())) {
+                && ::tacz::gun::variant::appliesTo(rule->second, scopeId.toString(), packs->ruleTags())) {
                 if (auto const* display = packs->variantDisplay(*variant->index.display); display && display->zoom)
                     zooms = &display->zoom;
             }
         }
         if (!zooms) {
-            auto const* entry = packs->attachment(toPackId(*scopeId));
+            auto const* entry = packs->attachment(toPackId(scopeId));
             auto const* display = entry && entry->index.display ? packs->attachmentDisplay(*entry->index.display) : nullptr;
             if (display && display->zoom) zooms = &display->zoom;
         }
@@ -369,13 +387,7 @@ float IGun::getAimingZoom(ItemStackBase const& gun) {
 }
 
 CompoundTag const* IGun::getAttachmentTag(ItemStackBase const& gun, AttachmentType type) {
-    if (!allowAttachmentType(gun, type) || !gun.mUserData) return nullptr;
-    auto const key = attachmentKey(type);
-    auto const& root = *gun.mUserData;
-    if (!root.contains(key, Tag::Compound)) return nullptr;
-    auto const& stack = root[key].get<CompoundTag>();
-    if (!stack.contains("tag", Tag::Compound)) return nullptr;
-    return &stack["tag"].get<CompoundTag>();
+    return attachmentTagOf(savedAttachment(gun, type));
 }
 
 CompoundTag* IGun::getAttachmentTag(ItemStackBase& gun, AttachmentType type) {
@@ -385,20 +397,15 @@ CompoundTag* IGun::getAttachmentTag(ItemStackBase& gun, AttachmentType type) {
 // ItemStack.of(Attachment<TYPE>): rebuilt from the saved name, count and tag (ItemStack::fromTag asserts on
 // a remote client).
 ItemStack IGun::getAttachment(ItemStackBase const& gun, AttachmentType type) {
-    if (!allowAttachmentType(gun, type) || !gun.mUserData) return {};
-    auto const key = attachmentKey(type);
-    auto const& root = *gun.mUserData;
-    if (!root.contains(key, Tag::Compound)) return {};
-    auto const& saved = root[key].get<CompoundTag>();
-    std::string name;
-    if (saved.contains("Name", Tag::String)) name = static_cast<std::string const&>(saved["Name"]);
-    else if (saved.contains("id", Tag::String)) name = static_cast<std::string const&>(saved["id"]);
-    int const count = saved.contains("Count", Tag::Byte) ? static_cast<int>(static_cast<schar>(saved["Count"])) : 0;
+    auto const* saved = savedAttachment(gun, type);
+    if (!saved) return {};
+    auto const name = savedItemName(*saved);
+    int const count = savedItemCount(*saved);
     if (name.empty() || name == "minecraft:air" || count <= 0) return {};
     ItemStack stack;
     stack.reinit(name, count, 0);
     if (stack.isNull()) return {};
-    if (saved.contains("tag", Tag::Compound)) stack.setUserData(saved["tag"].get<CompoundTag>().clone());
+    if (saved->contains("tag", Tag::Compound)) stack.setUserData((*saved)["tag"].get<CompoundTag>().clone());
     return stack;
 }
 
@@ -653,14 +660,12 @@ void IAttachment::setSkinId(ItemStackBase& attachmentStack, ResourceLocation con
 }
 
 int IAttachment::getZoomNumber(ItemStackBase const& attachmentStack) {
-    auto const& tag = attachmentStack.mUserData;
-    if (!tag || !tag->contains(nbt::AttachmentItemDataAccessor::ZOOM_NUMBER_TAG, Tag::Int)) return 0;
-    return static_cast<int>((*tag)[nbt::AttachmentItemDataAccessor::ZOOM_NUMBER_TAG]);
+    return nbt::AttachmentItemDataAccessor::getZoomNumberFromTag(attachmentStack.mUserData.get());
 }
 
 void IAttachment::setZoomNumber(ItemStackBase& attachmentStack, int zoomNumber) {
     if (attachmentStack.isNull()) return;
-    ensureTag(attachmentStack)[nbt::AttachmentItemDataAccessor::ZOOM_NUMBER_TAG] = std::max(0, zoomNumber);
+    nbt::AttachmentItemDataAccessor::setZoomNumberToTag(ensureTag(attachmentStack), zoomNumber);
 }
 
 AttachmentType IAttachment::getType(ItemStackBase const& attachmentStack) {
@@ -697,7 +702,9 @@ bool nbt::AttachmentItemDataAccessor::isAttachmentLike(CompoundTag const& tag) {
 
 ResourceLocation nbt::AttachmentItemDataAccessor::getAttachmentIdFromTag(CompoundTag const* nbt) {
     if (!nbt || !isAttachmentLike(*nbt)) return DefaultAssets::emptyAttachmentId();
-    auto id = ResourceLocation::parse(static_cast<std::string const&>((*nbt)[ATTACHMENT_ID_TAG]));
+    auto const& raw = static_cast<std::string const&>((*nbt)[ATTACHMENT_ID_TAG]);
+    auto const normalized = ::tacz::gun::parseAttachmentId(raw);
+    auto id = normalized ? ResourceLocation::parse(*normalized) : std::nullopt;
     return id ? *id : DefaultAssets::emptyAttachmentId();
 }
 
@@ -751,8 +758,9 @@ bool IAmmoBox::isAmmoBoxOfGun(ItemStackBase const& gun, ItemStackBase const& amm
 }
 
 int IAmmoBox::getAmmoLevel(ItemStackBase const& ammoBox) {
-    auto s = tacz::nbt::readAmmoBox(ammoBox);
-    return s ? s->level : 0;
+    auto const& tag = ammoBox.mUserData;
+    if (!isAmmoBox(ammoBox) || !tag || !tag->contains(nbt::AmmoBoxItemDataAccessor::LEVEL_TAG, Tag::Int)) return 0;
+    return static_cast<int>((*tag)[nbt::AmmoBoxItemDataAccessor::LEVEL_TAG]);
 }
 
 void IAmmoBox::setAmmoLevel(ItemStackBase& ammoBox, int ammoLevel) {

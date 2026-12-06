@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 #include <ostream>
 
+#include "nbt/GunItem.h"
 #include "tacz/api/DefaultAssets.h"
 #include "tacz/api/LogicalSide.h"
 #include "tacz/api/Macro.h"
@@ -95,12 +96,21 @@ TEST_CASE("Public API ReloadState matches Java semantics") {
     CHECK(tacFinish.isReloadingTactical());
     CHECK(tacFinish.isReloadFinishing());
     CHECK(tacFinish.getCountDown() == 350);
+
+    using State = ReloadState::StateType;
+    ReloadState idleWithStoredCountDown(State::NOT_RELOADING, 1200);
+    CHECK(idleWithStoredCountDown.getCountDown() == idle.getCountDown());
+    CHECK(idleWithStoredCountDown != idle);
+    CHECK(idleWithStoredCountDown == ReloadState(State::NOT_RELOADING, 1200));
+    CHECK(idleWithStoredCountDown != emptyFeed);
 }
 
 TEST_CASE("Public API FireMode and AttachmentType conversions") {
     using namespace tacz::api::item;
 
     CHECK(fireModeFromName("AUTO") == FireMode::AUTO);
+    CHECK(fireModeFromName("auto") == FireMode::AUTO);
+    CHECK(fireModeFromName("AuTo") == FireMode::AUTO);
     CHECK(fireModeFromName("semi") == FireMode::SEMI);
     CHECK(fireModeFromName("BURST") == FireMode::BURST);
     CHECK(fireModeFromName("nope") == FireMode::UNKNOWN);
@@ -111,6 +121,20 @@ TEST_CASE("Public API FireMode and AttachmentType conversions") {
     CHECK(attachmentTypeFromName("invalid") == AttachmentType::NONE);
     CHECK(attachmentTypeToName(AttachmentType::MUZZLE) == "muzzle");
     CHECK(attachment::attachmentTypeToTagSuffix(AttachmentType::GRIP) == "GRIP");
+}
+
+TEST_CASE("GunFireMode NBT parser accepts ASCII casing") {
+    using tacz::nbt::parseFireModeName;
+    using tacz::pack::FireMode;
+
+    CHECK(parseFireModeName("AUTO") == FireMode::Auto);
+    CHECK(parseFireModeName("auto") == FireMode::Auto);
+    CHECK(parseFireModeName("AuTo") == FireMode::Auto);
+    CHECK(parseFireModeName("sEmI") == FireMode::Semi);
+    CHECK(parseFireModeName("bUrSt") == FireMode::Burst);
+    CHECK_FALSE(parseFireModeName("Unknown").has_value());
+    CHECK_FALSE(parseFireModeName("").has_value());
+    CHECK_FALSE(parseFireModeName("auto ").has_value());
 }
 
 TEST_CASE("Public API NBT tag constants and IGunOperator null handle") {

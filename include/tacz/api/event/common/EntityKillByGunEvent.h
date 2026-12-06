@@ -60,7 +60,7 @@ public:
     [[nodiscard]] ResourceLocation const& getGunId() const noexcept { return mGunId; }
     /// 开火枪械的显示（display）id，取自子弹本身；解析失败时为默认枪械显示 id。
     [[nodiscard]] ResourceLocation const& getGunDisplayId() const noexcept { return mGunDisplayId; }
-    /// 这一击的最终伤害：已按爆头乘过倍率（仅爆头时乘）并钳到不小于 0，即实际造成的普通 + 穿甲伤害之和。
+    /// 这一击的直击总值：已按爆头乘过倍率（仅爆头时乘）并钳到不小于 0，即传给普通和穿甲两段伤害处理的伤害之和（护甲/抗性减免前）。
     [[nodiscard]] float                   getBaseDamage() const noexcept { return mBaseDamage; }
     /// 是否爆头（`Pre` 结算后的值）。
     [[nodiscard]] bool                    isHeadShot() const noexcept { return mIsHeadShot; }

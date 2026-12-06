@@ -34,8 +34,8 @@ public:
     /// 与枪包里该枪的 `ammo`。不是子弹盒、无 ID、枪包未加载或枪未注册时为 false。
     TACZ_NDAPI static bool isAmmoBoxOfGun(ItemStackBase const& gun, ItemStackBase const& ammoBox);
 
-    /// 获取子弹盒的等级（NBT `Level`），从 0 开始，没有时为 0。
-    /// 与 Java 不同：读取时钳到 0..2（铁 / 金 / 钻石），Java 原样返回。
+    /// 原样读取子弹盒的整数标签 `Level`，缺失时或传入非子弹盒时返回 0。
+    /// 游戏按 0..2（铁 / 金 / 钻石）三档计算容量和外观。
     TACZ_NDAPI static int  getAmmoLevel(ItemStackBase const& ammoBox);
     /// 设置子弹盒的等级（写入 `Level`），负数钳为 0，不钳上限。不是子弹盒时不做任何事。
     TACZ_API static void   setAmmoLevel(ItemStackBase& ammoBox, int ammoLevel);

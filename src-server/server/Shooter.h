@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "gun/ChargeRules.h"
 #include "gun/SyncedShooterData.h"
 #include "tacz/api/entity/ShootResult.h"
 
@@ -32,6 +33,9 @@ void setShootCooldownCheck(bool enabled, bool persist = true);
 bool shootCooldownCheck();
 // Thread-safe read-only snapshot of an actor's synchronized shooter state (for IGunOperator).
 std::optional<gun::sync::Snapshot> syncedSnapshot(Actor const& actor);
+
+std::optional<gun::ChargeState> chargeStateForApiTest(Player const& player);
+bool failReloadTickForApiTest(Player& player);
 
 // Server-side operator actions for tacz::api::entity::IGunOperator.
 // AttachmentPropertyManager.postChangeEvent after a successful refit change (server cache).

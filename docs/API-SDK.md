@@ -197,7 +197,7 @@ bus.emplaceListener<tacz::api::event::common::EntityHurtByGunEvent::Pre>(
 - `event/common/GunFirePostEvent.h`（每发子弹发射后触发）
 - `event/common/AttachmentPropertyEvent.h`（不可取消，配件属性缓存求值后、枪械脚本修改前触发，可直接改 `getCacheProperty()`）
 - `event/common/GunReloadEvent.h`（可取消，开始换弹时触发）
-- `event/common/GunFinishReloadEvent.h`（换弹完成时触发）
+- `event/common/GunFinishReloadEvent.h`（换弹 tick 正常结束时触发，包括脚本处理中断后的收尾。换弹 tick 报错时结束换弹、保留已写入的弹药，不发布或转发此事件）
 - `event/common/GunFireSelectEvent.h`（可取消，切换开火模式前触发）
 - `event/common/GunDrawEvent.h`（切枪时触发，含前后物品）
 - `event/common/GunMeleeEvent.h`（可取消，枪械近战时触发）
@@ -211,7 +211,8 @@ bus.emplaceListener<tacz::api::event::common::EntityHurtByGunEvent::Pre>(
 事件的 `getLogicalSide()` 与 Java 相同：
 - `SERVER`：服务端逻辑发布。
 - `CLIENT`（客户端 Mod 才会收到）有两个来源：
-  - 本地玩家的预测：按键或 `IClientPlayerGunOperator` 触发 Shoot / Fire / FirePost / Reload / FireSelect / Draw / Melee。可取消的事件被取消后，本地动作也取消（`shoot()` 返回 `FORGE_EVENT_CANCEL`；`GunFireEvent` 取消只跳过该发的本地后坐、动画和音效）。
+  - 本地玩家的预测：按键或 `IClientPlayerGunOperator` 触发 Shoot / Fire / FirePost / Reload / FireSelect / Melee。取消 `GunShootEvent` 时 `shoot()` 返回 `FORGE_EVENT_CANCEL`。取消 `GunFireEvent` 只跳过该发的本地后坐、动画、音效、枪口效果和 `GunFirePostEvent`，后续各发照常判定。
+  - 本地 `GunDrawEvent` 由选中项变化、主副手互换或 `IClientPlayerGunOperator::draw()` 触发，在发送切枪包之后、刷新配件属性缓存之前发布，携带上次记录的主手物品和当前主手物品。同一次切换只发布一次。
   - 服务端转发：服务端事件未被取消时，把 Shoot / Fire / FirePost / Reload / FinishReload / FireSelect / Draw / Melee 转发给附近的其他玩家（FinishReload 也发给自己），把 `EntityHurtByGunEvent::Post` / `EntityKillByGunEvent` 发给同维度所有玩家，客户端以 `CLIENT` 重新发布。转发来的事件取消无效，`Post`/`Kill` 的 DamageSource 为空，与 Java 一致。
 
 ---
@@ -232,7 +233,7 @@ if (res == tacz::api::entity::ShootResult::NO_AMMO) {
 }
 ```
 
-- `shoot(pitch, yaw[, timestamp])`：子弹按传入的 pitch/yaw（度）发射，替代玩家视角；省略时间戳时取该射手时钟下的当前时间（同 Java `nowMillis - baseTimestamp`）。
+- `shoot(pitch, yaw[, timestamp])`：子弹按传入的 pitch/yaw（度）发射，替代玩家视角；省略时间戳时取该射手时钟下的当前时间（同 Java `nowMillis - baseTimestamp`）。两个重载均跳过蓄力许可检查，枪械脚本读取的本发蓄力为 0，且不消耗玩家当前的蓄力进度或许可。
 - `crawl(isCrawl)`：同 Java `LivingEntityCrawl`，满足趴下条件时立即趴下，之后每 tick 照常复查。
 - `nextBulletIsTracer(interval)`：与子弹共用同一个按实体计数的 `shootCount`，每次调用都计数；`interval` 为 -1 时始终返回 false。
 - `GunShootEvent` 在弹药/过热/拉栓检查及闭膛上膛之后发布；`GunFireEvent` 在每发扣弹之前发布，取消只跳过这一发、不扣弹，连发继续（同 Java）。
@@ -240,8 +241,9 @@ if (res == tacz::api::entity::ShootResult::NO_AMMO) {
 - `aim(true)` 在枪包设置 `force_aim_exit_on_reload/bolt` 且正在换弹/拉栓时无效；`aim(false)` 不清零进度，由 tick 渐出。
 - `fireSelect()` 不再被拔枪/换弹拦截，由事件决定；`consumesAmmoOrNot()` 计入创造模式消耗弹药配置；`getProcessedSprintStatus` 在换弹收尾阶段允许冲刺。
 - 创造模式下弹匣已满也可以换弹（API 与 R 键均如此，同 Java）。
-- `shoot` 返回值与 Java `LivingEntityShoot` 一致（`IS_BOLTING`、`OVERHEATED`、`FORGE_EVENT_CANCEL` 等）；玩家已死亡或蓄力不足时为 `UNKNOWN_FAIL`。
+- `shoot` 返回值与 Java `LivingEntityShoot` 一致（`IS_BOLTING`、`OVERHEATED`、`FORGE_EVENT_CANCEL` 等）；非玩家实体、角度不是有限数、玩家已死亡或为旁观者时为 `UNKNOWN_FAIL`。
 - `unloadAmmo()` / `melee()`：与 Java 一样直接在服务端执行，不经过客户端请求的防重放序号，也不回发结果包。
+- `ReloadState::operator==` 比较换弹阶段和保存的原始倒计时。`NOT_RELOADING` 的 `getCountDown()` 始终返回 `-1`。
 - 事件监听器中可以同步回调 `IGunOperator`（例如在 `GunShootEvent` 里调用 `reload()`），不会死锁；命中事件中开火产生的子弹从下一 tick 开始运动。
 
 ### 5.2 客户端操作器 `IClientPlayerGunOperator`
@@ -263,29 +265,33 @@ cli.inspect();
 
 ### 5.3 物品构造器（`include/tacz/api/item/builder/`）
 
-- `GunItemBuilder`（`create().setId(...).setAmmoCount(...).setFireMode(...).setAmmoInBarrel(...).putAttachment(...).build()` / `forceBuild()`）；`build()` 未设置开火模式时使用该枪的第一个开火模式（基岩版 NBT 不保存 `UNKNOWN`）。
-  - 配件写入 `Attachment<TYPE>`（如 `AttachmentSCOPE`），只安装该枪允许的配件；同类型已指定真实配件时跳过虚拟配件。
+- `GunItemBuilder`（`create().setId(...).setAmmoCount(...).setFireMode(...).setAmmoInBarrel(...).putAttachment(...).build()` / `forceBuild()`）。已注册枪的 `build()` 在模式为 `UNKNOWN` 时采用枪包首个模式（如果有）。`forceBuild()` 和 `IGun::setFireMode()` 可以写入 `UNKNOWN`。
+  - 指定的配件写入 `Attachment<TYPE>`（如 `AttachmentSCOPE`），只安装该枪允许的配件。同类型已指定真实配件时跳过虚拟配件。`build()` 还为空槽补上枪包配置的默认配件，与创造栏和新给予的枪一致。
+  - `setHeatData(true)` 在 `build()` 和 `forceBuild()` 中都写入 `HeatAmount`，修正 Java 1.2.0 的 `build()` 遗漏热量标签的问题。
 - `AmmoItemBuilder`、`AttachmentItemBuilder`、`AmmoBoxItemBuilder`、`BlockItemBuilder`
+- `IAmmoBox::getAmmoLevel` 原样读取整数 `Level`，缺失时返回 0。setter 仍把负数写为 0。游戏的容量和外观按 0..2 三档处理。
 - NBT 键名与 Java 一致：`DummyAmmo`、`MaxDummyAmmo`、`HeatAmount`（`GUN_OVERHEAT_TAG`）、`OverHeated`（`GUN_OVERHEAT_LOCK_TAG`）、`GunLevelExp`；旧名 `GUN_DUMMY_AMMO_AMOUNT` 等保留为别名。
 - `IGun::getBuiltInAttachmentId` 返回枪包内置配件的 `display` 配件，没有时为空。
 - `IGun::getRPM` 同 Java：只看枪本身与开火模式（不计配件），有热量数据时乘以截断为整数的热量系数，找不到枪时返回 300；`hasHeatData` 看 NBT 是否有 `HeatAmount`；`reduceCurrentAmmoCount` 对背包供弹枪不扣弹。
 - `IGun` 其余与 Java 一致的接口：
   - `addDummyAmmoAmount` / `hasMaxDummyAmmo`；激光颜色 `hasCustomLaserColor` / `getLaserColor`（默认 `0xFF0000`）/ `setLaserColor`；热量系数 `lerpRPM` / `lerpInaccuracy`（无热量数据为 1）。
   - 等级经验 `getLevel` / `getExp` / `getMaxLevel` / `getExpToNextLevel` / `getExpCurrentLevel`：Java 1.2.0 还没有等级系统，等级曲线全为 0，只有 `GunLevelExp` 标签是真实值。
-  - 配件：`getAttachment` / `getBuiltinAttachment`（返回新的 `ItemStack`，请在游戏线程调用）、`getAttachmentTag`、`installAttachment`（通过 `allowAttachment` 才写入整个配件物品；与 Java 相同，不从背包拿走、不退回旧配件、不刷新配件缓存）、`unloadAttachment`（写入空物品）。`AttachmentItemDataAccessor` 新增 `isAttachmentLike` / `getAttachmentIdFromTag` / `getZoomNumberFromTag` / `setZoomNumberToTag`。
-  - `getAimingZoom`：已装瞄具按其 `ZoomNumber` 取倍率（有变体时优先变体的倍率）；内置瞄具与 Java 相同固定取第 0 档；没有瞄具时为枪显示的 `iron_zoom`。
+  - `getAttachment` / `getBuiltinAttachment` 返回新的 `ItemStack`，请在游戏线程调用。`getAttachmentTag` 检查槽位许可和两层复合标签。`getAttachmentId` 读取 `Attachment<TYPE>.tag.AttachmentId`，只要槽位允许且 ID 有效，外层 `Count` 和 `id` 可以缺失。
+  - `installAttachment` 在通过 `allowAttachment` 后写入整个配件物品。与 Java 相同，不从背包拿走、不退回旧配件、不刷新配件缓存。`unloadAttachment` 写入空物品。`AttachmentItemDataAccessor` 提供 `isAttachmentLike` / `getAttachmentIdFromTag` / `getZoomNumberFromTag` / `setZoomNumberToTag`。
+  - `IAttachment::setZoomNumber` 和 `getZoomNumber` 原样读写整数，包括负数。`IGun::getAimingZoom` 按瞄具标签取倍率，完整配件物品存档的适用变体优先。计算下标时先将负数视为 0，再按列表长度取模。内置瞄具用第 0 档，没有瞄具时用枪显示的 `iron_zoom`。
   - `hasInventoryAmmo(shooter, gun, needCheckAmmo)`：同 Java，非背包供弹枪返回 false。
   - `dropAllAmmo(player, gun)`（Java 在更换/拆下扩容弹匣时调用）：虚拟备弹枪退回虚拟备弹，创造模式补满，生存模式先回填背包里同种弹药的非创造弹药盒，剩下的按堆叠上限给弹药物品。**与 Java 不同**：全部子弹都会退回（Java 弹量超过约两组时会少退）。只在服务端生效，`gun` 原地修改，需要自己写回背包。
   - `modifyProperty<T>(gun, shooter, [luaMethodName,] id, original)`：先做默认修改（扩容弹匣带 `#tacz:intrinsic/slug` 时 `bullet_amount` 为 1），再调用枪脚本的 `modify_property`（或指定函数）`(api, id, value)`，返回值按 LuaJ 规则转成 `T`（`nil` 变 0 / false）。`T` 为 `bool` / `int` / `int64_t` / `float` / `double`。脚本只对服务端玩家射手运行；脚本出错时返回默认修改后的值。
 - 退弹（R 键、Lua `unloadAmmo`、`dropAllAmmo`）与 Java 1.2.0 一样，先回填背包里同种弹药的非创造弹药盒，装不下的再给弹药物品。
-- `DefaultAssets`：默认配件/配件皮肤改为 `tacz:sight_sro_dot` / `tacz:sight_sro_dot_blue`（与 Java 一致，**旧值为 `tacz:empty`**），新增 `emptyAttachmentSkinId`；`GunTabType` 新增 `DMR`；`fireModeFromName` 大小写不敏感。
+- `DefaultAssets`：默认配件/配件皮肤改为 `tacz:sight_sro_dot` / `tacz:sight_sro_dot_blue`（与 Java 一致，**旧值为 `tacz:empty`**），新增 `emptyAttachmentSkinId`；`GunTabType` 新增 `DMR`。
+- `fireModeFromName`、`IGun::getFireMode`、游戏和物品提示均忽略开火模式名的 ASCII 大小写。写入 `GunFireMode` 时使用大写。
 - `AmmoItemBuilder` / `AttachmentItemBuilder` / `BlockItemBuilder` 不设 id 时默认 `tacz:762x39` / `tacz:sight_sro_dot` / `tacz:gun_smith_table`。
 
 ### 5.4 `KnockBackModifier`、`ITargetEntity` 与 `ResourceManager`
 
 - `entity/KnockBackModifier.h`：覆盖单个实体受到子弹击中时的击退强度（`setKnockBackStrength` / `resetKnockBackStrength`）。与 Java 一致，子弹命中生物时会先设为该子弹的击退值，结算后重置，因此外部设置的值只在本次伤害结算期间有效。
 - `entity/ITargetEntity.h`：通过 `TargetEntityRegistry::registerHandler(actorTypeId, handler)` 响应自定义/非生物目标实体受击。
-- `resource/ResourceManager.h`：附属模组通过 `registerExportResource(modName, folderPath)` 注册额外枪包目录，在启动与 `/tacz reload` 时自动加载。
+- `resource/ResourceManager.h` 支持附属模组在自己的 `load()` 中调用 `registerExportResource(modName, folderPath)`，让额外枪包在游戏启动时可用。路径可指向含 `gunpack.meta.json` 的枪包根目录，也可指向直接包含枪包目录或 ZIP 的父目录。每次加载先扫描默认 `gunpacks/`，再按注册顺序扫描外部目录，父目录内沿用文件系统枚举顺序。同名资源沿用现有的直接查找与枚举规则，分别取最前和最后的来源。`registerExtraGunPack` 仍可用于注册。启动之后注册的目录会在下一次枪包重载时生效。`ResourceManager::reload()` 在调用线程同步重建并发布合并后的注册表。
 - `item/IGun.h`：`allowAttachment` 已对齐原生标签（`#tag`）与槽位转接座规则，并新增 `getMaxAmmoCount(gun)` 查询计入扩容弹匣后的实际弹匣容量。
 
 ---
@@ -328,7 +334,7 @@ tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose"
 - `ThirdPersonManager` 与 Java 一致只内置 `"default"` 和 `"minigun"`；`"default"` 不能被覆盖或注销，未注册的名字（包括枪包默认的 `"empty"`）回落到 `"default"`。注册的自定义姿态会自动被枪包 `third_person_animation` 驱动。姿态只写手臂的 x/y 旋转，保留原版 z 摆动；睡觉、攀爬、游泳、鞘翅滑翔时不应用；瞄准进度 `<= 0` 时调用 `animateGunHold`。
   - `ThirdPersonPoseContext::bodyDeg` 对应 Java 的 `body` ModelPart：传入当前躯干旋转，姿态可以改写它（内置 `"minigun"` 与 Java 一样设为 `head.yRot + 0.8`）。所有旋转都和 Java 一样相对模型根，而不是相对父骨骼：躯干转动时 TaCZ 会从手臂上扣掉这部分（基岩版里手臂挂在躯干下），头保持原版朝向。腿、披风、背上的枪不跟着躯干转，与 Java 一致；鞘翅在基岩版里会跟着转。
 - `GltfInterpolation` 序号与 Java 相同：`STEP=0`、`LINEAR=1`、`SPLINE=2`（`CUBICSPLINE` 是 `SPLINE` 的别名）。
-- `KeepingItemRenderer`：管理客户端切枪过渡期的手持物品保持状态。`keep` 在已有未过期的保持时被忽略；`getCurrentGunId()` 在保持期间返回保持的枪，否则返回收枪动画中的枪或主手枪。
+- `KeepingItemRenderer`：`keep` 只记录供 API 查询的枪械保持状态，已有未过期的记录时忽略新调用。Java 的 `keep` 会写入原版手部渲染器。基岩版暂不支持通过此 API 保持画面，`keep` 不影响 TaCZ 的渲染。`getCurrentGunId()` 优先返回记录的枪，其次是收枪动画中的枪或主手枪。
 
 ### 6.3 客户端渲染事件（`include/tacz/api/event/client/`）
 
@@ -344,7 +350,7 @@ tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose"
 - `AnimationListener.h`：定义 `ChannelType`、`PlayType`、`AnimationListener`、`AnimationListenerSupplier`、`BonePose`、`TrackStatus`。
 - `AnimationController.h`：
   - `Animations::createControllerFromJson(json, listeners, onSound)`：从 Bedrock/TaCZ 动画 JSON 创建独立多轨 `AnimationController`，支持轨道行管理、混合、进度跳转与姿态求值。JSON 无效或缺少 `animations` 时返回空指针。
-  - 与 Java 一样，控制器用自己的单调时钟：`runAnimation` / `resumeAnimation` 从调用时刻开始计时，`update()` 把所有轨道推进到当前时刻；`updateSoundOnly()` 只推进并播放声音、不通知监听器。
+  - 与 Java 一样，`runAnimation` / `resumeAnimation` 使用控制器自己的单调时钟，从调用时刻开始计时。未绑定轨道数组时，`update()` 按编号升序推进所有轨道，包含未分配到轨道行的轨道。绑定时只按该数组的顺序推进其中的轨道。`updateSoundOnly()` 始终按编号升序推进所有轨道，只触发声音回调。
   - `listeners`（`AnimationListenerSupplier`）的用法同 Java：每次 `runAnimation` 都为该动画的每个通道向它要一个监听器（类型不符的会被忽略）；`update()` 时每条轨道单独推送一次，带上该轨道的混合标记。旋转值是欧拉角（弧度），轨道过渡期间是四元数 `[x, y, z, w]`，与 Java 相同。`update()` 另外返回合成后的姿态（TaCZ 扩展）。
   - 非法参数（不存在的轨道行/轨道、非有限数值）会被忽略，不会抛异常。
   - 动画时长与 Java 一样计入骨骼、声音和 `particle_effects` 关键帧的最晚时间（TaCZ 基岩版暂不播放动画粒子）。

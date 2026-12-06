@@ -31,11 +31,10 @@ public:
     /// 与 Java 不同：没有"传 null 删除标签"的用法，总是写入。
     TACZ_API static void setSkinId(ItemStackBase& attachmentStack, ResourceLocation const& skinId);
 
-    /// 获取瞄具配件当前缩放倍率的下标（NBT `ZoomNumber`），仅瞄具配件有意义；没有时为 0。
-    /// 实际倍率是对倍率列表长度取模后的那一项（见 `IGun::getAimingZoom`）。
+    /// 原样读取瞄具配件的缩放倍率下标（NBT 整数标签 `ZoomNumber`），没有时为 0。
+    /// 计算实际倍率时将负数视为 0，再按倍率列表长度取模（见 `IGun::getAimingZoom`）。
     TACZ_NDAPI static int  getZoomNumber(ItemStackBase const& attachmentStack);
-    /// 设置瞄具配件的缩放倍率下标（写入 `ZoomNumber`）。空物品不做任何事。
-    /// 与 Java 不同：负数钳为 0（Java 原样写入；需要原样写入可用 `AttachmentItemDataAccessor::setZoomNumberToTag`）。
+    /// 原样写入瞄具配件的缩放倍率下标 `ZoomNumber`，包括负数。空物品不做任何事。
     TACZ_API static void   setZoomNumber(ItemStackBase& attachmentStack, int zoomNumber);
 
     /// 配件类型：按配件 ID 在枪包里查到的配件 index 的 `type`。不是配件、枪包未加载或 ID 未注册时为 `AttachmentType::NONE`。

@@ -76,10 +76,9 @@ public:
     /// 同静态版本 `isReloadFinishing(StateType)`，判断本对象的状态。
     [[nodiscard]] constexpr bool isReloadFinishing() const noexcept { return isReloadFinishing(mStateType); }
 
-    /// 状态类型相同且 `getCountDown()` 相同时相等。
-    /// 与 Java 不同：Java 的 `equals` 比较内部原始倒计时；这里比较 `getCountDown()`，因此两个 `NOT_RELOADING` 状态总是相等。
+    /// 比较换弹阶段和保存的原始倒计时，包含 `NOT_RELOADING` 状态下保存的倒计时（同 Java）。
     constexpr bool operator==(ReloadState const& other) const noexcept {
-        return mStateType == other.mStateType && getCountDown() == other.getCountDown();
+        return mStateType == other.mStateType && mCountDown == other.mCountDown;
     }
 
 private:

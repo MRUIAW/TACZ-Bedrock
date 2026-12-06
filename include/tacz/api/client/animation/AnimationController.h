@@ -20,7 +20,7 @@ namespace tacz::api::client::animation {
 /// 以稳定 ABI 封装了 TaCZ 的多轨骨骼动画控制器，同时承担 Java `DiscreteTrackArray` 的轨道行管理。
 ///
 /// 时间：与 Java 一样使用控制器自己的单调时钟（Java 是 `System.nanoTime` 纳秒，这里内部用 `steady_clock`，以秒计）：
-/// `runAnimation` 和 `resumeAnimation` 从调用的“此刻”开始计时，`update()` 把所有轨道推进到“此刻”。
+/// `runAnimation` 和 `resumeAnimation` 从调用的“此刻”开始计时，`update()` 把参与更新的轨道推进到“此刻”。
 /// 对外所有时间参数 / 进度的单位都是秒。
 ///
 /// 线程：控制器本身不加锁（与 Java 的 `synchronized` 不同），同一个实例的所有方法都必须在同一线程调用，
@@ -69,7 +69,7 @@ public:
     TACZ_API int               getAsSingletonTrack(int line);
 
     /// 对应 Java `AnimationController.setUpdatingTrackArray`：设置后，`update()` 严格按该数组的顺序
-    /// （逐行、行内按分配顺序）只推进其中的轨道，而不是内置的轨道行；传 nullptr 恢复使用内置轨道行。
+    /// （逐行、行内按分配顺序）只推进其中的轨道。传 nullptr 恢复按编号升序推进所有轨道。
     /// 数组必须比绑定关系活得久。通常由 `AnimationStateContext` 绑定状态机时自动调用，不需要手动设置。
     TACZ_API void                                   setUpdatingTrackArray(DiscreteTrackArray const* array);
     /// 当前绑定的轨道数组；未绑定时为 nullptr。
@@ -81,7 +81,7 @@ public:
     /// 合成姿态时累加而不是覆盖）。动画开始时会向 `AnimationListenerSupplier` 为它的每个通道要监听器。
     /// 与 Java 一样可以使用任意 >= 0 的轨道编号，控制器按需扩充轨道列表；但与 Java 不同，编号必须小于 4096，否则忽略。
     /// 动画名不存在时什么都不播放（与 Java 一样静默忽略），但混合标记仍会被设置；过渡时长非有限时忽略。
-    /// 注意：不在任何轨道行（也不在绑定的轨道数组）中的轨道不会被 `update()` 推进，见 `update()`。
+    /// 未绑定轨道数组时，`update()` 也会推进未分配到任何轨道行的轨道。
     TACZ_API void runAnimation(
         std::string const& animationName,
         int                track,
@@ -113,10 +113,10 @@ public:
     /// 这就是 Java `AnimationStateContext.findIdleTrack` 对 `AnimationController.getAnimation(track)` 所做的判断
     /// （看的是轨道当前的动画，不是过渡目标）。
     [[nodiscard]] TACZ_API bool isTrackIdle(int track, bool interruptHolding) const;
-    /// 对应 Java `AnimationController.update`：把轨道推进到此刻，逐行（行内按分配顺序）更新；绑定了轨道数组时按数组顺序。
+    /// 对应 Java `AnimationController.update`：未绑定轨道数组时，按编号升序把所有轨道推进到此刻；
+    /// 绑定了轨道数组时，只按该数组的顺序推进其中的轨道（逐行、行内按分配顺序）。
     /// 每条轨道把自己的值单独推送给 `AnimationListener`（旋转为欧拉角弧度，轨道过渡期间为四元数 [x, y, z, w]，
     /// 与 Java 相同），并对声音关键帧调用 `SoundCallback`。另外返回所有轨道合成后的姿态（TaCZ 扩展）。
-    /// 与 Java 不同：未绑定轨道数组时只推进内置轨道行里的轨道，不会像 Java 那样按编号从低到高推进所有轨道。
     /// 应在客户端渲染线程每帧调用一次。
     TACZ_API std::vector<BonePoseEntry> update();
     /// 对应 Java `AnimationController.updateSoundOnly`：按轨道编号顺序推进所有轨道（与 Java 一样忽略绑定的轨道数组），

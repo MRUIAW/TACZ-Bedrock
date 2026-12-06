@@ -20,7 +20,7 @@ enum class FireMode : uint8_t {
     BURST   = 3,
 };
 
-/// 对应 `FireMode.fromName`：按名字解析开火模式，忽略大小写（等价于 Java 的 `toUpperCase(Locale.ENGLISH)` 后比较）。
+/// 对应 `FireMode.fromName`，ASCII 开火模式名的比较忽略大小写。
 /// 只识别 `AUTO` / `SEMI` / `BURST`，其余（包括 `"UNKNOWN"` 和空串）都返回 `FireMode::UNKNOWN`。
 [[nodiscard]] inline constexpr FireMode fireModeFromName(std::string_view name) noexcept {
     auto is = [name](std::string_view upper) {
