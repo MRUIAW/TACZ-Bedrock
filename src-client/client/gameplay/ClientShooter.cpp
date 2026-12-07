@@ -383,6 +383,8 @@ std::optional<int> rpmOf(HeldGun const&) {
     return c ? std::optional<int>{c->rpm} : std::nullopt;
 }
 
+std::atomic<bool> syncedConfigCacheDirty{false};
+
 // AttachmentPropertyManager.postChangeEvent for the local player (LocalPlayerDraw / LocalPlayerFireSelect).
 void postChangeEvent(Player& player, std::optional<std::optional<pack::FireMode>> mode = std::nullopt) {
     api::modifier::internal::postChangeEvent(player, player.getSelectedItem(), api::LogicalSide::CLIENT, mode);
@@ -1128,6 +1130,9 @@ void frame() {
     bool const alreadyDrawn = apiDraw && apiDraw->world == worldSession.current() && apiDraw->hands.player == hands.player
         && apiDraw->selection == selection && (!swappedHands || apiDraw->hands == hands);
     if (drawGameplay && !alreadyDrawn) drawLocal(*player, false, mainHand.has_value());
+    if (syncedConfigCacheDirty.exchange(false, std::memory_order_acq_rel) && mainHand.has_value()) {
+        postChangeEvent(*player, gun ? std::optional{gun->state.fireMode} : std::nullopt);
+    }
     rememberPreviousMain(player->getSelectedItem());
     auto const* display = gun && gun->entry->index.display
         ? TaczMod::getInstance().gunPacks().gunDisplay(*gun->entry->index.display) : nullptr;
@@ -1369,6 +1374,7 @@ public:
             if (auto parsed = model::config::decodeServerConfig(packet.payloadJson)) {
                 parsed->debugMode = packet.debugMode;
                 config::applySyncedServerConfig(*parsed, packet.canEditServerConfig, worldSession.current());
+                syncedConfigCacheDirty.store(true, std::memory_order_release);
             }
         }
     }

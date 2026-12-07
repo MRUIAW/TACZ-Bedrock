@@ -15,12 +15,15 @@
 #include "mc/deps/core/string/HashedString.h"
 #include "mc/world/item/ItemStack.h"
 #include "api/AttachmentCacheInternal.h"
+#include "api/BuiltInModifiers.h"
+#include "api/GunDataConvert.h"
 #include "api/ModifierRegistryInternal.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/ui/RefitSounds.h"
 #include "config/RuntimeConfig.h"
 #include "mod/TaczMod.h"
 #include "model/GunDiagram.h"
+#include "pack/AttachmentEffects.h"
 #include "pack/GunDiagramInputs.h"
 #include "tacz/api/modifier/AttachmentPropertyManager.h"
 
@@ -110,38 +113,44 @@ int prepare(Held const& held, std::string const& locale) {
     if (signature == cached.signature) return cached.extraLines;
     Cached next;
     next.signature = std::move(signature);
-    next.panel = gd::panel(pack::gunDiagramInputs(
-        packs,
-        held.entry.data,
-        held.state.attachments,
-        mode,
-        held.state.barrel,
-        static_cast<float>(srvCfg.globalBulletSpeedModifier),
-        static_cast<float>(srvCfg.damageBaseMultiplier),
-        static_cast<float>(srvCfg.armorIgnoreBaseMultiplier),
-        static_cast<float>(srvCfg.headShotBaseMultiplier)
-    ));
+    auto const& data = held.entry.data;
+    int const chambered = held.state.barrel && data.bolt != pack::Bolt::OpenBolt ? 1 : 0;
+    int const ammoAmount = data.ammoAmount + chambered;
+    int const maxAmmoCount = gun::attachmentCapacity(data, pack::attachmentMagLevel(packs, data, held.state.attachments)) + chambered;
+    next.panel = gd::fixedPanel(
+        pack::diagramMode(mode),
+        data.reload.type == pack::FeedType::Inventory,
+        ammoAmount,
+        maxAmmoCount,
+        data.sprintTime
+    );
+
     auto const modifiers = mods::AttachmentPropertyManager::getAllModifiers();
-    if (!modifiers.empty()) {
-        auto cache = mods::internal::cacheForGun(shooterId, api::LogicalSide::CLIENT, held.state, mode, registryGeneration);
-        if (!cache || std::any_of(modifiers.begin(), modifiers.end(), [&](auto const& modifier) {
-            return !cache->custom.contains(modifier->getId());
-        })) {
-            cache = mods::internal::evaluate(held.stack, api::LogicalSide::CLIENT,
-                std::optional<std::optional<pack::FireMode>>{std::in_place, mode});
-        }
-        auto const builtInRows = next.panel.rows.size();
-        std::int64_t declaredExtraLines = 0;
-        for (auto const& modifier : modifiers) {
-            declaredExtraLines += modifier->getDiagramsDataSize();
-            if (!cache) continue;
-            for (auto const& data : modifier->getPropertyDiagramsDataErased(held.stack, *cache)) {
-                next.panel.rows.push_back(gd::customRow({data.defaultPercent, data.modifierPercent, data.modifier,
-                    data.titleKey, data.positivelyString, data.negativeString, data.defaultString, data.positivelyBetter}));
-            }
-        }
-        next.extraLines = gd::extraLines(declaredExtraLines, next.panel.rows.size() - builtInRows);
+    auto const apiGunData = api::internal::toApiGunData(data);
+    auto cache = mods::internal::cacheForGun(shooterId, api::LogicalSide::CLIENT, held.state, mode, registryGeneration);
+    if (!cache) {
+        cache = mods::internal::evaluate(held.stack, api::LogicalSide::CLIENT,
+            std::optional<std::optional<pack::FireMode>>{std::in_place, mode});
     }
+    auto const apiMode = mode ? api::internal::toApiFireMode(*mode) : api::item::FireMode::UNKNOWN;
+    mods::internal::ScopedEvalContext const evalScope{api::LogicalSide::CLIENT, apiMode};
+    auto const fixedRows = next.panel.rows.size();
+    std::int64_t declaredLines = 0;
+    for (auto const& modifier : modifiers) {
+        if (!modifier) continue;
+        declaredLines += modifier->getDiagramsDataSize();
+        if (!cache) continue;
+        for (auto const& rowData : modifier->getPropertyDiagramsData(held.stack, apiGunData, *cache)) {
+            next.panel.rows.push_back(gd::row({rowData.defaultPercent, rowData.modifierPercent, rowData.modifier,
+                rowData.titleKey, rowData.positivelyString, rowData.negativeString, rowData.defaultString,
+                rowData.positivelyBetter}));
+        }
+    }
+    auto const actualModifierLines = next.panel.rows.size() - fixedRows;
+    next.extraLines = gd::extraLines(
+        declaredLines - gd::ModifierLines,
+        actualModifierLines > static_cast<size_t>(gd::ModifierLines) ? actualModifierLines - gd::ModifierLines : 0
+    );
     next.fireTitle = packs.localize(next.panel.fireTitleKey, locale);
     next.fireMode = packs.localize(next.panel.fireModeKey, locale);
     for (auto const& row : next.panel.rows) next.titles.push_back(packs.localize(row.titleKey, locale));

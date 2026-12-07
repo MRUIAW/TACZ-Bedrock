@@ -474,19 +474,41 @@ void itemChecks(Report& r) {
 }
 
 void cacheChecks(Report& r, Player& player) {
+    using api::GunProperties;
+    using api::modifier::AttachmentCacheProperty;
     using api::modifier::AttachmentPropertyManager;
     ItemStack const& stack = player.getSelectedItem();
     if (!IGun::isGun(stack)) {
         r.check("holding a gun", false, "hold a gun for the cache checks");
         return;
     }
-    auto snap = AttachmentPropertyManager::computeGunSnapshot(stack);
-    r.check("computeGunSnapshot", snap.valid,
-        fmt::format("rpm={} damage={:.2f} ads={:.3f} silence={}", snap.rpm, snap.damage, snap.aimTime, snap.useSilenceSound));
+    auto const gunId = IGun::getGunId(stack);
+    auto const idx   = gunId ? api::TimelessAPI::getCommonGunIndex(*gunId) : std::nullopt;
+    r.check("CommonGunIndexView.getGunData", idx.has_value() && idx->getGunData().roundsPerMinute > 0,
+        idx ? fmt::format("rpm={} weight={:.2f}", idx->getGunData().roundsPerMinute, idx->getGunData().weight) : "missing");
+
+    auto const mods = AttachmentPropertyManager::getModifiers();
+    r.check("AttachmentPropertyManager.getModifiers includes 17 built-ins", mods.size() >= 17 && mods[0].first == "ads"
+        && mods[16].first == "movement_speed", fmt::format("count={}", mods.size()));
+
     int  posted   = 0;
     auto listener = ll::event::EventBus::getInstance().emplaceListener<ev::AttachmentPropertyEvent>(
         [&posted](ev::AttachmentPropertyEvent&) { ++posted; });
     r.check("AttachmentPropertyEvent listener added", listener != nullptr);
+
+    if (idx) {
+        AttachmentCacheProperty direct;
+        direct.eval(stack, idx->getGunData());
+        r.check("AttachmentCacheProperty.eval is side-effect free", posted == 0, fmt::format("posted={}", posted));
+        r.check("AttachmentCacheProperty.getCache(GunProperties)",
+            direct.getCache(GunProperties::ROUNDS_PER_MINUTE) == direct.rpm
+                && direct.getCache(GunProperties::WEIGHT) == direct.weight
+                && direct.getCache<int>("rpm") != nullptr && *direct.getCache<int>("rpm") == direct.rpm,
+            fmt::format("rpm={} ads={:.3f} recoil=({:.2f},{:.2f}) move=({:.2f},{:.2f},{:.2f})",
+                direct.rpm, direct.ads, direct.recoil.left().eval(), direct.recoil.right().eval(),
+                direct.moveSpeed.baseMultiplier, direct.moveSpeed.aimMultiplier, direct.moveSpeed.reloadMultiplier));
+    }
+
     AttachmentPropertyManager::postChangeEvent(player, stack);
     if (listener) ll::event::EventBus::getInstance().removeListener(listener);
     r.check("postChangeEvent posts AttachmentPropertyEvent once", posted == 1, fmt::format("{}", posted));

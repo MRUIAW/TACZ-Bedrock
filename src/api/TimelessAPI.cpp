@@ -1,5 +1,6 @@
 #include "tacz/api/TimelessAPI.h"
 
+#include "api/GunDataConvert.h"
 #include "mod/TaczMod.h"
 #include "pack/GunPackLoader.h"
 
@@ -10,18 +11,6 @@ pack::ResourceId toPackId(ResourceLocation const& id) { return pack::ResourceId{
 
 ResourceLocation fromPackId(pack::ResourceId const& id) { return ResourceLocation{id.ns, id.path}; }
 
-item::FireMode toApiFireMode(pack::FireMode mode) {
-    switch (mode) {
-    case pack::FireMode::Auto:
-        return item::FireMode::AUTO;
-    case pack::FireMode::Semi:
-        return item::FireMode::SEMI;
-    case pack::FireMode::Burst:
-        return item::FireMode::BURST;
-    }
-    return item::FireMode::UNKNOWN;
-}
-
 CommonGunIndexView makeGunView(pack::GunEntry const& e) {
     CommonGunIndexView v;
     v.id          = fromPackId(e.id);
@@ -29,6 +18,7 @@ CommonGunIndexView makeGunView(pack::GunEntry const& e) {
     v.type        = e.index.type;
     v.itemType    = e.index.itemType;
     v.packName    = e.packName;
+    v.sort        = e.index.sort;
     if (e.index.display) v.displayId = fromPackId(*e.index.display);
     if (e.data.ammoId) v.ammoId = fromPackId(*e.data.ammoId);
     v.ammoAmount  = e.data.ammoAmount;
@@ -41,10 +31,8 @@ CommonGunIndexView makeGunView(pack::GunEntry const& e) {
     v.sprintTime  = e.data.sprintTime;
     v.canCrawl    = e.data.canCrawl;
     v.hasHeatData = e.data.heat.has_value();
-    v.fireModes.reserve(e.data.fireModes.size());
-    for (auto const& m : e.data.fireModes) {
-        v.fireModes.push_back(m ? toApiFireMode(*m) : item::FireMode::UNKNOWN);
-    }
+    v.gunData     = internal::toApiGunData(e.data);
+    v.fireModes   = v.gunData.fireModeSet;
     return v;
 }
 
@@ -64,6 +52,7 @@ CommonAttachmentIndexView makeAttachmentView(pack::AttachmentEntry const& e) {
     v.packName = e.packName;
     v.type     = item::attachmentTypeFromName(e.index.type);
     v.hidden   = e.index.hidden;
+    v.data     = internal::toApiAttachmentData(e.data);
     return v;
 }
 

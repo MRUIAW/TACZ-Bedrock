@@ -45,6 +45,7 @@
 #include "tacz/api/item/nbt/BlockItemDataAccessor.h"
 #include "tacz/api/item/nbt/GunItemDataAccessor.h"
 #include "tacz/api/item/nbt/ItemDataAccessor.h"
+#include "tacz/api/GunProperties.h"
 #include "tacz/api/modifier/AttachmentPropertyManager.h"
 #include "tacz/api/modifier/CacheValue.h"
 #include "tacz/api/modifier/IAttachmentModifier.h"
@@ -244,6 +245,70 @@ TEST_CASE("Public API Phase 3 modifiers and third-person types") {
     poseCtx.headPitchDeg = -10.0f;
     poseCtx.headYawDeg   = 15.0f;
     CHECK_FALSE(poseCtx.valid);
+
+    // Java AttachmentPropertyManager built-in modifiers & utility evals.
+    auto const modsList = AttachmentPropertyManager::getModifiers();
+    REQUIRE(modsList.size() >= 17);
+    std::vector<std::string> const expectedOrder{
+        "ads", "ammo_speed", "armor_ignore", "damage", "effective_range",
+        "explosion", "head_shot", "ignite", "inaccuracy", "knockback",
+        "pierce", "recoil_push", "recoil", "rpm", "silence",
+        "weight_modifier", "movement_speed"
+    };
+    int builtInDiagramSum = 0;
+    for (size_t i = 0; i < expectedOrder.size(); ++i) {
+        CHECK(modsList[i].first == expectedOrder[i]);
+        REQUIRE(modsList[i].second != nullptr);
+        CHECK(modsList[i].second->getId() == expectedOrder[i]);
+        builtInDiagramSum += modsList[i].second->getDiagramsDataSize();
+    }
+    CHECK(builtInDiagramSum == 16);
+
+    CHECK(AttachmentPropertyManager::eval(std::vector<bool>{true, true}, true) == true);
+    CHECK(AttachmentPropertyManager::eval(std::vector<bool>{true, false}, true) == false);
+    CHECK(AttachmentPropertyManager::eval(std::vector<bool>{false, true}, false) == true);
+    CHECK(AttachmentPropertyManager::eval(std::vector<bool>{false, false}, false) == false);
+    CHECK(AttachmentPropertyManager::functionEval(10.0, 5.0, "y = x * 2 + r") == doctest::Approx(25.0));
+    CHECK(AttachmentPropertyManager::functionEval(10.0, 5.0, "") == doctest::Approx(10.0));
+
+    // GunProperties typed getCache / setCache and GunData helpers.
+    AttachmentCacheProperty prop;
+    prop.setCache(tacz::api::GunProperties::ROUNDS_PER_MINUTE, 750);
+    CHECK(prop.rpm == 750);
+    CHECK(prop.getCache(tacz::api::GunProperties::ROUNDS_PER_MINUTE) == 750);
+    REQUIRE(prop.getCache<int>("rpm") != nullptr);
+    CHECK(*prop.getCache<int>("rpm") == 750);
+    prop.setCache<int>("custom_test", 123);
+    REQUIRE(prop.getCache<int>("custom_test") != nullptr);
+    CHECK(*prop.getCache<int>("custom_test") == 123);
+
+    tacz::api::resource::GunData gd;
+    gd.roundsPerMinute = 600;
+    gd.fireModeAdjust[tacz::api::item::FireMode::SEMI].roundsPerMinute = -100;
+    CHECK(gd.getRoundsPerMinute(tacz::api::item::FireMode::AUTO) == 600);
+    CHECK(gd.getRoundsPerMinute(tacz::api::item::FireMode::SEMI) == 500);
+    CHECK(gd.getInaccuracy(InaccuracyType::STAND) == doctest::Approx(5.0f));
+    CHECK(gd.getInaccuracy(InaccuracyType::AIM, -1.0f) == doctest::Approx(0.0f));
+
+    auto const ms = MoveSpeed::of(MoveSpeed{0.1f, -0.2f, 0.0f}, {MoveSpeed{0.05f, 0.1f, -0.5f}});
+    CHECK(ms.baseMultiplier == doctest::Approx(0.15f));
+    CHECK(ms.aimMultiplier == doctest::Approx(0.0f));
+    CHECK(ms.reloadMultiplier == doctest::Approx(0.0f));
+
+    // Exercise a built-in modifier's initCache / eval / getPropertyDiagramsData directly without Minecraft runtime.
+    auto adsMod = AttachmentPropertyManager::getModifier("ads");
+    REQUIRE(adsMod != nullptr);
+    CHECK(adsMod->getOptionalFields() == "ads_addend");
+    ItemStackBase const* dummyItem = nullptr;
+    gd.aimTime = 0.25f;
+    auto adsVal = adsMod->initCacheErased(*dummyItem, gd);
+    adsMod->evalErased({R"({"ads":{"addend":-0.05}})"}, adsVal);
+    prop.setAnyCache("ads", adsVal);
+    CHECK(prop.ads == doctest::Approx(0.20f));
+    auto adsRows = adsMod->getPropertyDiagramsData(*dummyItem, gd, prop);
+    REQUIRE(adsRows.size() == 1);
+    CHECK(adsRows[0].titleKey == "gui.tacz.gun_refit.property_diagrams.ads");
+    CHECK(adsRows[0].modifier == doctest::Approx(-0.05f));
 }
 
 TEST_CASE("Public API Phase 4 animation interpolators, state machine, and glTF types") {

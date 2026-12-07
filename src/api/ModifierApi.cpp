@@ -1,3 +1,4 @@
+#include "api/BuiltInModifiers.h"
 #include "api/ModifierRegistryInternal.h"
 #include "tacz/api/modifier/AttachmentPropertyManager.h"
 #include "tacz/api/modifier/ParameterizedCache.h"
@@ -17,8 +18,16 @@ namespace tacz::api::modifier {
 namespace {
 
 std::mutex gModifierMutex;
+bool       gBuiltInsInitialized = false;
 std::vector<std::pair<std::string, std::shared_ptr<IAttachmentModifierBase>>> gModifiers;
 std::uint64_t gModifierGeneration = 0;
+
+// Call under gModifierMutex. Ensures the 17 Java built-in modifiers are registered in Java order.
+void ensureBuiltInsLocked() {
+    if (gBuiltInsInitialized) return;
+    gBuiltInsInitialized = true;
+    gModifiers           = internal::createBuiltInModifiers();
+}
 
 // Call under gModifierMutex. The stored key is the id at registration time.
 auto findModifier(std::string_view id) {
@@ -60,6 +69,7 @@ void AttachmentPropertyManager::registerModifier(std::shared_ptr<IAttachmentModi
     std::string id = modifier->getId();
     if (id.empty()) return;
     std::lock_guard lock(gModifierMutex);
+    ensureBuiltInsLocked();
     auto it = findModifier(id);
     if (it == gModifiers.end()) gModifiers.emplace_back(std::move(id), std::move(modifier));
     else it->second.swap(modifier);
@@ -69,6 +79,7 @@ void AttachmentPropertyManager::registerModifier(std::shared_ptr<IAttachmentModi
 bool AttachmentPropertyManager::unregisterModifier(std::string_view id) {
     std::shared_ptr<IAttachmentModifierBase> removed;
     std::lock_guard lock(gModifierMutex);
+    ensureBuiltInsLocked();
     auto it = findModifier(id);
     ++gModifierGeneration;
     if (it == gModifiers.end()) return false;
@@ -79,12 +90,20 @@ bool AttachmentPropertyManager::unregisterModifier(std::string_view id) {
 
 std::shared_ptr<IAttachmentModifierBase> AttachmentPropertyManager::getModifier(std::string_view id) {
     std::lock_guard lock(gModifierMutex);
+    ensureBuiltInsLocked();
     auto it = findModifier(id);
     return it == gModifiers.end() ? nullptr : it->second;
 }
 
+std::vector<std::pair<std::string, std::shared_ptr<IAttachmentModifierBase>>> AttachmentPropertyManager::getModifiers() {
+    std::lock_guard lock(gModifierMutex);
+    ensureBuiltInsLocked();
+    return gModifiers;
+}
+
 std::vector<std::shared_ptr<IAttachmentModifierBase>> AttachmentPropertyManager::getAllModifiers() {
     std::lock_guard lock(gModifierMutex);
+    ensureBuiltInsLocked();
     std::vector<std::shared_ptr<IAttachmentModifierBase>> result;
     result.reserve(gModifiers.size());
     for (auto const& [_, mod] : gModifiers) {
@@ -95,6 +114,7 @@ std::vector<std::shared_ptr<IAttachmentModifierBase>> AttachmentPropertyManager:
 
 std::uint64_t internal::modifierRegistryGeneration() {
     std::lock_guard lock(gModifierMutex);
+    ensureBuiltInsLocked();
     return gModifierGeneration;
 }
 
@@ -110,6 +130,19 @@ double AttachmentPropertyManager::eval(std::vector<Modifier> const& modifiers, d
 
 double AttachmentPropertyManager::eval(Modifier const& modifier, double defaultValue) {
     return eval(std::vector<Modifier>{modifier}, defaultValue);
+}
+
+bool AttachmentPropertyManager::eval(std::vector<bool> const& modified, bool defaultValue) {
+    if (defaultValue) {
+        return std::all_of(modified.begin(), modified.end(), [](bool v) { return v; });
+    }
+    return std::any_of(modified.begin(), modified.end(), [](bool v) { return v; });
+}
+
+double AttachmentPropertyManager::functionEval(double value, double defaultValue, std::string_view script) {
+    if (script.empty()) return value;
+    double const out = ::tacz::lua::evalModifierScript(script, value, defaultValue);
+    return std::isfinite(out) ? out : value;
 }
 
 } // namespace tacz::api::modifier

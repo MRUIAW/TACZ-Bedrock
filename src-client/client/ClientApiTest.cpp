@@ -42,12 +42,14 @@
 #include "mod/TaczMod.h"
 #include "model/GunDiagram.h"
 #include "server/ApiTest.h"
+#include "tacz/api/TimelessAPI.h"
 #include "tacz/api/client/animation/AnimationController.h"
 #include "tacz/api/client/gameplay/IClientPlayerGunOperator.h"
 #include "tacz/api/client/other/IThirdPersonAnimation.h"
 #include "tacz/api/client/other/KeepingItemRenderer.h"
 #include "tacz/api/client/other/ThirdPersonManager.h"
 #include "tacz/api/event/client/SwapItemWithOffHand.h"
+#include "tacz/api/event/common/AttachmentPropertyEvent.h"
 #include "tacz/api/event/common/GunDrawEvent.h"
 #include "tacz/api/event/common/GunFireEvent.h"
 #include "tacz/api/event/common/GunFirePostEvent.h"
@@ -176,7 +178,7 @@ public:
     : mId(std::move(id)), mTitle(std::move(title)), mSign(sign) {}
 
     std::string getId() const override { return mId; }
-    std::vector<std::string> getOptionalFields() const override { return {Fields.begin(), Fields.end()}; }
+    std::vector<std::string> getOptionalFieldList() const override { return {Fields.begin(), Fields.end()}; }
 
     std::shared_ptr<mods::JsonProperty<double>> readJson(std::string_view json) const override {
         auto raw = nlohmann::json::parse(json, nullptr, false);
@@ -194,7 +196,7 @@ public:
         return {};
     }
 
-    mods::CacheValue<DiagramValue> initCache(ItemStackBase const&) const override {
+    mods::CacheValue<DiagramValue> initCache(ItemStackBase const&, api::resource::GunData const&) const override {
         return mods::CacheValue<DiagramValue>{DiagramValue{}};
     }
 
@@ -205,9 +207,11 @@ public:
     int getDiagramsDataSize() const override { return 1; }
 
     std::vector<mods::DiagramsData> getPropertyDiagramsData(
-        ItemStackBase const&, mods::CacheValue<DiagramValue> const& cache
+        ItemStackBase const&, api::resource::GunData const&, mods::AttachmentCacheProperty const& cacheProperty
     ) const override {
-        auto const [base, delta] = cache.getValue();
+        auto const* stored = cacheProperty.getCache<DiagramValue>(mId);
+        if (!stored) return {};
+        auto const [base, delta] = *stored;
         auto const percent = gd::fixed(base * 100, 0) + "%";
         auto const amount = gd::fixed(std::abs(delta), 3);
         return {{base, delta, delta, mTitle,
@@ -266,35 +270,56 @@ void diagramChecks(Report& r) {
     AttachmentPropertyManager::registerModifier(first);
     AttachmentPropertyManager::registerModifier(second);
 
-    auto cache = mods::internal::evaluate(testGun, LogicalSide::CLIENT);
-    r.check("evaluate the test gun's client attachment cache", cache.has_value());
-    if (!cache) return;
+    auto const akIndex = api::TimelessAPI::getCommonGunIndex({"tacz", "ak47"});
+    r.check("TimelessAPI.getCommonGunIndex returns GunData", akIndex.has_value());
+    if (!akIndex) return;
+    auto const& gunData = akIndex->getGunData();
+
+    int posted = 0;
+    auto listener = ll::event::EventBus::getInstance().emplaceListener<ev::AttachmentPropertyEvent>(
+        [&posted](ev::AttachmentPropertyEvent&) { ++posted; });
+    mods::AttachmentCacheProperty cache;
+    cache.eval(testGun, gunData);
+    if (listener) ll::event::EventBus::getInstance().removeListener(listener);
+    r.check("AttachmentCacheProperty.eval(gun, gunData) is side-effect free", posted == 0,
+        fmt::format("posted={} rpm={} ads={:.3f}", posted, cache.rpm, cache.ads));
+
     mods::AttachmentCacheProperty incomplete;
-    bool const missing = first->getPropertyDiagramsDataErased(testGun, incomplete).empty();
+    bool const missing = first->getPropertyDiagramsData(testGun, gunData, incomplete).empty();
     incomplete.setCustomCache(FirstId, 0);
-    r.check("erased diagram data skips missing or wrong-type cache entries",
-        missing && first->getPropertyDiagramsDataErased(testGun, incomplete).empty());
-    std::vector<mods::DiagramsData> rows;
-    int declared = 0;
+    r.check("diagram data skips missing or wrong-type cache entries",
+        missing && first->getPropertyDiagramsData(testGun, gunData, incomplete).empty());
+
+    std::vector<mods::DiagramsData> allRows;
+    std::vector<mods::DiagramsData> customRows;
+    int totalDeclared = 0;
+    int customDeclared = 0;
     for (auto const& modifier : AttachmentPropertyManager::getAllModifiers()) {
         auto const id = modifier->getId();
-        if (id != FirstId && id != SecondId) continue;
-        declared += modifier->getDiagramsDataSize();
-        for (auto& row : modifier->getPropertyDiagramsDataErased(testGun, *cache)) rows.push_back(std::move(row));
+        totalDeclared += modifier->getDiagramsDataSize();
+        auto produced = modifier->getPropertyDiagramsData(testGun, gunData, cache);
+        for (auto const& row : produced) allRows.push_back(row);
+        if (id == FirstId || id == SecondId) {
+            customDeclared += modifier->getDiagramsDataSize();
+            for (auto& row : produced) customRows.push_back(std::move(row));
+        }
     }
-    r.check("two custom rows in registration order", rows.size() == 2 && rows[0].titleKey == "Check positive"
-        && rows[1].titleKey == "Check negative", fmt::format("rows={}", rows.size()));
-    if (rows.size() == 2) {
+    r.check("17 built-in + 2 custom modifiers emit 18 diagram rows",
+        totalDeclared == gd::ModifierLines + 2 && allRows.size() == static_cast<size_t>(gd::ModifierLines + 2),
+        fmt::format("declared={} rows={}", totalDeclared, allRows.size()));
+    r.check("two custom rows in registration order", customRows.size() == 2 && customRows[0].titleKey == "Check positive"
+        && customRows[1].titleKey == "Check negative", fmt::format("rows={}", customRows.size()));
+    if (customRows.size() == 2) {
         auto hasValues = [](mods::DiagramsData const& row, double delta) {
             return row.defaultPercent == .5 && std::abs(row.modifier - delta) < 1e-9
                 && std::abs(row.modifierPercent - delta) < 1e-9;
         };
-        r.check("APM4S ADS addend gives +0.035 and -0.035", hasValues(rows[0], .035) && hasValues(rows[1], -.035),
-            fmt::format("actual={:+.3f}, {:+.3f}", rows[0].modifier, rows[1].modifier));
+        r.check("APM4S ADS addend gives +0.035 and -0.035", hasValues(customRows[0], .035) && hasValues(customRows[1], -.035),
+            fmt::format("actual={:+.3f}, {:+.3f}", customRows[0].modifier, customRows[1].modifier));
     }
-    auto const layout = gd::layout(1000, 600, 1000, false, gd::extraLines(declared, rows.size()));
+    auto const layout = gd::layout(1000, 600, 1000, false, gd::extraLines(customDeclared, customRows.size()));
     auto const expectedHideY = gd::HideY + 2 * gd::LineStep;
-    r.check("two rows extend the panel and move the clickable hide button", declared == 2 && layout.visible
+    r.check("two rows extend the panel and move the clickable hide button", customDeclared == 2 && layout.visible
         && layout.toggleButton.y == expectedHideY && layout.panel.h == expectedHideY - gd::PanelY
         && gd::hit(layout, gd::PanelX + 1, expectedHideY + 1) == gd::Target::Toggle);
 }

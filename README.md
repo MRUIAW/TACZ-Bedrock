@@ -20,6 +20,8 @@
 
 **TaCZ-Bedrock** is a native C++ port of [Timeless and Classics Guns Zero (TaCZ)](https://github.com/MCModderAnchor/TACZ) `1.2.0` for Minecraft Bedrock Edition **1.26.60**, running on [LeviLamina](https://github.com/LiteLDev/LeviLamina). It loads TaCZ Java gun packs **directly, without conversion**, and reproduces TaCZ's gameplay, rendering and data formats on both the client and the dedicated server.
 
+> **In-game settings:** Press **`Alt+T`** in game to open the TaCZ configuration menu (keybind is customizable).
+
 > **Status: beta.** The port is feature-complete and playable end to end, but a number of small visual and compatibility issues remain. Please report anything you find on the [issue tracker](../../issues).
 
 ## Features

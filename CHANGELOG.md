@@ -13,69 +13,35 @@ this scheme and are kept for history.
 
 ## [1.2.0-beta.2] - 2026-12-07
 
-Second public test build on Bedrock 1.26.60 / LeviLamina 26.60.12. Introduces
-the public C++ API & SDK (`tacz::api`) aligned with Java TaCZ 1.2.0, integrates
-Playback replay compatibility, and fixes several multiplayer, rendering, sound,
-and UI issues.
+Second public test build on Bedrock 1.26.60 / LeviLamina 26.60.12. Introduces the public C++ API & SDK (`tacz::api`) aligned with Java TaCZ 1.2.0, integrates Playback replay compatibility, and fixes several multiplayer, rendering, sound, and UI issues.
 
 ### Added
 
 - **Public C++ API & SDK (`tacz::api`)**:
-  - Exported the full 4-phase C++ API mirroring Java TaCZ 1.2.0: gun/ammo/attachment
-    item accessors & builders, `IGunOperator` / `IClientPlayerGunOperator`,
-    attachment property cache & custom modifiers (including refit `GunDiagram`
-    integration), `ThirdPersonManager` custom poses, `ResourceManager` external
-    gun pack registration & reload merging, `AnimationController` /
-    `AnimationStateMachine` / glTF interpolators, and server/client events
-    registered on the LeviLamina `EventBus` (including `BeforeRenderHandEvent`
-    and `RenderItemInHandBobEvent::BobView`).
-  - Added full Chinese Javadoc-style documentation comments across all public
-    headers in `include/tacz/api/`, `docs/API-SDK.md`, SDK archive packaging
-    (`TACZ-Bedrock-sdk-windows-x64.zip`), and debug self-test commands
-    (`/tacz apitest` and `/taczapi`).
+  - Exported the full 4-phase C++ API mirroring Java TaCZ 1.2.0: gun/ammo/attachment item accessors & builders, `IGunOperator` / `IClientPlayerGunOperator`, attachment property cache & custom modifiers (including refit `GunDiagram` integration), `ThirdPersonManager` custom poses, `ResourceManager` external gun pack registration & reload merging, `AnimationController` / `AnimationStateMachine` / glTF interpolators, and server/client events registered on the LeviLamina `EventBus` (including `BeforeRenderHandEvent` and `RenderItemInHandBobEvent::BobView`).
+  - Added full Chinese Javadoc-style documentation comments across all public headers in `include/tacz/api/`, `docs/API-SDK.md`, SDK archive packaging (`TACZ-Bedrock-sdk-windows-x64.zip`), and debug self-test commands (`/tacz apitest` and `/taczapi`).
 - **Playback Mod Integration**:
-  - Added Playback SDK recording and replay channels (`tacz:fp_state` v3,
-    `tacz:fp_trigger`, `tacz:fp_sound`) with unified replay timeline clock,
-    sub-tick interpolation, per-tick movement input delivery, pause/seek-safe
-    ADS and FOV transitions, first-person view-turn inertia spring-back, and
-    third-person/freecam ADS pose support.
+  - Added Playback SDK recording and replay channels (`tacz:fp_state` v3, `tacz:fp_trigger`, `tacz:fp_sound`) with unified replay timeline clock, sub-tick interpolation, per-tick movement input delivery, pause/seek-safe ADS and FOV transitions, first-person view-turn inertia spring-back, and third-person/freecam ADS pose support.
 
 ### Changed
 
-- Packaging: updated the `lip.toml` display name to `[TaCZ] Timeless and Classics Zero`
-  and refreshed the pack icons (`pack_icon.png`, `icon.png`).
-- `/tacz reload`: scoped command execution and feedback strictly to the caller's
-  side (server vs. client) instead of broadcasting across sides.
-- Explosive ammo sound: aligned with Java TaCZ 1.2.0 (`tacz.explode`, 64-block
-  linear falloff, pitch `0.7 ± 0.07`, native explosion sound disabled).
-- Third-person rendering: aligned minigun body turn with Java `MINI_GUN` and
-  tilted slung weapons with the elytra gliding model.
-- Settings UI & HUD: localized the settings menu, restored the default font and
-  HUD scale, raised the thermal highlight budget, and aligned gun-sound mob anger
-  behavior.
+- Packaging: updated the `lip.toml` display name to `[TaCZ] Timeless and Classics Zero` and refreshed the pack icons (`pack_icon.png`, `icon.png`).
+- `/tacz reload`: scoped command execution and feedback strictly to the caller's side (server vs. client) instead of broadcasting across sides.
+- Explosive ammo sound: aligned with Java TaCZ 1.2.0 (`tacz.explode`, 64-block linear falloff, pitch `0.7 ± 0.07`, native explosion sound disabled).
+- Third-person rendering: aligned minigun body turn with Java `MINI_GUN` and tilted slung weapons with the elytra gliding model.
+- Settings UI & HUD: localized the settings menu, restored the default font and HUD scale, raised the thermal highlight budget, and aligned gun-sound mob anger behavior.
 
 ### Fixed
 
 - **Multiplayer & Client Stability**:
-  - Fixed a remote-client crash when joining servers by keeping stack keys/NBT
-    instead of holding `ItemStack` copies across frames, rebuilding stacks via
-    `reinit` + `setUserData` (avoiding `ItemStack::fromTag` assertions), and
-    scoping the client item registry in frame hooks and forwarded-event tasks.
-  - Re-registered `/tacz` commands on every `CommandRegisterEvent` so commands
-    survive registry reuse across world reloads.
+  - Fixed a remote-client crash when joining servers by keeping stack keys/NBT instead of holding `ItemStack` copies across frames, rebuilding stacks via `reinit` + `setUserData` (avoiding `ItemStack::fromTag` assertions), and scoping the client item registry in frame hooks and forwarded-event tasks.
+  - Re-registered `/tacz` commands on every `CommandRegisterEvent` so commands survive registry reuse across world reloads.
 - **Gameplay & API Parity**:
-  - Fixed ammo unload refilling ammo boxes and `dropAllAmmo` returning every
-    round; aligned server/client gun events, attachment cache updates, fire mode
-    parsing, zoom index handling, burst first-round cancellation, and reload
-    script error handling with Java 1.2.0.
-  - Fixed external gun pack folder merging on load/reload so addon packs
-    registered before creative catalog setup remain active.
+  - Fixed ammo unload refilling ammo boxes and `dropAllAmmo` returning every round; aligned server/client gun events, attachment cache updates, fire mode parsing, zoom index handling, burst first-round cancellation, and reload script error handling with Java 1.2.0.
+  - Fixed external gun pack folder merging on load/reload so addon packs registered before creative catalog setup remain active.
 - **Playback Replay**:
-  - Fixed 20 FPS step stutter during held-gun walking/sprinting/ADS by aligning
-    state sampling with Playback's post-`next_tick` delivery window and recording
-    at tick boundaries.
-  - Fixed first-person weapon view-turn sway failing to spring back after
-    turning the camera during replay.
+  - Fixed 20 FPS step stutter during held-gun walking/sprinting/ADS by aligning state sampling with Playback's post-`next_tick` delivery window and recording at tick boundaries.
+  - Fixed first-person weapon view-turn sway failing to spring back after turning the camera during replay.
 
 ## [1.2.0-beta.1] - 2026-12-04
 

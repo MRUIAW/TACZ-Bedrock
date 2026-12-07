@@ -300,15 +300,16 @@ cli.inspect();
 
 ### 6.1 配件属性修正器（`include/tacz/api/modifier/`）
 
-- `Modifier.h`、`CacheValue.h`、`JsonProperty.h`、`ParameterizedCache.h`、`ParameterizedCachePair.h`、`IAttachmentModifier.h`：对齐 Java `com.tacz.guns.api.modifier.*`。
-- 自定义配件修正器可用 `getDiagramsDataSize()` 声明改装界面预留的属性条数，并用 `getPropertyDiagramsData(gun, cache)` 从本修正器的类型化缓存生成 `DiagramsData`。需要访问整份缓存时可改为重写 `getPropertyDiagramsDataFromCache(gun, cacheProperty, cache)`。缓存键缺失或类型不匹配时跳过该修正器。
-- 自定义属性条按修正器注册顺序接在内置属性条之后。面板和收起按钮按声明总行数和实际总行数中较大的值布置。标题从枪包语言表查找，缺少翻译时显示 `titleKey` 原文。右侧文本支持 `§a` / `§c` 分段着色，进度条颜色由 `modifier` 的符号和 `positivelyBetter` 决定。
+- `GunProperties.h`、`resource/GunData.h`、`resource/AttachmentData.h`：对齐 Java `GunProperty`/`GunProperties`、`GunData`、`AttachmentData`。`TimelessAPI::getCommonGunIndex(id)->getGunData()` 返回完整只读 `GunData`，`TimelessAPI::getCommonAttachmentIndex(id)->getData()` 返回 `AttachmentData`。
+- `Modifier.h`、`CacheValue.h`、`JsonProperty.h`、`ParameterizedCache.h`、`ParameterizedCachePair.h`、`IAttachmentModifier.h`：对齐 Java `com.tacz.guns.api.modifier.*`。`IAttachmentModifier<T, K>` 的 `initCache(gunItem, gunData)` 与 `getPropertyDiagramsData(gunItem, gunData, cacheProperty)` 签名与 Java 一致。
+- 配件修正器可用 `getDiagramsDataSize()` 声明改装界面预留的属性条数，并用 `getPropertyDiagramsData(gunItem, gunData, cacheProperty)` 生成 `DiagramsData`。改装界面按 `AttachmentPropertyManager::getAllModifiers()` 注册顺序统一遍历全部内置与自定义修正器，面板和收起按钮按声明总行数和实际总行数中较大的值布置。标题从枪包语言表查找，缺少翻译时显示 `titleKey` 原文。右侧文本支持 `§a` / `§c` 分段着色，进度条颜色由 `modifier` 的符号和 `positivelyBetter` 决定。
 - `AttachmentPropertyManager.h`：
-  - `registerModifier` / `unregisterModifier` / `getModifier` / `getAllModifiers`：注册与管理自定义配件修正器。同 ID 注册时原位替换，注销后再注册会追加到末尾。注册的修正器参与每次缓存计算（`initCache` → 对每个含该 id 或可选字段的已装配件数据调用 `readJson` → `eval`），结果放在 `AttachmentCacheProperty::custom[id]`，用 `getCustomCache<K>(id)` 读取。改装界面优先使用本地射手缓存，必要时按当前枪和注册表重新求值。
-  - `eval(modifiers, defaultValue)`：执行 TaCZ 算术 + Lua `function` 脚本求值。
-  - `postChangeEvent(shooter, gun)`：与 Java 相同——新建 `AttachmentCacheProperty` 并按已装配件求值，发布 `AttachmentPropertyEvent`，调用枪械脚本的 `modify_cached_property`（返回值与 Java 一样被丢弃），再存为该实体的缓存。客户端本地玩家更新客户端缓存，其余更新服务端缓存。
-  - `computeGunSnapshot(gun)`：与缓存同一套求值（不发事件、不跑脚本），并套上读取方的钳值（RPM 1..1200、穿甲 0..1、爆头 ≥ 0 等）。
-- `AttachmentCacheProperty.h`：对齐 Java `AttachmentCacheProperty`。每个 `GunProperties` 名对应一个字段（`ads`、`ammoSpeed`、`armorIgnore`、`damage`、`effectiveRange`、`explosion`、`headShot`、`ignite`、`inaccuracy`、`knockback`、`pierce`、`recoilPush`、`recoil`、`rpm`、`silence`、`weight`、`moveSpeed`）。保存的是未钳值的原始值，钳值由读取方做，与 Java 一致。
+  - `registerModifier` / `unregisterModifier` / `getModifier` / `getModifiers` / `getAllModifiers`：管理全部配件修正器。默认按 Java 顺序预置全部 17 个内置修正器（`ads`、`ammo_speed`、`armor_ignore`、`damage`、`effective_range`、`explosion`、`head_shot`、`ignite`、`inaccuracy`、`knockback`、`pierce`、`recoil_push`、`recoil`、`rpm`、`silence`、`weight_modifier`、`movement_speed`），可追加自定义修正器或按同 id 原位替换。
+  - `eval(modifiers, defaultValue)`、`eval(modifier, defaultValue)`、`eval(boolList, defaultValue)`、`functionEval(value, defaultValue, script)`：对应 Java `AttachmentPropertyManager` 静态求值工具。
+  - `postChangeEvent(shooter, gun)`：与 Java 相同——新建 `AttachmentCacheProperty` 并调用 `cache.eval(gun, gunData)`，发布 `AttachmentPropertyEvent`，调用枪械脚本的 `modify_cached_property`（返回值与 Java 一样被丢弃），再存为该实体的缓存。客户端本地玩家更新客户端缓存，其余更新服务端缓存。
+- `AttachmentCacheProperty.h`：对齐 Java `AttachmentCacheProperty`。
+  - `cache.eval(gunItem, gunData)`：无副作用地按全部已注册修正器离线求值（不发事件、不跑脚本、不改写任何射手缓存；倍率配置在客户端自动使用服务器同步配置，服务端使用服务端配置，与 Java `SyncConfig` 一致）。
+  - 17 项内置属性既可直接访问强类型字段（`ads`、`ammoSpeed`、`armorIgnore`、`damage`、`effectiveRange`、`explosion`、`headShot`、`ignite`、`inaccuracy`、`knockback`、`pierce`、`recoilPush`、`recoil`、`rpm`、`silence`、`weight`、`moveSpeed`），也可通过 `getCache(GunProperties::XXX)` / `setCache(...)` 或 `getCache<T>(id)` 统一读写。保存的是未钳值的原始值，钳值由读取方做，与 Java 一致。
 - `IGunOperator::getCacheProperty()` / `updateCacheProperty(cache)`：读写该实体当前缓存。缓存只在 Java 的 `postChangeEvent` 调用点刷新：服务端在切枪（`GunDrawEvent` 之后）、切换射击模式、`initialData()`、配件改装后；客户端在本地切枪、切换射击模式、改装界面刷新、枪包重载后。
 - 游戏数值从缓存读取：射速、扩散、弹速、伤害表、有效射程、爆头、穿甲、击退、穿透、点燃、爆炸、后坐推力、消音、瞄准时间、移速与重量（服务端），以及客户端射速、消音、镜头后坐、瞄准时间、测距仪弹速。因此 `AttachmentPropertyEvent` 监听器或 `updateCacheProperty` 改动的值会直接影响游戏，自定义修正器也会参与计算。
 - 枪械脚本新增 `api:getCachedProperty(id)`：读取当前缓存（未知 id 报错，无缓存为 `nil`）；数值属性返回数字，其余返回字段名同 Java getter 的表。

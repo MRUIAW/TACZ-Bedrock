@@ -117,12 +117,14 @@ uint64_t meleeAcceptTick=UINT64_MAX;
 unsigned meleeAccepts=0;
 std::atomic<bool> shootNetworkCheckEnabled{true};
 std::atomic<bool> shootCooldownCheckEnabled{true};
+std::atomic<bool> serverConfigCacheDirty{false};
 size_t shooterServerConfigListenerId{0};
 
 void applyServerChecksConfig(model::config::ServerGameplayConfig const& cfg) {
     shootNetworkCheckEnabled.store(cfg.serverShootNetworkCheck, std::memory_order_release);
     shootCooldownCheckEnabled.store(cfg.serverShootCooldownCheck, std::memory_order_release);
     debug::debugMode.store(cfg.debugMode, std::memory_order_release);
+    serverConfigCacheDirty.store(true, std::memory_order_release);
 }
 
 void loadServerConfigFromDisk() {
@@ -1583,6 +1585,12 @@ void publishShooterData(Player& player, ShooterState& s) {
 }
 
 void tick(Level& level) {
+    if (serverConfigCacheDirty.exchange(false, std::memory_order_acq_rel)) {
+        level.forEachPlayer([](Player& player) {
+            if (nbt::readGun(player.getSelectedItem())) postChangeEvent(player);
+            return true;
+        });
+    }
     crawlprobe::beginTick(level);
     std::unique_lock lock(mutex);
     std::vector<melee::Strike> strikes;

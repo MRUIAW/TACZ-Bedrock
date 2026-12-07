@@ -299,28 +299,29 @@ inline Row modifierRow(char const* key, double percent, double modifierPercent, 
 
 inline double clamp01(double v) { return std::clamp(v, 0., 1.); }
 
-inline Panel panel(Inputs const& in) {
+// Fixed top rows of Java GunPropertyDiagrams.draw (fire mode header + ammo capacity + sprint time).
+inline Panel fixedPanel(Mode mode, bool inventoryAmmo, int ammoAmount, int maxAmmoCount, float sprintTime) {
     Panel p;
-    p.fireModeKey = modeKey(in.mode);
+    p.fireModeKey = modeKey(mode);
     auto& rows = p.rows;
 
     // Ammo capacity: white up to the pack size, green for what the extended mag adds.
     {
         Row r;
         r.titleKey = std::string(KeyPrefix) + "ammo_capacity";
-        if (in.inventoryAmmo) {
+        if (inventoryAmmo) {
             r.bar.base = BarW;
             r.value = "INV";
         } else {
-            int base = javaInt(BarW * std::min(in.ammoAmount / 100.0, 1.));
-            int add = std::max(in.maxAmmoCount - in.ammoAmount, 0);
+            int base = javaInt(BarW * std::min(ammoAmount / 100.0, 1.));
+            int add = std::max(maxAmmoCount - ammoAmount, 0);
             r.bar.base = base;
             if (add > 0) {
                 r.bar.from = base;
                 r.bar.to = std::min(base + javaInt(BarW * add / 100.0), static_cast<int>(BarW));
                 r.bar.tint = Tint::Green;
-                r.value = whole(in.ammoAmount) + " " + GreenCode + "(+" + whole(add) + ")";
-            } else r.value = whole(in.ammoAmount);
+                r.value = whole(ammoAmount) + " " + GreenCode + "(+" + whole(add) + ")";
+            } else r.value = whole(ammoAmount);
         }
         rows.push_back(std::move(r));
     }
@@ -328,10 +329,16 @@ inline Panel panel(Inputs const& in) {
     {
         Row r;
         r.titleKey = std::string(KeyPrefix) + "sprint_time";
-        r.bar.base = barLength(in.sprintTime / 0.5);
-        r.value = fixed(in.sprintTime, 2) + "s";
+        r.bar.base = barLength(sprintTime / 0.5);
+        r.value = fixed(sprintTime, 2) + "s";
         rows.push_back(std::move(r));
     }
+    return p;
+}
+
+inline Panel panel(Inputs const& in) {
+    Panel p = fixedPanel(in.mode, in.inventoryAmmo, in.ammoAmount, in.maxAmmoCount, in.sprintTime);
+    auto& rows = p.rows;
 
     auto delta = [](Stat s) { return static_cast<float>(s.modified - s.base); };
     auto f2 = [](double v) { return fixed(v, 2); };

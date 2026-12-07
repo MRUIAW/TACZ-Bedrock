@@ -9,12 +9,14 @@
 #include "tacz/api/ResourceLocation.h"
 #include "tacz/api/item/FireMode.h"
 #include "tacz/api/item/attachment/AttachmentType.h"
+#include "tacz/api/resource/AttachmentData.h"
+#include "tacz/api/resource/GunData.h"
 
 namespace tacz::api {
 
 /// 已加载枪包中一把枪的公共索引只读视图（按值拷贝的快照，枪包重载后不会自动更新）。
-/// 字段取自枪包的枪械 index 与 data 文件，均为未经配件修正的原始值。
-/// 对应 Java：com.tacz.guns.resource.index.CommonGunIndex（只导出了常用字段）
+/// 含完整 `gunData`（可通过 `getGunData()` 直接传入 `AttachmentCacheProperty::eval`）及常用快捷字段。
+/// 对应 Java：com.tacz.guns.resource.index.CommonGunIndex
 struct CommonGunIndexView {
     /// 枪械 ID，如 `tacz:ak47`。
     ResourceLocation              id;
@@ -26,6 +28,8 @@ struct CommonGunIndexView {
     std::string                   itemType;
     /// 所属枪包名。
     std::string                   packName;
+    /// 排序权重（0..65536）。
+    int                           sort            = 0;
     /// 默认显示（display）ID；枪包未配置时为空 `ResourceLocation`。
     ResourceLocation              displayId;
     /// 使用的弹药 ID；未配置时为空 `ResourceLocation`。
@@ -52,6 +56,17 @@ struct CommonGunIndexView {
     bool                          hasHeatData     = false;
     /// 可用开火模式，按枪包顺序；无法识别的模式为 `FireMode::UNKNOWN`。
     std::vector<item::FireMode>   fireModes;
+    /// 完整的枪械只读数据（对应 Java `CommonGunIndex.getGunData()`）。
+    resource::GunData             gunData;
+
+    /// 对应 Java `CommonGunIndex.getGunData()`。
+    [[nodiscard]] resource::GunData const&    getGunData() const noexcept { return gunData; }
+    /// 对应 Java `CommonGunIndex.getBulletData()`。
+    [[nodiscard]] resource::BulletData const& getBulletData() const noexcept { return gunData.bulletData; }
+    /// 对应 Java `CommonGunIndex.getType()`。
+    [[nodiscard]] std::string const&          getType() const noexcept { return type; }
+    /// 对应 Java `CommonGunIndex.getSort()`。
+    [[nodiscard]] int                         getSort() const noexcept { return sort; }
 };
 
 /// 已加载枪包中一种弹药的公共索引只读视图（快照）。
@@ -68,18 +83,23 @@ struct CommonAmmoIndexView {
 };
 
 /// 已加载枪包中一个配件的公共索引只读视图（快照）。
-/// 对应 Java：com.tacz.guns.resource.index.CommonAttachmentIndex（只导出了常用字段）
+/// 对应 Java：com.tacz.guns.resource.index.CommonAttachmentIndex
 struct CommonAttachmentIndexView {
     /// 配件 ID，如 `tacz:sight_sro_dot`。
-    ResourceLocation     id;
+    ResourceLocation         id;
     /// 枪包 index 中的 `name`（通常是翻译键）。
-    std::string          name;
+    std::string              name;
     /// 所属枪包名。
-    std::string          packName;
+    std::string              packName;
     /// 配件类型；枪包中的类型名无法识别时为 `AttachmentType::NONE`。
-    item::AttachmentType type   = item::AttachmentType::NONE;
+    item::AttachmentType     type   = item::AttachmentType::NONE;
     /// 是否为隐藏配件（不在创造栏/改装界面列出）。
-    bool                 hidden = false;
+    bool                     hidden = false;
+    /// 配件数据（对应 Java `CommonAttachmentIndex.getData()`）。
+    resource::AttachmentData data;
+
+    /// 对应 Java `CommonAttachmentIndex.getData()`。
+    [[nodiscard]] resource::AttachmentData const& getData() const noexcept { return data; }
 };
 
 /// 已加载枪包中一个配件变体（皮肤）的公共索引只读视图（快照）。
