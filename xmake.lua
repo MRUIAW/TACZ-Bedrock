@@ -4,7 +4,7 @@ add_rules("mode.debug", "mode.release")
 -- Single source of the mod version. Keep lip.toml "version" and both pack
 -- manifests (header/modules/dependency versions) in sync.
 -- Scheme: <TaCZ version>-beta.<n> while the port is in testing, then <TaCZ version>.
-local tacz_version = "1.2.0-beta.1"
+local tacz_version = "1.2.0-beta.2"
 set_version(tacz_version)
 
 add_repositories("levimc-repo https://github.com/LiteLDev/xmake-repo.git")
