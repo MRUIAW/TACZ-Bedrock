@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -48,7 +49,6 @@
 
 namespace tacz::client::anim {
 namespace {
-using Clock = std::chrono::steady_clock;
 double nowSeconds() { return playback_compat::animationTimeSeconds(); }
 int64_t timestamp() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -69,8 +69,12 @@ struct Session {
     lua::AnimationContext context;
     std::shared_ptr<pack::GunPackRegistry const> packs;
     pack::GunEntry const* entry = nullptr;
+    pack::GunDisplay const* display = nullptr;
     animation::AnimationFile const* clips = nullptr;
     std::unique_ptr<lua::AnimationStateMachine> machine;
+    // Each Session owns one machine for its entire lifetime.
+    std::optional<int64_t> replayMovementTick;
+    uint64_t replaySeekGeneration = 0;
     bool loggedHidden = false;
     int dimension=0;
     uintptr_t renderClient = 0;
@@ -93,6 +97,13 @@ uint64_t cacheGeneration = 0;
 std::optional<pack::ResourceId> currentGun;
 gun::HandSwitch hand;
 animation::WalkDistance walk;
+animation::WalkDistance recordedWalk;
+std::optional<glm::dvec2> recordedLastPosition;
+struct RecordedTick {
+    int64_t actorId;
+    playback_compat::FpState state;
+};
+std::optional<RecordedTick> recordedTick;
 struct MovementSample {
     double distance;
     float native;
@@ -134,7 +145,95 @@ nlohmann::json readNbt(std::vector<std::string> const& path, std::string const& 
     return nbt::readNbt(session ? session->itemNbt.get() : nullptr, path, key, mode);
 }
 
-void refresh() {
+void refreshMovement(LocalPlayer& player, lua::AnimationContext& c) {
+    c.crouching = player.isSneaking();
+    c.crawling = gun::nativeCrawl(player.isCrawling(), player.isSwimming());
+    c.movingSlowly = c.crouching || c.crawling;
+    c.sprinting = player.isSprinting();
+    c.onGround = player.isOnGround();
+    c.inputUp = c.inputDown = c.inputLeft = c.inputRight = c.inputJumping = false;
+    c.inputAvailable = false;
+    c.moveMagnitude = 0;
+    if (auto move = player.getEntityContext().tryGetComponent<MoveInputComponent>()) {
+        c.inputAvailable = true;
+        auto const& movement = move->mMove.get();
+        c.moveMagnitude = std::hypot(movement.x, movement.y);
+        auto const& raw = move->mRawInputState.get();
+        auto flag = [&](MoveInputState::Flag f) { return raw.mFlagValues->test(static_cast<size_t>(f)); };
+        c.inputUp = flag(MoveInputState::Flag::Up) || flag(MoveInputState::Flag::UpLeft) || flag(MoveInputState::Flag::UpRight);
+        c.inputDown = flag(MoveInputState::Flag::Down) || flag(MoveInputState::Flag::DownLeft) || flag(MoveInputState::Flag::DownRight);
+        c.inputLeft = flag(MoveInputState::Flag::Left) || flag(MoveInputState::Flag::UpLeft) || flag(MoveInputState::Flag::DownLeft);
+        c.inputRight = flag(MoveInputState::Flag::Right) || flag(MoveInputState::Flag::UpRight) || flag(MoveInputState::Flag::DownRight);
+        auto const& analog = raw.mAnalogMoveVector.get();
+        if (!c.inputUp && !c.inputDown) { c.inputUp = analog.y > 0.01f; c.inputDown = analog.y < -0.01f; }
+        if (!c.inputLeft && !c.inputRight) { c.inputLeft = analog.x > 0.01f; c.inputRight = analog.x < -0.01f; }
+        c.inputJumping = flag(MoveInputState::Flag::JumpDown) || flag(MoveInputState::Flag::JumpInputCurrentlyDown);
+    }
+}
+
+int animationAmmo(LocalPlayer& player, nbt::GunItemState const& gun, pack::GunData const& data) {
+    return data.reload.type == pack::FeedType::Inventory ? nbt::gunReserve(player, gun, data, !player.isCreative()) : gun.ammo;
+}
+
+RecordedTick capturePlaybackState(LocalPlayer& player, lua::AnimationContext const& movement, float walkDist) {
+    RecordedTick captured{static_cast<int64_t>(player.getRuntimeID().rawID), {}};
+    auto& state = captured.state;
+    state.slot = player.getSelectedItemSlot();
+    state.crouching = movement.crouching;
+    state.sprinting = movement.sprinting;
+    state.crawling = movement.crawling;
+    state.onGround = movement.onGround;
+    state.walkDist = walkDist;
+    state.moveMagnitude = movement.moveMagnitude;
+    if (movement.inputUp) state.inputMask |= 0x01u;
+    if (movement.inputDown) state.inputMask |= 0x02u;
+    if (movement.inputLeft) state.inputMask |= 0x04u;
+    if (movement.inputRight) state.inputMask |= 0x08u;
+    if (movement.inputJumping) state.inputMask |= 0x10u;
+    state.moveInput = lua::movementInput(movement);
+    auto const rotation = player.getRotation();
+    state.viewPitch = rotation.x;
+    state.viewYaw = player.getVehicle() ? player.getInterpolatedHeadRot(1.f) : rotation.z;
+    // Live ViewTurnInertia::tick() follows actor rotation.z (Java LocalPlayer.getYRot()),
+    // NOT torso yBodyRot which lags up to 75 deg and stalls when standing still.
+    state.bodyYaw = rotation.z;
+    state.hasViewAngles = std::isfinite(state.viewPitch) && std::isfinite(state.viewYaw) && std::isfinite(state.bodyYaw);
+    if (!state.hasViewAngles) state.viewPitch = state.viewYaw = state.bodyYaw = 0.f;
+
+    auto const gun = nbt::readGun(player.getSelectedItem());
+    auto const* entry = gun ? TaczMod::getInstance().gunPacks().gun(gun->gunId) : nullptr;
+    if (!entry) return captured;
+    auto const& data = entry->data;
+    state.gunId = gun->gunId.toString();
+    if (gun->displayId) state.displayId = gun->displayId->toString();
+    auto aiming = aim::snapshot();
+    if (aiming.gun == gun->gunId && aiming.slot == state.slot) {
+        state.aimProgress = aim::tickProgress();
+        state.isAiming = aim::isAiming();
+    }
+    auto const heat = shooter::syncedHeat(gun->gunId, state.slot, gun->heat.value_or(gun::HeatState{}));
+    state.ammo = animationAmmo(player, *gun, data);
+    state.barrel = data.bolt != pack::Bolt::OpenBolt && gun->barrel;
+    state.overHeat = data.heat && heat.locked;
+    state.heatProgress = data.heat ? gun::heatProgress(*data.heat, heat.amount) : 0.f;
+    state.magExtent = nbt::magazineLevel(*gun, data);
+    state.reloadState = static_cast<int>(shooter::reloadState());
+    auto const timing = shooter::animationTiming();
+    state.fireMode = timing.fireMode;
+    state.shootCooldownMs = static_cast<int32_t>(std::clamp<int64_t>(
+        timing.cooldown, 0, std::numeric_limits<int32_t>::max()));
+    return captured;
+}
+
+RecordedTick capturePlaybackBoundary(LocalPlayer& player) {
+    lua::AnimationContext movement;
+    refreshMovement(player, movement);
+    float walkDist;
+    { std::lock_guard lock(movementMutex); walkDist = recordedWalk.current; }
+    return capturePlaybackState(player, movement, walkDist);
+}
+
+void refresh(playback_compat::FpState const* tickState = nullptr, double tickTime = 0.0) {
     if (!session || !session->entry) return;
     auto client = ll::service::getClientInstance();
     auto player = client ? client->getLocalPlayer() : nullptr;
@@ -144,24 +243,25 @@ void refresh() {
     shellDimension=dimension;
     session->dimension=dimension;
 
-    if (playback_compat::isReplaying()) {
-        float const rAlpha = playback_compat::replayFrameAlpha();
-        auto fp = playback_compat::sampleFpState(rAlpha);
+    auto const frame = playback_compat::currentReplayFrame();
+    if (frame.inReplay) {
+        auto sampled = tickState ? std::nullopt : playback_compat::sampleFpState();
+        auto const* fp = tickState ? tickState : sampled ? &*sampled : nullptr;
         session->renderClient = reinterpret_cast<uintptr_t>(static_cast<IClientInstance*>(&*client));
-        session->cameraAllowed = playback_compat::isViewingRecordedFirstPerson();
+        session->cameraAllowed = frame.viewingRecordedFirstPerson;
         auto& c = session->context;
         auto const& data = session->entry->data;
         c.allowedAttachmentTypes = &data.allowAttachmentTypes;
         c.putAwayTime = data.putAwayTime;
-        c.partialTicks = rAlpha;
+        c.partialTicks = tickState ? 0.f : frame.alpha;
         c.canSlide = data.canSlide;
-        c.timestamp = static_cast<int64_t>(nowSeconds() * 1000.0);
+        c.timestamp = static_cast<int64_t>((tickState ? tickTime : frame.replayTimeSeconds) * 1000.0);
         session->posePlayer = reinterpret_cast<uintptr_t>(player);
         session->poseWorld = shooter::worldToken();
 
         // Try to read the recorded player's carried item from the replay world for attachments/NBT.
         if (!hand.puttingAway) {
-            if (auto const recId = playback_compat::recordedPlayerRuntimeId(); recId != 0) {
+            if (auto const recId = frame.recordedPlayerRuntimeId; recId != 0) {
                 if (auto* level = client->getLevel()) {
                     if (auto* recActor = level->getRuntimeEntity(ActorRuntimeID{static_cast<uint64_t>(recId)}, false)) {
                         auto const& carried = recActor->getCarriedItem();
@@ -211,7 +311,17 @@ void refresh() {
             }
         }
 
-        if (fp) {
+        if (session->display) {
+            auto const* scope = session->itemState ? pack::installedScope(
+                *session->packs, data, session->itemState->attachments) : nullptr;
+            session->scopeZoomNumber = session->itemState ? session->itemState->scopeZoomNumber : 0;
+            session->cameraZoom = gun::scopeView(scope, session->display->ironZoom,
+                session->display->zoomModelFov, session->scopeZoomNumber).zoom;
+        }
+        if (hand.puttingAway) {
+            c.aiming = false;
+            c.aimingProgress = 0.f;
+        } else if (fp) {
             c.overHeat = fp->overHeat;
             c.heatProgress = fp->heatProgress;
             c.ammo = fp->ammo;
@@ -220,8 +330,9 @@ void refresh() {
             c.magExtent = fp->magExtent;
             c.fireMode = fp->fireMode;
             c.reloadState = fp->reloadState;
-            c.aiming = !hand.puttingAway && fp->isAiming;
-            c.aimingProgress = !hand.puttingAway ? fp->aimProgress : 0.f;
+            c.shootCooldown = fp->shootCooldownMs;
+            c.aiming = fp->isAiming;
+            c.aimingProgress = fp->aimProgress;
             c.crouching = fp->crouching;
             c.crawling = fp->crawling;
             c.movingSlowly = c.crouching || c.crawling;
@@ -256,9 +367,7 @@ void refresh() {
     if (!hand.puttingAway) heat = shooter::syncedHeat(gun->gunId, player->getSelectedItemSlot(), heat);
     c.overHeat = data.heat && heat.locked;
     c.heatProgress = data.heat ? gun::heatProgress(*data.heat, heat.amount) : 0.f;
-    c.ammo = gun->ammo;
-    if (data.reload.type == pack::FeedType::Inventory)
-        c.ammo = nbt::gunReserve(*player, *gun, data, !player->isCreative());
+    c.ammo = animationAmmo(*player, *gun, data);
     c.barrel = data.bolt != pack::Bolt::OpenBolt && gun->barrel;
     session->ammoCount = c.ammo + (c.barrel ? 1 : 0);
     c.maxAmmo = nbt::maxAmmoCount(*gun,data);
@@ -323,39 +432,15 @@ void refresh() {
     c.aimingProgress = !hand.puttingAway && aiming.gun == currentGun ? aiming.progress : 0;
     c.putAwayTime = data.putAwayTime;
     c.partialTicks = client->getFrameAlpha();
-    c.crouching = player->isSneaking();
     c.canSlide = data.canSlide;
-    c.crawling = gun::nativeCrawl(player->isCrawling(), player->isSwimming());
     session->posePlayer = reinterpret_cast<uintptr_t>(player);
     session->poseWorld = shooter::worldToken();
-    c.movingSlowly = c.crouching || c.crawling;
-    c.sprinting = player->isSprinting();
-    c.onGround = player->isOnGround();
-    auto& entity = player->getEntityContext();
     c.walkDist = walk.predicted(c.partialTicks);
-    c.inputUp = c.inputDown = c.inputLeft = c.inputRight = c.inputJumping = false;
-    c.inputAvailable = false;
-    c.moveMagnitude = 0;
-    if (auto move = entity.tryGetComponent<MoveInputComponent>()) {
-        c.inputAvailable = true;
-        auto const& movement = move->mMove.get();
-        c.moveMagnitude = std::sqrt(movement.x * movement.x + movement.y * movement.y);
-        auto const& raw = move->mRawInputState.get();
-        auto flag = [&](MoveInputState::Flag f) { return raw.mFlagValues->test(static_cast<size_t>(f)); };
-        c.inputUp = flag(MoveInputState::Flag::Up) || flag(MoveInputState::Flag::UpLeft) || flag(MoveInputState::Flag::UpRight);
-        c.inputDown = flag(MoveInputState::Flag::Down) || flag(MoveInputState::Flag::DownLeft) || flag(MoveInputState::Flag::DownRight);
-        c.inputLeft = flag(MoveInputState::Flag::Left) || flag(MoveInputState::Flag::UpLeft) || flag(MoveInputState::Flag::DownLeft);
-        c.inputRight = flag(MoveInputState::Flag::Right) || flag(MoveInputState::Flag::UpRight) || flag(MoveInputState::Flag::DownRight);
-        // Analogue stick/touch input has the same directional meaning as the digital flags.
-        auto const& analog = raw.mAnalogMoveVector.get();
-        if (!c.inputUp && !c.inputDown) { c.inputUp = analog.y > 0.01f; c.inputDown = analog.y < -0.01f; }
-        if (!c.inputLeft && !c.inputRight) { c.inputLeft = analog.x > 0.01f; c.inputRight = analog.x < -0.01f; }
-        c.inputJumping = flag(MoveInputState::Flag::JumpDown) || flag(MoveInputState::Flag::JumpInputCurrentlyDown);
-    }
+    refreshMovement(*player, c);
 }
 
 void playSounds(std::string const& name, double from, double to) {
-    if (!playback_compat::shouldPlayEffects() || playback_compat::isReplaying()) return;
+    if (playback_compat::isReplaying() || !playback_compat::shouldPlayEffects()) return;
     if (!session || !session->clips || from == to) return;
     auto it = session->clips->find(name);
     if (it == session->clips->end() || it->second.sounds.empty()) return;
@@ -379,7 +464,8 @@ void trigger(std::string const& input) {
     if (playback_compat::isRecording() && !playback_compat::isReplaying()) {
         if (auto client = ll::service::getClientInstance()) {
             if (auto* player = client->getLocalPlayer()) {
-                playback_compat::recordFpTrigger(static_cast<int64_t>(player->getRuntimeID().rawID), input);
+                auto captured = capturePlaybackBoundary(*player);
+                playback_compat::recordFpTrigger(captured.actorId, captured.state, input);
             }
         }
     }
@@ -403,14 +489,24 @@ void reveal() {
         cacheGeneration = packs.generation();
     }
     auto entry = packs.gun(*gun);
-    if (!entry || !entry->index.display) return;
-    auto display = packs.gunDisplay(*entry->index.display);
+    if (!entry) return;
+    auto const frame = playback_compat::currentReplayFrame();
+    auto fp = frame.inReplay ? playback_compat::sampleFpState() : std::nullopt;
+    std::optional<pack::ResourceId> displayId;
+    if (fp && fp->gunId == gun->toString() && !fp->displayId.empty()) {
+        auto recordedDisplay = pack::ResourceId::parse(fp->displayId);
+        if (recordedDisplay && packs.gunDisplay(*recordedDisplay)) displayId = std::move(recordedDisplay);
+    }
+    if (!displayId) displayId = entry->index.display;
+    if (!displayId) return;
+    auto display = packs.gunDisplay(*displayId);
     if (!display) return;
-    auto [it, inserted] = cache.try_emplace(*entry->index.display);
+    auto [it, inserted] = cache.try_emplace(*displayId);
     if (inserted) it->second = pack::loadGunAnimations(packs, *display, [](auto const& msg) { logger().warn("{}", msg); });
     session = std::make_unique<Session>();
     session->packs = std::move(packsPtr);
     session->entry = entry;
+    session->display = display;
     session->clips = &it->second;
     session->context.params = display->stateMachineParam;
     session->context.adjustShootInterval = shooter::adjustShootInterval;
@@ -454,9 +550,8 @@ void reveal() {
             logger().info("[shell-unavailable] gun={} missing shell locator index={}",gun.toString(),window);
         }
     };
-    if (playback_compat::isReplaying()) {
-        double const now = nowSeconds();
-        auto fp = playback_compat::sampleFpState(playback_compat::replayFrameAlpha());
+    if (frame.inReplay) {
+        double const now = std::floor(frame.sampleTick) * model::ReplayClock::SecondsPerTick;
         if (fp && !fp->lastTrigger.empty() && fp->lastTriggerTime >= 0.0
             && now >= fp->lastTriggerTime && (now - fp->lastTriggerTime) < 15.0) {
             double const preDraw = std::max(0.0, fp->lastTriggerTime - 1.0);
@@ -488,9 +583,6 @@ bool held(std::optional<pack::ResourceId> const& gun, int slot, bool swappedHand
     auto selection = gun::HandSelection{gun, slot};
     bool changed = selection != hand.selected;
     if (changed || swappedHands) resetShells();
-    if (changed) {
-        if (!playback_compat::isReplaying()) playback_compat::clearRecordedTrigger();
-    }
     auto now = static_cast<int64_t>(nowSeconds() * 1000);
     auto event = hand.select(selection, now,
         session ? gun::animationMillis(session->entry->data.putAwayTime) : 0,
@@ -619,67 +711,48 @@ void replayTrigger(std::string const& input) {
 }
 void replayMovementTick() {
     if (!session || !session->machine || hand.puttingAway) return;
-    auto fp = playback_compat::sampleFpState(playback_compat::replayFrameAlpha());
-    if (!fp) return;
-    std::string input = "idle";
-    if (!fp->crouching && !fp->crawling) {
-        if (fp->sprinting) input = "run";
-        else if (fp->moveMagnitude > 0.01f) input = "walk";
+    auto const frame = playback_compat::currentReplayFrame();
+    if (!frame.inReplay || frame.catchingUp) return;
+    auto const tick = frame.stateTick;
+    if (session->replaySeekGeneration != frame.seekGeneration) {
+        session->replaySeekGeneration = frame.seekGeneration;
+        session->replayMovementTick.reset();
     }
-    static std::string lastInput;
-    static void const* lastMachine = nullptr;
-    if (lastMachine != session->machine.get() || input != lastInput) {
-        lastMachine = session->machine.get();
-        lastInput   = input;
-        refresh();
-        session->machine->setTime(nowSeconds());
-        session->machine->trigger(input);
+    int64_t const first = session->replayMovementTick
+        ? std::max(*session->replayMovementTick + 1, tick - 7) : tick;
+    if (first > tick) return;
+    auto const gunId = currentGun->toString();
+    for (int64_t t = first; t <= tick; ++t) {
+        auto fp = playback_compat::sampleFpStateAtTick(frame.recordedPlayerRuntimeId, t);
+        if (!fp || fp->gunId != gunId || (fp->slot >= 0 && fp->slot != hand.visible.slot)) continue;
+        double const time = std::min(
+            static_cast<double>(t + frame.stateTickOffset) * model::ReplayClock::SecondsPerTick,
+            frame.replayTimeSeconds
+        );
+        if (auto boundaryWalk = playback_compat::sampleFpWalkDistAtBoundary(frame.recordedPlayerRuntimeId, t)) {
+            fp->walkDist = *boundaryWalk;
+        }
+        refresh(&*fp, time);
+        // Complete any blocking clip before dispatching this tick's transition.
+        session->machine->update(time);
+        session->machine->setTime(time);
+        session->machine->trigger(std::string(playback_compat::replayMovementInput(*fp)));
     }
+    session->replayMovementTick = tick;
 }
 void recordPlaybackTick() {
-    if (!playback_compat::isRecording() || playback_compat::isReplaying()) return;
+    std::optional<RecordedTick> captured;
+    { std::lock_guard lock(movementMutex); captured = std::exchange(recordedTick, std::nullopt); }
+    if (captured) playback_compat::recordFpState(captured->actorId, captured->state, true);
+}
+
+void recordPlaybackSelection() {
+    if (!playback_compat::isRecording()) return;
     auto client = ll::service::getClientInstance();
-    auto* player = client ? client->getLocalPlayer() : nullptr;
+    auto* player = client && shooter::ownsClient(&*client) ? client->getLocalPlayer() : nullptr;
     if (!player) return;
-    auto const actorId = static_cast<int64_t>(player->getRuntimeID().rawID);
-    if (!session || !session->itemState || hand.puttingAway) {
-        playback_compat::recordFpState(
-            actorId,
-            playback_compat::FpState{.slot = player->getSelectedItemSlot()}
-        );
-        return;
-    }
-    auto const& c = session->context;
-    uint8_t mask = 0;
-    if (c.inputUp) mask |= 0x01u;
-    if (c.inputDown) mask |= 0x02u;
-    if (c.inputLeft) mask |= 0x04u;
-    if (c.inputRight) mask |= 0x08u;
-    if (c.inputJumping) mask |= 0x10u;
-    playback_compat::recordFpState(
-        actorId,
-        playback_compat::FpState{
-            .gunId         = session->itemState->gunId.toString(),
-            .displayId     = session->itemState->displayId ? session->itemState->displayId->toString() : std::string{},
-            .slot          = player->getSelectedItemSlot(),
-            .aimProgress   = aim::tickProgress(),
-            .isAiming      = c.aiming,
-            .ammo          = c.ammo,
-            .barrel        = c.barrel,
-            .overHeat      = c.overHeat,
-            .heatProgress  = c.heatProgress,
-            .magExtent     = c.magExtent,
-            .fireMode      = c.fireMode,
-            .reloadState   = c.reloadState,
-            .crouching     = c.crouching,
-            .sprinting     = c.sprinting,
-            .crawling      = c.crawling,
-            .onGround      = c.onGround,
-            .walkDist      = walk.current,
-            .moveMagnitude = c.moveMagnitude,
-            .inputMask     = mask,
-        }
-    );
+    auto captured = capturePlaybackBoundary(*player);
+    playback_compat::recordFpState(captured.actorId, captured.state);
 }
 void meleeStart(gun::melee::Source source,bool stock) {
     // Java INPUT_BAYONET_*; only the gun-body (Default) source exists until M5.
@@ -727,33 +800,46 @@ void captureMovementTick() {
     auto world = shooter::worldToken();
     if (!world) return;
     auto client = ll::service::getClientInstance();
-    auto player = client ? client->getLocalPlayer() : nullptr;
+    auto player = client && shooter::ownsClient(&*client) ? client->getLocalPlayer() : nullptr;
     if (!player) return;
     auto const& pos = player->getPosition();
     glm::dvec2 position{pos.x, pos.z};
     auto native = ActorMovement::getPredictedWalkDist(player->getEntityContext(), 0);
-    // Capture the classification on this tick too, rather than replaying the last frame's
-    // input N times. No Lua is called from the tick callback.
     lua::AnimationContext movement;
-    movement.sprinting = player->isSprinting();
-    movement.crawling = gun::nativeCrawl(player->isCrawling(), player->isSwimming());
-    movement.movingSlowly = player->isSneaking() || movement.crawling;
-    if (auto move = player->getEntityContext().tryGetComponent<MoveInputComponent>()) {
-        movement.inputAvailable = true;
-        auto const& m = move->mMove.get();
-        movement.moveMagnitude = std::hypot(m.x, m.y);
+    refreshMovement(*player, movement);
+    bool const recording = playback_compat::isRecording();
+    float walkDist;
+    {
+        std::lock_guard lock(movementMutex);
+        if (world != shooter::worldToken()) return;
+        if (movementWorld != world) {
+            movementSamples.clear();
+            lastPosition.reset();
+            movementWorld = world;
+        }
+        double const distance = lastPosition ? glm::length(position - *lastPosition) : 0;
+        if (lastPosition) movementSamples.push_back({distance, native - previousNative,
+            std::string(lua::movementInput(movement)), world});
+        if (recording) {
+            recordedWalk.tick(recordedLastPosition ? glm::length(position - *recordedLastPosition) : 0);
+            recordedLastPosition = position;
+        }
+        walkDist = recordedWalk.current;
+        lastPosition = position;
+        previousNative = native;
     }
+    if (recording) {
+        auto captured = capturePlaybackState(*player, movement, walkDist);
+        std::lock_guard lock(movementMutex);
+        if (world == shooter::worldToken()) recordedTick = std::move(captured);
+    }
+}
+
+void resetPlaybackRecording() {
     std::lock_guard lock(movementMutex);
-    if (world != shooter::worldToken()) return;
-    if (movementWorld != world) {
-        movementSamples.clear();
-        lastPosition.reset();
-        movementWorld = world;
-    }
-    if (lastPosition) movementSamples.push_back({glm::length(position - *lastPosition), native - previousNative,
-        std::string(lua::movementInput(movement)), world});
-    lastPosition = position;
-    previousNative = native;
+    recordedWalk = {};
+    recordedLastPosition.reset();
+    recordedTick.reset();
 }
 
 bool actionsBlocked() { return hand.blocked(static_cast<int64_t>(nowSeconds() * 1000)); }

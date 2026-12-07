@@ -988,7 +988,8 @@ void frame() {
     inventoryOwner=player;
 
     playback_compat::advanceFrameClock(client->getFrameAlpha());
-    if (playback_compat::isReplaying()) {
+    auto const replay = playback_compat::currentReplayFrame();
+    if (replay.inReplay) {
         {
             std::lock_guard lock(inputhandoff::mutex());
             physicalLeft = false;
@@ -997,19 +998,18 @@ void frame() {
         }
         recoil::clear();
         pendingShots.clear();
-        if (playback_compat::isCatchingUp()) {
+        if (replay.catchingUp) {
             return;
         }
-        if (playback_compat::isViewingRecordedFirstPerson()) {
-            float const rAlpha = playback_compat::replayFrameAlpha();
-            auto fp = playback_compat::sampleFpState(rAlpha);
+        turn::replayFrame(replay);
+        if (replay.viewingRecordedFirstPerson) {
+            auto fp = playback_compat::sampleFpState();
             std::optional<pack::ResourceId> replayGun;
-            int replaySlot = -1;
+            int const replaySlot = fp ? fp->slot : -1;
             if (fp && !fp->gunId.empty()) {
                 replayGun = pack::ResourceId::parse(fp->gunId);
-                replaySlot = fp->slot >= 0 ? fp->slot : 0;
             }
-            anim::held(replayGun, replayGun ? replaySlot : -1);
+            anim::held(replayGun, replayGun ? std::max(replaySlot, 0) : replaySlot);
             if (fp && replayGun) {
                 anim::replayMovementTick();
                 auto const& packs = TaczMod::getInstance().gunPacks();
@@ -1027,7 +1027,7 @@ void frame() {
                 }
                 gun::InstalledAttachments recAttachments{};
                 int recScopeZoom = 0;
-                if (auto const recId = playback_compat::recordedPlayerRuntimeId(); recId != 0) {
+                if (auto const recId = replay.recordedPlayerRuntimeId; recId != 0) {
                     if (auto* level = client->getLevel()) {
                         if (auto* recActor = level->getRuntimeEntity(ActorRuntimeID{static_cast<uint64_t>(recId)}, false)) {
                             if (auto recState = nbt::readGun(recActor->getCarriedItem()); recState && recState->gunId == *replayGun) {
@@ -1046,7 +1046,9 @@ void frame() {
                     fp->aimProgress,
                     fp->isAiming,
                     recAttachments,
-                    recScopeZoom
+                    recScopeZoom,
+                    replaySlot,
+                    replay
                 );
             } else {
                 aim::clear();
@@ -1112,12 +1114,6 @@ void frame() {
     auto gun = heldGun(true);
     bool selectionChanged = anim::held(gun ? std::optional{gun->state.gunId} : std::nullopt, hands.slot, swappedHands);
     bool const drawGameplay = selectionChanged || (swappedHands && mainHand.has_value());
-    if (!gun && playback_compat::isRecording()) {
-        playback_compat::recordFpState(
-            static_cast<int64_t>(player->getRuntimeID().rawID),
-            playback_compat::FpState{.slot = player->getSelectedItemSlot()}
-        );
-    }
     {
         std::lock_guard lock(inputhandoff::mutex());
         bool gameplay = inGameplay() && appFocused.load() && life.usable && playback_compat::allowsPlayerInput();
@@ -1161,6 +1157,7 @@ void frame() {
             player->isSpectator(), triggerDown.load() || (chargeInputActive
                 && localSyncedState().chargeScope() == chargeScope && localSyncedState().chargeReady())),
         blockAim);
+    if (selectionChanged || sprintSelectionChanged) anim::recordPlaybackSelection();
     if (gun && gun->entry->data.heat) gun->state.heat = syncedHeat(gun->state.gunId, player->getSelectedItemSlot(), gun->state.heat.value_or(gun::HeatState{}));
     // Observe every frame before shooting can consume a newly synced chambered round.
     boltLatch.observeItem(mainHand.has_value(), mainHand && mainHand->barrel);
@@ -1171,7 +1168,6 @@ void frame() {
     if (completedTick && autoBoltTickGate.tryAcquire(completedTick)) tickAutoBolt(mainHand);
     if (inGameplay()) measureFrameRate();
     anim::movementTick();
-    if (playback_compat::isRecording()) anim::recordPlaybackTick();
 
     // Consume unload before pending-cycle presentation and charge forwarding.
     bool wantsUnload=unloadPressed.exchange(false);
@@ -1396,7 +1392,7 @@ LL_TYPE_INSTANCE_HOOK(ShooterFrameHook, ll::memory::HookPriority::Normal, Minecr
         ClientItemRegistryScope itemRegistryScope;
         frame();
         updateCameraRecoil();
-        anim::update();
+        if (!playback_compat::isCatchingUp()) anim::update();
         if (auto world = worldSession.current()) {
             auto client = ll::service::getClientInstance();
             if (client && ownsClient(&*client)) render::syncRuntimeParticles(*client, world);
@@ -1456,6 +1452,7 @@ void endWorld(IClientInstance const* client) {
     crawltrial::clear();
     crawlintent::clear();
     worldSession.close();
+    playback_compat::resetWorld();
     clearSyncedData();
     config::clearSyncedServerConfig();
     turn::clear();
@@ -1982,7 +1979,7 @@ void enable() {
         endWorld(&event.self());
     });
     listeners[3] = bus.emplaceListener<ll::event::ClientLevelTickEvent>([](ll::event::ClientLevelTickEvent& event) {
-        playback_compat::tick();
+        bool const replaying = playback_compat::tick();
         holes::tick();
         if (int ticks = pendingInteractReleaseTicks.load(std::memory_order_acquire); ticks > 0) {
             if (ticks == 1) {
@@ -1993,12 +1990,14 @@ void enable() {
                 pendingInteractReleaseTicks.compare_exchange_strong(ticks, ticks - 1);
             }
         }
-        aim::tick();
+        if (!replaying) aim::tick();
         tickStateLock(); // LocalPlayerMixin.java:109-113; real client tick, never frame cadence
         if (worldSession.current()) clientTickCount.fetch_add(1, std::memory_order_release);
-        turn::tick(); // one fixed bob step per real client tick, even without a gun
-        anim::captureMovementTick();
-        anim::recordPlaybackTick();
+        if (!replaying) {
+            turn::tick();
+            anim::captureMovementTick();
+            anim::recordPlaybackTick();
+        }
         crawltrial::refresh();
         crawltrial::tick(event.level(),clientTickCount.load(std::memory_order_acquire));
         crawlintent::refresh();

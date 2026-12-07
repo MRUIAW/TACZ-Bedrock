@@ -155,6 +155,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "debug/RenderDebug.h"
+#include "client/compat/PlaybackCompat.h"
 #include "client/animation/GunAnimation.h"
 #include "client/animation/ViewTurnInertia.h"
 #include "client/render/HandTurnCapture.h"
@@ -368,6 +369,8 @@ struct GunVisual {
     int impactPredictionBone = -1;
     model::ScopeViewSwitcher scopeViewSwitcher;
     std::optional<std::chrono::steady_clock::time_point> scopeViewAt;
+    uint64_t scopeViewReplayFrame=0;
+    uint64_t scopeViewAimResetSerial=0;
     pack::ResourceId lastScopeViewAttachment{};
     int  scopeViewBone=-1;
     float idleScopeHeightAdjust=0.f;
@@ -386,6 +389,7 @@ struct GunVisual {
     bool                             lastAimGun=false;
     uint64_t                         aimResetSerial=0;
     std::optional<std::chrono::steady_clock::time_point> modelFovAt;
+    uint64_t modelFovReplayFrame=0;
     bool frozen = false;
     int capturedDepthMode = 0;
     bool loggedAimProjection = false;
@@ -5061,6 +5065,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     auto callStart=std::chrono::steady_clock::now();
     auto session = shooter::worldToken();
     if (!session) return false; // menu meshes pass through without any world-service access
+    auto const replay = playback_compat::currentReplayFrame();
     auto pose = anim::snapshot();
     if (!model::canUseGunRenderResources(session, pose.world, pose.gun.has_value())) return false;
     auto& client = context.mClientInstance;
@@ -5307,18 +5312,22 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         int const targetViewIndex = desired1Based - 1;
         auto const nowView = std::chrono::steady_clock::now();
         if (!sameAimGun || visual->lastScopeViewAttachment != *pose.attachments[0]
-            || !visual->scopeViewAt || nowView - *visual->scopeViewAt > std::chrono::seconds(1)) {
+            || !visual->scopeViewAt || (!replay.inReplay && nowView - *visual->scopeViewAt > std::chrono::seconds(1))
+            || (replay.inReplay && visual->scopeViewAimResetSerial != aiming.resetSerial)) {
             visual->scopeViewSwitcher.reset();
             visual->lastScopeViewAttachment = *pose.attachments[0];
         }
         int const evalView = visual->scopeViewSwitcher.activeViewIndex(targetViewIndex);
         glm::mat4 const targetAimView = model::scope::aimInverseForView(
             visual->model, aimAsset->model, scopeMountOffset, evalView + 1);
-        double const dt = visual->scopeViewAt
+        double const dt = replay.inReplay ? (visual->scopeViewReplayFrame == replay.serial ? 0.0 : replay.dtSeconds)
+            : visual->scopeViewAt
             ? std::chrono::duration<double>(nowView - *visual->scopeViewAt).count()
             : 0.0;
         aimView = visual->scopeViewSwitcher.update(targetViewIndex, targetAimView, dt);
         visual->scopeViewAt = nowView;
+        visual->scopeViewReplayFrame = replay.serial;
+        visual->scopeViewAimResetSerial = aiming.resetSerial;
     } else {
         visual->scopeViewSwitcher.reset();
         visual->scopeViewAt.reset();
@@ -5348,13 +5357,15 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     float fov = visual->idleModelFov;
     if (nativeFov > 0) {
         auto now = std::chrono::steady_clock::now();
-        if (!visual->modelFovAt || now - *visual->modelFovAt > std::chrono::seconds(1)
+        if (!visual->modelFovAt || (!replay.inReplay && now - *visual->modelFovAt > std::chrono::seconds(1))
             || sameAimGun!=visual->lastAimGun || (sameAimGun && aiming.resetSerial!=visual->aimResetSerial))
-            visual->modelFov.reset(visual->idleModelFov);
-        double dt = visual->modelFovAt ? std::chrono::duration<double>(now - *visual->modelFovAt).count() : 0;
+            visual->modelFov.resetTo(replay.inReplay ? desired : visual->idleModelFov);
+        double const dt = replay.inReplay ? (visual->modelFovReplayFrame == replay.serial ? 0.0 : replay.dtSeconds)
+            : visual->modelFovAt ? std::chrono::duration<double>(now - *visual->modelFovAt).count() : 0.0;
         auto smoothed = visual->modelFov.update(desired, dt);
         fov = std::clamp(pack::adsFovSmooth(curve) ? smoothed : desired,1.f,179.f);
         visual->modelFovAt = now;
+        visual->modelFovReplayFrame = replay.serial;
     } else {
         visual->modelFovAt.reset(); // invalid native projection is left untouched by correction
     }

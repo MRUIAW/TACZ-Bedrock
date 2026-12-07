@@ -23,6 +23,7 @@ class AimDynamics {
 public:
     AimDynamics(float f = 1.2f, float z = 1.2f, float r = .5f);
     void reset(float value = 0);
+    void resetTo(float value);
     float update(float target, double elapsedSeconds);
 private:
     float k1, k2, k3;
@@ -37,7 +38,7 @@ public:
     enum class Phase { Hip, Aiming, Recovering, Handoff };
     void reset();
     float update(float nativeBase, float zoom, float progress, bool aiming,
-        std::optional<pack::AdsCurve> const& curve, double elapsedSeconds);
+        std::optional<pack::AdsCurve> const& curve, double elapsedSeconds, bool snapOnInitialize = false);
     float base() const { return effectiveBase; }
     Phase phase() const { return stage; }
 private:

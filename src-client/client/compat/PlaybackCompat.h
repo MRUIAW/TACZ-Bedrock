@@ -3,9 +3,15 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "pack/ResourceId.h"
+#include "model/ReplayClock.h"
 #include "sound/SoundConcurrency.h"
+
+namespace playback::sdk {
+enum class CameraMode : uint32_t;
+}
 
 namespace tacz::client::playback_compat {
 
@@ -34,8 +40,32 @@ struct FpState {
     std::string lastTrigger;
     double      lastTriggerTime = -1.0;
     uint32_t    lastTriggerSeq  = 0;
+    std::string moveInput;
+    int32_t     shootCooldownMs = 0;
+    float       viewPitch       = 0.0f;
+    float       viewYaw         = 0.0f;
+    float       bodyYaw         = 0.0f;
+    bool        hasViewAngles   = false;
 
     bool operator==(FpState const&) const = default;
+};
+
+struct ReplayFrame : model::ReplayClock::Frame {
+    bool inReplay = false;
+    bool paused = false;
+    bool catchingUp = false;
+    bool exporting = false;
+    playback::sdk::CameraMode cameraMode{};
+    int64_t recordedPlayerRuntimeId = 0;
+    uint64_t seekGeneration = 0;
+    bool hasTickAlpha = false;
+    int64_t tick = 0;
+    double stateSampleTick = 0.0;
+    int64_t stateTick = 0;
+    int64_t stateTickOffset = 1;
+    bool stateBlended = false;
+    bool viewingRecordedFirstPerson = false;
+    uint64_t serial = 0;
 };
 
 struct FpTrigger {
@@ -53,13 +83,13 @@ struct FpSound {
 // Lifecycle (client thread only).
 void enable();
 void disable();
-void tick(); // Call once per ClientLevelTickEvent on the client thread.
+bool tick(); // Call once per ClientLevelTickEvent. Returns whether replay is active.
+void resetWorld();
 
-// Policy queries (pure read-only, lock-free, thread-safe).
+// Policy queries (thread-safe).
 [[nodiscard]] bool available() noexcept;
 [[nodiscard]] bool isRecording() noexcept;
 [[nodiscard]] bool isReplaying() noexcept;
-[[nodiscard]] bool isReplayPaused() noexcept;
 [[nodiscard]] bool isCatchingUp() noexcept;
 [[nodiscard]] bool shouldRenderModHud() noexcept;
 [[nodiscard]] bool shouldPlayEffects() noexcept;
@@ -70,15 +100,11 @@ void tick(); // Call once per ClientLevelTickEvent on the client thread.
 // recorded local player.
 [[nodiscard]] bool isViewingRecordedFirstPerson() noexcept;
 
-// Runtime ID of the recorded local player during replay (0 when not replaying).
-[[nodiscard]] int64_t recordedPlayerRuntimeId() noexcept;
-
 // Advances the unified animation timeline clock once per rendered frame on the
 // client thread.
 void advanceFrameClock(float nativeFrameAlpha);
 
-// Smooth [0, 1] sub-tick interpolation fraction for Playback replay sampling.
-[[nodiscard]] float replayFrameAlpha() noexcept;
+[[nodiscard]] ReplayFrame currentReplayFrame() noexcept;
 
 // Current animation time in seconds: wall-clock steady time in live gameplay,
 // Playback timeline time during replay (freezes on pause, scales with speed).
@@ -89,9 +115,8 @@ void advanceFrameClock(float nativeFrameAlpha);
 [[nodiscard]] float frameDtSeconds() noexcept;
 
 // Recording hooks (called during live gameplay; no-op when not recording).
-void recordFpState(int64_t liveLocalActorId, FpState const& state);
-void recordFpTrigger(int64_t liveLocalActorId, std::string const& input);
-void clearRecordedTrigger() noexcept;
+void recordFpState(int64_t liveLocalActorId, FpState const& state, bool tickBoundary = false);
+void recordFpTrigger(int64_t liveLocalActorId, FpState const& state, std::string const& input);
 void recordLocalSound(
     int64_t                 liveLocalActorId,
     pack::ResourceId const& soundId,
@@ -101,7 +126,11 @@ void recordLocalSound(
     bool                    temporaryBase
 );
 
-// Replay sampling (called on the client thread during replay).
-[[nodiscard]] std::optional<FpState> sampleFpState(float frameAlpha);
+// Frame sampling reads the published snapshot. Integer sampling is client-thread only.
+[[nodiscard]] std::optional<FpState> sampleFpState();
+[[nodiscard]] std::optional<FpState> sampleFpStateAtTick(int64_t actorRuntimeId, int64_t tick);
+[[nodiscard]] std::optional<float> sampleFpWalkDistAtBoundary(int64_t actorRuntimeId, int64_t tick);
+[[nodiscard]] std::string_view replayMovementInput(FpState const& state);
+[[nodiscard]] std::optional<float> replayAimProgressFor(int64_t actorRuntimeId);
 
 } // namespace tacz::client::playback_compat

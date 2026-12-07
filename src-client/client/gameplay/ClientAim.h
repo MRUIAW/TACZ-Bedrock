@@ -9,6 +9,10 @@
 class IClientInstance;
 class LocalPlayer;
 
+namespace tacz::client::playback_compat {
+struct ReplayFrame;
+}
+
 namespace tacz::client::aim {
 struct Snapshot {
     uint64_t world = 0;
@@ -22,6 +26,7 @@ struct Snapshot {
     gun::InstalledAttachments attachments{};
     int scopeZoomNumber = 0;
     int scopeViewIndex = 1;
+    int slot = -1;
 };
 void enable();
 void disable();
@@ -42,8 +47,11 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     bool blockAim = false);
 void replayFrame(IClientInstance& client, LocalPlayer& player, std::optional<pack::ResourceId> gun,
     pack::GunData const* data, pack::GunDisplay const* display, float progress, bool aiming,
-    gun::InstalledAttachments const& attachments, int scopeZoomNumber);
+    gun::InstalledAttachments const& attachments, int scopeZoomNumber, int slot,
+    playback_compat::ReplayFrame const& frame);
+void onReplaySeek();
 void tick(); // real client tick; no render-frame-dependent progression
+bool isAiming() noexcept;
 float tickProgress() noexcept; // exact tick-boundary ADS progress (0..1)
 // LocalPlayerAim.getClientAimingProgress: lerp(partialTicks, oldAimingProgress, clientAimingProgress).
 float tickProgress(float partialTicks) noexcept;

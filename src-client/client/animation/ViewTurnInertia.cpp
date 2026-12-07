@@ -10,6 +10,7 @@
 #include "mc/deps/ecs/WeakEntityRef.h"
 #include "mc/deps/ecs/gamerefs_entity/EntityContext.h"
 #include "mc/entity/components/ActorHeadRotationComponent.h"
+#include "client/compat/PlaybackCompat.h"
 #include "client/gameplay/ClientShooter.h"
 
 namespace tacz::client::turn {
@@ -21,12 +22,25 @@ struct State {
     bool alive=false;
     model::ViewTurnBob bob;
 } state;
+struct ReplayState {
+    uint64_t seekGeneration = 0;
+    int64_t actorId = 0;
+    std::optional<int64_t> tick;
+    model::ViewTurnBob bob;
+    double lastViewYaw = 0;
+} replay;
+Sample replaySample;
 bool matches(State const& s, uint64_t world, IClientInstance& client, LocalPlayer& player) {
     return world && s.world==world && s.client==reinterpret_cast<uintptr_t>(&client)
         && s.player==reinterpret_cast<uintptr_t>(&player);
 }
 }
-void clear() { std::lock_guard lock(mutex); state={}; }
+void clear() {
+    std::lock_guard lock(mutex);
+    state = {};
+    replay = {};
+    replaySample = {};
+}
 void tick() {
     auto world=shooter::worldToken();
     if (!world) { clear(); return; }
@@ -46,7 +60,44 @@ void tick() {
     } else state.bob.tick(rotation.x,rotation.z,alive && !player->isSleeping() && controlled);
     state.alive=alive;
 }
+void replayFrame(playback_compat::ReplayFrame const& frame) {
+    std::lock_guard lock(mutex);
+    if (replay.actorId != frame.recordedPlayerRuntimeId || replay.seekGeneration != frame.seekGeneration) {
+        replay = {};
+        replaySample = {};
+        replay.actorId = frame.recordedPlayerRuntimeId;
+        replay.seekGeneration = frame.seekGeneration;
+    }
+    auto const tick = frame.stateTick;
+    int64_t const first = replay.tick ? std::max(*replay.tick + 1, tick - 7) : std::max<int64_t>(0, tick - 7);
+    for (int64_t t = first; t <= tick; ++t) {
+        auto const fp = playback_compat::sampleFpStateAtTick(replay.actorId, t);
+        if (fp && fp->hasViewAngles) {
+            // Tick bob with viewYaw (matching live actor yaw; also repairs existing v3
+            // recordings where bodyYaw captured torso yBodyRot instead of actor yaw).
+            replay.bob.tick(fp->viewPitch, fp->viewYaw);
+            replay.lastViewYaw = fp->viewYaw;
+        } else if (replay.bob.initialized) {
+            replay.bob.tick(replay.bob.pitch, replay.lastViewYaw);
+        }
+    }
+    replay.tick = tick;
+    auto const fp = playback_compat::sampleFpState();
+    if (fp && fp->hasViewAngles) {
+        float const stateAlpha = static_cast<float>(frame.stateSampleTick - std::floor(frame.stateSampleTick));
+        replaySample = {replay.bob.frame(fp->viewPitch, fp->viewYaw, stateAlpha)};
+    } else {
+        double const decay = std::exp(-frame.dtSeconds / model::ReplayClock::SecondsPerTick);
+        replaySample = {model::viewTurnFrame(replaySample.frame.dx * decay, replaySample.frame.dy * decay)};
+    }
+}
 Sample sample(IClientInstance& client, LocalPlayer& player, float alpha) {
+    auto const frame = playback_compat::currentReplayFrame();
+    if (frame.inReplay) {
+        std::lock_guard lock(mutex);
+        return frame.viewingRecordedFirstPerson && !frame.catchingUp && replay.actorId == frame.recordedPlayerRuntimeId
+            && replay.seekGeneration == frame.seekGeneration ? replaySample : Sample{};
+    }
     State copy;
     { std::lock_guard lock(mutex); copy=state; }
     auto world=shooter::worldToken();

@@ -56,7 +56,8 @@ AimDynamics::AimDynamics(float f, float z, float r)
 : k1(z / (std::numbers::pi_v<float> * f)),
   k2(1.f / std::pow(2.f * std::numbers::pi_v<float> * f, 2.f)),
   k3(r * z / (2.f * std::numbers::pi_v<float> * f)) {}
-void AimDynamics::reset(float value) {
+void AimDynamics::reset(float value) { resetTo(value); }
+void AimDynamics::resetTo(float value) {
     x = y = std::isfinite(value) ? value : 0;
     velocity = 0;
     accumulated = 0;
@@ -78,14 +79,14 @@ float AimDynamics::update(float target, double elapsedSeconds) {
 }
 void WorldAimFov::reset() { *this=WorldAimFov{}; }
 float WorldAimFov::update(float nativeBase, float zoom, float progress, bool aiming,
-    std::optional<pack::AdsCurve> const& curve, double elapsedSeconds) {
+    std::optional<pack::AdsCurve> const& curve, double elapsedSeconds, bool snapOnInitialize) {
     if (!validFov(nativeBase)) return nativeBase;
     auto dt=std::isfinite(elapsedSeconds) ? std::clamp(elapsedSeconds,0.0,.25) : 0.0;
     bool active=aiming || progressValue(progress)>0;
     if (!initialized) {
         initialized=true;
         frozen=effectiveBase=rendered=nativeBase;
-        dynamics.reset(nativeBase);
+        dynamics.resetTo(snapOnInitialize && active ? worldAimFov(nativeBase, zoom, progress, curve) : nativeBase);
     }
     if (active) {
         if (stage==Phase::Handoff) {

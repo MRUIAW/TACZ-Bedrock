@@ -38,6 +38,8 @@ void replayTrigger(std::string const& input);
 void replayMovementTick();
 // Records tick-boundary FpState for Playback on ClientLevelTickEvent (20 Hz).
 void recordPlaybackTick();
+void recordPlaybackSelection();
+void resetPlaybackRecording();
 // M3 action acknowledgement hook; M4 owns clip/sound dispatch.
 void meleeAction(bool accepted,gun::melee::Source source,uint64_t sequence);
 void movementTick();

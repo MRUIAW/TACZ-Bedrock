@@ -33,6 +33,7 @@
 #include "mc/world/actor/player/Player.h"
 #include "mc/world/item/ItemStack.h"
 
+#include "client/compat/PlaybackCompat.h"
 #include "client/gameplay/ClientAim.h"
 #include "client/gameplay/ClientShooter.h"
 #include "mod/TaczMod.h"
@@ -136,7 +137,10 @@ LL_TYPE_INSTANCE_HOOK(
     auto const& animation = display->thirdPersonAnimation;
 
     // InnerThirdPersonManager: operator.getSynAimingProgress() for every player, the local one included.
-    float aimProgress = local ? shooter::syncedAimingProgress() : shooter::syncedAimingProgress(player.getRuntimeID().rawID);
+    auto const actorId = player.getRuntimeID().rawID;
+    auto const replayAim = playback_compat::replayAimProgressFor(static_cast<int64_t>(actorId));
+    float const aimProgress = replayAim ? *replayAim
+        : local ? shooter::syncedAimingProgress() : shooter::syncedAimingProgress(actorId);
 
     model::ArmPoseDeg appliedPose;
     std::size_t bonesUpdated = 0;

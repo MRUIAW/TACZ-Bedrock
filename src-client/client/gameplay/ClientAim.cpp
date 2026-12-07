@@ -90,6 +90,13 @@ gun::ShootSprintIntent shootSprintIntent;
 float previous = 0, current = 0, adsSeconds = .2f;
 std::optional<Clock::time_point> lastTick, lastFrame;
 model::AimDynamics view;
+struct ReplayAimIdentity {
+    pack::ResourceId gun;
+    int slot;
+    uint64_t seekGeneration;
+    bool operator==(ReplayAimIdentity const&) const = default;
+};
+std::optional<ReplayAimIdentity> replayAimIdentity;
 std::mutex publishMutex;
 Snapshot published;
 
@@ -108,6 +115,7 @@ uint64_t cameraResources=0;
 uint64_t cameraResetSerial=0;
 model::WorldAimFov worldFov;
 std::optional<Clock::time_point> fovAt;
+uint64_t replayFovFrame = 0;
 std::optional<float> lastRenderedFov;
 uintptr_t fovClient=0;
 std::optional<pack::ResourceId> fovGun;
@@ -135,10 +143,13 @@ LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendere
     auto state = snapshot();
     if (!state.world || !state.gun || state.client != reinterpret_cast<uintptr_t>(&mClientInstance)) return base;
     if (!std::isfinite(base) || base <= 0 || base >= 180) return base;
+    auto const frame = playback_compat::currentReplayFrame();
     std::lock_guard lock(cameraMutex);
     auto now = Clock::now();
-    if (cameraWorld != state.world || fovClient!=state.client || cameraResources!=state.resources || cameraResetSerial!=state.resetSerial || fovGun!=state.gun
-        || !fovAt || now - *fovAt > std::chrono::seconds(1)) {
+    bool const reset = cameraWorld != state.world || fovClient != state.client || cameraResources != state.resources
+        || cameraResetSerial != state.resetSerial || fovGun != state.gun || !fovAt
+        || (!frame.inReplay && now - *fovAt > std::chrono::seconds(1));
+    if (reset) {
         worldFov.reset();
         cameraWorld = state.world;
         cameraResources=state.resources;
@@ -146,9 +157,12 @@ LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendere
         fovAt = now;
         loggedFov = false;
     }
+    double const dt = frame.inReplay ? (replayFovFrame == frame.serial ? 0.0 : frame.dtSeconds)
+        : std::chrono::duration<double>(now - *fovAt).count();
+    if (frame.inReplay && !reset && dt == 0.0 && lastRenderedFov) return *lastRenderedFov;
+    replayFovFrame = frame.serial;
     auto curve=state.ads.fov ? state.ads.fov->world : std::nullopt;
-    auto value=worldFov.update(base,state.ironZoom,state.progress,state.aiming,curve,
-        std::chrono::duration<double>(now - *fovAt).count());
+    auto value=worldFov.update(base,state.ironZoom,state.progress,state.aiming,curve,dt,frame.inReplay);
     frozenBase=worldFov.base();
     auto desired = model::worldAimFov(frozenBase,state.ironZoom,state.progress,curve);
     fovAt = now;
@@ -490,6 +504,7 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
         next.resetSerial=aimResetSerial;
         next.scopeZoomNumber=effectiveZoom;
         next.scopeViewIndex=scope.viewIndex;
+        next.slot=player.getSelectedItemSlot();
         if (held) next.attachments=held->attachments;
     }
     std::lock_guard lock(publishMutex);
@@ -504,29 +519,23 @@ void replayFrame(
     float                            progress,
     bool                             aiming,
     gun::InstalledAttachments const& attachments,
-    int                              scopeZoomNumber
+    int                              scopeZoomNumber,
+    int                              slot,
+    playback_compat::ReplayFrame const& frame
 ) {
     Snapshot next;
     auto const world = shooter::worldToken();
     if (world && gun && data && display) {
-        auto const   clamped = std::clamp(progress, 0.f, 1.f);
-        double const dtSec   = static_cast<double>(playback_compat::frameDtSeconds());
-        static std::optional<pack::ResourceId> lastReplayGun;
-        if (lastReplayGun != gun) {
-            view.reset();
-            lastReplayGun = gun;
+        auto const clamped = std::clamp(progress, 0.f, 1.f);
+        ReplayAimIdentity const identity{*gun, slot, frame.seekGeneration};
+        bool const reset = replayAimIdentity != identity;
+        if (reset) {
+            view.resetTo(clamped);
+            replayAimIdentity = identity;
+            ++aimResetSerial;
         }
-        float visual = clamped;
-        if (dtSec > 0.0) {
-            visual = view.update(clamped, dtSec);
-        } else if (playback_compat::isReplayPaused()) {
-            view.reset();
-            visual = clamped;
-        } else {
-            // previewPartialTick() briefly clamped at 1.0 before the next tick;
-            // hold the filtered pose instead of hard-resetting and snapping backward.
-            visual = view.update(clamped, 0.0);
-        }
+        double const dtSec = reset || (frame.paused && !frame.exporting) ? 0.0 : frame.dtSeconds;
+        float const visual = view.update(clamped, dtSec);
         auto const& packs = TaczMod::getInstance().gunPacks();
         auto const scope = gun::scopeView(
             pack::installedScope(packs, *data, attachments),
@@ -551,10 +560,14 @@ void replayFrame(
         next.scopeZoomNumber = scopeZoomNumber;
         next.scopeViewIndex  = scope.viewIndex;
         next.attachments     = attachments;
+        next.slot            = slot;
+    } else {
+        replayAimIdentity.reset();
     }
     std::lock_guard lock(publishMutex);
     published = std::move(next);
 }
+void onReplaySeek() { replayAimIdentity.reset(); }
 void tick() {
     if (!shooter::worldToken()) return;
     auto now = Clock::now();
@@ -563,6 +576,7 @@ void tick() {
     previous = current;
     current = tickValid ? model::advanceAimProgress(current, target, elapsed, adsSeconds) : 0;
 }
+bool isAiming() noexcept { return target; }
 float tickProgress() noexcept { return current; }
 float tickProgress(float partialTicks) noexcept { return previous + partialTicks * (current - previous); }
 Snapshot snapshot() {
@@ -598,6 +612,7 @@ void clear() {
     previous = current = 0;
     lastTick.reset(); lastFrame.reset();
     view.reset();
+    replayAimIdentity.reset();
     { std::lock_guard lock(publishMutex); published = {}; predictedZoom.reset(); }
     { std::lock_guard lock(cameraMutex); cameraWorld = 0; fovAt.reset(); worldFov.reset();
         lastRenderedFov.reset(); fovClient=0; fovGun.reset(); }
