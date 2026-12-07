@@ -281,7 +281,7 @@ bool IGun::allowAttachment(ItemStackBase const& gun, ItemStackBase const& attach
     if (!packs) return false;
     auto const* entry = packs->gun(s->gunId);
     if (!entry) return false;
-    std::string const typeStr(attachmentTypeToName(attType));
+    std::string const typeStr(attachment::attachmentTypeToTagSuffix(attType));
     CompoundTag const*     tag  = gun.mUserData.get();
     ::tacz::gun::NbtReader read = [tag](std::vector<std::string> const& path, std::string const& key, int mode) {
         return tacz::nbt::readNbt(tag, path, key, mode);

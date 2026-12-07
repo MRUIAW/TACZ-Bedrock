@@ -4,6 +4,7 @@
 #include <charconv>
 #include <climits>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,11 +39,17 @@ struct Layout {
     float snap(float javaValue) const { return std::floor(javaValue * scale + 1e-3f); }
 };
 
-inline Layout layout(float width, float height, float rightLimit, bool hidden) {
+inline int extraLines(std::int64_t declared, std::size_t actual) {
+    auto const actualLines = static_cast<int>(std::min<std::size_t>(actual, INT_MAX));
+    return static_cast<int>(std::clamp<std::int64_t>(declared, actualLines, INT_MAX));
+}
+
+inline Layout layout(float width, float height, float rightLimit, bool hidden, int extraLines = 0) {
     Layout l;
     l.hidden = hidden;
+    float hideY = HideY + static_cast<float>(LineStep) * std::max(0, extraLines);
     float limit = std::min(width, rightLimit);
-    float k = std::min({1.f, limit / (PanelX + PanelW), height / (HideY + HideH)});
+    float k = std::min({1.f, limit / (PanelX + PanelW), height / (hideY + HideH)});
     if (!(k >= MinScale)) return l;
     l.visible = true;
     l.scale = k;
@@ -53,9 +60,9 @@ inline Layout layout(float width, float height, float rightLimit, bool hidden) {
         l.toggleButton = box(PanelX, PanelY, PanelW, ShowH);
         return l;
     }
-    l.panel = box(PanelX, PanelY, PanelW, HideY - PanelY);
+    l.panel = box(PanelX, PanelY, PanelW, hideY - PanelY);
     l.fireButton = box(FireX, FireY, FireSize, FireSize);
-    l.toggleButton = box(PanelX, HideY, PanelW, HideH);
+    l.toggleButton = box(PanelX, hideY, PanelW, HideH);
     return l;
 }
 
@@ -210,24 +217,30 @@ inline int barLength(double percent) {
 }
 
 // The per-entry loop body of GunPropertyDiagrams.draw.
-inline Row row(Data const& d) {
+inline Row row(Data const& d, int base) {
     Row r;
     r.titleKey = d.titleKey;
-    int base = barLength(d.defaultPercent);
-    int modifierLength = std::clamp(base + javaInt(BarW * d.modifierPercent), 0, BarW);
+    int offset = std::clamp(javaInt(BarW * d.modifierPercent), -base, BarW - base);
+    int modifierLength = base + offset;
     r.bar.base = base;
     r.value = d.plain;
     if (d.modifier > 0) {
-        r.bar.from = std::min(base, modifierLength); r.bar.to = std::max(base, modifierLength);
+        r.bar.from = base;
+        r.bar.to = modifierLength;
         r.bar.tint = d.positivelyBetter ? Tint::Green : Tint::Red;
         r.value = d.positively;
     } else if (d.modifier < 0) {
-        r.bar.from = std::min(base, modifierLength); r.bar.to = std::max(base, modifierLength);
+        r.bar.from = modifierLength;
+        r.bar.to = base;
         r.bar.tint = d.positivelyBetter ? Tint::Red : Tint::Green;
         r.value = d.negatively;
     }
     return r;
 }
+
+inline Row row(Data const& d) { return row(d, barLength(d.defaultPercent)); }
+
+inline Row customRow(Data const& d) { return row(d, javaInt(BarW * std::clamp(d.defaultPercent, 0., 1.))); }
 
 // ---- The panel's lines ---------------------------------------------------------------------------------
 
@@ -254,7 +267,7 @@ struct Inputs {
 
 struct Panel {
     std::string fireTitleKey = "gui.tacz.gun_refit.property_diagrams.fire_mode", fireModeKey;
-    std::vector<Row> rows; // ammo capacity, sprint time, then the 16 modifier lines
+    std::vector<Row> rows; // ammo capacity, sprint time, then built-in and custom modifier lines
 };
 
 inline constexpr char KeyPrefix[] = "gui.tacz.gun_refit.property_diagrams.";

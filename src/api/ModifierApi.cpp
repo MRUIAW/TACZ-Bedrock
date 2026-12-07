@@ -1,3 +1,4 @@
+#include "api/ModifierRegistryInternal.h"
 #include "tacz/api/modifier/AttachmentPropertyManager.h"
 #include "tacz/api/modifier/ParameterizedCache.h"
 
@@ -5,27 +6,24 @@
 #include <cmath>
 #include <mutex>
 #include <string>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
-#include "mc/world/item/ItemStackBase.h"
-
 #include "gun/AttachmentEffects.h"
-#include "gun/GunStats.h"
-#include "gun/InstalledAttachments.h"
 #include "lua/ModifierScript.h"
-#include "mod/TaczMod.h"
-#include "nbt/GunItem.h"
-#include "pack/AttachmentEffects.h"
-#include "pack/GunPackLoader.h"
-#include "api/AttachmentCacheInternal.h"
 
 namespace tacz::api::modifier {
 
 namespace {
 
-std::mutex                                                                   gModifierMutex;
-std::unordered_map<std::string, std::shared_ptr<IAttachmentModifierBase>>   gModifiers;
+std::mutex gModifierMutex;
+std::vector<std::pair<std::string, std::shared_ptr<IAttachmentModifierBase>>> gModifiers;
+std::uint64_t gModifierGeneration = 0;
+
+// Call under gModifierMutex. The stored key is the id at registration time.
+auto findModifier(std::string_view id) {
+    return std::find_if(gModifiers.begin(), gModifiers.end(), [id](auto const& entry) { return entry.first == id; });
+}
 
 ::tacz::gun::StaticModifier toStaticModifier(Modifier const& m) {
     ::tacz::gun::StaticModifier s;
@@ -62,28 +60,42 @@ void AttachmentPropertyManager::registerModifier(std::shared_ptr<IAttachmentModi
     std::string id = modifier->getId();
     if (id.empty()) return;
     std::lock_guard lock(gModifierMutex);
-    gModifiers[std::move(id)] = std::move(modifier);
+    auto it = findModifier(id);
+    if (it == gModifiers.end()) gModifiers.emplace_back(std::move(id), std::move(modifier));
+    else it->second.swap(modifier);
+    ++gModifierGeneration;
 }
 
 bool AttachmentPropertyManager::unregisterModifier(std::string_view id) {
+    std::shared_ptr<IAttachmentModifierBase> removed;
     std::lock_guard lock(gModifierMutex);
-    return gModifiers.erase(std::string(id)) > 0;
+    auto it = findModifier(id);
+    ++gModifierGeneration;
+    if (it == gModifiers.end()) return false;
+    removed = std::move(it->second);
+    gModifiers.erase(it);
+    return true;
 }
 
 std::shared_ptr<IAttachmentModifierBase> AttachmentPropertyManager::getModifier(std::string_view id) {
     std::lock_guard lock(gModifierMutex);
-    auto            it = gModifiers.find(std::string(id));
+    auto it = findModifier(id);
     return it == gModifiers.end() ? nullptr : it->second;
 }
 
 std::vector<std::shared_ptr<IAttachmentModifierBase>> AttachmentPropertyManager::getAllModifiers() {
-    std::lock_guard                                       lock(gModifierMutex);
+    std::lock_guard lock(gModifierMutex);
     std::vector<std::shared_ptr<IAttachmentModifierBase>> result;
     result.reserve(gModifiers.size());
     for (auto const& [_, mod] : gModifiers) {
         result.push_back(mod);
     }
     return result;
+}
+
+std::uint64_t internal::modifierRegistryGeneration() {
+    std::lock_guard lock(gModifierMutex);
+    return gModifierGeneration;
 }
 
 double AttachmentPropertyManager::eval(std::vector<Modifier> const& modifiers, double defaultValue) {
@@ -98,43 +110,6 @@ double AttachmentPropertyManager::eval(std::vector<Modifier> const& modifiers, d
 
 double AttachmentPropertyManager::eval(Modifier const& modifier, double defaultValue) {
     return eval(std::vector<Modifier>{modifier}, defaultValue);
-}
-
-GunModifierSnapshot AttachmentPropertyManager::computeGunSnapshot(ItemStackBase const& gun) {
-    GunModifierSnapshot snap;
-    auto                state = ::tacz::nbt::readGun(gun);
-    if (!state) return snap;
-
-    auto const packsRef = ::tacz::TaczMod::getInstance().gunPacksSnapshot();
-    if (!packsRef) return snap;
-    auto const& packs = *packsRef;
-    auto const* entry = packs.gun(state->gunId);
-    if (!entry) return snap;
-
-    auto const& data      = entry->data;
-    auto const& installed = state->attachments;
-    snap.valid            = true;
-
-    // The same AttachmentCacheProperty.eval as postChangeEvent (no event, no script), with the readers' clamps.
-    auto const cache = internal::evaluate(gun, api::LogicalSide::SERVER);
-    if (!cache) return GunModifierSnapshot{};
-    snap.rpm                = std::clamp(cache->rpm, 1, 1200);
-    snap.damage             = cache->damage.empty() ? 0.0f : std::max(0.0f, cache->damage.front().damage);
-    snap.effectiveRange     = std::max(0.0f, cache->effectiveRange);
-    snap.headshotMultiplier = std::max(0.0f, cache->headShot);
-    snap.armorIgnore        = std::clamp(cache->armorIgnore, 0.0f, 1.0f);
-    snap.ammoSpeed          = std::max(0.0f, cache->ammoSpeed);
-    snap.aimTime            = std::max(0.0f, cache->ads);
-    snap.weight             = std::max(0.0f, cache->weight);
-    snap.useSilenceSound    = cache->silence.second;
-    snap.silenceDistance    = cache->silence.first;
-    snap.maxAmmoCount =
-        ::tacz::gun::attachmentCapacity(data, ::tacz::pack::attachmentMagLevel(packs, data, installed));
-    return snap;
-}
-
-void AttachmentPropertyManager::postChangeEvent(Actor& shooter, ItemStackBase const& gun) {
-    internal::postChangeEvent(shooter, gun, internal::sideOf(shooter));
 }
 
 } // namespace tacz::api::modifier

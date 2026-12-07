@@ -3,11 +3,24 @@
 #include "model/GunDiagram.h"
 #include "pack/GunDiagramInputs.h"
 #include "lua/ModifierScript.h"
+#include "api/ModifierRegistryInternal.h"
+#include "tacz/api/modifier/AttachmentPropertyManager.h"
 #include <filesystem>
 
 using namespace tacz::model::gundiagram;
 
 namespace {
+namespace mods = tacz::api::modifier;
+
+class DiagramTestModifier final : public mods::IAttachmentModifierBase {
+public:
+    explicit DiagramTestModifier(std::string id) : mId(std::move(id)) {}
+    std::string getId() const override { return mId; }
+
+private:
+    std::string mId;
+};
+
 constexpr char Green[] = "\xC2\xA7" "a";
 constexpr char Red[] = "\xC2\xA7" "c";
 std::string withCode(std::string head, char const* code, std::string tail) { return head + " " + code + tail; }
@@ -53,6 +66,89 @@ TEST_CASE("diagram shrinks on small windows and disappears below half scale") {
     CHECK(layout(1000, 110, 1000, false).visible == false);
     CHECK(layout(1000, 221, 1000, false).scale == 1.f);
     CHECK(layout(1000, 150, 1000, false).scale == doctest::Approx(150.f / 221.f));
+}
+
+TEST_CASE("extra modifier lines reserve room and move the diagram toggle and its hit area") {
+    CHECK(extraLines(3, 1) == 3);
+    CHECK(extraLines(1, 3) == 3);
+    CHECK(extraLines(0, 3) == 3);
+    CHECK(layout(1000, 600, 1000, false, -1).toggleButton.y == HideY);
+
+    auto expanded = layout(1000, 600, 1000, false, 3);
+    REQUIRE(expanded.visible);
+    CHECK(expanded.scale == 1.f);
+    CHECK(expanded.toggleButton.y == HideY + 3 * LineStep);
+    CHECK(expanded.panel.h == HideY + 3 * LineStep - PanelY);
+    CHECK(textY(expanded, Lines + 2) + LineStep <= expanded.toggleButton.y);
+    CHECK(hit(expanded, 20, HideY + 1) == Target::None);
+    CHECK(hit(expanded, 20, expanded.toggleButton.y + 1) == Target::Toggle);
+
+    auto scaled = layout(1000, 221, 1000, false, 3);
+    REQUIRE(scaled.visible);
+    CHECK(scaled.scale == doctest::Approx(221.f / (HideY + 3 * LineStep + HideH)));
+    CHECK(scaled.panel.y + scaled.panel.h == scaled.toggleButton.y);
+    CHECK(scaled.toggleButton.y + scaled.toggleButton.h == 221);
+    CHECK(hit(scaled, scaled.toggleButton.x + 1, scaled.toggleButton.y + 1) == Target::Toggle);
+    CHECK_FALSE(layout(1000, 110, 1000, false, 3).visible);
+}
+
+TEST_CASE("custom diagram rows select matching intervals, colors and strings") {
+    Data data{.5, .253, 1, "custom.title", withCode("base", Green, "+1"), withCode("base", Red, "-1"), "base", true};
+    for (bool better : {true, false}) {
+        data.positivelyBetter = better;
+        data.modifier = 1;
+        data.modifierPercent = .253;
+        auto positive = customRow(data);
+        CHECK(positive.titleKey == data.titleKey);
+        CHECK(positive.bar == Bar{60, 60, 90, better ? Tint::Green : Tint::Red});
+        CHECK(positive.value == data.positively);
+        CHECK(pieces(positive.value) == std::vector<Piece>{{"base ", Tint::Normal}, {"+1", Tint::Green}});
+
+        data.modifier = -1;
+        data.modifierPercent = -.253;
+        auto negative = customRow(data);
+        CHECK(negative.bar == Bar{60, 30, 60, better ? Tint::Red : Tint::Green});
+        CHECK(negative.value == data.negatively);
+        CHECK(pieces(negative.value) == std::vector<Piece>{{"base ", Tint::Normal}, {"-1", Tint::Red}});
+
+        data.modifier = 0;
+        auto unchanged = customRow(data);
+        CHECK(unchanged.bar == Bar{60, 0, 0, Tint::Normal});
+        CHECK(unchanged.value == data.plain);
+    }
+}
+
+TEST_CASE("diagram modifiers are returned in registration order across replacement and re-registration") {
+    using mods::AttachmentPropertyManager;
+    auto const original = AttachmentPropertyManager::getAllModifiers();
+    auto first = std::make_shared<DiagramTestModifier>("test:diagram_first");
+    auto second = std::make_shared<DiagramTestModifier>("test:diagram_second");
+    auto third = std::make_shared<DiagramTestModifier>("test:diagram_third");
+    auto replacement = std::make_shared<DiagramTestModifier>(second->getId());
+    auto const generation = mods::internal::modifierRegistryGeneration();
+    AttachmentPropertyManager::registerModifier(first);
+    AttachmentPropertyManager::registerModifier(second);
+    AttachmentPropertyManager::registerModifier(third);
+    auto expected = original;
+    expected.insert(expected.end(), {first, second, third});
+    CHECK(AttachmentPropertyManager::getAllModifiers() == expected);
+    CHECK(mods::internal::modifierRegistryGeneration() == generation + 3);
+
+    AttachmentPropertyManager::registerModifier(replacement);
+    expected[original.size() + 1] = replacement;
+    CHECK(AttachmentPropertyManager::getAllModifiers() == expected);
+    CHECK(AttachmentPropertyManager::getModifier(second->getId()) == replacement);
+    CHECK(mods::internal::modifierRegistryGeneration() == generation + 4);
+
+    CHECK(AttachmentPropertyManager::unregisterModifier(second->getId()));
+    AttachmentPropertyManager::registerModifier(second);
+    expected[original.size() + 1] = third;
+    expected.back() = second;
+    CHECK(AttachmentPropertyManager::getAllModifiers() == expected);
+    CHECK(mods::internal::modifierRegistryGeneration() == generation + 6);
+
+    for (auto const& modifier : {first, second, third}) CHECK(AttachmentPropertyManager::unregisterModifier(modifier->getId()));
+    CHECK(AttachmentPropertyManager::getAllModifiers() == original);
 }
 
 TEST_CASE("diagram hit testing: S button only while shown, toggle button always") {
@@ -278,11 +374,18 @@ TEST_CASE("sprint time bar is relative to half a second and clamped") {
 TEST_CASE("bars never leave the 120 unit track") {
     Data d;
     d.defaultPercent = 2; d.modifierPercent = 3; d.modifier = 1; d.positivelyBetter = true;
-    auto r = row(d);
+    auto r = customRow(d);
     CHECK(r.bar.base == 120); CHECK(r.bar.to == 120);
     d.defaultPercent = -1; d.modifierPercent = -3; d.modifier = -1;
-    r = row(d);
+    r = customRow(d);
     CHECK(r.bar.base == 0); CHECK(r.bar.from == 0);
+    d.defaultPercent = .5;
+    d.modifierPercent = std::numeric_limits<double>::infinity();
+    d.modifier = 1;
+    CHECK(customRow(d).bar == Bar{60, 60, 120, Tint::Green});
+    d.modifierPercent = -std::numeric_limits<double>::infinity();
+    d.modifier = -1;
+    CHECK(customRow(d).bar == Bar{60, 0, 60, Tint::Red});
 }
 
 namespace {

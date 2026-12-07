@@ -12,6 +12,7 @@
 #include "config/RuntimeConfig.h"
 #include "ll/api/event/EventBus.h"
 #include "tacz/api/event/client/BeforeRenderHandEvent.h"
+#include "tacz/api/event/client/RenderItemInHandBobEvent.h"
 
 #include <algorithm>
 #include <bit>
@@ -7289,7 +7290,9 @@ LL_TYPE_INSTANCE_HOOK(
     auto session = shooter::worldToken();
     if (session) {
         auto hud = anim::hudState();
-        if (model::canUseGunRenderResources(session, hud.world, hud.gun.has_value())) {
+        bool const ownsClient = shooter::ownsClient(&mClientInstance);
+        bool const suppressGunBob = model::canUseGunRenderResources(session, hud.world, hud.gun.has_value());
+        if (suppressGunBob && ownsClient && hud.client == reinterpret_cast<uintptr_t>(&mClientInstance)) {
             // NOT the original TACZ implementation (Bedrock adaptation): Java TACZ keeps
             // vanilla's xBob/yBob hand lag and appends inverse -0.1 rotations. We render
             // from the pre-turn-sway hand matrix instead, then re-apply Java's net residual
@@ -7297,10 +7300,15 @@ LL_TYPE_INSTANCE_HOOK(
             // order. Java's H precedes lag: ItemInHandRendererMixin.java:34-36,
             // GunItemRendererWrapper.java:144-156,185-206. Never apply the inverse rotations
             // alone to this already-unswayed matrix. The native parent is never overwritten.
-            if (shooter::ownsClient(&mClientInstance) && hud.client==reinterpret_cast<uintptr_t>(&mClientInstance))
-                captureHandTurn(mClientInstance,mv);
-            return; // retain 0.4.1's hand-bob suppression, including put-away
+            captureHandTurn(mClientInstance, mv);
         }
+        bool cancelHandBob = false;
+        if (ownsClient) {
+            api::event::client::RenderItemInHandBobEvent::BobView bobEvent;
+            ll::event::EventBus::getInstance().publish(bobEvent);
+            cancelHandBob = bobEvent.isCancelled();
+        }
+        if (suppressGunBob || cancelHandBob) return;
     }
     origin(mv, alpha);
 }

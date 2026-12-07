@@ -221,6 +221,8 @@ target("tacz-tests")
     add_files("src/pack/**.cpp", "src/model/**.cpp", "src/lua/**.cpp", "tests/**.cpp")
     -- Without TACZ_CLIENT the public AnimationController only wraps src/model.
     add_files("src/api/AnimationApi.cpp")
+    -- The modifier registry and arithmetic are independent of the game's shooter cache.
+    add_files("src/api/ModifierApi.cpp")
     add_defines(format('TACZ_PROJECT_DIR="%s"', os.projectdir():gsub("\\", "/")))
     -- The reference TACZ checkout supplies the default gun pack for integration tests.
     add_defines(format('TACZ_DEFAULT_PACK_DIR="%s"',

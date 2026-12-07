@@ -50,9 +50,10 @@ struct GunModifierSnapshot {
 /// 对应 Java：com.tacz.guns.resource.modifier.AttachmentPropertyManager
 class AttachmentPropertyManager {
 public:
-    /// 注册自定义配件修改器，以其 `getId()` 为键；同 id 的旧修改器会被替换。空指针或空 id 会被忽略。
+    /// 注册自定义配件修改器，以其 `getId()` 为键。同 id 原位替换，注销后重新注册会追加到末尾。
+    /// 空指针或空 id 会被忽略。
     /// 注册后修改器会参与之后每一次缓存求值（结果存入 `AttachmentCacheProperty::custom`），
-    /// 但不会重建已有的缓存，要等下一次 `postChangeEvent`（切枪、改装等）才生效。
+    /// 改装界面可以立即用当前注册表求值。已有的射手缓存会在下一次 `postChangeEvent`（切枪、改装等）重建。
     /// 修改器可能在服务端和客户端的求值中被调用，实现应避免依赖可变的共享状态。
     /// 与 Java 不同：Java 的 `registerModifier()` 无参数，只登记内置修改器（`getModifiers()` 也包含内置的）；
     /// 这里改为供外部添加自定义修改器，内置修改器不在注册表里。
@@ -62,7 +63,7 @@ public:
 
     /// 按 id 查找已注册的自定义修改器，不存在时返回 `nullptr`。
     [[nodiscard]] TACZ_API static std::shared_ptr<IAttachmentModifierBase> getModifier(std::string_view id);
-    /// 返回所有已注册自定义修改器的快照（顺序不固定）。
+    /// 按注册顺序返回所有已注册自定义修改器的快照。
     [[nodiscard]] TACZ_API static std::vector<std::shared_ptr<IAttachmentModifierBase>> getAllModifiers();
 
     /// 对一组 TaCZ 配件修改项求值（算术 + Lua `function` 脚本），公式见 `Modifier`。

@@ -367,7 +367,7 @@ void itemChecks(Report& r) {
                 tested = true;
                 break;
             }
-            if (!tested) r.info("no attachment allowed on this gun: install/unload checks skipped");
+            r.check("IGun.allowAttachment matched an attachment for install/unload", tested);
         }
     }
     r.check("GunItemBuilder.build unknown id -> empty",

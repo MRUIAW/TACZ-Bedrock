@@ -1,4 +1,6 @@
 #include "tacz/api/event/client/BeforeRenderHandEvent.h"
+#include "tacz/api/event/client/RenderItemInHandBobEvent.h"
+#include "tacz/api/event/client/RenderLevelBobEvent.h"
 #include "tacz/api/event/client/SwapItemWithOffHand.h"
 #include "tacz/api/event/common/AttachmentPropertyEvent.h"
 #include "tacz/api/event/common/EntityHurtByGunEvent.h"
@@ -53,6 +55,10 @@ int registerEventIds() {
         common::GunShootEvent,
         server::AmmoHitBlockEvent,
         client::BeforeRenderHandEvent,
+        client::RenderItemInHandBobEvent::BobHurt,
+        client::RenderItemInHandBobEvent::BobView,
+        client::RenderLevelBobEvent::BobHurt,
+        client::RenderLevelBobEvent::BobView,
         client::SwapItemWithOffHand>();
 }
 
@@ -220,6 +226,11 @@ BeforeRenderHandEvent::BeforeRenderHandEvent(
 : mPlayer(player),
   mGunItemStack(gunItemStack),
   mGunId(std::move(gunId)) {}
+
+RenderItemInHandBobEvent::BobHurt::BobHurt() = default;
+RenderItemInHandBobEvent::BobView::BobView() = default;
+RenderLevelBobEvent::BobHurt::BobHurt() = default;
+RenderLevelBobEvent::BobView::BobView() = default;
 
 SwapItemWithOffHand::SwapItemWithOffHand(LocalPlayer* player) : mPlayer(player) {}
 

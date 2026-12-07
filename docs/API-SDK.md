@@ -301,8 +301,10 @@ cli.inspect();
 ### 6.1 配件属性修正器（`include/tacz/api/modifier/`）
 
 - `Modifier.h`、`CacheValue.h`、`JsonProperty.h`、`ParameterizedCache.h`、`ParameterizedCachePair.h`、`IAttachmentModifier.h`：对齐 Java `com.tacz.guns.api.modifier.*`。
+- 自定义配件修正器可用 `getDiagramsDataSize()` 声明改装界面预留的属性条数，并用 `getPropertyDiagramsData(gun, cache)` 从本修正器的类型化缓存生成 `DiagramsData`。需要访问整份缓存时可改为重写 `getPropertyDiagramsDataFromCache(gun, cacheProperty, cache)`。缓存键缺失或类型不匹配时跳过该修正器。
+- 自定义属性条按修正器注册顺序接在内置属性条之后。面板和收起按钮按声明总行数和实际总行数中较大的值布置。标题从枪包语言表查找，缺少翻译时显示 `titleKey` 原文。右侧文本支持 `§a` / `§c` 分段着色，进度条颜色由 `modifier` 的符号和 `positivelyBetter` 决定。
 - `AttachmentPropertyManager.h`：
-  - `registerModifier` / `unregisterModifier` / `getModifier` / `getAllModifiers`：注册与管理自定义配件修正器。注册的修正器参与每次缓存计算（`initCache` → 对每个含该 id 或可选字段的已装配件数据调用 `readJson` → `eval`），结果放在 `AttachmentCacheProperty::custom[id]`，用 `getCustomCache<K>(id)` 读取。
+  - `registerModifier` / `unregisterModifier` / `getModifier` / `getAllModifiers`：注册与管理自定义配件修正器。同 ID 注册时原位替换，注销后再注册会追加到末尾。注册的修正器参与每次缓存计算（`initCache` → 对每个含该 id 或可选字段的已装配件数据调用 `readJson` → `eval`），结果放在 `AttachmentCacheProperty::custom[id]`，用 `getCustomCache<K>(id)` 读取。改装界面优先使用本地射手缓存，必要时按当前枪和注册表重新求值。
   - `eval(modifiers, defaultValue)`：执行 TaCZ 算术 + Lua `function` 脚本求值。
   - `postChangeEvent(shooter, gun)`：与 Java 相同——新建 `AttachmentCacheProperty` 并按已装配件求值，发布 `AttachmentPropertyEvent`，调用枪械脚本的 `modify_cached_property`（返回值与 Java 一样被丢弃），再存为该实体的缓存。客户端本地玩家更新客户端缓存，其余更新服务端缓存。
   - `computeGunSnapshot(gun)`：与缓存同一套求值（不发事件、不跑脚本），并套上读取方的钳值（RPM 1..1200、穿甲 0..1、爆头 ≥ 0 等）。
@@ -340,6 +342,10 @@ tacz::api::client::other::ThirdPersonManager::registerAnimation("my_custom_pose"
 
 - `BeforeRenderHandEvent`（不可取消，同 Java）：每帧第一人称手部渲染前触发。
 - `SwapItemWithOffHand`：客户端副手交换事件。检测到主副手物品互换（原版或 Lamium 的 F 键等任何方式）时发布，并像 Java 一样对新的主手枪执行一次 draw。
+- `RenderItemInHandBobEvent` / `RenderLevelBobEvent`（第一人称摇晃事件，可取消）：
+  - 与 Java 一样各自包含 `BobHurt` 和 `BobView` 两个 `final` 子类；LeviLamina `EventBus` 按具体子类 `EventId` 分发，请直接订阅具体子类（如 `emplaceListener<RenderItemInHandBobEvent::BobView>(...)`）。
+  - `RenderItemInHandBobEvent::BobView` 已接入客户端 `LevelRendererPlayer::bobView` 钩子：开启“视角摇晃”并渲染第一人称手部时触发；取消后跳过原版 `bobView` 矩阵摇晃（手持原版物品时不再随走路摇晃；与 Java 不同，基岩版空手手臂另由原版 Molang 动画 `animation.player.first_person.walk` 驱动，不经过 `bobView`，因此空手手臂仍会摆动；持 TaCZ 枪械时无论是否取消都会保留转向捕获并抑制原版手部摇晃，与 Java 一致）。
+  - 其余三个子类（`RenderItemInHandBobEvent::BobHurt`、`RenderLevelBobEvent::BobHurt`、`RenderLevelBobEvent::BobView`）已在 `EventBus` 注册事件 ID（可正常添加监听器），因当前 LeviLamina 尚未导出 `LevelRendererPlayer::bobHurt` 与 `VanillaCameraAPI` 相关符号，暂不触发。
 
 ---
 

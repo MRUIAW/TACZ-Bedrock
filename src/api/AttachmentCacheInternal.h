@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 
@@ -13,7 +14,7 @@ class Actor;
 class ItemStackBase;
 
 // The per-shooter AttachmentCacheProperty of each logical side (Java IGunOperator.getCacheProperty /
-// updateCacheProperty). Only AttachmentPropertyManager.postChangeEvent call sites refresh it, as in Java.
+// updateCacheProperty). AttachmentPropertyManager.postChangeEvent rebuilds it, as in Java.
 namespace tacz::api::modifier::internal {
 
 // The gun script's modify_cached_property step, installed by each side's gameplay layer.
@@ -27,6 +28,10 @@ void postChangeEvent(Actor& shooter, ItemStackBase const& gun, LogicalSide side,
 
 [[nodiscard]] std::optional<AttachmentCacheProperty> cacheOf(Actor const& shooter, LogicalSide side);
 [[nodiscard]] std::optional<AttachmentCacheProperty> cacheOf(int64_t uniqueId, LogicalSide side);
+[[nodiscard]] std::uint64_t cacheGeneration(int64_t uniqueId, LogicalSide side);
+// Same cache as IGunOperator.getCacheProperty, filtered for the refit screen's displayed gun and registry.
+[[nodiscard]] std::optional<AttachmentCacheProperty> cacheForGun(int64_t uniqueId, LogicalSide side,
+    nbt::GunItemState const& state, std::optional<pack::FireMode> mode, std::uint64_t registryGeneration);
 // The stored cache, or (before any postChangeEvent reached this shooter) a fresh evaluation of gun.
 [[nodiscard]] std::optional<AttachmentCacheProperty> cacheOrEvaluate(Actor const& shooter, ItemStackBase const& gun, LogicalSide side);
 void update(Actor const& shooter, LogicalSide side, AttachmentCacheProperty cache);

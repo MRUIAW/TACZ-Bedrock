@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "tacz/api/modifier/AttachmentCacheProperty.h"
 #include "tacz/api/modifier/CacheValue.h"
 #include "tacz/api/modifier/JsonProperty.h"
 
@@ -14,7 +15,7 @@ class ItemStackBase;
 namespace tacz::api::modifier {
 
 /// 改装界面属性条数据。
-/// 与 Java 不同：`modifier` 固定为 `double`（Java 为 `Number`）。目前 TaCZ 自身的改装界面不读取自定义修改器提供的属性条。
+/// 与 Java 不同：`modifier` 固定为 `double`（Java 为 `Number`）。改装界面按修改器注册顺序绘制这些属性条。
 /// 对应 Java：com.tacz.guns.api.modifier.IAttachmentModifier.DiagramsData
 struct DiagramsData {
     /// 默认枪械值百分比。
@@ -47,7 +48,7 @@ public:
     /// 可选字段，为了兼容旧版本 json 文件设立：配件数据含有其中任一字段名时也会交给该修改器读取。
     /// 与 Java 不同：直接返回字段名列表（相当于 Java 的 `getOptionalFieldList()`），默认为空。
     [[nodiscard]] virtual std::vector<std::string> getOptionalFields() const { return {}; }
-    /// 属性条标题的语言键（基岩版扩展）。目前 TaCZ 自身不读取。
+    /// 可供修改器实现复用的标题语言键（基岩版扩展）。界面使用每条 `DiagramsData::titleKey`。
     [[nodiscard]] virtual std::string              getDiagramsTitleKey() const { return {}; }
 
     /// 类型擦除后的 `AttachmentCacheProperty.eval` 步骤，由 `IAttachmentModifier<T, K>` 实现，不要自行重写：
@@ -56,6 +57,15 @@ public:
     [[nodiscard]] virtual std::any initCacheErased(ItemStackBase const& /*gun*/) const { return {}; }
     /// 同上，`eval` 部分：`attachmentJsons` 是各配件数据对象序列化后的 Json 文本，`cache` 存放类型为 `K` 的缓存。
     virtual void evalErased(std::vector<std::string> const& /*attachmentJsons*/, std::any& /*cache*/) const {}
+
+    /// 声明在改装界面为此修改器预留的属性条数。实际返回更多行时，界面会扩展面板以容纳它们。
+    [[nodiscard]] virtual int getDiagramsDataSize() const { return 0; }
+    /// 类型擦除的图表入口，由 `IAttachmentModifier<T, K>` 读取并转发本修改器的缓存。
+    [[nodiscard]] virtual std::vector<DiagramsData> getPropertyDiagramsDataErased(
+        ItemStackBase const& /*gun*/, AttachmentCacheProperty const& /*cache*/
+    ) const {
+        return {};
+    }
 };
 
 /// 配件属性修改器。继承它并通过 `AttachmentPropertyManager::registerModifier` 注册，即可让配件 Json 中的自定义字段
@@ -82,13 +92,28 @@ public:
     /// `modifiedValues` 至少有一个元素（没有配件提供数据时不会调用）。
     virtual void eval(std::vector<T> const& modifiedValues, CacheValue<K>& cache) const = 0;
 
-    /// 获取改装界面的属性条相关数据，默认为空。
-    /// 与 Java 不同：参数为本修改器自己的缓存而不是整个 `AttachmentCacheProperty`，且没有 `getDiagramsDataSize()`；
-    /// 目前 TaCZ 自身的改装界面不会调用它。
+    /// 从本修改器自己的缓存生成改装界面属性条，默认为空。
     [[nodiscard]] virtual std::vector<DiagramsData> getPropertyDiagramsData(
         ItemStackBase const& /*gun*/,
         CacheValue<K> const& /*cache*/
     ) const {
+        return {};
+    }
+
+    /// 需要读取整份配件属性缓存时可重写此方法。默认转发给 `getPropertyDiagramsData`。
+    [[nodiscard]] virtual std::vector<DiagramsData> getPropertyDiagramsDataFromCache(
+        ItemStackBase const& gun, AttachmentCacheProperty const& /*cacheProperty*/, CacheValue<K> const& cache
+    ) const {
+        return getPropertyDiagramsData(gun, cache);
+    }
+
+    /// 缓存缺少本修改器的键或值的类型不匹配时，返回空列表。
+    [[nodiscard]] std::vector<DiagramsData> getPropertyDiagramsDataErased(
+        ItemStackBase const& gun, AttachmentCacheProperty const& cache
+    ) const final {
+        if (auto const* value = cache.getCustomCache<K>(getId())) {
+            return getPropertyDiagramsDataFromCache(gun, cache, CacheValue<K>{*value});
+        }
         return {};
     }
 

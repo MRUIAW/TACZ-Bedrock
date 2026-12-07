@@ -1,5 +1,6 @@
 #include "client/ui/GunDiagram.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <tuple>
@@ -9,17 +10,24 @@
 #include "mc/client/gui/Font.h"
 #include "mc/client/gui/TextMeasureData.h"
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
+#include "mc/client/player/LocalPlayer.h"
+#include "mc/deps/nbt/CompoundTag.h"
 #include "mc/deps/core/string/HashedString.h"
+#include "mc/world/item/ItemStack.h"
+#include "api/AttachmentCacheInternal.h"
+#include "api/ModifierRegistryInternal.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/ui/RefitSounds.h"
 #include "config/RuntimeConfig.h"
 #include "mod/TaczMod.h"
 #include "model/GunDiagram.h"
 #include "pack/GunDiagramInputs.h"
+#include "tacz/api/modifier/AttachmentPropertyManager.h"
 
 namespace tacz::client::refit::diagram {
 namespace {
 namespace gd = tacz::model::gundiagram;
+namespace mods = api::modifier;
 using gd::Rect;
 
 bool panelHidden = gd::DefaultHidden; // Java HIDE_GUN_PROPERTY_DIAGRAMS: a static flag, kept for the whole session
@@ -29,6 +37,7 @@ struct Cached {
     gd::Panel panel;
     std::string fireTitle, fireMode;
     std::vector<std::string> titles;
+    int extraLines = 0;
 } cached;
 
 mce::Color rgb(uint32_t value) {
@@ -66,37 +75,9 @@ std::string tr(std::string const& key, std::string const& locale) {
     return TaczMod::getInstance().gunPacks().localize(key, locale);
 }
 
-void rebuild(Held const& held, std::string const& locale) {
-    auto const& packs = TaczMod::getInstance().gunPacks();
-    auto const  srvCfg = config::activeServerConfig();
-    auto mode = shooter::displayedFireMode(held.state.gunId, held.slot, held.state.fireMode);
-    std::string signature = held.state.gunId.toString() + "|" + locale + "|" + std::to_string(packs.generation())
-        + "|" + std::to_string(mode ? static_cast<int>(*mode) : -1) + "|" + (held.state.barrel ? "B" : "-")
-        + "|" + std::to_string(srvCfg.globalBulletSpeedModifier)
-        + "|" + std::to_string(srvCfg.damageBaseMultiplier)
-        + "|" + std::to_string(srvCfg.armorIgnoreBaseMultiplier)
-        + "|" + std::to_string(srvCfg.headShotBaseMultiplier);
-    for (auto const& id : held.state.attachments) signature += "|" + id;
-    if (signature == cached.signature) return;
-    cached = {};
-    cached.signature = std::move(signature);
-    cached.panel = gd::panel(pack::gunDiagramInputs(
-        packs,
-        held.entry.data,
-        held.state.attachments,
-        mode,
-        held.state.barrel,
-        static_cast<float>(srvCfg.globalBulletSpeedModifier),
-        static_cast<float>(srvCfg.damageBaseMultiplier),
-        static_cast<float>(srvCfg.armorIgnoreBaseMultiplier),
-        static_cast<float>(srvCfg.headShotBaseMultiplier)
-    ));
-    cached.fireTitle = tr(cached.panel.fireTitleKey, locale);
-    cached.fireMode = tr(cached.panel.fireModeKey, locale);
-    for (auto const& row : cached.panel.rows) cached.titles.push_back(tr(row.titleKey, locale));
+gd::Layout currentLayout(glm::vec2 size, float rightLimit, int extraLines) {
+    return gd::layout(size.x, size.y, rightLimit, panelHidden, extraLines);
 }
-
-gd::Layout currentLayout(glm::vec2 size, float rightLimit) { return gd::layout(size.x, size.y, rightLimit, panelHidden); }
 
 void button(MinecraftUIRenderContext& context, Font& font, gd::Layout const& l, Rect r, std::string const& label, bool hover, float k,
     std::vector<std::tuple<float, float, std::string>>& labels) {
@@ -108,9 +89,69 @@ void button(MinecraftUIRenderContext& context, Font& font, gd::Layout const& l, 
 
 } // namespace
 
+int prepare(Held const& held, std::string const& locale) {
+    auto const& packs = TaczMod::getInstance().gunPacks();
+    auto const  srvCfg = config::activeServerConfig();
+    auto const slot = held.player.getSelectedItemSlot();
+    auto const mode = shooter::displayedFireMode(held.state.gunId, slot, held.state.fireMode);
+    auto const shooterId = held.player.getOrCreateUniqueID().rawID;
+    auto const registryGeneration = mods::internal::modifierRegistryGeneration();
+    auto const cacheGeneration = mods::internal::cacheGeneration(shooterId, api::LogicalSide::CLIENT);
+    std::string signature = held.state.gunId.toString() + "|" + locale + "|" + std::to_string(packs.generation())
+        + "|" + std::to_string(shooter::worldToken()) + "|" + std::to_string(shooterId) + "|" + std::to_string(slot)
+        + "|" + std::to_string(held.stack.mUserData ? held.stack.mUserData->hash() : 0)
+        + "|" + std::to_string(registryGeneration) + "|" + std::to_string(cacheGeneration)
+        + "|" + std::to_string(mode ? static_cast<int>(*mode) : -1) + "|" + (held.state.barrel ? "B" : "-")
+        + "|" + std::to_string(srvCfg.globalBulletSpeedModifier)
+        + "|" + std::to_string(srvCfg.damageBaseMultiplier)
+        + "|" + std::to_string(srvCfg.armorIgnoreBaseMultiplier)
+        + "|" + std::to_string(srvCfg.headShotBaseMultiplier);
+    for (auto const& id : held.state.attachments) signature += "|" + id;
+    if (signature == cached.signature) return cached.extraLines;
+    Cached next;
+    next.signature = std::move(signature);
+    next.panel = gd::panel(pack::gunDiagramInputs(
+        packs,
+        held.entry.data,
+        held.state.attachments,
+        mode,
+        held.state.barrel,
+        static_cast<float>(srvCfg.globalBulletSpeedModifier),
+        static_cast<float>(srvCfg.damageBaseMultiplier),
+        static_cast<float>(srvCfg.armorIgnoreBaseMultiplier),
+        static_cast<float>(srvCfg.headShotBaseMultiplier)
+    ));
+    auto const modifiers = mods::AttachmentPropertyManager::getAllModifiers();
+    if (!modifiers.empty()) {
+        auto cache = mods::internal::cacheForGun(shooterId, api::LogicalSide::CLIENT, held.state, mode, registryGeneration);
+        if (!cache || std::any_of(modifiers.begin(), modifiers.end(), [&](auto const& modifier) {
+            return !cache->custom.contains(modifier->getId());
+        })) {
+            cache = mods::internal::evaluate(held.stack, api::LogicalSide::CLIENT,
+                std::optional<std::optional<pack::FireMode>>{std::in_place, mode});
+        }
+        auto const builtInRows = next.panel.rows.size();
+        std::int64_t declaredExtraLines = 0;
+        for (auto const& modifier : modifiers) {
+            declaredExtraLines += modifier->getDiagramsDataSize();
+            if (!cache) continue;
+            for (auto const& data : modifier->getPropertyDiagramsDataErased(held.stack, *cache)) {
+                next.panel.rows.push_back(gd::customRow({data.defaultPercent, data.modifierPercent, data.modifier,
+                    data.titleKey, data.positivelyString, data.negativeString, data.defaultString, data.positivelyBetter}));
+            }
+        }
+        next.extraLines = gd::extraLines(declaredExtraLines, next.panel.rows.size() - builtInRows);
+    }
+    next.fireTitle = packs.localize(next.panel.fireTitleKey, locale);
+    next.fireMode = packs.localize(next.panel.fireModeKey, locale);
+    for (auto const& row : next.panel.rows) next.titles.push_back(packs.localize(row.titleKey, locale));
+    cached = std::move(next);
+    return cached.extraLines;
+}
+
 std::optional<std::string> draw(MinecraftUIRenderContext& context, Font& font, glm::vec2 size, float rightLimit,
-    glm::vec2 pointer, Held const& held, std::string const& locale) {
-    auto l = currentLayout(size, rightLimit);
+    glm::vec2 pointer, int extraLines, std::string const& locale) {
+    auto l = currentLayout(size, rightLimit, extraLines);
     if (!l.visible) return std::nullopt;
     float const k = l.scale;
     auto target = gd::hit(l, pointer.x, pointer.y);
@@ -120,7 +161,6 @@ std::optional<std::string> draw(MinecraftUIRenderContext& context, Font& font, g
     if (panelHidden) {
         button(context, font, l, l.toggleButton, tr("gui.tacz.gun_refit.property_diagrams.show", locale), target == gd::Target::Toggle, k, labels);
     } else {
-        rebuild(held, locale);
         fill(context, l.panel, PanelFill, PanelAlpha);
         auto const& rows = cached.panel.rows;
         for (size_t i = 0; i < rows.size(); ++i) {
@@ -155,8 +195,8 @@ std::optional<std::string> draw(MinecraftUIRenderContext& context, Font& font, g
     return std::nullopt;
 }
 
-bool click(glm::vec2 size, float rightLimit, float x, float y) {
-    auto l = currentLayout(size, rightLimit);
+bool click(glm::vec2 size, float rightLimit, float x, float y, int extraLines) {
+    auto l = currentLayout(size, rightLimit, extraLines);
     switch (gd::hit(l, x, y)) {
     case gd::Target::FireSelect: sounds::click(); shooter::requestFireSelect(); return true;
     case gd::Target::Toggle: sounds::click(); panelHidden = !panelHidden; return true;

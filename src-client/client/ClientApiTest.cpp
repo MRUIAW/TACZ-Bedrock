@@ -1,14 +1,19 @@
 #include "client/ClientApiTest.h"
 
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 
 #include "ll/api/command/CommandHandle.h"
 #include "ll/api/command/CommandRegistrar.h"
@@ -26,11 +31,16 @@
 #include "mc/server/commands/CommandOutput.h"
 #include "mc/server/commands/CommandPermissionLevel.h"
 #include "mc/server/commands/CommandRegistry.h"
+#include "mc/world/item/ItemStack.h"
 
+#include "api/AttachmentCacheInternal.h"
+#include "client/ApiTestBob.h"
 #include "client/animation/GunAnimation.h"
+#include "client/gameplay/ClientItemStack.h"
 #include "client/gameplay/ClientShooter.h"
 #include "debug/RenderDebug.h"
 #include "mod/TaczMod.h"
+#include "model/GunDiagram.h"
 #include "server/ApiTest.h"
 #include "tacz/api/client/animation/AnimationController.h"
 #include "tacz/api/client/gameplay/IClientPlayerGunOperator.h"
@@ -43,6 +53,8 @@
 #include "tacz/api/event/common/GunFirePostEvent.h"
 #include "tacz/api/event/common/GunShootEvent.h"
 #include "tacz/api/item/IGun.h"
+#include "tacz/api/item/builder/GunItemBuilder.h"
+#include "tacz/api/modifier/AttachmentPropertyManager.h"
 
 namespace tacz::client::apitest {
 namespace {
@@ -51,6 +63,8 @@ using api::LogicalSide;
 using api::client::gameplay::IClientPlayerGunOperator;
 using api::client::other::ThirdPersonManager;
 namespace ev = api::event::common;
+namespace mods = api::modifier;
+namespace gd = model::gundiagram;
 using server::apitest::Report;
 using server::apitest::shootResultName;
 
@@ -149,6 +163,140 @@ void animationChecks(Report& r) {
     r.check("update advances track 7 outside every track line", before.exists && after.exists && after.progress > before.progress
         && !pose.empty(), fmt::format("before={:.9f} s, after={:.9f} s, bones={} (expected after > before, bones > 0)",
         before.progress, after.progress, pose.size()));
+}
+
+struct DiagramValue {
+    double defaultPercent = .5;
+    double delta = 0;
+};
+
+class DiagramProbe final : public mods::IAttachmentModifier<double, DiagramValue> {
+public:
+    DiagramProbe(std::string id, std::string title, double sign = 1)
+    : mId(std::move(id)), mTitle(std::move(title)), mSign(sign) {}
+
+    std::string getId() const override { return mId; }
+    std::vector<std::string> getOptionalFields() const override { return {Fields.begin(), Fields.end()}; }
+
+    std::shared_ptr<mods::JsonProperty<double>> readJson(std::string_view json) const override {
+        auto raw = nlohmann::json::parse(json, nullptr, false);
+        for (auto field : Fields) {
+            auto value = raw.find(field);
+            if (value == raw.end()) continue;
+            if (value->is_object()) {
+                if (auto addend = value->find("addend"); addend != value->end() && addend->is_number()) {
+                    return std::make_shared<mods::JsonProperty<double>>(addend->get<double>());
+                }
+            } else if (value->is_number()) {
+                return std::make_shared<mods::JsonProperty<double>>(value->get<double>());
+            }
+        }
+        return {};
+    }
+
+    mods::CacheValue<DiagramValue> initCache(ItemStackBase const&) const override {
+        return mods::CacheValue<DiagramValue>{DiagramValue{}};
+    }
+
+    void eval(std::vector<double> const& values, mods::CacheValue<DiagramValue>& cache) const override {
+        for (double value : values) cache.getValue().delta += mSign * value;
+    }
+
+    int getDiagramsDataSize() const override { return 1; }
+
+    std::vector<mods::DiagramsData> getPropertyDiagramsData(
+        ItemStackBase const&, mods::CacheValue<DiagramValue> const& cache
+    ) const override {
+        auto const [base, delta] = cache.getValue();
+        auto const percent = gd::fixed(base * 100, 0) + "%";
+        auto const amount = gd::fixed(std::abs(delta), 3);
+        return {{base, delta, delta, mTitle,
+            percent + " " + gd::GreenCode + "(+" + amount + ")",
+            percent + " " + gd::RedCode + "(-" + amount + ")", percent, true}};
+    }
+
+private:
+    static constexpr std::array Fields{"ads", "ads_addend", "weight_modifier", "weight"};
+    std::string mId, mTitle;
+    double mSign;
+};
+
+constexpr char DiagramProbeId[] = "tacz:apitest_diagram";
+std::shared_ptr<DiagramProbe> diagramProbe;
+
+void removeDiagramProbe() {
+    if (diagramProbe && mods::AttachmentPropertyManager::getModifier(DiagramProbeId) == diagramProbe) {
+        mods::AttachmentPropertyManager::unregisterModifier(DiagramProbeId);
+    }
+    diagramProbe.reset();
+}
+
+void diagramChecks(Report& r) {
+    using mods::AttachmentPropertyManager;
+    using api::item::AttachmentType;
+    using api::item::builder::GunItemBuilder;
+    using api::item::IGun;
+
+    ClientItemRegistryScope itemRegistryScope;
+    api::ResourceLocation const sight{"tacz", "sight_apm4s"};
+    auto testGun = GunItemBuilder::create().setId({"tacz", "ak47"}).setFireMode(api::item::FireMode::SEMI)
+        .putAttachment(AttachmentType::SCOPE, sight).forceBuild();
+    auto const attachedSight = IGun::getAttachmentId(testGun, AttachmentType::SCOPE);
+    bool const built = !testGun.isNull() && attachedSight == sight;
+    r.check("construct AK-47 with APM4S scope", built,
+        fmt::format("isNull={} scope={}", testGun.isNull(), attachedSight ? attachedSight->toString() : "<none>"));
+    if (!built) return;
+
+    constexpr char FirstId[] = "tacz:apitest_diagram_check_first";
+    constexpr char SecondId[] = "tacz:apitest_diagram_check_second";
+    bool const idsAvailable = !AttachmentPropertyManager::getModifier(FirstId) && !AttachmentPropertyManager::getModifier(SecondId);
+    r.check("temporary diagram probe IDs available", idsAvailable);
+    if (!idsAvailable) return;
+    auto const first = std::make_shared<DiagramProbe>(FirstId, "Check positive");
+    auto const second = std::make_shared<DiagramProbe>(SecondId, "Check negative", -1);
+    struct Cleanup {
+        std::shared_ptr<DiagramProbe> first, second;
+        ~Cleanup() {
+            for (auto const& probe : {first, second}) {
+                auto const id = probe->getId();
+                if (AttachmentPropertyManager::getModifier(id) == probe) AttachmentPropertyManager::unregisterModifier(id);
+            }
+        }
+    } cleanup{first, second};
+    AttachmentPropertyManager::registerModifier(first);
+    AttachmentPropertyManager::registerModifier(second);
+
+    auto cache = mods::internal::evaluate(testGun, LogicalSide::CLIENT);
+    r.check("evaluate the test gun's client attachment cache", cache.has_value());
+    if (!cache) return;
+    mods::AttachmentCacheProperty incomplete;
+    bool const missing = first->getPropertyDiagramsDataErased(testGun, incomplete).empty();
+    incomplete.setCustomCache(FirstId, 0);
+    r.check("erased diagram data skips missing or wrong-type cache entries",
+        missing && first->getPropertyDiagramsDataErased(testGun, incomplete).empty());
+    std::vector<mods::DiagramsData> rows;
+    int declared = 0;
+    for (auto const& modifier : AttachmentPropertyManager::getAllModifiers()) {
+        auto const id = modifier->getId();
+        if (id != FirstId && id != SecondId) continue;
+        declared += modifier->getDiagramsDataSize();
+        for (auto& row : modifier->getPropertyDiagramsDataErased(testGun, *cache)) rows.push_back(std::move(row));
+    }
+    r.check("two custom rows in registration order", rows.size() == 2 && rows[0].titleKey == "Check positive"
+        && rows[1].titleKey == "Check negative", fmt::format("rows={}", rows.size()));
+    if (rows.size() == 2) {
+        auto hasValues = [](mods::DiagramsData const& row, double delta) {
+            return row.defaultPercent == .5 && std::abs(row.modifier - delta) < 1e-9
+                && std::abs(row.modifierPercent - delta) < 1e-9;
+        };
+        r.check("APM4S ADS addend gives +0.035 and -0.035", hasValues(rows[0], .035) && hasValues(rows[1], -.035),
+            fmt::format("actual={:+.3f}, {:+.3f}", rows[0].modifier, rows[1].modifier));
+    }
+    auto const layout = gd::layout(1000, 600, 1000, false, gd::extraLines(declared, rows.size()));
+    auto const expectedHideY = gd::HideY + 2 * gd::LineStep;
+    r.check("two rows extend the panel and move the clickable hide button", declared == 2 && layout.visible
+        && layout.toggleButton.y == expectedHideY && layout.panel.h == expectedHideY - gd::PanelY
+        && gd::hit(layout, gd::PanelX + 1, expectedHideY + 1) == gd::Target::Toggle);
 }
 
 struct FireProbe {
@@ -275,6 +423,50 @@ void registerCommands(CommandRegistry const* registry, bool force) {
         animationChecks(r);
         deliver(output, r, "anim");
     });
+    for (bool on : {true, false}) {
+        command.overload().text("diagram").text(on ? "on" : "off").execute([on](CommandOrigin const&, CommandOutput& output) {
+            if (!gate(output)) return;
+            auto* player = localPlayer();
+            if (!player) return output.error("[apitest] no local player");
+            if (on) {
+                auto const current = mods::AttachmentPropertyManager::getModifier(DiagramProbeId);
+                if (current && current != diagramProbe) return output.error("[apitest] diagram probe ID is already in use");
+                if (!diagramProbe) diagramProbe = std::make_shared<DiagramProbe>(DiagramProbeId, "Diagram test");
+                mods::AttachmentPropertyManager::registerModifier(diagramProbe);
+            } else {
+                removeDiagramProbe();
+            }
+            mods::AttachmentPropertyManager::postChangeEvent(*player, player->getSelectedItem());
+            output.success(fmt::format("[apitest] refit diagram probe {}", on ? "on" : "off"));
+        });
+    }
+    command.overload().text("diagram").text("check").execute([](CommandOrigin const&, CommandOutput& output) {
+        if (!gate(output)) return;
+        Report r;
+        diagramChecks(r);
+        deliver(output, r, "diagram");
+    });
+    command.overload().text("bob").text("check").execute([](CommandOrigin const&, CommandOutput& output) {
+        if (!gate(output)) return;
+        Report r;
+        bobChecks(r);
+        deliver(output, r, "bob");
+    });
+    for (bool on : {true, false}) {
+        command.overload().text("bob").text(on ? "on" : "off").execute([on](CommandOrigin const&, CommandOutput& output) {
+            if (!gate(output)) return;
+            setCancelHandBobView(on);
+            auto line = fmt::format("[apitest] {}", bobStatus());
+            logger().info("{}", line);
+            output.success(line);
+        });
+    }
+    command.overload().text("bob").text("status").execute([](CommandOrigin const&, CommandOutput& output) {
+        if (!gate(output)) return;
+        auto line = fmt::format("[apitest] {}", bobStatus());
+        logger().info("{}", line);
+        output.success(line);
+    });
     command.overload().text("op").text("draw").execute([](CommandOrigin const&, CommandOutput& output) {
         if (!gate(output)) return;
         auto* player = localPlayer();
@@ -361,6 +553,8 @@ void disable() {
     drawProbeWorld = 0;
     drawOnNextSwap = false;
     setFireFirst(false);
+    removeDiagramProbe();
+    disableBobTest();
     commandListener    = nullptr;
     registeredRegistry = nullptr;
 }

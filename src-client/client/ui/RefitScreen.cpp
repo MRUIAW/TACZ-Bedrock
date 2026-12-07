@@ -491,6 +491,7 @@ void render(ll::event::UIRenderEvent& event) {
     consumeResults(*player, locale);
     auto data = readView(*player, locale);
     if (!data) return;
+    int const diagramExtraLines = diagram::prepare({data->state, *data->entry, player->getSelectedItem(), *player}, locale);
     if (selected >= mdl::SlotCount || (selected >= 0 && !data->allowed[static_cast<size_t>(selected)])) {
         selected = -1; page = 0; viewWanted = model::refitview::None;
     } else if (selected < 0) {
@@ -517,7 +518,7 @@ void render(ll::event::UIRenderEvent& event) {
         pressedNow = true;
         // The variant, adapter and slider controls are drawn over everything else, so they take the press first.
         auto control = buttons::press(click->x, click->y, enabled);
-        bool onDiagram = !control.consumed && diagram::click(size, diagramLimit, click->x, click->y);
+        bool onDiagram = !control.consumed && diagram::click(size, diagramLimit, click->x, click->y, diagramExtraLines);
         auto target = onDiagram || control.consumed ? mdl::Hit{} : mdl::hit(layout, state, click->x, click->y);
         // Java: every active Button clicks before its action (the diagram buttons click inside diagram::click).
         if (control.clicked) sounds::click();
@@ -625,7 +626,7 @@ void render(ll::event::UIRenderEvent& event) {
             mce::Color{1.f, 1.f, 1.f, alpha}, false});
     };
 
-    auto diagramTip = diagram::draw(context, font, size, diagramLimit, pointer, {data->state, *data->entry, player->getSelectedItemSlot()}, locale);
+    auto diagramTip = diagram::draw(context, font, size, diagramLimit, pointer, diagramExtraLines, locale);
     auto buttonTip = buttons::draw(context, font, pointer, enabled, locale);
 
     for (int i = 0; i < mdl::SlotCount; ++i) {
