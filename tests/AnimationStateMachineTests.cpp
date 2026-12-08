@@ -311,6 +311,36 @@ TEST_CASE("Animation VM: debug override completes and returns to the live state 
     CHECK(m.controller().info(0).name == "static_idle");
 }
 
+TEST_CASE("Animation VM: nil track line coerces to 0 like LuaJ (pixel_gun 2sg_state_machine compat)") {
+    auto packs = registryWith(R"(
+      local GUN_KICK_TRACK_LINE = GUN_KICK_TRACK_LINE
+      local kick = {
+        transition = function(this, c, input)
+          if input == INPUT_SHOOT then
+            local track = c:findIdleTrack(GUN_KICK_TRACK_LINE, false)
+            c:runAnimation('draw', track, true, PLAY_ONCE_STOP, 0)
+          end
+          return nil
+        end
+      }
+      return {
+        initialize = function(self, c)
+          c:ensureTrackLineSize(2)
+          c:ensureTracksAmount(0, 1)
+          c:runAnimation('static_idle', c:getTrack(0, 0), false, LOOP, 0)
+        end,
+        states = function(self) return {kick} end
+      }
+    )");
+    auto clips = testClips();
+    lua::AnimationContext ctx;
+    lua::AnimationStateMachine m(packs, clips, {"test", "machine"}, ctx);
+    REQUIRE(m.initialize(0));
+    REQUIRE(m.trigger("shoot"));
+    CHECK(m.healthy());
+    CHECK(m.update(0.1).at("root").scale->x == doctest::Approx(2.f));
+}
+
 #ifdef TACZ_DEFAULT_PACK_DIR
 TEST_CASE("Animation VM: default and AK47 crouch cant follows gun data and exits for ADS reload and handoff") {
     std::vector<std::unique_ptr<pack::PackSource>> sources;

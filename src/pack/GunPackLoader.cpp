@@ -531,10 +531,22 @@ void GunPackRegistry::loadSources(std::vector<PackCandidate> packs, LogFn const&
             };
             check("model",d.model,"geo_models",".json",true);
             check("texture",d.texture,"textures",".png",true);
-            check("animation",d.animation,"animations",".animation.json");
+            if (d.animation) {
+                auto animJson = assetPath(*d.animation,"animations",".animation.json");
+                auto animGltf = assetPath(*d.animation,"animations",".gltf");
+                if (!hasFile(animJson) && !hasFile(animGltf)) {
+                    missing.push_back("animation="+d.animation->toString()+" ("+animJson+")");
+                }
+            }
             auto fallback=d.defaultAnimation;
             if (!fallback && (d.useDefaultAnimation=="rifle" || d.useDefaultAnimation=="pistol")) fallback=ResourceId{"tacz",d.useDefaultAnimation+"_default"};
-            check("animation",fallback,"animations",".animation.json");
+            if (fallback) {
+                auto fbJson = assetPath(*fallback,"animations",".animation.json");
+                auto fbGltf = assetPath(*fallback,"animations",".gltf");
+                if (!hasFile(fbJson) && !hasFile(fbGltf)) {
+                    missing.push_back("animation="+fallback->toString()+" ("+fbJson+")");
+                }
+            }
             check("state_machine",d.stateMachine,"scripts",".lua");
             std::set<ResourceId> sounds;
             for (auto const& [key,sound]:d.sounds) sounds.insert(sound);

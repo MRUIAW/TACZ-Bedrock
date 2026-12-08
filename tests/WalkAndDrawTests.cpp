@@ -104,6 +104,31 @@ TEST_CASE("Hand switch: scrolling back to the old slot reinitializes only once, 
     CHECK_FALSE(s.blocked(0));
 }
 
+TEST_CASE("Hand switch: dropping gun in the same slot skips put-away, while offhand swap keeps put-away") {
+    gun::HandSwitch s;
+    gun::HandSelection ak{pack::ResourceId{"tacz","ak47"},0};
+    gun::HandSelection emptySameSlot{std::nullopt,0};
+
+    REQUIRE(s.select(ak, 0, 0, 400) == gun::HandSwitch::Event::Reveal);
+    CHECK(s.select(emptySameSlot, 1000, 570, 0, false) == gun::HandSwitch::Event::Reveal);
+    CHECK_FALSE(s.visible.gun.has_value());
+    CHECK_FALSE(s.puttingAway);
+    CHECK_FALSE(s.blocked(1000));
+
+    // Picking a gun back up into the same slot immediately reveals & draws it.
+    CHECK(s.select(ak, 1100, 0, 400, false) == gun::HandSwitch::Event::Reveal);
+    CHECK(s.visible == ak);
+    CHECK(s.blocked(1499));
+    CHECK_FALSE(s.blocked(1500));
+
+    // Swapping gun to offhand in the same slot still plays put-away.
+    CHECK(s.select(emptySameSlot, 2000, 570, 0, true) == gun::HandSwitch::Event::PutAway);
+    CHECK(s.puttingAway);
+    CHECK(s.visible == ak);
+    CHECK(s.advance(2620) == gun::HandSwitch::Event::Reveal);
+    CHECK_FALSE(s.visible.gun.has_value());
+}
+
 TEST_CASE("Draw cooldown: Java put-away carry-over and rapid switching preserve the future timestamp") {
     gun::DrawCooldown d;
     d.select(0, 570);

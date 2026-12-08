@@ -267,6 +267,89 @@ TEST_CASE("Animation: explicit defaults take precedence over legacy defaults and
     CHECK(pack::loadGunAnimations(registry, display).empty()); // GunDisplayInstance's no-animation branch
 }
 
+TEST_CASE("Animation: parses glTF 2.0 animations with model initial-value inversion and SLERP") {
+    // Build a minimal glTF 2.0 binary buffer:
+    // times: [0.0f, 1.0f] (8 bytes, offset 0)
+    // root translation at rest pivot (16, 32, 48) -> glTF (-1, 2, 3) at t=0, (-2, 3, 4) at t=1 (24 bytes, offset 8)
+    // root rotation: identity (0,0,0,1) at t=0, 90deg Z (0,0,sin45,cos45) at t=1 (32 bytes, offset 32)
+    std::vector<float> floats{
+        0.f, 1.f,
+        -1.f, 2.f, 3.f,   -2.f, 3.f, 4.f,
+        0.f, 0.f, 0.f, 1.f,   0.f, 0.f, 0.70710678f, 0.70710678f,
+    };
+    auto const* raw = reinterpret_cast<uint8_t const*>(floats.data());
+    size_t const len = floats.size() * sizeof(float);
+    static constexpr char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (size_t i = 0; i < len; i += 3) {
+        uint32_t const v = (uint32_t(raw[i]) << 16)
+                         | (i + 1 < len ? uint32_t(raw[i + 1]) << 8 : 0u)
+                         | (i + 2 < len ? uint32_t(raw[i + 2]) : 0u);
+        b64.push_back(kB64[(v >> 18) & 63]);
+        b64.push_back(kB64[(v >> 12) & 63]);
+        b64.push_back(i + 1 < len ? kB64[(v >> 6) & 63] : '=');
+        b64.push_back(i + 2 < len ? kB64[v & 63] : '=');
+    }
+    nlohmann::json gltf = {
+        {"asset", {{"version", "2.0"}}},
+        {"buffers", {{{"uri", "data:application/octet-stream;base64," + b64}, {"byteLength", len}}}},
+        {"bufferViews", {
+            {{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 8}},
+            {{"buffer", 0}, {"byteOffset", 8}, {"byteLength", 24}},
+            {{"buffer", 0}, {"byteOffset", 32}, {"byteLength", 32}},
+        }},
+        {"accessors", {
+            {{"bufferView", 0}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}},
+            {{"bufferView", 1}, {"componentType", 5126}, {"count", 2}, {"type", "VEC3"}},
+            {{"bufferView", 2}, {"componentType", 5126}, {"count", 2}, {"type", "VEC4"}},
+        }},
+        {"nodes", {{{"name", "root"}}, {{"name", "cube"}}}},
+        {"animations", {{
+            {"name", "draw"},
+            {"samplers", {
+                {{"input", 0}, {"output", 1}, {"interpolation", "LINEAR"}},
+                {{"input", 0}, {"output", 2}, {"interpolation", "LINEAR"}},
+            }},
+            {"channels", {
+                {{"sampler", 0}, {"target", {{"node", 0}, {"path", "translation"}}}},
+                {{"sampler", 1}, {"target", {{"node", 0}, {"path", "rotation"}}}},
+                {{"sampler", 0}, {"target", {{"node", 1}, {"path", "translation"}}}},
+            }},
+        }}},
+    };
+
+    auto source = std::make_unique<AnimationSource>();
+    source->files = {
+        {"gunpack.meta.json", R"({"namespace":"test"})"},
+        {"assets/test/geo_models/gun_geo.json", R"({"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.gun","texture_width":16,"texture_height":16},"bones":[{"name":"root","pivot":[16,32,48]}]}]})"},
+        {"assets/test/animations/gun.gltf", gltf.dump()},
+        {"assets/tacz/animations/pistol_default.animation.json", R"({"animations":{"static_idle":{}}})"},
+    };
+    std::vector<std::unique_ptr<pack::PackSource>> sources;
+    sources.push_back(std::move(source));
+    pack::GunPackRegistry registry;
+    registry.load(std::move(sources), [](auto const&) {}, [](auto const&) {});
+    auto display = pack::parseGunDisplay(pack::parseJsonText(R"({
+      "model":"test:gun_geo", "animation":"test:gun", "use_default_animation":"pistol"
+    })"));
+    auto clips = pack::loadGunAnimations(registry, display);
+    REQUIRE(clips.contains("draw"));
+    REQUIRE(clips.contains("static_idle"));
+    CHECK(clips.at("draw").channels.size() == 2); // non-model "cube" node skipped
+
+    animation::Pose pose0, poseMid, pose1;
+    animation::evaluate(clips.at("draw"), 0.f, pose0);
+    animation::evaluate(clips.at("draw"), 0.5f, poseMid);
+    animation::evaluate(clips.at("draw"), 1.f, pose1);
+    REQUIRE(pose0.at("root").translation.has_value());
+    CHECK(near(*pose0.at("root").translation, {0.f, 0.f, 0.f}));
+    CHECK(near(*pose1.at("root").translation, {1.f, 1.f, 1.f}));
+    REQUIRE(poseMid.at("root").rotation.has_value());
+    CHECK(poseMid.at("root").rotation->z == doctest::Approx(static_cast<float>(std::numbers::pi * 0.25)));
+    CHECK(pose1.at("root").rotation->z == doctest::Approx(static_cast<float>(std::numbers::pi * 0.5)));
+}
+
+
 #ifdef TACZ_DEFAULT_PACK_DIR
 TEST_CASE("Animation: real AK47 pack parses, evaluates and bakes finite vertices") {
     std::vector<std::unique_ptr<pack::PackSource>> sources;

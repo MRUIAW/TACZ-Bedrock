@@ -238,16 +238,25 @@ struct AnimationStateMachine::Impl {
         a["addTrackLine"] = [this](AnimationContext&) { return controller.addTrackLine(); };
         a["ensureTrackLineSize"] = [this](AnimationContext&, double n) { controller.ensureTrackLineSize(integer(n)); };
         a["getTrackLineSize"] = [this](AnimationContext&) { return controller.getTrackLineSize(); };
-        a["assignNewTrack"] = [this](AnimationContext&, double l) { return controller.assignNewTrack(integer(l)); };
-        a["findIdleTrack"] = [this](AnimationContext&, double l, sol::object interrupt) { return controller.findIdleTrack(integer(l), luaJBoolean(interrupt)); };
-        a["ensureTracksAmount"] = [this](AnimationContext&, double l, double n) { controller.ensureTracksAmount(integer(l), integer(n)); };
+        a["assignNewTrack"] = [this](AnimationContext&, sol::optional<double> l) { return controller.assignNewTrack(integer(l.value_or(0.0))); };
+        // LuaJ's CoerceLuaToJava coerces nil -> 0 for primitive int arguments (LuaNil.toint() == 0).
+        // Third-party pack scripts such as pixel_gun:2sg_state_machine rely on this when a local
+        // track line constant is accidentally self-assigned to nil.
+        a["findIdleTrack"] = [this](AnimationContext&, sol::optional<double> l, sol::object interrupt) {
+            return controller.findIdleTrack(integer(l.value_or(0.0)), luaJBoolean(interrupt));
+        };
+        a["ensureTracksAmount"] = [this](AnimationContext&, sol::optional<double> l, double n) {
+            controller.ensureTracksAmount(integer(l.value_or(0.0)), integer(n));
+        };
         // Several original pistol scripts look up an undefined SWITCH_MODE_TRACK.
         // Treat a nil optional index as an absent track, so stopAnimation is a no-op,
         // not a fatal VM fallback. Do not invent a fire-select track or edit pack Lua.
-        a["getTrack"] = [this](AnimationContext&, double l, sol::optional<double> n) {
-            return n ? controller.getTrack(integer(l),integer(*n)) : -1;
+        a["getTrack"] = [this](AnimationContext&, sol::optional<double> l, sol::optional<double> n) {
+            return n ? controller.getTrack(integer(l.value_or(0.0)), integer(*n)) : -1;
         };
-        a["getAsSingletonTrack"] = [this](AnimationContext&, double l) { return controller.getAsSingletonTrack(integer(l)); };
+        a["getAsSingletonTrack"] = [this](AnimationContext&, sol::optional<double> l) {
+            return controller.getAsSingletonTrack(integer(l.value_or(0.0)));
+        };
         a["runAnimation"] = [this](AnimationContext&, std::string name, double t, sol::object blend, double type, float transition) {
             controller.runAnimation(name, integer(t), luaJBoolean(blend), playType(type), transition);
         };

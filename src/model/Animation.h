@@ -15,15 +15,24 @@ namespace tacz::animation {
 
 using LogFn = std::function<void(std::string const&)>;
 enum class ChannelType { Translation, Rotation, Scale };
-enum class LerpMode { Linear, CatmullRom };
+enum class LerpMode { Linear, CatmullRom, Step, Slerp };
 enum class PlayType { Loop, Hold, Stop };
 
 struct Keyframe {
     float     time = 0;
     glm::vec3 pre{0};
     glm::vec3 post{0}; // equals pre unless both were supplied
+    glm::vec4 qPre{0, 0, 0, 1};  // (x, y, z, w) for glTF quaternion channels
+    glm::vec4 qPost{0, 0, 0, 1};
     LerpMode  mode = LerpMode::Linear;
 };
+
+struct GltfBoneInitial {
+    glm::vec3 recoverTranslation{0}; // ModelTranslateListener::initialValue() in blocks
+    glm::vec3 initialRotation{0};    // ModelRotateListener::initialValue() Euler radians (x, y, z)
+};
+using GltfBoneInitialMap = std::map<std::string, GltfBoneInitial>;
+using GltfBufferLoader   = std::function<std::optional<std::string>(std::string const& uri)>;
 
 struct Channel {
     std::string           bone;
@@ -52,6 +61,14 @@ using AnimationFile = std::map<std::string, Animation>;
 
 // AnimationKeyframesSerializer + Animations.writeBedrock*, no game dependencies.
 AnimationFile parseAnimationFile(nlohmann::json const& json, LogFn const& warn = {});
+
+// Animations.createControllerFromGltf (glTF 2.0 animations with model initial-value inversion).
+AnimationFile parseGltfAnimationFile(
+    nlohmann::json const&     gltfJson,
+    GltfBoneInitialMap const& boneInitials,
+    LogFn const&              warn         = {},
+    GltfBufferLoader const&   bufferLoader = {}
+);
 
 // Runner boundary is strictly > end, not >=. A stopped track contributes nothing.
 std::optional<float> playbackTime(Animation const& animation, double seconds, PlayType type);

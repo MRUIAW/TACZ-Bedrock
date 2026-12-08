@@ -535,8 +535,8 @@ void reveal() {
         std::lock_guard lock(mutex);
         bool diagnostic=shellDiagnostics.take(shooter::worldToken(),at);
         if (!settings || !model::shell::valid(*settings)) {
-            if (missingShellSettings.insert(gun).second) logger().info("[shell-unavailable] gun={} missing/invalid display shell settings",gun.toString());
-            if (diagnostic) logger().info("[shell-request] gun={} locator={} origin=unresolved lifetime=unavailable status=no-settings",gun.toString(),window);
+            if (missingShellSettings.insert(gun).second) logger().debug("[shell-unavailable] gun={} missing/invalid display shell settings",gun.toString());
+            if (diagnostic) logger().debug("[shell-request] gun={} locator={} origin=unresolved lifetime=unavailable status=no-settings",gun.toString(),window);
             return;
         }
         static std::mt19937_64 rng{std::random_device{}()}; // animation-frame thread only
@@ -544,10 +544,10 @@ void reveal() {
         auto offset=model::shell::randomOffset(*settings,{unit(rng),unit(rng),unit(rng)});
         at=timestamp(); // Java samples all three random components before timestamping
         model::shell::Request request{window,at,offset,diagnostic};
-        if (diagnostic) logger().info("[shell-request] gun={} locator={} requestMs={} lifetimeMs={} origin=awaiting-first-visible-render",
+        if (diagnostic) logger().debug("[shell-request] gun={} locator={} requestMs={} lifetimeMs={} origin=awaiting-first-visible-render",
             gun.toString(),window ? "shell_"+std::to_string(window) : "shell",at,model::shell::lifetime(*settings));
         if (!shellMailbox.push(request,shellWindows) && missingShellLocators.insert(gun).second) {
-            logger().info("[shell-unavailable] gun={} missing shell locator index={}",gun.toString(),window);
+            logger().debug("[shell-unavailable] gun={} missing shell locator index={}",gun.toString(),window);
         }
     };
     if (frame.inReplay) {
@@ -572,7 +572,7 @@ void reveal() {
             sound::playGunSound(*gun, displayId, "draw", 1.f, 1.f, true);
         }
     }
-    logger().info("[anim] {}: Lua {}, {} clips", gun->toString(), script.toString(), session->clips->size());
+    logger().debug("[anim] {}: Lua {}, {} clips", gun->toString(), script.toString(), session->clips->size());
 }
 
 bool held(std::optional<pack::ResourceId> const& gun, int slot, bool swappedHands) {
@@ -584,9 +584,11 @@ bool held(std::optional<pack::ResourceId> const& gun, int slot, bool swappedHand
     bool changed = selection != hand.selected;
     if (changed || swappedHands) resetShells();
     auto now = static_cast<int64_t>(nowSeconds() * 1000);
+    bool const hadVisibleGun = hand.visible.gun.has_value();
     auto event = hand.select(selection, now,
         session ? gun::animationMillis(session->entry->data.putAwayTime) : 0,
-        next ? gun::animationMillis(next->data.drawTime) : 0);
+        next ? gun::animationMillis(next->data.drawTime) : 0,
+        swappedHands);
     if (event == gun::HandSwitch::Event::PutAway) {
         if (!playback_compat::isReplaying()) {
             sound::stopTemporary(); // LocalPlayerDraw:84 / renderer.triggerPutAway:382
@@ -604,12 +606,15 @@ bool held(std::optional<pack::ResourceId> const& gun, int slot, bool swappedHand
                 sound::playGunSound(*currentGun, oldDisplayId, "put_away", 1.f, 1.f, true);
             }
         }
-        logger().info("[hand] put-away {}: {} ms + 50 ms guard; vanilla hidden",
+        logger().debug("[hand] put-away {}: {} ms + 50 ms guard; vanilla hidden",
             currentGun ? currentGun->toString() : "none", hand.putAwayEnd - now);
     }
     if (hand.advance(now) == gun::HandSwitch::Event::Reveal || event == gun::HandSwitch::Event::Reveal) {
+        if (event == gun::HandSwitch::Event::Reveal && hadVisibleGun && !gun && !playback_compat::isReplaying()) {
+            sound::stopTemporary(); // Drop/clear in same slot: stop ongoing reload/temporary sound without playing put_away
+        }
         reveal();
-        logger().info("[hand] reveal {} slot {}; draw {} ms", gun ? gun->toString() : "vanilla", slot,
+        logger().debug("[hand] reveal {} slot {}; draw {} ms", gun ? gun->toString() : "vanilla", slot,
             next ? gun::animationMillis(next->data.drawTime) : 0);
     }
     if (!changed) refresh();
@@ -645,7 +650,7 @@ void update() {
         } else session->measuredTrack.clear();
         auto& c = session->context;
         if (c.hideCrossHair != session->loggedHidden) {
-            logger().info("[anim] shouldHideCrossHair={}", c.hideCrossHair);
+            logger().debug("[anim] shouldHideCrossHair={}", c.hideCrossHair);
             session->loggedHidden = c.hideCrossHair;
         }
     }
@@ -784,7 +789,7 @@ void movementTick() {
     if (!diagnosticStart) diagnosticStart = now;
     if (now - diagnosticStart >= 1 && diagnosticTicks) {
         double elapsed = now - diagnosticStart;
-        if (session && diagnosticDistance > .01) logger().info(
+        if (session && diagnosticDistance > .01) logger().debug(
             "[walk-rate] {} speed={:.3f} blocks/s ticks={} javaDelta={:.5f}/tick nativeDelta={:.5f}/tick distancePhase={:.4f} controllerRate={:.4f} cycles/s sampled={:.2f}s",
             session->context.sprinting ? "run" : "walk", diagnosticDistance / elapsed, diagnosticTicks,
             diagnosticDistance * .6 / diagnosticTicks, diagnosticNative / diagnosticTicks, diagnosticDistance * .3 / elapsed,
@@ -899,7 +904,7 @@ void presentedShot(pack::ResourceId const& gun,uint64_t expectedEpoch) {
     auto& shots = firstPerson ? firstPersonMuzzleShots : worldMuzzleShots;
     if (shots.size() >= MaxPendingWorldShots) shots.erase(shots.begin());
     shots.push_back(at);
-    if (diagnostic) logger().info("[muzzle-request] gun={} serial={} triggerMs={} rotation={} origin=awaiting-first-render",
+    if (diagnostic) logger().debug("[muzzle-request] gun={} serial={} triggerMs={} rotation={} origin=awaiting-first-render",
         gun.toString(),shot.serial,at,rotation);
 }
 bool effectScopeCurrent(uint64_t world,uint64_t epoch) {

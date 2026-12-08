@@ -45,12 +45,19 @@ public:
     enum class Event { None, PutAway, Reveal };
     static constexpr int64_t ExitGuardMs = 50;
 
-    Event select(HandSelection const& next, int64_t now, int64_t oldPutAway, int64_t nextDraw) {
+    Event select(HandSelection const& next, int64_t now, int64_t oldPutAway, int64_t nextDraw, bool swappedHands = false) {
         bool changed = next != selected;
         selected = next;
         pendingDraw = nextDraw;
         if (puttingAway) return Event::None; // replace pending target without restarting the old gun
         if (!changed) return Event::None;
+        // Java TaCZ 1.2.0 / SBM FirstPersonRenderHandler: dropping or removing the gun in the same
+        // hotbar slot (without swapping with offhand) clears the hand immediately with no put-away
+        // animation or sound.
+        if (visible.gun && !next.gun && next.slot == visible.slot && !swappedHands) {
+            reveal(now);
+            return Event::Reveal;
+        }
         if (visible.gun) {
             puttingAway = true;
             putAwayEnd = now + oldPutAway;

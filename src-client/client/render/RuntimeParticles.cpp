@@ -261,7 +261,7 @@ bool syncLocked(IClientInstance& client, uint64_t worldToken) {
             auto const& effect = info->mPtr.get();
             uploadParticleTexture(packs, *particle, *clientTextures, *levelTextures);
             state.particles.push_back({std::move(definitionId), registerEffect(group, info)});
-            logger().info("[runtime-particle] registered id={} mat={} tex={} rates={} shapes={} init={} motion={} appear={} life={} ok=true",
+            logger().debug("[runtime-particle] registered id={} mat={} tex={} rates={} shapes={} init={} motion={} appear={} life={} ok=true",
                 particle->identifier, particle->bedrockMaterial, particle->runtimeTexturePath,
                 effect->mEmitterRateComponents->size(), effect->mEmitterShapeComponents->size(),
                 effect->mParticleInitialComponents->size(), effect->mParticleMotionComponents->size(),
@@ -278,7 +278,7 @@ bool syncLocked(IClientInstance& client, uint64_t worldToken) {
             particle.identifier += "_directed";
             particle.componentsJson = pack::makeDirectedSmokeComponents(particle.componentsJson);
             state.particles[index].directed = registerEffect(group, makeEffect(particle, registry));
-            logger().info("[runtime-particle] registered id={} mat={} tex={} directed=true ok=true",
+            logger().debug("[runtime-particle] registered id={} mat={} tex={} directed=true ok=true",
                 particle.identifier, particle.bedrockMaterial, particle.runtimeTexturePath);
         } catch (std::exception const& e) {
             logger().warn("[runtime-particle] registered id={} directed=true ok=false error={}", particle.identifier, e.what());
@@ -346,6 +346,7 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
             setVariable(*variables, "variable.smoke_vel", speed);
             setVariable(*variables, "variable.muzzle_speed", speed);
             setVariable(*variables, "variable.smoke_count", count);
+            setVariable(*variables, "variable.muzzle_particle_count", count);
             return variables;
         };
 
@@ -384,7 +385,7 @@ bool emitRuntimeParticle(IClientInstance& client, std::string_view id, Vec3 cons
                 if (auto it = particleCounts.find(emittedEffect->name); it != particleCounts.end()) particles = it->second;
                 total = engine->mTotalParticleCount;
             }
-            logger().info("[runtime-particle] emitted id={} pos=({:.2f},{:.2f},{:.2f})"
+            logger().debug("[runtime-particle] emitted id={} pos=({:.2f},{:.2f},{:.2f})"
                 " emitters={} particles={} total={}", emittedEffect->name.getString(), pos.x, pos.y, pos.z,
                 emitters, particles, total);
         }
