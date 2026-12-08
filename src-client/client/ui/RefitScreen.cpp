@@ -38,6 +38,7 @@
 #include "mc/locale/Localization.h"
 #include "mc/world/actor/player/Inventory.h"
 #include "mc/world/item/ItemStack.h"
+#include "client/gameplay/ClientGamepad.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/ui/GunDiagram.h"
 #include "client/ui/GunHud.h"
@@ -45,6 +46,7 @@
 #include "client/ui/RefitButtons.h"
 #include "client/ui/RefitSounds.h"
 #include "config/RuntimeConfig.h"
+#include "gun/GamepadKey.h"
 #include "gun/UnloadKey.h"
 #include <Windows.h>
 #include "client/ui/UiImages.h"
@@ -90,6 +92,7 @@ std::shared_ptr<AbstractScene> scene;
 float inverseScale = 0;
 bool closing = false;
 std::optional<Click> pendingClick;
+glm::vec2 lastPointer{-1.f, -1.f};
 bool leftDown = false; // the left button is held after a press we took (slider drag)
 bool releaseOverSlider = false; // the left button went up over a slider; the render pass plays its click
 bool pendingEscape = false;
@@ -461,7 +464,8 @@ void render(ll::event::UIRenderEvent& event) {
     auto& view = event.screenView();
     glm::vec2 size = view.mSize;
     inverseScale = context.mClient.getGuiData()->mInvGuiScale;
-    glm::vec2 pointer = view.mPointerLocationPrevious;
+    glm::vec2 pointer = gamepad::uiPointer(context.mClient, view, true);
+    lastPointer = pointer;
     auto layout = mdl::layout(size.x, size.y);
     float const diagramLimit = layout.slots[mdl::SlotCount - 1].x; // the property diagram must stay left of the slot row
 
@@ -728,12 +732,14 @@ void render(ll::event::UIRenderEvent& event) {
         auto const& attachment = attachmentTooltipLines(attachmentId, locale, tipLaserColor, tipLore, tipBuiltin);
         hud::drawAttachmentTooltip(context, font, attachment, pointer.x, pointer.y, size.x, size.y, 1, attachmentId,
             shooter::tooltipShiftHeld(), hud::TooltipSurface::Refit);
+        gamepad::drawNativeUiCursor(context, view, 1.f);
         return;
     }
     if (buttonTip && tip.empty()) tip.push_back(std::move(*buttonTip));
     if (diagramTip && tip.empty()) tip.push_back(std::move(*diagramTip));
     if (!tip.empty())
         hud::drawTooltip(context, font, tip, pointer.x, pointer.y, size.x, size.y, 1, {}, false, hud::TooltipSurface::Refit);
+    gamepad::drawNativeUiCursor(context, view, 1.f);
 }
 
 class RefitResultHandler final : public ll::network::PacketHandlerBase<RefitResultHandler, net::RefitResultPacket> {
@@ -751,7 +757,7 @@ void onModalPopped() {
     uploadColors(client ? client->getLocalPlayer() : nullptr, true); // Java onClose: the edited colours go up once
     ++stats.closes;
     stats.lastExit = pendingEscape ? "escape" : autoReason.empty() ? "popped" : autoReason;
-    logger().info("[refit] closed n={} reason={} installs={} unloads={} results=success:{} refused:{} nospace:{} stale:{} error:{} timeouts={}",
+    logger().debug("[refit] closed n={} reason={} installs={} unloads={} results=success:{} refused:{} nospace:{} stale:{} error:{} timeouts={}",
         stats.closes, stats.lastExit, stats.installs, stats.unloads, stats.results[0], stats.results[1], stats.results[2],
         stats.results[3], stats.results[4], stats.timeouts);
     clearState();
@@ -773,7 +779,7 @@ void open(IClientInstance& current) {
     inputs.locked = inputs.gun && attachmentLocked(player->getSelectedItem());
     inputs.charging = inputs.gun && shooter::animationTiming().charging;
     if (auto refusal = mdl::openRefusal(inputs); refusal != mdl::OpenRefusal::None) {
-        logger().info("[refit] open refused: reason={} screen={}", mdl::openRefusalName(refusal), current.getScreenName());
+        logger().debug("[refit] open refused: reason={} screen={}", mdl::openRefusalName(refusal), current.getScreenName());
         return;
     }
     client = &current;
@@ -793,7 +799,7 @@ void open(IClientInstance& current) {
         return;
     }
     ++stats.opens;
-    logger().info("[refit] opened n={} screen={} gun={} slot={}", stats.opens, current.getScreenName(), openedGun.toString(), openedSlot);
+    logger().debug("[refit] opened n={} screen={} gun={} slot={}", stats.opens, current.getScreenName(), openedGun.toString(), openedSlot);
 }
 
 std::string status() {
@@ -805,7 +811,7 @@ std::string status() {
 void enable() {
     auto& bus = ll::event::EventBus::getInstance();
 
-    logger().info("[refit] enabled hooksReady={}", modal::ready());
+    logger().debug("[refit] enabled hooksReady={}", modal::ready());
 
     listeners[0] = bus.emplaceListener<ll::event::BeforeUIRenderEvent>([](ll::event::BeforeUIRenderEvent& event) {
         std::lock_guard lock(mutex);
@@ -824,7 +830,7 @@ void enable() {
         bool draw = ours || renderDrawAll;
         if (draw) ++renderDrawn;
         if (now - renderWindow >= std::chrono::seconds(1)) {
-            logger().info("[refit-render] seen={} ours={} drawn={} drawAll={} gui={}x{}", renderSeen, renderOurs, renderDrawn,
+            logger().debug("[refit-render] seen={} ours={} drawn={} drawAll={} gui={}x{}", renderSeen, renderOurs, renderDrawn,
                 renderDrawAll, viewSize.x, viewSize.y);
             renderDrawAll = renderSeen >= RenderFallbackMinCalls && renderOurs == 0;
             renderWindow = now; renderSeen = renderOurs = renderDrawn = 0;
@@ -892,6 +898,49 @@ void enable() {
         modal::clear(scene.get());
         clearState();
     });
+
+    gamepad::registerUiHandler(
+        "refit",
+        {
+            .onButton = [](gamepad::UiButtonEvent const& ev) -> bool {
+                std::lock_guard lock(mutex);
+                if (!ownsTop()) return false;
+                using I = gun::gamepad::Input;
+                if (ev.input == I::A) {
+                    if (ev.down) {
+                        pendingClick = Click{lastPointer.x, lastPointer.y};
+                        leftDown     = true;
+                    } else {
+                        leftDown          = false;
+                        releaseOverSlider = buttons::overSlider(lastPointer.x, lastPointer.y);
+                    }
+                    return true;
+                }
+                bool closeRequested = (ev.down && ev.input == I::B);
+                if (!closeRequested && ev.down) {
+                    if (auto rf = gun::gamepad::parseBinding(config::clientConfig().gamepadRefitKey)) {
+                        if (rf->matchesPress(ev.input, gamepad::heldMask() | gun::gamepad::bitOf(ev.input))) {
+                            closeRequested = true;
+                        }
+                    }
+                }
+                if (closeRequested) {
+                    if (!closing) {
+                        pendingEscape = true;
+                        closing       = true;
+                        model::refitview::controller().setOpen(false);
+                        modal::scheduleClose(*client, scene.get());
+                    }
+                    return true;
+                }
+                return true;
+            },
+            .isUiActive = []() -> bool {
+                std::lock_guard lock(mutex);
+                return ownsTop();
+            },
+        }
+    );
 }
 
 void onPackReload() {
@@ -908,6 +957,7 @@ void onPackReload() {
 }
 
 void disable() {
+    gamepad::unregisterUiHandler("refit");
     auto& bus = ll::event::EventBus::getInstance();
     for (auto& listener : listeners) {
         if (listener) bus.removeListener(listener);

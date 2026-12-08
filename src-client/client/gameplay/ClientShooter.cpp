@@ -34,6 +34,7 @@
 #include "ll/api/memory/Hook.h"
 #include "ll/api/network/packet/Packet.h"
 #include "ll/api/service/TargetedBedrock.h"
+#include "ll/api/thread/ClientThreadExecutor.h"
 
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/game/MinecraftGame.h"
@@ -76,11 +77,15 @@
 #include "client/animation/GunAnimation.h"
 #include "client/animation/ViewTurnInertia.h"
 #include "client/gameplay/ClientAim.h"
+#include "client/gameplay/ClientGamepad.h"
 #include "client/gameplay/ClientInputHandoff.h"
 #include "client/gameplay/ClientRecoil.h"
 #include "client/render/GunRenderer.h"
 #include "client/render/RuntimeParticles.h"
 #include "client/ui/GunHud.h"
+#include "client/ui/ModalScene.h"
+#include "client/ui/RefitScreen.h"
+#include "client/ui/SettingsScreen.h"
 #include "gun/ShootRules.h"
 #include "gun/InputSwallow.h"
 #include "gun/InputHandoff.h"
@@ -753,7 +758,7 @@ void measureFrameRate() {
     ++frames;
     auto elapsed = std::chrono::duration<double>(Clock::now() - *start).count();
     if (elapsed < 3.0) return;
-    logger().info("[shoot] frame hook rate: {:.0f} Hz", frames / elapsed);
+    logger().debug("[shoot] frame hook rate: {:.0f} Hz", frames / elapsed);
     logged = true;
 }
 
@@ -1469,6 +1474,7 @@ void endWorld(IClientInstance const* client) {
     joinedClient = nullptr;
     physicalLeft = false;
     aim::resetPhysical();
+    gamepad::clearWorldState();
     triggerDown = false;
     resetPending = true;
     interactKeyDown = false;
@@ -1476,7 +1482,7 @@ void endWorld(IClientInstance const* client) {
         inputhandoff::releaseVanilla(MouseAction::ActionRight);
     }
     for (auto& down : actionKeyDown) down = false;
-    logger().info("[world] exit: queued work invalidated; GPU cache released");
+    logger().debug("[world] exit: queued work invalidated; GPU cache released");
 }
 
 // Covers both synchronous and async leave requests before native world/resource teardown;
@@ -1540,11 +1546,14 @@ void configureCrawlKey(std::string const& text) {
     crawlKey=gun::unload::parseKey(text).value_or(gun::unload::KeyBinding{'C',0});
 }
 void applyClientKeyConfig(model::config::ClientConfig const& cfg) {
-    std::lock_guard lock(keyBindMutex);
-    reloadKey     = gun::unload::parseKey(cfg.reloadKey).value_or(gun::unload::KeyBinding{'R', 0});
-    fireSelectKey = gun::unload::parseKey(cfg.fireSelectKey).value_or(gun::unload::KeyBinding{'G', 0});
-    inspectKey    = gun::unload::parseKey(cfg.inspectKey).value_or(gun::unload::KeyBinding{'H', 0});
-    zoomKey       = gun::unload::parseKey(cfg.zoomKey).value_or(gun::unload::KeyBinding{'V', 0});
+    {
+        std::lock_guard lock(keyBindMutex);
+        reloadKey     = gun::unload::parseKey(cfg.reloadKey).value_or(gun::unload::KeyBinding{'R', 0});
+        fireSelectKey = gun::unload::parseKey(cfg.fireSelectKey).value_or(gun::unload::KeyBinding{'G', 0});
+        inspectKey    = gun::unload::parseKey(cfg.inspectKey).value_or(gun::unload::KeyBinding{'H', 0});
+        zoomKey       = gun::unload::parseKey(cfg.zoomKey).value_or(gun::unload::KeyBinding{'V', 0});
+    }
+    gamepad::applyConfig(cfg);
 }
 void configureInteract(gun::interact::InteractConfig const& cfg) {
     std::lock_guard lock(interactCfgMutex);
@@ -1678,6 +1687,7 @@ void inputFocusLost() {
     physicalLeft=false;
     crawltrial::clear();
     crawlintent::onFocusLost();
+    gamepad::clearWorldState();
     appFocused=false; triggerDown=false; unloadPressed=unloadKeyDown=false;
     interactKeyDown=false;
     if (pendingInteractReleaseTicks.exchange(0) > 0) {
@@ -2024,7 +2034,7 @@ void enable() {
             world = worldSession.open();
         }
         resetPending = true;
-        logger().info("[world] local player loaded: generation {}", world);
+        logger().debug("[world] local player loaded: generation {}", world);
     });
     listeners[5] = bus.emplaceListener<ll::event::ClientStartJoinLevelEvent>([](ll::event::ClientStartJoinLevelEvent& event) {
         endWorld(&event.self());
@@ -2037,6 +2047,102 @@ void enable() {
     recoil::enable();
     sound::enable();
     playback_compat::enable();
+    gamepad::setGameplayCallbacks({
+        .onShoot = [](bool down) {
+            if (down) {
+                triggerDown = true;
+            } else {
+                triggerDown     = false;
+                triggerReleased = true;
+            }
+        },
+        .onAim = [](bool down) -> bool {
+            bool const gameplay             = inGameplay();
+            bool const gunHeld              = down && gameplay && heldGun().has_value();
+            bool const interactHeld         = interactKeyDown.load(std::memory_order_acquire);
+            bool const itemFrameInteraction = down && gameplay && (gunHeld || hasMainHandGun()) && (targetsItemFrame() || interactHeld);
+            return aim::gamepadAim(down && !itemFrameInteraction, gameplay, gunHeld && !itemFrameInteraction);
+        },
+        .onInteract = [](bool down) {
+            if (!down) {
+                interactKeyDown.store(false, std::memory_order_release);
+                if (pendingInteractReleaseTicks.exchange(0) > 0) {
+                    inputhandoff::releaseVanilla(MouseAction::ActionRight);
+                }
+                return;
+            }
+            bool const wasDown = interactKeyDown.exchange(true, std::memory_order_acq_rel);
+            if (wasDown || !inGameplay() || !hasMainHandGun()) return;
+            auto const iCfg   = interactConfig();
+            auto const target = inspectInteractTarget(iCfg);
+            if (target.kind == gun::interact::InteractTargetKind::AmmoStorage) {
+                if (auto ci = ll::service::getClientInstance()) {
+                    if (auto* level = ci->getLevel()) {
+                        auto const& hit = level->getHitResult();
+                        if (hit.mType == HitResultType::Tile && net::AmmoStorageInteractPacket::canSendToServer()) {
+                            net::AmmoStorageInteractPacket{hit.mBlock.x, hit.mBlock.y, hit.mBlock.z}.sendToServer();
+                        }
+                    }
+                }
+            } else if (target.kind == gun::interact::InteractTargetKind::DisplayCase && !target.valid) {
+                if (auto ci = ll::service::getClientInstance()) {
+                    auto* level  = ci->getLevel();
+                    auto* region = ci->getRegion();
+                    if (level && region) {
+                        auto const& hit = level->getHitResult();
+                        if (hit.mType == HitResultType::Tile) {
+                            Block const& b = region->getBlock(hit.mBlock);
+                            if (model::blocks::isDisplayCaseBlockName(b.getTypeName())
+                                && readBlockStateBool(b, "tacz:locked", true)) {
+                                hud::showDisplayCaseHint(true);
+                            }
+                        }
+                    }
+                }
+            } else if (target.valid) {
+                if (pendingInteractReleaseTicks.load() == 0) {
+                    inputhandoff::pressVanilla(MouseAction::ActionRight);
+                }
+                pendingInteractReleaseTicks.store(2, std::memory_order_release);
+            }
+        },
+        .onCrawl = [](bool down) { crawlintent::gamepadKey(down, inGameplay()); },
+        .onActionPress = [](gun::gamepad::Action action) {
+            using A = gun::gamepad::Action;
+            switch (action) {
+            case A::OpenConfig:
+                ll::thread::ClientThreadExecutor::getDefault().execute([] {
+                    if (modal::isOpen() || !inGameplay()) return;
+                    if (auto ci = ll::service::getClientInstance()) settings::open(*ci);
+                });
+                break;
+            case A::Refit:
+                ll::thread::ClientThreadExecutor::getDefault().execute([] {
+                    if (modal::isOpen() || !inGameplay()) return;
+                    if (auto ci = ll::service::getClientInstance()) refit::open(*ci);
+                });
+                break;
+            case A::Reload:     reloadKeyPressed  = true; break;
+            case A::Unload:     unloadPressed     = true; break;
+            case A::Inspect:    inspectPressed    = true; break;
+            case A::FireSelect: fireSelectPressed = true; break;
+            case A::Zoom:       zoomKeyPressed    = true; break;
+            case A::Melee:
+                if (auto gun = heldGun();
+                    gun && pack::resolveGunMelee(TaczMod::getInstance().gunPacks(), gun->entry->data, gun->state.attachments).has_value()) {
+                    meleeInput.edge(true, true);
+                    meleeInput.edge(false, false);
+                }
+                break;
+            default: break;
+            }
+        },
+        .canGameplay = []() { return inGameplay(); },
+        .holdingGun  = []() { return hasMainHandGun(); },
+        .isAiming    = []() { return aim::snapshot().aiming || isAimingPublished.load(std::memory_order_acquire); },
+        .allowCrawlWithoutGun = []() { return crawlintent::allowsWithoutGun(); },
+    });
+    gamepad::enable();
     leaveHooked = LeaveWorldHook::hook() == 0;
     if (!leaveHooked) logger().warn("Cannot hook request-leave; event and GPU-generation fallbacks remain active");
     if (!hooked) logger().warn("Cannot hook MinecraftGame::update; guns cannot fire");
@@ -2048,6 +2154,8 @@ void disable() {
         shooterConfigListenerId = 0;
     }
     inputhandoff::disable();
+    gamepad::setGameplayCallbacks({});
+    gamepad::disable();
     crawlprobe::disable();
     crawlintent::disable();
     aim::disable();

@@ -3,6 +3,7 @@
 #include "client/gameplay/ClientShooter.h"
 #include "server/CrawlIntent.h"
 #include "gun/CrawlIntent.h"
+#include "gun/GamepadKey.h"
 #include "debug/CrawlProbe.h"
 #include "net/CrawlConfigPacket.h"
 #include "net/CrawlIntentPacket.h"
@@ -42,7 +43,7 @@ struct ServerConfigOverride {
     bool enableCrawlWithoutGun = false;
 };
 std::optional<ServerConfigOverride> serverConfig;
-bool sent=false,withoutGun=false,wasActive=false;
+bool sent=false,withoutGun=false,wasActive=false,gamepadKeyEnabled=true,gamepadDriven=false;
 unsigned requiredModifiers=0;
 struct Key { bool down,eligible; };
 std::deque<Key> keys;
@@ -70,7 +71,7 @@ Scope current() {
 void log(char const* event,std::string const& fields,bool final=false) {
     if (!(final ? budget.finish() : budget.take(now()))) return;
     if (!processRate.take(now(),final)) { ++budget.suppressed; return; }
-    logger().info("[crawl-intent] side=client event={} sequence={} world={} runtime={} dim={} subId={} clientTick={} localMonotonicMs={} desired={} hold={} suppressed={} {}",
+    logger().debug("[crawl-intent] side=client event={} sequence={} world={} runtime={} dim={} subId={} clientTick={} localMonotonicMs={} desired={} hold={} suppressed={} {}",
         event,sequence,bound.world,bound.runtime,bound.dim,bound.subId,completedTick,now(),input.desired,input.hold,budget.suppressed,fields);
 }
 bool send(bool desired,char const* reason) {
@@ -91,7 +92,7 @@ void applyEffectiveConfigLocked() {
     bool const effEnable=serverConfig ? serverConfig->enableCrawl : localConfig.enableCrawl;
     bool const effWithoutGun=serverConfig ? serverConfig->enableCrawlWithoutGun : localConfig.enableCrawlWithoutGun;
     withoutGun=effWithoutGun;
-    bool const effActive=effEnable && localConfig.keyEnabled;
+    bool const effActive=effEnable && (localConfig.keyEnabled || gamepadKeyEnabled);
     enabled.store(effActive,std::memory_order_relaxed);
     if (!effActive) {
         overrideActive.store(false,std::memory_order_release);
@@ -114,7 +115,7 @@ public:
             localHold=localConfig.holdToCrawl;
             localKey=localConfig.keyText();
         }
-        logger().info("[crawl-intent] synced server crawl config enableCrawl={} enableCrawlWithoutGun={} localHoldToCrawl={} localKey={}",
+        logger().debug("[crawl-intent] synced server crawl config enableCrawl={} enableCrawlWithoutGun={} localHoldToCrawl={} localKey={}",
             packet.enableCrawl,packet.enableCrawlWithoutGun,localHold,localKey);
     }
 };
@@ -125,12 +126,14 @@ void applyLiveClientConfig(model::config::ClientConfig const& cfg) {
     std::string keyText = cfg.crawlKey.empty() ? std::string{"C"} : cfg.crawlKey;
     auto parsed = gun::unload::parseKey(keyText);
     bool const keyEnabled = parsed.has_value();
+    bool const gpEnabled  = gun::gamepad::parseBinding(cfg.gamepadCrawlKey).has_value();
     gun::unload::KeyBinding keyBind = parsed.value_or(gun::unload::KeyBinding{'C', 0});
     shooter::configureCrawlKey(keyEnabled ? keyBind.text() : std::string{"Disabled"});
     std::lock_guard lock(mutex);
     localConfig.holdToCrawl = hold;
     localConfig.keyEnabled = keyEnabled;
     localConfig.crawlKey = keyBind;
+    gamepadKeyEnabled = gpEnabled;
     input.hold = hold;
     requiredModifiers = keyBind.modifiers;
     applyEffectiveConfigLocked();
@@ -147,6 +150,7 @@ void enable() {
     } else if (clientCfg.crawlKey == "Disabled") {
         cfg.keyEnabled = false;
     }
+    bool const gpEnabled = gun::gamepad::parseBinding(clientCfg.gamepadCrawlKey).has_value();
     cfg.enableCrawl = activeSrv.enableCrawl;
     cfg.enableCrawlWithoutGun = activeSrv.enableCrawlWithoutGun;
     shooter::configureCrawlKey(cfg.keyText());
@@ -154,6 +158,8 @@ void enable() {
     {
         std::lock_guard lock(mutex);
         localConfig=cfg;
+        gamepadKeyEnabled=gpEnabled;
+        gamepadDriven=false;
         serverConfig.reset();
         input={};
         input.hold=cfg.holdToCrawl;
@@ -168,8 +174,8 @@ void enable() {
     }
     if (!configListenerId) configListenerId = config::addClientListener(applyLiveClientConfig);
     server::crawlintent::setClientCrawlOverride(0,0,false);
-    enabled.store(cfg.enableCrawl && cfg.keyEnabled,std::memory_order_relaxed);
-    logger().info("[crawl-intent] client enabled={} withoutGun={} holdToCrawl={} key={}",
+    enabled.store(cfg.enableCrawl && (cfg.keyEnabled || gpEnabled),std::memory_order_relaxed);
+    logger().debug("[crawl-intent] client enabled={} withoutGun={} holdToCrawl={} key={}",
         enabled.load(std::memory_order_relaxed),cfg.enableCrawlWithoutGun,cfg.holdToCrawl,cfg.keyText());
 }
 
@@ -195,6 +201,12 @@ void disable() {
 bool active() { return enabled.load(std::memory_order_relaxed); }
 
 bool isOverrideActive() { return overrideActive.load(std::memory_order_acquire); }
+
+bool allowsWithoutGun() {
+    if (!active()) return false;
+    std::lock_guard lock(mutex);
+    return withoutGun;
+}
 
 void clear() {
     overrideActive.store(false,std::memory_order_release);
@@ -252,6 +264,7 @@ void request(bool isCrawl) {
 void key(bool down,bool eligible,gun::crawltrial::diagnostics::Gates gates) {
     if (!active()) return;
     std::lock_guard lock(mutex);
+    if (down) gamepadDriven = false;
     bool const shouldLog=eligible || input.desired || sent;
     // Resolve a fast release on the next tick too; never let a second edge erase it.
     if (!eligible || (!down && input.hold)) release("key-release-or-gate");
@@ -265,6 +278,21 @@ void key(bool down,bool eligible,gun::crawltrial::diagnostics::Gates gates) {
         }
     }
     if (shouldLog) log("key-event",fmt::format("down={} eligible={} gateReason={}",down,eligible,gates.reason()));
+}
+
+void gamepadKey(bool down, bool eligible) {
+    if (!active()) return;
+    std::lock_guard lock(mutex);
+    gamepadDriven = down && eligible;
+    if (!eligible || (!down && input.hold)) release("gamepad-release-or-gate");
+    if (eligible) {
+        if (!keys.empty() && keys.back().down == down && keys.back().eligible == eligible) {
+        } else if (keys.size() < 16) {
+            keys.push_back({down, eligible});
+        } else {
+            release("key-queue-limit");
+        }
+    }
 }
 
 void tick(Level& level,uint64_t completed) {
@@ -318,7 +346,7 @@ void tick(Level& level,uint64_t completed) {
             if (!send(true,"api")) input.clear();
         }
     }
-    if (input.hold && input.down && requiredModifiers!=0
+    if (!gamepadDriven && input.hold && input.down && requiredModifiers!=0
         && (liveModifiers() & requiredModifiers)!=requiredModifiers) {
         release("modifier-release");
     }
@@ -340,7 +368,7 @@ void tick(Level& level,uint64_t completed) {
             shape?fmt::format("{}",p->getAABB().max.y-p->getAABB().min.y):"unavailable",shape?fmt::format("{}",p->getEyePos().y-p->getAABB().min.y):"unavailable"));
         if (activeOverride && now()-lastState>=2000 && budget.take(now(),true) && processRate.take(now(),true)) {
             lastState=now();
-            logger().info("[crawl-intent] side=client event=state sequence={} world={} runtime={} dim={} clientTick={} desired={} nativeCrawl={} suppressed={}",
+            logger().debug("[crawl-intent] side=client event=state sequence={} world={} runtime={} dim={} clientTick={} desired={} nativeCrawl={} suppressed={}",
                 sequence,bound.world,bound.runtime,bound.dim,completed,input.desired,p->isCrawling(),budget.suppressed);
         }
     }

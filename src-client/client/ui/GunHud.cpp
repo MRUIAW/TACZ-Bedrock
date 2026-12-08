@@ -1,5 +1,6 @@
 #include "client/ui/GunHud.h"
 #include "client/compat/PlaybackCompat.h"
+#include "client/gameplay/ClientGamepad.h"
 #include "client/ui/UiImages.h"
 #include "client/render/ScopeLensD3D12.h"
 #include "client/render/WorkbenchRenderer.h"
@@ -34,6 +35,7 @@
 #include "mc/locale/Localization.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/game/IMinecraftGame.h"
+#include "mc/client/input/GamePadRemappingLayout.h"
 #include "mc/client/options/IOptionRegistry.h"
 #include "mc/client/gui/CaretMeasureData.h"
 #include "mc/client/gui/Font.h"
@@ -279,7 +281,7 @@ void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t o
     bool edge=std::string_view(phase)!="font" && tooltipDiagLines<16 && tooltipDiagEdges.insert(key).second;
     if (expired || now-tooltipDiagLast>=1000 || (edge && tooltipDiagLines<16)) {
         if (tooltipDiagLines<60-TooltipStyleMaxLines || expired) { // reserve armed/END and style samples within 64 lines
-            logger().info("[tooltip-diag] elapsedMs={} phase={} id/control={} owner={} shift={} queueShift={} asyncShift={} generate={} render={} font={} update={} slotUpdate={} updateHook={} thread={}{}",
+            logger().debug("[tooltip-diag] elapsedMs={} phase={} id/control={} owner={} shift={} queueShift={} asyncShift={} generate={} render={} font={} update={} slotUpdate={} updateHook={} thread={}{}",
                 now-tooltipDiagStart,phase,id,owner,shift,
                 ((GetKeyState(VK_LSHIFT)|GetKeyState(VK_RSHIFT))&0x8000)!=0,
                 ((GetAsyncKeyState(VK_LSHIFT)|GetAsyncKeyState(VK_RSHIFT))&0x8000)!=0,
@@ -292,7 +294,7 @@ void tooltipTrace(char const* phase,std::string const& id,bool shift,uintptr_t o
         tooltipDiagLast=now;
     }
     if (expired) {
-        logger().info("[tooltip] hooks update={} calls={} windowCalls={} slotUpdateCalls={} code={} phase=end",
+        logger().debug("[tooltip] hooks update={} calls={} windowCalls={} slotUpdateCalls={} code={} phase=end",
             tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateCalls.load()-tooltipUpdateStart,
             tooltipSlotUpdateCalls.load()-tooltipSlotUpdateStart,tooltipUpdateHookCode);
         tooltipDiagUntil=0;
@@ -431,8 +433,8 @@ void logTooltipStyle(TooltipStyleTicket const& ticket,std::string geometry,std::
     samples|=bit;
     tooltipStyleRemaining.fetch_sub(details.empty() ? 1 : 2,std::memory_order_relaxed);
     auto const source=TooltipStyleNames[static_cast<size_t>(ticket.kind)];
-    logger().info("[tooltip-style] world={} source={} shift={} {}",ticket.world,source,ticket.shift,geometry);
-    if (!details.empty()) logger().info("[tooltip-style] world={} source={} shift={} {}",ticket.world,source,ticket.shift,details);
+    logger().debug("[tooltip-style] world={} source={} shift={} {}",ticket.world,source,ticket.shift,geometry);
+    if (!details.empty()) logger().debug("[tooltip-style] world={} source={} shift={} {}",ticket.world,source,ticket.shift,details);
 }
 
 struct TooltipStyleFontDraw {
@@ -844,7 +846,7 @@ Texture* texture(mce::TextureGroup& group,std::string const& path,unsigned* uplo
     result.failed=false;
     if (loggedTextureUploads<TextureUploadLogLimit) {
         ++loggedTextureUploads;
-        logger().info("[ui-texture] uploaded path={} size={}x{} world={}",path,w,h,world);
+        logger().debug("[ui-texture] uploaded path={} size={}x{} world={}",path,w,h,world);
     }
     return &result;
 }
@@ -976,8 +978,29 @@ std::string resolveActionKeyName(
     }
     return std::string(isZh ? fallbackZh : fallbackEn);
 }
-std::string formatDisplayCaseKeyCombo(IClientInstance const& client, std::string_view locale) {
-    bool const        isZh      = isZhLocale(locale);
+std::string formatDisplayCaseKeyCombo(IClientInstance& client, std::string_view locale) {
+    bool const isZh = isZhLocale(locale);
+    if (gamepad::isGamepadMode(client)) {
+        try {
+            auto const& gp    = client.getOptions().getGamePadRemapping();
+            auto        gpKey = [&](std::string const& action, std::string_view fallback) -> std::string {
+                auto const& km     = gp.getKeymappingByAction(action);
+                std::string mapped = gp.getMappedKeyName(km);
+                if (!mapped.empty()) {
+                    if (mapped.starts_with("options.") || mapped.starts_with("key.")) {
+                        auto const  lang = getI18n().getCurrentLanguage();
+                        std::string tr   = getI18n().get(mapped, {}, lang);
+                        if (!tr.empty()) return tr;
+                    }
+                    return mapped;
+                }
+                return std::string(fallback);
+            };
+            return gpKey("key.sneak", "RS") + " + " + gpKey("key.use", "LT");
+        } catch (...) {
+            return "RS + LT";
+        }
+    }
     auto const        remapping = client.getOptions().getCurrentKeyboardRemapping();
     std::string const sneak     = resolveActionKeyName(remapping.get(), "key.sneak", isZh, "Left Shift", "左Shift");
     std::string const use       = resolveActionKeyName(remapping.get(), "key.use", isZh, "Right Click", "右键");
@@ -1065,7 +1088,7 @@ bool bindImages(IClientInstance& client,ScreenContext& screen,std::shared_ptr<mc
         world=generation; clientOwner=key.client; resourceKey=key; textureOwner=group;
         boundPackGeneration=packGeneration;
         countAt=-1; ammoGun.clear(); warned=false;
-        logger().info("[hud] bind world={} client={} textureGroup={} lighting={} packGen={}",world,clientOwner,key.textures,key.lighting,boundPackGeneration);
+        logger().debug("[hud] bind world={} client={} textureGroup={} lighting={} packGen={}",world,clientOwner,key.textures,key.lighting,boundPackGeneration);
     }
     return true;
 }
@@ -1375,7 +1398,7 @@ bool refreshSlotIdentity(InventoryItemRenderer& renderer,IClientInstance& client
             auto key=client.getScreenName()+":"+std::to_string(visual.getId())+":"+std::to_string(visual.getAuxValue())
                 +":"+std::to_string(bool(containers))+":"+describe(group)+":"+describe(source);
             if (cursorDiagnostics.take(generation,key))
-                logger().info("[item-icons] cursor resolve screen={} controller={} visual={}:{} group={}:{} source={}:{} identity={}",
+                logger().debug("[item-icons] cursor resolve screen={} controller={} visual={}:{} group={}:{} source={}:{} identity={}",
                     client.getScreenName(),bool(containers),visual.getId(),visual.getAuxValue(),group ? group->id : 0,group ? group->aux : 0,
                     source ? source->id : 0,source ? source->aux : 0,cursorIdentity ? cursorIdentity->id.toString() : "rejected");
         }
@@ -1407,7 +1430,7 @@ bool refreshSlotIdentity(InventoryItemRenderer& renderer,IClientInstance& client
         }
         auto key="source:"+client.getScreenName()+":"+sourceCollection+":"+std::to_string(sourceIndex)+":"+(identity ? identity->id.toString() : "none");
         if (!cursorIcon && identity && iconDiagnostics.insert(key).second)
-            logger().info("[item-icons] source screen={} collection={}[{}] type={} runtimeId={} renderItemId={} copyId={} copyNBT={} copyIdentity={} fullIdentity={}",
+            logger().debug("[item-icons] source screen={} collection={}[{}] type={} runtimeId={} renderItemId={} copyId={} copyNBT={} copyIdentity={} fullIdentity={}",
                 client.getScreenName(),sourceCollection,sourceIndex,sourceType,sourceId,renderer.mItemId,visual.getId(),bool(visual.mUserData),
                 nbt::readItemIdentity(visual).has_value(),identity->id.toString());
     }
@@ -1503,7 +1526,7 @@ LL_TYPE_INSTANCE_HOOK(PackSlotBatch,ll::memory::HookPriority::Normal,InventoryIt
         std::lock_guard lock(cacheMutex);
         auto key="batch-entry:"+std::to_string(mItemId)+":"+(identity ? identity->id.toString() : "none");
         if (iconDiagnostics.size()<128 && iconDiagnostics.insert(key).second)
-            logger().info("[item-icons] batch-entry itemId={} count={} identity={} native={}",mItemId,mItemInstance->mCount,identity ? identity->id.toString() : "none",static_cast<int>(native));
+            logger().debug("[item-icons] batch-entry itemId={} count={} identity={} native={}",mItemId,mItemInstance->mCount,identity ? identity->id.toString() : "none",static_cast<int>(native));
     }
     auto path=identity ? pack::itemIcon(TaczMod::getInstance().gunPacks(),*identity) : std::nullopt;
     if (!path || path->empty()) return native;
@@ -1518,7 +1541,7 @@ LL_TYPE_INSTANCE_HOOK(PackSlotBatch,ll::memory::HookPriority::Normal,InventoryIt
         return native;
     }
     if (iconDiagnostics.insert("batch:"+identity->id.toString()).second)
-        logger().info("[item-icons] batch id={} native={} selected=Default world={}",identity->id.toString(),static_cast<int>(native),shooter::worldToken());
+        logger().debug("[item-icons] batch id={} native={} selected=Default world={}",identity->id.toString(),static_cast<int>(native),shooter::worldToken());
     return UIBatchType::Default;
 }
 float effectiveControlAlpha(UIControl const& owner) {
@@ -1549,7 +1572,7 @@ LL_TYPE_INSTANCE_HOOK(PackSlotIcon,ll::memory::HookPriority::Normal,InventoryIte
         std::lock_guard lock(cacheMutex);
         auto key="render-entry:"+client.getScreenName()+":"+std::to_string(pass)+":"+std::to_string(mHidingIcon);
         if (iconDiagnostics.size()<128 && iconDiagnostics.insert(key).second)
-            logger().info("[item-icons] render-entry screen={} pass={} hidden={}",client.getScreenName(),pass,mHidingIcon);
+            logger().debug("[item-icons] render-entry screen={} pass={} hidden={}",client.getScreenName(),pass,mHidingIcon);
     }
     if (enabled && !pass && shooter::worldToken() && shooter::ownsClient(&client) && !mHidingIcon) {
         try {
@@ -1592,7 +1615,7 @@ LL_TYPE_INSTANCE_HOOK(PackSlotIcon,ll::memory::HookPriority::Normal,InventoryIte
                 std::lock_guard lock(cacheMutex);
                 auto key="entry:"+client.getScreenName()+":"+(identity ? identity->id.toString() : "none");
                 if (iconDiagnostics.size()<128 && iconDiagnostics.insert(key).second)
-                    logger().info("[item-icons] entry screen={} id={} slot={}",client.getScreenName(),identity ? identity->id.toString() : "none",path.value_or("missing"));
+                    logger().debug("[item-icons] entry screen={} id={} slot={}",client.getScreenName(),identity ? identity->id.toString() : "none",path.value_or("missing"));
             }
             if (path) {
                 float alpha=effectiveControlAlpha(owner);
@@ -1602,10 +1625,10 @@ LL_TYPE_INSTANCE_HOOK(PackSlotIcon,ll::memory::HookPriority::Normal,InventoryIte
                     owner._setCachedPosition();
                     auto pos=owner.mCachedPosition.get(),size=owner.mSize.get();
                     if (size.x>0 && size.y>0 && image(context,*path,pos,size,White,alpha)) {
-                        if (iconScreens.insert(client.getScreenName()+":"+*path).second) logger().info("[item-icons] rendered screen={} path={} pos=({}, {}) size=({}, {})",
+                        if (iconScreens.insert(client.getScreenName()+":"+*path).second) logger().debug("[item-icons] rendered screen={} path={} pos=({}, {}) size=({}, {})",
                             client.getScreenName(),*path,pos.x,pos.y,size.x,size.y);
                         auto count=++iconDrawCounts[client.getScreenName()+":"+*path];
-                        if (count==1 || count==120 || count==1200) logger().info("[item-icons] redraw screen={} path={} draws={}",client.getScreenName(),*path,count);
+                        if (count==1 || count==120 || count==1200) logger().debug("[item-icons] redraw screen={} path={} draws={}",client.getScreenName(),*path,count);
                         return;
                     }
                 }
@@ -1649,7 +1672,7 @@ LL_TYPE_STATIC_HOOK(PackFlyingIcon,ll::memory::HookPriority::Normal,FlyingItemRe
             std::lock_guard lock(cacheMutex);
             if (bindImages(context) && image(context,*path,{x,y},{*size,*size},White,1.0f)) {
                 if (iconDiagnostics.insert("flying:"+client.getScreenName()+":"+*path).second)
-                    logger().info("[item-icons] flying rendered screen={} identity={} x={} y={} scale={} zOrder={}",client.getScreenName(),identity->id.toString(),x,y,scale,zOrder);
+                    logger().debug("[item-icons] flying rendered screen={} identity={} x={} y={} scale={} zOrder={}",client.getScreenName(),identity->id.toString(),x,y,scale,zOrder);
                 return;
             }
         }
@@ -1708,7 +1731,7 @@ void logGuiIconDraw(char const* path,pack::ItemIdentity const& identity,int zOrd
     loggedGuiIcon=true;
     try {
         constexpr std::array kinds{"gun","ammo","attachment"};
-        logger().info("[gui-icon] first draw path={} kind={} id={} zOrder={} depth={}",path,
+        logger().debug("[gui-icon] first draw path={} kind={} id={} zOrder={} depth={}",path,
             kinds[static_cast<size_t>(identity.kind)],identity.id.toString(),zOrder,batchDepth);
     } catch (...) {}
 }
@@ -1922,7 +1945,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipFont,ll::memory::HookPriority::Normal,Font,&Fon
                 }
             }
             if (iconDiagnostics.insert("tooltip-spacing").second)
-                logger().info("[item-tooltip] native wrapHeight={} padding={} (unchanged: background measurement must match text)",getWrapHeight(),padding);
+                logger().debug("[item-tooltip] native wrapHeight={} padding={} (unchanged: background measurement must match text)",getWrapHeight(),padding);
             break;
         }
     }
@@ -2136,7 +2159,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
                         std::string_view const sv = mContent.get();
                         std::string_view const head = sv.substr(0, std::min<size_t>(sv.size(), 80));
                         std::string_view const tail = sv.size() > 80 ? sv.substr(sv.size() - 80) : std::string_view{};
-                        logger().info(
+                        logger().debug(
                             "[item-tooltip] rich cache miss screen={} bytes={} cacheSize={} head={:?} tail={:?}",
                             client.getScreenName(),
                             sv.size(),
@@ -2177,7 +2200,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltipPaint,ll::memory::HookPriority::Normal,HoverTex
         for (auto const& icon:icons) {
             if (image(context,icon.path,{icon.x,icon.y},{16,16})) {
                 if (iconDiagnostics.insert("tooltip:"+client.getScreenName()).second)
-                    logger().info("[item-icons] tooltip painted screen={} path={}",client.getScreenName(),icon.path);
+                    logger().debug("[item-icons] tooltip painted screen={} path={}",client.getScreenName(),icon.path);
             }
         }
     }
@@ -2597,7 +2620,7 @@ void draw(MinecraftUIRenderContext& context) {
         if (loggedHudRevision!=hudRevision) {
             loggedHudRevision=hudRevision;
             auto sources=font.getFontSources();
-            logger().info("[hud-layout] world={} gun={} magazine={} rawChamber={} bolt={} effective={} text={} reserve={} percent={} GUI={}x{} guiScale={} bitmap={} digitAdvance={} fontUnit={} wrapHeight={} nativeScale={} version={}",
+            logger().debug("[hud-layout] world={} gun={} magazine={} rawChamber={} bolt={} effective={} text={} reserve={} percent={} GUI={}x{} guiScale={} bitmap={} digitAdvance={} fontUnit={} wrapHeight={} nativeScale={} version={}",
                 world,gun->gunId.toString(),gun->ammo,gun->barrel,data.bolt ? static_cast<int>(*data.bolt) : -1,amount,current,spare,display->ammoPercent,
                 width,height,client.getGuiData()->mGuiScale,static_cast<std::string const&>(sources.first),
                 context.getLineLength(font,"0",1,false),fontUnit,font.getWrapHeight(),font.getScaleFactor(),version);
@@ -2645,8 +2668,12 @@ void draw(MinecraftUIRenderContext& context) {
             }
         }
     }
-    auto const interactCfg = shooter::interactConfig();
-    if (!disableInteractHudTextAtomic.load(std::memory_order_relaxed) && !interactCfg.disableHudText && interactCfg.enabled) {
+    auto const interactCfg    = shooter::interactConfig();
+    bool const gpModeNow      = gamepad::isGamepadMode(context.mClient);
+    auto const gpInteractBind = gpModeNow ? gun::gamepad::parseBinding(config::clientConfig().gamepadInteractKey)
+                                          : std::optional<gun::gamepad::Binding>{};
+    bool const interactPromptEnabled = gpModeNow ? gpInteractBind.has_value() : interactCfg.enabled;
+    if (!disableInteractHudTextAtomic.load(std::memory_order_relaxed) && !interactCfg.disableHudText && interactPromptEnabled) {
         auto const target = shooter::currentInteractTarget();
         if (target.valid) {
             auto const locale = getI18n().getCurrentLanguage()->getFullLanguageCode();
@@ -2654,9 +2681,50 @@ void draw(MinecraftUIRenderContext& context) {
             if (pattern.empty() || pattern == "gui.tacz.interact_key.text.desc") {
                 pattern = "[%s] to interact";
             }
-            std::string title = gun::interact::formatInteractPrompt(pattern, interactCfg.keyText());
-            // Java ChatFormatting.YELLOW (0xFFFF55) at y = height/2 - 25, ChatFormatting.GRAY (0xAAAAAA) at -14.
-            drawCentered(std::move(title), height * 0.5f - 25.f, rgb(0xFFFF55));
+            float const promptY = height * 0.5f - 25.f;
+            bool        drewIcons = false;
+            if (gpModeNow && gpInteractBind) {
+                float const iconSize = 11.f;
+                float const iconsW   = gamepad::measureBindingIcons(context, iconSize, *gpInteractBind);
+                if (iconsW > 0.f) {
+                    std::string prefix;
+                    std::string suffix;
+                    if (auto pos = pattern.find("[%s]"); pos != std::string::npos) {
+                        prefix = pattern.substr(0, pos);
+                        suffix = pattern.substr(pos + 4);
+                    } else if (auto pos2 = pattern.find("%s"); pos2 != std::string::npos) {
+                        prefix = pattern.substr(0, pos2);
+                        suffix = pattern.substr(pos2 + 2);
+                    } else {
+                        suffix = " " + pattern;
+                    }
+                    float const prefixW = prefix.empty() ? 0.f : float(context.getLineLength(font, prefix, fontUnit, false));
+                    float const suffixW = suffix.empty() ? 0.f : float(context.getLineLength(font, suffix, fontUnit, false));
+                    float const gapPre  = prefix.empty() ? 0.f : 2.f;
+                    float const gapPost = suffix.empty() ? 0.f : 2.f;
+                    float const totalW  = prefixW + gapPre + iconsW + gapPost + suffixW;
+                    float       xCursor = (width - totalW) * 0.5f;
+                    float const iconY   = promptY - 1.5f;
+                    if (gamepad::drawBindingIcons(context, xCursor + prefixW + gapPre, iconY, iconSize, *gpInteractBind, 1.f, 1.f)) {
+                        if (!prefix.empty()) {
+                            deferOrDrawCenteredText(font, std::move(prefix), xCursor + prefixW * 0.5f, promptY, fontUnit, rgb(0xFFFF55), 1.f, false, false);
+                        }
+                        if (!suffix.empty()) {
+                            float const sx = xCursor + prefixW + gapPre + iconsW + gapPost;
+                            deferOrDrawCenteredText(font, std::move(suffix), sx + suffixW * 0.5f, promptY, fontUnit, rgb(0xFFFF55), 1.f, false, false);
+                        }
+                        drewIcons = true;
+                    }
+                }
+            }
+            if (!drewIcons) {
+                std::string keyLabel = (gpModeNow && gpInteractBind)
+                                           ? gamepad::formatBindingDisplay(context.mClient, *gpInteractBind)
+                                           : interactCfg.keyText();
+                std::string title    = gun::interact::formatInteractPrompt(pattern, keyLabel);
+                // Java ChatFormatting.YELLOW (0xFFFF55) at y = height/2 - 25, ChatFormatting.GRAY (0xAAAAAA) at -14.
+                drawCentered(std::move(title), promptY, rgb(0xFFFF55));
+            }
             if (target.isWorkbench || target.kind == gun::interact::InteractTargetKind::Workbench) {
                 std::string subtitle = packs.localize("gui.tacz.interact_key.text.gun_smith_table_filter", locale);
                 if (!subtitle.empty() && subtitle != "gui.tacz.interact_key.text.gun_smith_table_filter") {
@@ -3030,11 +3098,11 @@ void enable() {
     guiBatchBeginHook=installGuiHook(&PackGuiBatchBegin::hook);
     guiBatchEndHook=installGuiHook(&PackGuiBatchEnd::hook);
     guiIconBatchReady=guiItemChunkHook && guiBatchBeginHook && guiBatchEndHook;
-    logger().info("[gui-icon] renderGuiItemNew={} renderGuiItemInChunk={} beginSharedMeshBatch={} endSharedMeshBatch={}",
+    logger().debug("[gui-icon] renderGuiItemNew={} renderGuiItemInChunk={} beginSharedMeshBatch={} endSharedMeshBatch={}",
         guiItemHook,guiItemChunkHook,guiBatchBeginHook,guiBatchEndHook);
-    logger().info("[tooltip] hooks update={} calls={} code={} observeOnly=true",tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateHookCode);
-    logger().info("[item-icons] update={} render={} batchRoute={} tooltipFont={} tooltipPaint={} (actual screen draws logged separately)",slotUpdateHook,slotHook,batchHook,tooltipFontHook,tooltipPaintHook);
-    logger().info("[item-icons] flatPasses={} flying={} clone={} cursor=controller-group-match",passesHook,flyingHook,cloneHook);
+    logger().debug("[tooltip] hooks update={} calls={} code={} observeOnly=true",tooltipUpdateHook.load(),tooltipUpdateCalls.load(),tooltipUpdateHookCode);
+    logger().debug("[item-icons] update={} render={} batchRoute={} tooltipFont={} tooltipPaint={} (actual screen draws logged separately)",slotUpdateHook,slotHook,batchHook,tooltipFontHook,tooltipPaintHook);
+    logger().debug("[item-icons] flatPasses={} flying={} clone={} cursor=controller-group-match",passesHook,flyingHook,cloneHook);
     listener=ll::event::EventBus::getInstance().emplaceListener<ll::event::AfterUIRenderEvent>([](ll::event::AfterUIRenderEvent& event) {
         if (tooltipDiagUntil.load(std::memory_order_relaxed)) tooltipTrace("frame","UI",shooter::tooltipShiftHeld());
         if (!shooter::worldToken()) return;
@@ -3254,7 +3322,7 @@ void disable() {
     if (tooltipPaintHook) PackTooltipPaint::unhook(); tooltipPaintHook=false;
     if (tooltipUpdateHook.exchange(false)) {
         bool removed=PackTooltipUpdate::unhook();
-        logger().info("[tooltip] unhook update={} calls={}",removed,tooltipUpdateCalls.load());
+        logger().debug("[tooltip] unhook update={} calls={}",removed,tooltipUpdateCalls.load());
     }
     if (listener) ll::event::EventBus::getInstance().removeListener(listener);
     listener=nullptr;

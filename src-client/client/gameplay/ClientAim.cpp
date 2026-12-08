@@ -67,7 +67,7 @@ static_assert(std::is_same_v<decltype(&MinecraftGame::$onAppFocusLost), FocusSig
 static_assert(std::is_same_v<decltype(&LocalPlayer::$setSprinting), void (LocalPlayer::*)(bool)>);
 
 std::atomic<bool> rightDown{false}, swallowed{false}, focusReset{false};
-std::atomic<bool> physicalRight{false};
+std::atomic<bool> physicalRight{false}, gamepadRight{false};
 std::atomic<unsigned> togglePresses{0};
 std::atomic<int> apiAimRequest{-1}; // IClientPlayerGunOperator.aim: -1 none, else held until the next physical aim edge
 std::atomic<bool> holdToAimAtomic{true};
@@ -127,7 +127,7 @@ void setTarget(bool value) {
     target = value;
     if (!value) loggedFull = false;
     net::AimPacket{value}.sendToServer();
-    TaczMod::getInstance().getSelf().getLogger().info("[ads] world={} aiming={}", shooter::worldToken(), value);
+    TaczMod::getInstance().getSelf().getLogger().debug("[ads] world={} aiming={}", shooter::worldToken(), value);
 }
 
 // Same typed hook point used by Lamium CameraSessions; compose with origin rather than
@@ -168,7 +168,7 @@ LL_TYPE_INSTANCE_HOOK(AimFovHook, ll::memory::HookPriority::Normal, LevelRendere
     fovAt = now;
     if (state.progress <= 0) loggedFov = false;
     if (state.progress >= 1 && !loggedFov) {
-        TaczMod::getInstance().getSelf().getLogger().info(
+        TaczMod::getInstance().getSelf().getLogger().debug(
             "[ads-fov] world={} base={:.2f} frozenBase={:.2f} ironZoom={:.3f} target={:.2f} smoothed={:.2f} variable={}",
             state.world, base, frozenBase, state.ironZoom, desired, value, variable);
         loggedFov = true;
@@ -347,9 +347,16 @@ bool mouse(bool down, bool gameplay, bool gunHeld) {
     if (swallowPress && !was) ++togglePresses;
     return decision.cancel;
 }
+bool gamepadAim(bool down, bool gameplay, bool gunHeld) {
+    bool const nextGp = down && gameplay && gunHeld;
+    bool const prevGp = gamepadRight.exchange(nextGp);
+    if (prevGp != nextGp) apiAimRequest = -1;
+    if (nextGp && !prevGp) ++togglePresses;
+    return nextGp;
+}
 void resetPhysical() {
     std::lock_guard lock(inputhandoff::mutex());
-    physicalRight = rightDown = false;
+    physicalRight = gamepadRight = rightDown = false;
     togglePresses = 0;
     apiAimRequest = -1;
 }
@@ -447,7 +454,7 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     int const apiAim = usable ? apiAimRequest.load() : (apiAimRequest = -1, -1);
     if (apiAim >= 0) toggled = apiAim != 0;
     setTarget(usable && !blockAim && (apiAim >= 0 ? apiAim != 0
-        : holdToAimAtomic.load(std::memory_order_relaxed) ? rightDown.load() : toggled));
+        : holdToAimAtomic.load(std::memory_order_relaxed) ? (rightDown.load() || gamepadRight.load()) : toggled));
     tickValid = usable;
     // LocalPlayerAim: the AdsModifier cache when there is one, else the pack aim time.
     if (data) {
@@ -482,7 +489,7 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     if (now-sprintLogAt>=std::chrono::seconds(1)) {
         auto raw=rawSprintFiltered.exchange(0),auth=authSprintFiltered.exchange(0),action=actionSprintFiltered.exchange(0);
         auto resume=nativeResumeOffered.exchange(0);
-        if (raw || auth || action || resume) TaczMod::getInstance().getSelf().getLogger().info(
+        if (raw || auth || action || resume) TaczMod::getInstance().getSelf().getLogger().debug(
             "[ads-sprint] blocked={} rawRequests={} authPacketsFiltered={} legacyStartsDropped={} nativeResumeOffers={} filteredWireSprintDown/State/Start=false retainedNativeLatch=true",
             blockSprint,raw,auth,action,resume);
         sprintLogAt=now;
@@ -490,7 +497,7 @@ void frame(IClientInstance& client, LocalPlayer& player, std::optional<pack::Res
     float progress = std::lerp(previous, current, std::clamp(client.getFrameAlpha(), 0.f, 1.f));
     float visual = view.update(progress, elapsed);
     if (progress >= 1 && !loggedFull && gun) {
-        TaczMod::getInstance().getSelf().getLogger().info(
+        TaczMod::getInstance().getSelf().getLogger().debug(
             "[ads] world={} gun={} full progress=1 adsSeconds={:.3f} ironZoom={:.3f} modelFov={:.2f}",
             shooter::worldToken(), gun->toString(), adsSeconds, scope.zoom,scope.modelFov);
         loggedFull = true;
@@ -672,14 +679,14 @@ void enable() {
     rawHooked = AimSprintRaw::hook() == 0;
     packetHooked = AimSprintPacket::hook() == 0;
     crawlprobe::installed(inputHooked,rawHooked,packetHooked);
-    mod.getSelf().getLogger().info("[ads-input] sprintState/input/raw/packetHooks={}/{}/{}/{} MDV={} zoomSensitivity={}",
+    mod.getSelf().getLogger().debug("[ads-input] sprintState/input/raw/packetHooks={}/{}/{}/{} MDV={} zoomSensitivity={}",
         sprintHooked, inputHooked, rawHooked, packetHooked,
         screenDistanceAtomic.load(std::memory_order_relaxed),
         sensitivityMultiplierAtomic.load(std::memory_order_relaxed));
     auto const srvCfg = config::activeServerConfig();
-    mod.getSelf().getLogger().info("[crawl-pitch] mouse limits up={} down={} degrees",
+    mod.getSelf().getLogger().debug("[crawl-pitch] mouse limits up={} down={} degrees",
         srvCfg.crawlMaxUpAngle, srvCfg.crawlMaxDownAngle);
-    mod.getSelf().getLogger().info("[ads] holdToAim={} worldFovHook={} sensitivityHook={} focusHook={}",
+    mod.getSelf().getLogger().debug("[ads] holdToAim={} worldFovHook={} sensitivityHook={} focusHook={}",
         holdToAimAtomic.load(std::memory_order_relaxed), fovHooked, turnHooked, focusHooked);
 }
 void disable() {

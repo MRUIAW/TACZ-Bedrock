@@ -54,12 +54,14 @@
 #include "mc/locale/I18n.h"
 #include "mc/locale/Localization.h"
 
+#include "client/gameplay/ClientGamepad.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/ui/ModalScene.h"
 #include "client/ui/RefitSounds.h"
 #include "client/ui/SettingsWidgets.h"
 #include "client/ui/UiImages.h"
 #include "config/RuntimeConfig.h"
+#include "gun/GamepadKey.h"
 #include "gun/UnloadKey.h"
 #include "mod/TaczMod.h"
 #include "model/GunHud.h"
@@ -102,7 +104,12 @@ struct SettingDef {
     double      stepVal      = 1.0;
     int         decimals     = 0;
     std::string defaultKey;
-    bool        allowDisable = false;
+    bool        allowDisable        = false;
+    bool        hasKeyboardBind     = true;
+    std::string fixedKeyboardLabelZh;
+    std::string fixedKeyboardLabelEn;
+    std::string defaultGamepadKey;
+    bool        allowGamepadDisable = true;
 
     std::function<bool(ClientConfig const&, ServerGameplayConfig const&)>                                getBool;
     std::function<void(ClientConfig&, ServerGameplayConfig&, bool)>                                      setBool;
@@ -110,6 +117,8 @@ struct SettingDef {
     std::function<void(ClientConfig&, ServerGameplayConfig&, double)>                                    setNum;
     std::function<std::string(ClientConfig const&, ServerGameplayConfig const&)>                         getStr;
     std::function<void(ClientConfig&, ServerGameplayConfig&, std::string const&)>                        setStr;
+    std::function<std::string(ClientConfig const&, ServerGameplayConfig const&)>                         getGamepadStr;
+    std::function<void(ClientConfig&, ServerGameplayConfig&, std::string const&)>                        setGamepadStr;
     std::function<std::vector<std::string>(ClientConfig const&, ServerGameplayConfig const&)>            getList;
     std::function<void(ClientConfig&, ServerGameplayConfig&, std::vector<std::string> const&)>           setList;
     std::function<void(ClientConfig&, ServerGameplayConfig&)>                                            resetDefault;
@@ -323,21 +332,69 @@ SettingDef clientKeyRow(
     std::string                 fallbackDesc,
     std::string ClientConfig::* member,
     std::string                 defaultKey,
-    bool                        allowDisable = false
+    bool                        allowDisable,
+    std::string ClientConfig::* gamepadMember,
+    std::string                 defaultGamepadKey
 ) {
     SettingDef r;
-    r.tab           = -1;
-    r.isServer      = false;
-    r.kind          = SettingDef::Kind::Keybind;
-    r.id            = std::move(id);
-    r.langKey       = std::move(langKey);
-    r.fallbackLabel = std::move(fallbackLabel);
-    r.fallbackDesc  = std::move(fallbackDesc);
-    r.defaultKey    = std::move(defaultKey);
-    r.allowDisable  = allowDisable;
-    r.getStr        = [member](ClientConfig const& c, ServerGameplayConfig const&) { return c.*member; };
-    r.setStr        = [member](ClientConfig& c, ServerGameplayConfig&, std::string const& s) { c.*member = s; };
-    r.resetDefault  = [member](ClientConfig& c, ServerGameplayConfig&) { c.*member = ClientConfig{}.*member; };
+    r.tab                 = -1;
+    r.isServer            = false;
+    r.kind                = SettingDef::Kind::Keybind;
+    r.id                  = std::move(id);
+    r.langKey             = std::move(langKey);
+    r.fallbackLabel       = std::move(fallbackLabel);
+    r.fallbackDesc        = std::move(fallbackDesc);
+    r.defaultKey          = std::move(defaultKey);
+    r.allowDisable        = allowDisable;
+    r.hasKeyboardBind     = true;
+    r.defaultGamepadKey   = std::move(defaultGamepadKey);
+    r.allowGamepadDisable = true;
+    r.getStr              = [member](ClientConfig const& c, ServerGameplayConfig const&) { return c.*member; };
+    r.setStr              = [member](ClientConfig& c, ServerGameplayConfig&, std::string const& s) { c.*member = s; };
+    r.getGamepadStr = [gamepadMember](ClientConfig const& c, ServerGameplayConfig const&) { return c.*gamepadMember; };
+    r.setGamepadStr = [gamepadMember](ClientConfig& c, ServerGameplayConfig&, std::string const& s) {
+        c.*gamepadMember = s;
+    };
+    r.resetDefault = [member, gamepadMember](ClientConfig& c, ServerGameplayConfig&) {
+        ClientConfig const def{};
+        c.*member        = def.*member;
+        c.*gamepadMember = def.*gamepadMember;
+    };
+    return r;
+}
+
+SettingDef clientGamepadKeyRow(
+    std::string                 id,
+    std::string                 langKey,
+    std::string                 fallbackLabel,
+    std::string                 fallbackDesc,
+    std::string                 fixedKbZh,
+    std::string                 fixedKbEn,
+    std::string ClientConfig::* gamepadMember,
+    std::string                 defaultGamepadKey
+) {
+    SettingDef r;
+    r.tab                  = -1;
+    r.isServer             = false;
+    r.kind                 = SettingDef::Kind::Keybind;
+    r.id                   = std::move(id);
+    r.langKey              = std::move(langKey);
+    r.fallbackLabel        = std::move(fallbackLabel);
+    r.fallbackDesc         = std::move(fallbackDesc);
+    r.hasKeyboardBind      = false;
+    r.fixedKeyboardLabelZh = std::move(fixedKbZh);
+    r.fixedKeyboardLabelEn = std::move(fixedKbEn);
+    r.defaultGamepadKey    = std::move(defaultGamepadKey);
+    r.allowGamepadDisable  = true;
+    r.getStr               = [](ClientConfig const&, ServerGameplayConfig const&) { return std::string{}; };
+    r.setStr               = [](ClientConfig&, ServerGameplayConfig&, std::string const&) {};
+    r.getGamepadStr = [gamepadMember](ClientConfig const& c, ServerGameplayConfig const&) { return c.*gamepadMember; };
+    r.setGamepadStr = [gamepadMember](ClientConfig& c, ServerGameplayConfig&, std::string const& s) {
+        c.*gamepadMember = s;
+    };
+    r.resetDefault = [gamepadMember](ClientConfig& c, ServerGameplayConfig&) {
+        c.*gamepadMember = ClientConfig{}.*gamepadMember;
+    };
     return r;
 }
 
@@ -488,17 +545,19 @@ std::vector<SettingDef> const& allDefs() {
         v.push_back(serverBoolRow(8, "shoot_cooldown_check", "config.tacz.sync.shoot_cooldown_check", "服务端射速冷却校验", "防作弊：校验两次开火之间的射速间隔。", &ServerGameplayConfig::serverShootCooldownCheck));
         v.push_back(serverBoolRow(8, "debug_mode", "config.tacz.sync.debug_mode", "TaCZ 调试日志模式", "同步 /tacz debug 开关（显示近战范围粒子等调试标记）。", &ServerGameplayConfig::debugMode));
 
-        // Hotkeys (tab = -1, NavHotkeys only; exact Java key.tacz.*.desc names and order)
-        v.push_back(clientKeyRow("unload_key", "key.tacz.unload.desc", "卸弹", "卸载枪膛与弹匣内弹药（默认 Alt+R）。", &ClientConfig::unloadKey, "Alt+R", false));
-        v.push_back(clientKeyRow("crawl_key", "key.tacz.crawl.desc", "爬行", "进入或退出战术匍匐状态（默认 C，Delete 可禁用）。", &ClientConfig::crawlKey, "C", true));
-        v.push_back(clientKeyRow("reload_key", "key.tacz.reload.desc", "换弹", "触发战术或空仓换弹（默认 R）。", &ClientConfig::reloadKey, "R", false));
-        v.push_back(clientKeyRow("inspect_key", "key.tacz.inspect.desc", "检视", "播放枪械检视动画（默认 H）。", &ClientConfig::inspectKey, "H", false));
-        v.push_back(clientKeyRow("fire_select_key", "key.tacz.fire_select.desc", "开火模式", "切换全自动/半自动/连发模式（默认 G）。", &ClientConfig::fireSelectKey, "G", false));
-        v.push_back(clientKeyRow("melee_key", "key.tacz.melee.desc", "近战", "使用刺刀或枪托进行近战攻击（默认 V，Delete 可禁用）。", &ClientConfig::meleeKey, "V", true));
-        v.push_back(clientKeyRow("zoom_key", "key.tacz.zoom.desc", "缩放", "瞄准状态下切换多倍率瞄具挡位（默认 V）。", &ClientConfig::zoomKey, "V", false));
-        v.push_back(clientKeyRow("interact_key", "key.tacz.interact.desc", "持械时互动", "持枪按住该键优先与方块/实体交互（默认 O，Delete 可禁用）。", &ClientConfig::interactKey, "O", true));
-        v.push_back(clientKeyRow("refit_key", "key.tacz.refit.desc", "改装", "手持枪械打开配件改装界面（默认 Z）。", &ClientConfig::refitKey, "Z", false));
-        v.push_back(clientKeyRow("open_config_key", "key.tacz.open_config.desc", "打开 TAC 配置文件", "在游戏内打开 TaCZ 设置界面（默认 Alt+T）。", &ClientConfig::openConfigKey, "Alt+T", false));
+        // Hotkeys (tab = -1, NavHotkeys only; keyboard + gamepad dual columns)
+        v.push_back(clientGamepadKeyRow("shoot_key", "key.tacz.shoot.desc", "射击", "手持枪械时开火（键鼠固定为鼠标左键，手柄可自定义）。", "鼠标左键", "LMB", &ClientConfig::gamepadShootKey, "RT"));
+        v.push_back(clientGamepadKeyRow("aim_key", "key.tacz.aim.desc", "瞄准", "手持枪械时开镜瞄准（键鼠固定为鼠标右键，手柄可自定义）。", "鼠标右键", "RMB", &ClientConfig::gamepadAimKey, "LT"));
+        v.push_back(clientKeyRow("unload_key", "key.tacz.unload.desc", "卸弹", "卸载枪膛与弹匣内弹药（键盘默认 Alt+R，手柄默认 Back+X）。", &ClientConfig::unloadKey, "Alt+R", false, &ClientConfig::gamepadUnloadKey, "Back+X"));
+        v.push_back(clientKeyRow("crawl_key", "key.tacz.crawl.desc", "爬行", "进入或退出战术匍匐状态（键盘默认 C，手柄默认 DPadDown）。", &ClientConfig::crawlKey, "C", true, &ClientConfig::gamepadCrawlKey, "DPadDown"));
+        v.push_back(clientKeyRow("reload_key", "key.tacz.reload.desc", "换弹", "触发战术或空仓换弹（键盘默认 R，手柄默认 X）。", &ClientConfig::reloadKey, "R", false, &ClientConfig::gamepadReloadKey, "X"));
+        v.push_back(clientKeyRow("inspect_key", "key.tacz.inspect.desc", "检视", "播放枪械检视动画（键盘默认 H，手柄默认 DPadUp）。", &ClientConfig::inspectKey, "H", false, &ClientConfig::gamepadInspectKey, "DPadUp"));
+        v.push_back(clientKeyRow("fire_select_key", "key.tacz.fire_select.desc", "开火模式", "切换全自动/半自动/连发模式（键盘默认 G，手柄默认 DPadLeft）。", &ClientConfig::fireSelectKey, "G", false, &ClientConfig::gamepadFireSelectKey, "DPadLeft"));
+        v.push_back(clientKeyRow("melee_key", "key.tacz.melee.desc", "近战", "使用刺刀或枪托进行近战攻击（键盘默认 V，手柄默认 RS）。", &ClientConfig::meleeKey, "V", true, &ClientConfig::gamepadMeleeKey, "RS"));
+        v.push_back(clientKeyRow("zoom_key", "key.tacz.zoom.desc", "缩放", "瞄准状态下切换多倍率瞄具挡位（键盘默认 V，手柄默认 RS）。", &ClientConfig::zoomKey, "V", false, &ClientConfig::gamepadZoomKey, "RS"));
+        v.push_back(clientKeyRow("interact_key", "key.tacz.interact.desc", "持械时互动", "持枪按住该键优先与方块/实体交互（键盘默认 O，手柄默认 Back+Y）。", &ClientConfig::interactKey, "O", true, &ClientConfig::gamepadInteractKey, "Back+Y"));
+        v.push_back(clientKeyRow("refit_key", "key.tacz.refit.desc", "改装", "手持枪械打开配件改装界面（键盘默认 Z，手柄默认 DPadRight）。", &ClientConfig::refitKey, "Z", false, &ClientConfig::gamepadRefitKey, "DPadRight"));
+        v.push_back(clientKeyRow("open_config_key", "key.tacz.open_config.desc", "打开 TAC 配置文件", "在游戏内打开 TaCZ 设置界面（键盘默认 Alt+T，手柄默认 Back+DPadDown）。", &ClientConfig::openConfigKey, "Alt+T", false, &ClientConfig::gamepadOpenConfigKey, "Back+DPadDown"));
 
         return v;
     }();
@@ -589,9 +648,10 @@ SettingsTableLayout  displayedLayout;
 int                     editingNumberRow = -1;
 NumberInput             numberInput;
 bool                    numberDirty = false;
-int                     captureDefIdx = -1;
-int                     captureVisRow = -1;
-bool                    resetArmed    = false;
+int                     captureDefIdx    = -1;
+int                     captureVisRow    = -1;
+bool                    captureIsGamepad = false;
+bool                    resetArmed       = false;
 std::unordered_set<int> expandedListDefs;
 int                     editingListDefIdx  = -1;
 int                     editingListItemIdx = -1;
@@ -610,12 +670,15 @@ int                      helpFirst     = 0;
 std::string footerStatus;
 bool        footerStatusWarns = false;
 
-std::optional<Click>  pendingClick;
-std::vector<WheelMsg> pendingWheels;
-std::vector<int>      pendingKeys;
-bool                  pendingSearch  = false;
-bool                  pendingClose   = false;
-bool                  pendingRelease = false;
+std::optional<Click>                  pendingClick;
+std::vector<WheelMsg>                 pendingWheels;
+std::vector<int>                      pendingKeys;
+std::optional<gun::gamepad::Binding>  pendingGamepadCapture;
+float                                 gamepadScrollAccum = 0.f;
+int                                   pendingNavStep     = 0;
+bool                                  pendingSearch      = false;
+bool                                  pendingClose       = false;
+bool                                  pendingRelease     = false;
 PressOrder            pressOrder;
 std::optional<HeldScroll> heldScroll;
 
@@ -930,7 +993,7 @@ std::vector<int> conflictingDefIndices(int defIdx) {
     auto const& defs = allDefs();
     if (defIdx < 0 || defIdx >= static_cast<int>(defs.size())) return {};
     auto const& target = defs[static_cast<size_t>(defIdx)];
-    if (target.kind != SettingDef::Kind::Keybind) return {};
+    if (target.kind != SettingDef::Kind::Keybind || !target.hasKeyboardBind) return {};
     std::string const val = target.getStr(editingClient, editingServer);
     if (val.empty() || val == "Disabled") return {};
     auto const parsed = gun::unload::parseKey(val);
@@ -938,7 +1001,10 @@ std::vector<int> conflictingDefIndices(int defIdx) {
 
     std::vector<int> out;
     for (int i = 0; i < static_cast<int>(defs.size()); ++i) {
-        if (i == defIdx || defs[static_cast<size_t>(i)].kind != SettingDef::Kind::Keybind) continue;
+        if (i == defIdx || defs[static_cast<size_t>(i)].kind != SettingDef::Kind::Keybind
+            || !defs[static_cast<size_t>(i)].hasKeyboardBind) {
+            continue;
+        }
         std::string const& otherId = defs[static_cast<size_t>(i)].id;
         if ((target.id == "melee_key" && otherId == "zoom_key")
             || (target.id == "zoom_key" && otherId == "melee_key")) {
@@ -947,6 +1013,34 @@ std::vector<int> conflictingDefIndices(int defIdx) {
         std::string const otherVal = defs[static_cast<size_t>(i)].getStr(editingClient, editingServer);
         auto const        otherK   = gun::unload::parseKey(otherVal);
         if (otherK && otherK->key == parsed->key && otherK->modifiers == parsed->modifiers) {
+            out.push_back(i);
+        }
+    }
+    return out;
+}
+
+std::vector<int> conflictingGamepadDefIndices(int defIdx) {
+    auto const& defs = allDefs();
+    if (defIdx < 0 || defIdx >= static_cast<int>(defs.size())) return {};
+    auto const& target = defs[static_cast<size_t>(defIdx)];
+    if (target.kind != SettingDef::Kind::Keybind || !target.getGamepadStr) return {};
+    std::string const val = target.getGamepadStr(editingClient, editingServer);
+    auto const        parsed = gun::gamepad::parseBinding(val);
+    if (!parsed) return {};
+
+    std::vector<int> out;
+    for (int i = 0; i < static_cast<int>(defs.size()); ++i) {
+        if (i == defIdx || defs[static_cast<size_t>(i)].kind != SettingDef::Kind::Keybind
+            || !defs[static_cast<size_t>(i)].getGamepadStr) {
+            continue;
+        }
+        std::string const& otherId = defs[static_cast<size_t>(i)].id;
+        if ((target.id == "melee_key" && otherId == "zoom_key")
+            || (target.id == "zoom_key" && otherId == "melee_key")) {
+            continue;
+        }
+        auto const other = gun::gamepad::parseBinding(defs[static_cast<size_t>(i)].getGamepadStr(editingClient, editingServer));
+        if (other && *other == *parsed) {
             out.push_back(i);
         }
     }
@@ -985,11 +1079,15 @@ void rebuildVisibleRows(pack::GunPackRegistry const& packs, std::string const& l
             if (filtering) {
                 auto const lbl = resolveLabel(defs[static_cast<size_t>(i)], packs, locale);
                 auto const dsc = resolveDesc(defs[static_cast<size_t>(i)], packs, locale);
-                auto const key = defs[static_cast<size_t>(i)].getStr(editingClient, editingServer);
+                auto const key   = defs[static_cast<size_t>(i)].getStr(editingClient, editingServer);
+                auto const gpKey = defs[static_cast<size_t>(i)].getGamepadStr
+                                     ? defs[static_cast<size_t>(i)].getGamepadStr(editingClient, editingServer)
+                                     : std::string{};
                 if (!containsCaseInsensitive(lbl, searchQuery.value())
                     && !containsCaseInsensitive(defs[static_cast<size_t>(i)].id, searchQuery.value())
                     && !containsCaseInsensitive(dsc, searchQuery.value())
-                    && !containsCaseInsensitive(key, searchQuery.value())) {
+                    && !containsCaseInsensitive(key, searchQuery.value())
+                    && !containsCaseInsensitive(gpKey, searchQuery.value())) {
                     continue;
                 }
             }
@@ -1219,8 +1317,11 @@ void cancelNumberEdit() {
 }
 
 void cancelKeyCapture() {
-    captureDefIdx = -1;
-    captureVisRow = -1;
+    captureDefIdx    = -1;
+    captureVisRow    = -1;
+    captureIsGamepad = false;
+    pendingGamepadCapture.reset();
+    gamepad::resetCaptureState();
     clearStatus();
 }
 
@@ -1444,7 +1545,12 @@ void clearState() {
     numberDirty      = false;
     captureDefIdx    = -1;
     captureVisRow    = -1;
-    resetArmed       = false;
+    captureIsGamepad = false;
+    pendingGamepadCapture.reset();
+    gamepad::resetCaptureState();
+    gamepadScrollAccum = 0.f;
+    pendingNavStep     = 0;
+    resetArmed         = false;
     expandedListDefs.clear();
     clearListItemEditState();
     helpDescRow      = -1;
@@ -1514,6 +1620,10 @@ std::string buildDescription(
 ) {
     if (captureDefIdx >= 0 && captureDefIdx < static_cast<int>(allDefs().size())) {
         auto const& def = allDefs()[static_cast<size_t>(captureDefIdx)];
+        if (captureIsGamepad) {
+            return resolveLabel(def, packs, locale)
+                 + uiText(locale, " — 按下手柄按键或双键组合，点击 [清除]/[重置]/[取消] 或按 Esc 取消", " — Press a gamepad button or 2-button combo, click [Clear]/[Reset]/[Cancel], or Esc to cancel");
+        }
         return resolveLabel(def, packs, locale)
              + uiText(locale, " — 按下新的按键或组合键，点击右侧 [清除]/[重置]/[取消]", " — Press a new key or chord, or click [Clear]/[Reset]/[Cancel]");
     }
@@ -1544,8 +1654,15 @@ std::string buildDescription(
                    def.getNum(ClientConfig{}, ServerGameplayConfig{}), def.decimals, def.kind == SettingDef::Kind::Int
              );
     } else if (def.kind == SettingDef::Kind::Keybind) {
-        out += std::string(uiText(locale, "\n默认快捷键: ", "\nDefault key: ")) + def.defaultKey
-             + (def.allowDisable ? uiText(locale, "（支持清除/禁用）", " (can be cleared/disabled)") : "");
+        if (def.hasKeyboardBind) {
+            out += std::string(uiText(locale, "\n默认键鼠: ", "\nDefault keyboard: ")) + def.defaultKey;
+        } else {
+            out += std::string(uiText(locale, "\n键鼠固定: ", "\nKeyboard: "))
+                 + (isZhLocale(locale) ? def.fixedKeyboardLabelZh : def.fixedKeyboardLabelEn);
+        }
+        if (!def.defaultGamepadKey.empty()) {
+            out += std::string(uiText(locale, " | 默认手柄: ", " | Default gamepad: ")) + def.defaultGamepadKey;
+        }
     } else if (def.kind == SettingDef::Kind::StringList && def.getList) {
         auto const items = def.getList(editingClient, editingServer);
         out += std::string(uiText(locale, "\n当前条目 (", "\nEntries (")) + std::to_string(items.size()) + "): "
@@ -1562,6 +1679,9 @@ std::string buildDescription(
 std::string buildHintLine(int visRow, std::string_view locale) {
     if (!footerStatus.empty()) return footerStatus;
     if (captureDefIdx >= 0) {
+        if (captureIsGamepad) {
+            return uiText(locale, "手柄录制中：按下单键或双键组合（支持扳机），Esc 取消，Delete 清除/禁用", "Recording gamepad: press button/trigger or 2-button combo, Esc cancels, Delete clears");
+        }
         return uiText(locale, "按键录制中：按下新按键（支持 Ctrl/Alt/Shift），Esc 取消，Delete 清除/还原", "Recording key: press a key (Ctrl/Alt/Shift supported), Esc cancels, Delete clears/resets");
     }
     if (searchFocused) {
@@ -1591,7 +1711,7 @@ std::string buildHintLine(int visRow, std::string_view locale) {
                 return uiText(locale, "点击右侧输入框直接输入数值 | 左/右方向键微调（按住 Shift 10 倍）", "Click value box to type | Left/Right arrows adjust (Shift for 10x)");
             }
             if (kind == SettingDef::Kind::Keybind) {
-                return uiText(locale, "点击右侧键帽录制新按键 | 悬停冲突键帽查看冲突项", "Click keycap to rebind | Hover conflicting keycap for details");
+                return uiText(locale, "左键/A 点击键鼠或手柄列录制按键 | 右键/X 快速清除或还原 | 悬停冲突项查看详情", "Left-click/A key or gamepad column to rebind | Right-click/X clears/resets | Hover conflicts for details");
             }
         }
     }
@@ -1604,6 +1724,25 @@ void processKeyQueue(
     bool                         canEditServer
 ) {
     auto const& defs = allDefs();
+    if (auto gpBind = std::exchange(pendingGamepadCapture, std::nullopt); gpBind) {
+        if (captureDefIdx >= 0 && captureDefIdx < static_cast<int>(defs.size()) && captureIsGamepad) {
+            auto const& def = defs[static_cast<size_t>(captureDefIdx)];
+            if (def.setGamepadStr && gpBind->valid()) {
+                def.setGamepadStr(editingClient, editingServer, gpBind->text());
+                commitDef(def);
+                refit::sounds::click();
+                cancelKeyCapture();
+                rebuildVisibleRows(packs, locale, true);
+            }
+        }
+    }
+    if (int const step = std::exchange(pendingNavStep, 0); step != 0 && captureDefIdx < 0) {
+        int const maxNav = NavHotkeys; // 0..10 (skip NavPackFolder action)
+        int       next   = activeNav + step;
+        if (next < 0) next = maxNav;
+        if (next > maxNav) next = 0;
+        selectNavTab(next, packs, locale);
+    }
     for (int key : std::exchange(pendingKeys, {})) {
         if (captureDefIdx >= 0 && captureDefIdx < static_cast<int>(defs.size())) {
             if (key == VK_ESCAPE) {
@@ -1612,6 +1751,16 @@ void processKeyQueue(
             }
             if (isModifierKey(key)) continue;
             auto const& def = defs[static_cast<size_t>(captureDefIdx)];
+            if (captureIsGamepad) {
+                if ((key == VK_DELETE || key == VK_BACK) && def.setGamepadStr) {
+                    def.setGamepadStr(editingClient, editingServer, "Disabled");
+                    commitDef(def);
+                    refit::sounds::click();
+                    cancelKeyCapture();
+                    rebuildVisibleRows(packs, locale, true);
+                }
+                continue;
+            }
             if (key == VK_DELETE || key == VK_BACK) {
                 def.setStr(editingClient, editingServer, def.allowDisable ? std::string{"Disabled"} : def.defaultKey);
                 commitDef(def);
@@ -1844,8 +1993,11 @@ void processKeyQueue(
                         applyCrosshairStep(def, 1);
                     } else if (def.kind == SettingDef::Kind::Keybind) {
                         refit::sounds::click();
-                        captureDefIdx = defIdx;
-                        captureVisRow = selectedRow;
+                        captureDefIdx    = defIdx;
+                        captureVisRow    = selectedRow;
+                        captureIsGamepad = !def.hasKeyboardBind || gamepad::isGamepadMode();
+                        pendingGamepadCapture.reset();
+                        gamepad::resetCaptureState();
                         clearStatus();
                     } else if (key == VK_RETURN && (def.kind == SettingDef::Kind::Int || def.kind == SettingDef::Kind::Double)) {
                         refit::sounds::click();
@@ -1932,16 +2084,26 @@ void handleClick(
     if (captureDefIdx >= 0) {
         if (!click.right && captureVisRow >= 0) {
             auto const& def      = defs[static_cast<size_t>(captureDefIdx)];
-            int const   btnCount = def.allowDisable ? 3 : 2;
-            int const   btn      = t.captureButton(click.x, click.y, t.rowY(captureVisRow), btnCount);
+            bool const  allowClr = captureIsGamepad ? def.allowGamepadDisable : def.allowDisable;
+            int const   btnCount = allowClr ? 3 : 2;
+            float const anchorX  = captureIsGamepad ? t.gamepadKeyX() : t.hotkeyKeyboardX();
+            int const   btn      = t.captureButtonAt(anchorX, click.x, click.y, t.rowY(captureVisRow), btnCount);
             if (btn >= 0) {
                 refit::sounds::click();
-                int const logical = def.allowDisable ? btn : (btn + 1); // 0=Clear, 1=Reset, 2=Cancel
+                int const logical = allowClr ? btn : (btn + 1); // 0=Clear, 1=Reset, 2=Cancel
                 if (logical == 0) {
-                    def.setStr(editingClient, editingServer, "Disabled");
+                    if (captureIsGamepad && def.setGamepadStr) {
+                        def.setGamepadStr(editingClient, editingServer, "Disabled");
+                    } else if (!captureIsGamepad) {
+                        def.setStr(editingClient, editingServer, "Disabled");
+                    }
                     commitDef(def);
                 } else if (logical == 1) {
-                    def.setStr(editingClient, editingServer, def.defaultKey);
+                    if (captureIsGamepad && def.setGamepadStr) {
+                        def.setGamepadStr(editingClient, editingServer, def.defaultGamepadKey);
+                    } else if (!captureIsGamepad) {
+                        def.setStr(editingClient, editingServer, def.defaultKey);
+                    }
                     commitDef(def);
                 }
                 cancelKeyCapture();
@@ -2036,6 +2198,27 @@ void handleClick(
     }
 
     if (click.right) {
+        if (def.kind == SettingDef::Kind::Keybind) {
+            Column const hkCol = t.hotkeyColumn(click.x);
+            if (hkCol == Column::Gamepad && def.getGamepadStr && def.setGamepadStr) {
+                refit::sounds::click();
+                std::string const cur = def.getGamepadStr(editingClient, editingServer);
+                std::string const next =
+                    (cur == "Disabled" || cur.empty()) ? def.defaultGamepadKey : std::string{"Disabled"};
+                def.setGamepadStr(editingClient, editingServer, next);
+                commitDef(def);
+                rebuildVisibleRows(packs, locale, true);
+            } else if (hkCol == Column::Key && def.hasKeyboardBind) {
+                refit::sounds::click();
+                std::string const cur = def.getStr(editingClient, editingServer);
+                std::string const next =
+                    (cur == "Disabled" || !def.allowDisable) ? def.defaultKey : std::string{"Disabled"};
+                def.setStr(editingClient, editingServer, next);
+                commitDef(def);
+                rebuildVisibleRows(packs, locale, true);
+            }
+            return;
+        }
         if (ro) {
             setStatusMessage(uiTextNow("仅管理员可修改服务器配置（只读模式）", "Server settings require operator permission (read-only)"));
             return;
@@ -2066,11 +2249,33 @@ void handleClick(
     }
 
     if (def.kind == SettingDef::Kind::Keybind) {
-        if (hit.column == Column::Key || hotkeys) {
-            refit::sounds::click();
-            captureDefIdx = vrow.defIndex;
-            captureVisRow = hit.index;
-            clearStatus();
+        Column const hkCol = t.hotkeyColumn(click.x);
+        if (hkCol == Column::Gamepad) {
+            if (def.setGamepadStr) {
+                refit::sounds::click();
+                captureDefIdx    = vrow.defIndex;
+                captureVisRow    = hit.index;
+                captureIsGamepad = true;
+                pendingGamepadCapture.reset();
+                gamepad::resetCaptureState();
+                clearStatus();
+            }
+        } else if (hkCol == Column::Key || hotkeys) {
+            if (def.hasKeyboardBind) {
+                refit::sounds::click();
+                captureDefIdx    = vrow.defIndex;
+                captureVisRow    = hit.index;
+                captureIsGamepad = false;
+                clearStatus();
+            } else if (def.setGamepadStr) {
+                refit::sounds::click();
+                captureDefIdx    = vrow.defIndex;
+                captureVisRow    = hit.index;
+                captureIsGamepad = true;
+                pendingGamepadCapture.reset();
+                gamepad::resetCaptureState();
+                clearStatus();
+            }
         }
         return;
     }
@@ -2168,18 +2373,21 @@ void drawConflictTooltip(
     SettingsTableLayout const&   t,
     int                          visRow,
     int                          defIdx,
+    bool                         isGamepad,
     pack::GunPackRegistry const& packs,
     std::string const&           locale
 ) {
-    auto const conflicts = conflictingDefIndices(defIdx);
+    auto const conflicts = isGamepad ? conflictingGamepadDefIndices(defIdx) : conflictingDefIndices(defIdx);
     if (conflicts.empty()) return;
     auto const& defs = allDefs();
 
     float const pad        = 4.f;
     float const lineHeight = 12.f;
-    std::string header     = isZhLocale(locale)
-                               ? fmt::format("按键冲突 ({} 项)", conflicts.size())
-                               : fmt::format("Key conflict ({})", conflicts.size());
+    std::string header = isZhLocale(locale)
+                           ? (isGamepad ? fmt::format("手柄按键冲突 ({} 项)", conflicts.size())
+                                        : fmt::format("键盘按键冲突 ({} 项)", conflicts.size()))
+                           : (isGamepad ? fmt::format("Gamepad conflict ({})", conflicts.size())
+                                        : fmt::format("Key conflict ({})", conflicts.size()));
     float       w          = ui::textWidth(ctx, header) + 2.f * pad;
     for (int ci : conflicts) {
         std::string name = isZhLocale(locale)
@@ -2192,7 +2400,8 @@ void drawConflictTooltip(
     float const rowTop    = t.rowY(visRow);
     float const rowBottom = rowTop + SettingsTableLayout::rowHeight;
     bool const  under     = (rowBottom + 1.f + h) <= (t.top + t.height - 2.f);
-    float const x         = std::max(t.left + 2.f, t.keyX + t.keyWidth - w);
+    float const anchorR   = isGamepad ? (t.gamepadKeyX() + t.gamepadKeyWidth()) : (t.hotkeyKeyboardX() + t.hotkeyKeyboardWidth());
+    float const x         = std::max(t.left + 2.f, anchorR - w);
     float const y         = under ? (rowBottom + 1.f) : (rowTop - 1.f - h);
 
     ui::drawTipBox(ctx, x, y, w, h, true);
@@ -2255,7 +2464,7 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
     displayedInverseScale = gui->mInvGuiScale;
     screenScale           = SettingsTableLayout::scaleFor(viewSize.x, viewSize.y, NavCount);
     glm::vec2 const size  = viewSize / screenScale;
-    lastPointer           = glm::vec2(event.screenView().mPointerLocationPrevious) / screenScale;
+    lastPointer           = gamepad::uiPointer(ci, event.screenView(), true) / screenScale;
 
     auto const locale   = getI18n().getCurrentLanguage()->getFullLanguageCode();
     auto const packsPtr = TaczMod::getInstance().gunPacksSnapshot();
@@ -2458,8 +2667,9 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
     bool const  hotkeys = (activeNav == NavHotkeys);
     float const theadY  = t.theadTop + 2.f;
     if (hotkeys) {
-        ui::label(ctx, t.nameX, theadY, t.keyX - t.nameX - SettingsTableLayout::gap, uiText(locale, "操作", "Action"), ui::palette::faint);
-        ui::label(ctx, t.keyX, theadY, t.keyWidth, uiText(locale, "快捷键", "Key"), ui::palette::faint);
+        ui::label(ctx, t.nameX, theadY, t.hotkeyKeyboardX() - t.nameX - SettingsTableLayout::gap, uiText(locale, "操作", "Action"), ui::palette::faint);
+        ui::label(ctx, t.hotkeyKeyboardX(), theadY, t.hotkeyKeyboardWidth(), uiText(locale, "键盘", "Keyboard"), ui::palette::faint);
+        ui::label(ctx, t.gamepadKeyX(), theadY, t.gamepadKeyWidth(), uiText(locale, "手柄", "Gamepad"), ui::palette::faint);
     } else {
         ui::label(ctx, t.nameX, theadY, t.stateX - t.nameX - SettingsTableLayout::gap, uiText(locale, "设置项", "Setting"), ui::palette::faint);
         ui::label(ctx, t.stateX - 6.f, theadY, SettingsTableLayout::stateWidth + 12.f, uiText(locale, "状态", "State"), ui::palette::faint, ui::Align::Center);
@@ -2496,8 +2706,9 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
         );
     }
 
-    int hoveredKeyRow   = -1;
-    int hoveredKeyDefId = -1;
+    int  hoveredKeyRow     = -1;
+    int  hoveredKeyDefId   = -1;
+    bool hoveredKeyGamepad = false;
     std::vector<std::tuple<float, float, std::string>> crosshairPrevs;
 
     for (int i = t.first; i < t.first + t.visible && i < static_cast<int>(visibleRows.size()); ++i) {
@@ -2601,17 +2812,27 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
 
         std::string const lbl = resolveLabel(def, packs, locale);
         if (editingCap) {
-            int const   btnCount = def.allowDisable ? 3 : 2;
-            float const buttonsX = t.captureButtonX(0, btnCount);
+            bool const  allowClr = captureIsGamepad ? def.allowGamepadDisable : def.allowDisable;
+            int const   btnCount = allowClr ? 3 : 2;
+            float const anchorX  = captureIsGamepad ? t.gamepadKeyX() : t.hotkeyKeyboardX();
+            float const capW     = captureIsGamepad ? t.gamepadKeyWidth() : t.hotkeyKeyboardWidth();
+            float const buttonsX = t.captureButtonXAt(anchorX, 0, btnCount);
             ui::label(ctx, t.nameX, y + 3.f, std::max(24.f, buttonsX - SettingsTableLayout::gap - t.nameX), lbl, ui::palette::text);
-            float const keyX = t.keyX;
-            ui::label(ctx, keyX, y + 3.f, t.keyWidth, uiText(locale, "按下按键...", "Press a key..."), ui::palette::accent);
-            ui::caretBar(ctx, keyX - 2.f, y + 1.f, ui::CapHeight + 2.f, ui::palette::accent);
+            ui::label(
+                ctx,
+                anchorX,
+                y + 3.f,
+                capW,
+                captureIsGamepad ? uiText(locale, "按下手柄键...", "Press button...")
+                                 : uiText(locale, "按下按键...", "Press a key..."),
+                ui::palette::accent
+            );
+            ui::caretBar(ctx, anchorX - 2.f, y + 1.f, ui::CapHeight + 2.f, ui::palette::accent);
             for (int b = 0; b < btnCount; ++b) {
-                float const bx      = t.captureButtonX(b, btnCount);
+                float const bx      = t.captureButtonXAt(anchorX, b, btnCount);
                 float const by      = y + 1.5f;
-                int const   logical = def.allowDisable ? b : (b + 1);
-                bool const  over    = t.captureButton(lastPointer.x, lastPointer.y, y, btnCount) == b;
+                int const   logical = allowClr ? b : (b + 1);
+                bool const  over    = t.captureButtonAt(anchorX, lastPointer.x, lastPointer.y, y, btnCount) == b;
                 ui::drawButton(
                     ctx,
                     bx,
@@ -2731,18 +2952,54 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
                 true
             );
         } else if (def.kind == SettingDef::Kind::Keybind) {
-            ui::label(ctx, t.nameX, y + 3.f, t.keyX - SettingsTableLayout::gap - t.nameX, lbl, ui::palette::text);
-            auto const keys = splitKeyChord(def.getStr(editingClient, editingServer));
-            if (keys.empty()) {
-                ui::label(ctx, t.keyX, y + 3.f, t.keyWidth, uiText(locale, "未绑定", "Unset"), ui::palette::faint);
+            float const kbX = t.hotkeyKeyboardX();
+            float const kbW = t.hotkeyKeyboardWidth();
+            float const gpX = t.gamepadKeyX();
+            float const gpW = t.gamepadKeyWidth();
+            ui::label(ctx, t.nameX, y + 3.f, kbX - SettingsTableLayout::gap - t.nameX, lbl, ui::palette::text);
+
+            // Column 1: Keyboard / Mouse
+            if (!def.hasKeyboardBind) {
+                std::string const fixed = isZhLocale(locale) ? def.fixedKeyboardLabelZh : def.fixedKeyboardLabelEn;
+                ui::label(ctx, kbX, y + 3.f, kbW, fixed, ui::palette::faint);
             } else {
-                bool const  hasConflict = !conflictingDefIndices(vrow.defIndex).empty();
-                ui::KeyTone tone        = hasConflict ? ui::KeyTone::Filled : ui::KeyTone::Plain;
-                ui::keycaps(ctx, t.keyX, y + 2.f, t.keyWidth, keys, tone);
+                auto const keys = splitKeyChord(def.getStr(editingClient, editingServer));
+                if (keys.empty()) {
+                    ui::label(ctx, kbX, y + 3.f, kbW, uiText(locale, "未绑定", "Unset"), ui::palette::faint);
+                } else {
+                    bool const  hasConflict = !conflictingDefIndices(vrow.defIndex).empty();
+                    ui::KeyTone tone        = hasConflict ? ui::KeyTone::Filled : ui::KeyTone::Plain;
+                    ui::keycaps(ctx, kbX, y + 2.f, kbW, keys, tone);
+                }
             }
-            if ((isHovered && hover.column == Column::Key) || (keyboardTip && selectedRow == i)) {
-                hoveredKeyRow   = i;
-                hoveredKeyDefId = vrow.defIndex;
+
+            // Column 2: Gamepad (Bedrock native controller button icons)
+            std::string const gpVal    = def.getGamepadStr ? def.getGamepadStr(editingClient, editingServer) : std::string{};
+            auto const        gpParsed = gun::gamepad::parseBinding(gpVal);
+            bool const        gpConf   = gpParsed && !conflictingGamepadDefIndices(vrow.defIndex).empty();
+            if (!gpParsed) {
+                ui::label(ctx, gpX, y + 3.f, gpW, uiText(locale, "未绑定", "Unset"), ui::palette::faint);
+            } else {
+                if (gpConf) {
+                    ui::fill(ctx, gpX - 2.f, y + 1.f, gpW + 2.f, SettingsTableLayout::rowHeight - 2.f, ui::palette::warning, 0.24f);
+                    ui::frame(ctx, gpX - 2.f, y + 1.f, gpW + 2.f, SettingsTableLayout::rowHeight - 2.f, ui::palette::warning);
+                }
+                if (!gamepad::drawBindingIcons(ctx, gpX, y + 1.5f, 11.f, *gpParsed, ui::drawScale(), 1.f)) {
+                    auto const  gpTokens = splitKeyChord(gamepad::formatBindingDisplay(ci, *gpParsed));
+                    ui::KeyTone gpTone   = gpConf ? ui::KeyTone::Filled : ui::KeyTone::Plain;
+                    ui::keycaps(ctx, gpX, y + 2.f, gpW, gpTokens, gpTone);
+                }
+            }
+
+            Column const hkCol = t.hotkeyColumn(lastPointer.x);
+            if (isHovered && hkCol == Column::Gamepad) {
+                hoveredKeyRow     = i;
+                hoveredKeyDefId   = vrow.defIndex;
+                hoveredKeyGamepad = true;
+            } else if ((isHovered && hkCol == Column::Key) || (keyboardTip && selectedRow == i)) {
+                hoveredKeyRow     = i;
+                hoveredKeyDefId   = vrow.defIndex;
+                hoveredKeyGamepad = false;
             }
         }
     }
@@ -2805,11 +3062,12 @@ void renderFrame(ll::event::BeforeUIRenderEvent& event) {
 
     // 7. Floating tooltips above everything else (drawTipBox flushes text first!)
     if (captureDefIdx < 0 && hoveredKeyRow >= 0 && hoveredKeyDefId >= 0) {
-        drawConflictTooltip(ctx, t, hoveredKeyRow, hoveredKeyDefId, packs, locale);
+        drawConflictTooltip(ctx, t, hoveredKeyRow, hoveredKeyDefId, hoveredKeyGamepad, packs, locale);
     }
     drawVersionTooltip(ctx, t, hover, locale);
 
     ctx.flushText(0.f, std::nullopt);
+    gamepad::drawNativeUiCursor(ctx, event.screenView(), screenScale);
 }
 
 void logControlText(std::string const& text) {
@@ -2823,7 +3081,7 @@ void logControlText(std::string const& text) {
     for (unsigned char c : text) {
         shown += c < 32 ? fmt::format("\\x{:02x}", static_cast<unsigned>(c)) : std::string(1, c);
     }
-    logger().info("[settings-ime] text with control chars: {}", shown);
+    logger().debug("[settings-ime] text with control chars: {}", shown);
 }
 
 LL_TYPE_INSTANCE_HOOK(
@@ -2896,7 +3154,7 @@ void open(IClientInstance& current) {
         clearState();
         return;
     }
-    logger().info("[settings] opened Lamium-style TaCZ settings modal");
+    logger().debug("[settings] opened Lamium-style TaCZ settings modal");
 }
 
 void enable() {
@@ -3096,9 +3354,81 @@ void enable() {
         modal::clear(scene.get());
         clearState();
     });
+
+    gamepad::registerUiHandler(
+        "settings",
+        {
+            .onButton = [](gamepad::UiButtonEvent const& ev) -> bool {
+                std::lock_guard lock(mutex);
+                if (!ownsTop()) return false;
+                using I = gun::gamepad::Input;
+                if (ev.input == I::A) {
+                    if (ev.down) {
+                        pendingClick = Click{lastPointer.x, lastPointer.y, false};
+                        pressOrder.pressed();
+                    } else {
+                        pendingRelease = true;
+                        pressOrder.released();
+                    }
+                    return true;
+                }
+                if (ev.input == I::X && ev.down) {
+                    pendingClick = Click{lastPointer.x, lastPointer.y, true};
+                    return true;
+                }
+                if (ev.input == I::B && ev.down) {
+                    if (captureDefIdx >= 0 || searchFocused || editingNumberRow >= 0 || editingListDefIdx >= 0) {
+                        if (pendingKeys.size() < 128) pendingKeys.push_back(VK_ESCAPE);
+                    } else {
+                        pendingClose = true;
+                    }
+                    return true;
+                }
+                if (ev.input == I::LB && ev.down) {
+                    pendingNavStep -= 1;
+                    return true;
+                }
+                if (ev.input == I::RB && ev.down) {
+                    pendingNavStep += 1;
+                    return true;
+                }
+                if (ev.down && pendingKeys.size() < 128) {
+                    if (ev.input == I::DPadUp) pendingKeys.push_back(VK_UP);
+                    else if (ev.input == I::DPadDown) pendingKeys.push_back(VK_DOWN);
+                    else if (ev.input == I::DPadLeft) pendingKeys.push_back(VK_LEFT);
+                    else if (ev.input == I::DPadRight) pendingKeys.push_back(VK_RIGHT);
+                }
+                return true;
+            },
+            .onScroll = [](float delta) {
+                std::lock_guard lock(mutex);
+                if (!ownsTop()) return;
+                gamepadScrollAccum += delta;
+                if (std::abs(gamepadScrollAccum) >= 0.65f) {
+                    int const step = gamepadScrollAccum > 0.f ? -2 : 2;
+                    gamepadScrollAccum = 0.f;
+                    pendingWheels.push_back({lastPointer.x, lastPointer.y, step});
+                }
+            },
+            .onCaptureCommit = [](gun::gamepad::Binding const& b) {
+                std::lock_guard lock(mutex);
+                if (!ownsTop() || captureDefIdx < 0 || !captureIsGamepad) return;
+                pendingGamepadCapture = b;
+            },
+            .isCapturing = []() -> bool {
+                std::lock_guard lock(mutex);
+                return ownsTop() && captureDefIdx >= 0 && captureIsGamepad;
+            },
+            .isUiActive = []() -> bool {
+                std::lock_guard lock(mutex);
+                return ownsTop();
+            },
+        }
+    );
 }
 
 void disable() {
+    gamepad::unregisterUiHandler("settings");
     auto& bus = ll::event::EventBus::getInstance();
     for (auto& listener : listeners) {
         if (listener) bus.removeListener(listener);

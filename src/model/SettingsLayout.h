@@ -458,7 +458,7 @@ struct SettingsTableLayout {
     static constexpr int   pinnedItems           = 2;
 
     enum class Zone { None, Search, Close, Nav, Row, Footer, Version };
-    enum class Column { Name, State, Key };
+    enum class Column { Name, State, Key, Gamepad };
     struct Hit {
         Zone   zone   = Zone::None;
         int    index  = -1;
@@ -553,25 +553,45 @@ struct SettingsTableLayout {
         return navBottom - 4.f - static_cast<float>(pinnedItems - k) * navStep;
     }
 
+    [[nodiscard]] float gamepadKeyWidth() const {
+        return tableWidth < 380.f ? 66.f : std::clamp(tableWidth * 0.22f, 78.f, 118.f);
+    }
+    [[nodiscard]] float gamepadKeyX() const { return tableLeft + contentWidth() - pad - gamepadKeyWidth(); }
+    [[nodiscard]] float hotkeyKeyboardWidth() const {
+        return tableWidth < 380.f ? 64.f : std::clamp(tableWidth * 0.22f, 76.f, 110.f);
+    }
+    [[nodiscard]] float hotkeyKeyboardX() const { return gamepadKeyX() - gap - hotkeyKeyboardWidth(); }
+    [[nodiscard]] Column hotkeyColumn(float x) const {
+        if (x >= gamepadKeyX()) return Column::Gamepad;
+        if (x >= hotkeyKeyboardX()) return Column::Key;
+        return Column::Name;
+    }
+
     [[nodiscard]] float headActionX(bool hotkeys) const {
-        return (hotkeys ? keyX : stateX - 6.f) - gap - headActionWidth;
+        return (hotkeys ? hotkeyKeyboardX() : stateX - 6.f) - gap - headActionWidth;
     }
     [[nodiscard]] bool headAction(float x, float y, bool hotkeys) const {
         float const ax = headActionX(hotkeys);
         return usable() && y >= theadTop && y < rowsTop && x >= ax && x < ax + headActionWidth;
     }
 
-    [[nodiscard]] float captureButtonX(int index, int btnCount) const {
-        return keyX - gap - static_cast<float>(btnCount - index) * (captureButtonWidth + captureButtonGap)
+    [[nodiscard]] float captureButtonXAt(float anchorX, int index, int btnCount) const {
+        return anchorX - gap - static_cast<float>(btnCount - index) * (captureButtonWidth + captureButtonGap)
              + captureButtonGap;
     }
-    [[nodiscard]] int captureButton(float x, float y, float rowTop, int btnCount) const {
+    [[nodiscard]] int captureButtonAt(float anchorX, float x, float y, float rowTop, int btnCount) const {
         if (y < rowTop + 1.5f || y >= rowTop + 1.5f + footerButtonHeight) return -1;
         for (int i = 0; i < btnCount; ++i) {
-            float const bx = captureButtonX(i, btnCount);
+            float const bx = captureButtonXAt(anchorX, i, btnCount);
             if (x >= bx && x < bx + captureButtonWidth) return i;
         }
         return -1;
+    }
+    [[nodiscard]] float captureButtonX(int index, int btnCount) const {
+        return captureButtonXAt(keyX, index, btnCount);
+    }
+    [[nodiscard]] int captureButton(float x, float y, float rowTop, int btnCount) const {
+        return captureButtonAt(keyX, x, y, rowTop, btnCount);
     }
 
     [[nodiscard]] bool onListScrollbar(float x, float y) const {

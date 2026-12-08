@@ -28,6 +28,20 @@ struct ClientConfig {
     std::string crawlKey      = "C";
     std::string refitKey      = "Z";
 
+    // Gamepad keybindings (string representation parsed by gun::gamepad::parseBinding)
+    std::string gamepadShootKey      = "RT";
+    std::string gamepadAimKey        = "LT";
+    std::string gamepadOpenConfigKey = "Back+DPadDown";
+    std::string gamepadReloadKey     = "X";
+    std::string gamepadInspectKey    = "DPadUp";
+    std::string gamepadFireSelectKey = "DPadLeft";
+    std::string gamepadMeleeKey      = "RS";
+    std::string gamepadZoomKey       = "RS";
+    std::string gamepadUnloadKey     = "Back+X";
+    std::string gamepadInteractKey   = "Back+Y";
+    std::string gamepadCrawlKey      = "DPadDown";
+    std::string gamepadRefitKey      = "DPadRight";
+
     // [render]
     bool        enableLaserFadeOut                          = true;
     bool        renderMuzzleSmoke                           = true;

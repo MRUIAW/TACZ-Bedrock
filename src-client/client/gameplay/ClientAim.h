@@ -33,6 +33,7 @@ void disable();
 void clear();
 // Input thread writes atomics only. Return true when vanilla use/place must be swallowed.
 bool mouse(bool down, bool gameplay, bool gunHeld);
+bool gamepadAim(bool down, bool gameplay, bool gunHeld);
 void resetPhysical();
 // LocalPlayerAim.aim for the public API: drives the next aim tick like the aim key until a physical aim edge.
 void requestAim(bool isAim);

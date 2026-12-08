@@ -98,6 +98,7 @@
 #include "mc/world/item/registry/ItemRegistryRef.h"
 #include "mc/world/level/block/BrightnessPair.h"
 
+#include "client/gameplay/ClientGamepad.h"
 #include "client/gameplay/ClientInputHandoff.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/render/TaczBlockRenderer.h"
@@ -191,7 +192,9 @@ float                          inverseScale = 0.f;
 bool                           closing      = false;
 
 std::optional<Click> pendingClick;
-int                  pendingWheelSteps = 0; // > 0 up, < 0 down
+int                  pendingWheelSteps  = 0; // > 0 up, < 0 down
+glm::vec2            lastPointer{-1.f, -1.f};
+float                gamepadScrollAccum = 0.f;
 std::string          confirmLinkUrl;
 std::string          linkToastText;
 Clock::time_point    linkToastUntil{};
@@ -1175,7 +1178,7 @@ bool draw3dPreview(
     static bool loggedProjOnce = false;
     if (!loggedProjOnce) {
         loggedProjOnce = true;
-        logger().info(
+        logger().debug(
             "[workbench] ui preview rendered layers={} zCenter={:.3f} proj[2][2]={:.6f} proj[3][2]={:.6f} hasClip={}",
             previewModelCache.layers.size(),
             zCenter,
@@ -1270,7 +1273,8 @@ void render(ll::event::UIRenderEvent& event) {
     auto&     view    = event.screenView();
     glm::vec2 size    = view.mSize;
     inverseScale      = context.mClient.getGuiData()->mInvGuiScale;
-    glm::vec2 pointer = view.mPointerLocationPrevious;
+    glm::vec2 pointer = gamepad::uiPointer(context.mClient, view, true);
+    lastPointer       = pointer;
 
     auto* player = client->getLocalPlayer();
     bool  closeNow = !player || player != openedPlayer || !player->isAlive() || player->isDead() || player->isSpectator();
@@ -1311,7 +1315,7 @@ void render(ll::event::UIRenderEvent& event) {
     static bool loggedFontOnce = false;
     if (!loggedFontOnce) {
         loggedFontOnce = true;
-        logger().info(
+        logger().debug(
             "[workbench] font resolved unicodeId={} defaultId={} alwaysUnicode={}",
             fontRepo->mUnicodeFontId,
             fontRepo->mDefaultFontId,
@@ -1836,7 +1840,7 @@ void render(ll::event::UIRenderEvent& event) {
             static bool loggedGuiItemsOnce = false;
             if (!loggedGuiItemsOnce) {
                 loggedGuiItemsOnce = true;
-                logger().info(
+                logger().debug(
                     "[workbench] gui items rendered count={} worldZBefore={:.3f} viewZ={:.3f} depthOffset={:.1f} proj22={:.6f} proj32={:.6f}",
                     guiItems.size(),
                     worldBefore[3][2],
@@ -2224,12 +2228,13 @@ void render(ll::event::UIRenderEvent& event) {
         );
         context.flushText(0, std::nullopt);
     }
+    gamepad::drawNativeUiCursor(context, view, 1.f);
 }
 
 void onModalPopped() {
     std::lock_guard lock(mutex);
     if (!scene) return;
-    logger().info("[workbench] closed block={}", openedBlockId.toString());
+    logger().debug("[workbench] closed block={}", openedBlockId.toString());
     clearState();
 }
 
@@ -2264,7 +2269,7 @@ void openScreen(wb::wire::OpenMsg const& msg) {
     }
     inputhandoff::releaseVanilla(MouseAction::ActionRight);
     player->stopUsingItem();
-    logger().info("[workbench] opened block={} pos=({},{},{})", openedBlockId.toString(), openedX, openedY, openedZ);
+    logger().debug("[workbench] opened block={} pos=({},{},{})", openedBlockId.toString(), openedX, openedY, openedZ);
 }
 
 std::optional<char> mapSearchKey(int keyCode, bool shift) {
@@ -2423,6 +2428,52 @@ void enable() {
         clearState();
         pngDimensions.clear();
     });
+
+    gamepad::registerUiHandler(
+        "workbench",
+        {
+            .onButton = [](gamepad::UiButtonEvent const& ev) -> bool {
+                std::lock_guard lock(mutex);
+                if (!ownsTop()) return false;
+                using I = gun::gamepad::Input;
+                if (ev.input == I::A && ev.down) {
+                    pendingClick = Click{lastPointer.x, lastPointer.y};
+                    return true;
+                }
+                if (ev.input == I::B && ev.down) {
+                    if (!confirmLinkUrl.empty()) {
+                        confirmLinkUrl.clear();
+                    } else if (!closing) {
+                        closing = true;
+                        modal::scheduleClose(*client, scene.get());
+                    }
+                    return true;
+                }
+                if (ev.input == I::LB && ev.down) {
+                    pendingWheelSteps += 1;
+                    return true;
+                }
+                if (ev.input == I::RB && ev.down) {
+                    pendingWheelSteps -= 1;
+                    return true;
+                }
+                return true;
+            },
+            .onScroll = [](float delta) {
+                std::lock_guard lock(mutex);
+                if (!ownsTop()) return;
+                gamepadScrollAccum += delta;
+                if (std::abs(gamepadScrollAccum) >= 0.7f) {
+                    pendingWheelSteps += (gamepadScrollAccum > 0.f ? 1 : -1);
+                    gamepadScrollAccum = 0.f;
+                }
+            },
+            .isUiActive = []() -> bool {
+                std::lock_guard lock(mutex);
+                return ownsTop();
+            },
+        }
+    );
 }
 
 void onPackReload() {
@@ -2441,6 +2492,7 @@ void onPackReload() {
 }
 
 void disable() {
+    gamepad::unregisterUiHandler("workbench");
     auto& bus = ll::event::EventBus::getInstance();
     for (auto& listener : listeners) {
         if (listener) bus.removeListener(listener);

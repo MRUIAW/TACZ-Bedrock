@@ -87,6 +87,7 @@
 #include "mc/world/level/block/Block.h"
 
 #include "client/gameplay/AmmoBoxContainerHook.h"
+#include "client/gameplay/ClientGamepad.h"
 #include "client/gameplay/ClientInputHandoff.h"
 #include "client/gameplay/ClientShooter.h"
 #include "client/render/HitboxDebug.h"
@@ -203,6 +204,7 @@ int                            lastHoveredPlayer   = -1;
 bool                           closing             = false;
 bool                           closePacketSent     = false;
 std::optional<Click>           pendingClick;
+glm::vec2                      lastPointer{-1.f, -1.f};
 std::vector<QueuedMouseEvent>  pendingMouseEvents;
 DragState                      dragState;
 bool                           dragCancelNextUpLeft  = false;
@@ -741,7 +743,8 @@ void render(ll::event::UIRenderEvent& event) {
     auto&     view    = event.screenView();
     glm::vec2 size    = view.mSize;
     inverseScale      = context.mClient.getGuiData()->mInvGuiScale;
-    glm::vec2 pointer = view.mPointerLocationPrevious;
+    glm::vec2 pointer = gamepad::uiPointer(context.mClient, view, true);
+    lastPointer       = pointer;
 
     auto* player   = client->getLocalPlayer();
     bool  closeNow = !player || player != openedPlayer || !player->isAlive() || player->isDead() || player->isSpectator();
@@ -1176,7 +1179,10 @@ void render(ll::event::UIRenderEvent& event) {
     }
 
     // 8. Hover tooltips (only when cursor is empty, matching Java AmmoStorageScreen)
-    if (!openedCursor.empty) return;
+    if (!openedCursor.empty) {
+        gamepad::drawNativeUiCursor(context, view, 1.f);
+        return;
+    }
 
     Rect const statusRect = S(8.f, 17.f, 160.f, 21.f);
     if (statusRect.contains(pointer.x, pointer.y)) {
@@ -1404,13 +1410,14 @@ void render(ll::event::UIRenderEvent& event) {
             }
         }
     }
+    gamepad::drawNativeUiCursor(context, view, 1.f);
 }
 
 void onModalPopped() {
     std::lock_guard lock(mutex);
     if (!scene) return;
     sendClosePacket();
-    logger().info("[ammo-storage] closed containerId={}", openedContainerId);
+    logger().debug("[ammo-storage] closed containerId={}", openedContainerId);
     clearState();
 }
 
@@ -1513,7 +1520,7 @@ LL_TYPE_INSTANCE_HOOK(
                 if (auto ci = ll::service::getClientInstance();
                     ci && shooter::ownsClient(&*ci) && hydratePendingHybridOpenLocked(*ci)) {
                     shouldRedirect = true;
-                    logger().info(
+                    logger().debug(
                         "[ammo-storage] HybridContainerOpenHook redirecting Inventory packet cid={} nativeCid={}",
                         openedContainerId,
                         static_cast<int>(packet.mContainerId)
@@ -1564,7 +1571,7 @@ LL_TYPE_INSTANCE_HOOK(
         }
     }
     if (logName) {
-        logger().info("[ammo-storage] createUIScene during hybridPending: screenName='{}' hijack={}", screenName, hijack);
+        logger().debug("[ammo-storage] createUIScene during hybridPending: screenName='{}' hijack={}", screenName, hijack);
     }
     if (!hijack) {
         return origin(screenName, std::move(controller));
@@ -1584,7 +1591,7 @@ LL_TYPE_INSTANCE_HOOK(
         rootName = *uiScene->mScreenView->mVisualTree->mRootControlName;
     }
     bool const ok = uiScene && uiScene->mScreenView;
-    logger().info(
+    logger().debug(
         "[ammo-storage] redirected '{}' -> tacz_ammo_storage_screen ok={} root='{}'",
         screenName,
         ok,
@@ -1598,7 +1605,7 @@ LL_TYPE_INSTANCE_HOOK(
         hybridSeenOnTop   = false;
         hybridOpenedAt    = Clock::now();
         hybridUserClosing = false;
-        logger().info(
+        logger().debug(
             "[ammo-storage] hybrid native container opened screen={} block={} cid={} pos=({},{},{})",
             screenName,
             openedBlockName,
@@ -1650,7 +1657,8 @@ void renderHybridTopHalf(
     std::optional<glm::vec2>  controlOrigin = std::nullopt
 ) {
     glm::vec2 const size    = view.mSize;
-    glm::vec2 const pointer = view.mPointerLocationPrevious;
+    glm::vec2 const pointer = gamepad::uiPointer(context.mClient, view, false);
+    lastPointer             = pointer;
     auto            fontRepo = context.mClient.getMinecraftGame_DEPRECATED().getFontRepository();
     auto            fontPtr  = bitmapFont(*fontRepo);
     if (!fontPtr) return;
@@ -1795,7 +1803,8 @@ void renderHybridOverlay(ll::event::AfterUIRenderEvent& event) {
     glm::vec2 size    = view.mSize;
     if (!client) return;
     inverseScale      = client->getGuiData()->mInvGuiScale;
-    glm::vec2 pointer = view.mPointerLocationPrevious;
+    glm::vec2 pointer = gamepad::uiPointer(context.mClient, view, false);
+    lastPointer       = pointer;
 
     auto* player = client->getLocalPlayer();
     bool  closeHybrid = !player || player != openedPlayer || !player->isAlive() || player->isDead() || player->isSpectator();
@@ -1979,7 +1988,7 @@ void openScreen(
     if (!hybridDisabledForSession && hybridHooksReady) {
         hybridPending   = true;
         hybridPendingAt = Clock::now();
-        logger().info(
+        logger().debug(
             "[ammo-storage] hybrid pending block={} cid={} pos=({},{},{}) cap={} used={} entries={}",
             openedBlockName,
             openedContainerId,
@@ -2002,7 +2011,7 @@ void openScreen(
         clearState();
         return;
     }
-    logger().info(
+    logger().debug(
         "[ammo-storage] opened block={} cid={} pos=({},{},{}) cap={} used={} entries={}",
         openedBlockName,
         openedContainerId,
@@ -2036,7 +2045,7 @@ public:
                 hybridPending     = true;
                 hybridPendingAt   = Clock::now();
                 openedContainerId = packet.containerId;
-                logger().info(
+                logger().debug(
                     "[ammo-storage] armed hybridPending synchronously cid={} block={} pos=({},{},{})",
                     packet.containerId,
                     packet.blockName,
@@ -2112,7 +2121,7 @@ void enable() {
     autoPlaceHooked     = AutoPlaceHook::hook() == 0;
     topOverlayHooked    = HybridTopOverlayRenderHook::hook() == 0;
     hybridHooksReady    = containerOpenHooked && createSceneHooked && autoPlaceHooked;
-    logger().info(
+    logger().debug(
         "[ammo-storage] hybrid hooks containerOpen={} createScene={} autoPlace={} topOverlay={} ready={}",
         containerOpenHooked,
         createSceneHooked,
@@ -2374,7 +2383,7 @@ void enable() {
                     return;
                 }
                 sendClosePacket();
-                logger().info("[ammo-storage] hybrid native container closed cid={}", openedContainerId);
+                logger().debug("[ammo-storage] hybrid native container closed cid={}", openedContainerId);
                 clearState();
                 return;
             }
@@ -2385,6 +2394,54 @@ void enable() {
             }
         }
     });
+
+    gamepad::registerUiHandler(
+        "ammostorage",
+        {
+            .onButton = [](gamepad::UiButtonEvent const& ev) -> bool {
+                std::lock_guard lock(mutex);
+                using I = gun::gamepad::Input;
+                if (hybridActive()) {
+                    if (ev.input == I::A || ev.input == I::X || ev.input == I::Y) {
+                        int const cell = hitTestVirtualCell(lastPointer.x, lastPointer.y, lastLeftPos, lastTopPos, 1.f);
+                        if (cell >= 0) {
+                            if (ev.down) {
+                                bool const isRight = (ev.input == I::X);
+                                bool const shift   = (ev.input == I::Y);
+                                pendingClick       = Click{lastPointer.x, lastPointer.y, isRight, shift};
+                            }
+                            return true;
+                        }
+                    }
+                    // Let Bedrock's native ContainerScreen handle bottom player inventory & B-to-close!
+                    return false;
+                }
+                if (!ownsTop()) return false;
+                if (ev.input == I::A || ev.input == I::X || ev.input == I::Y) {
+                    char const   btn   = (ev.input == I::X) ? MouseAction::ActionRight : MouseAction::ActionLeft;
+                    bool const   shift = (ev.input == I::Y);
+                    int8_t const data  = ev.down ? MouseAction::DataDown : MouseAction::DataUp;
+                    pendingMouseEvents.push_back(QueuedMouseEvent{btn, data, lastPointer.x, lastPointer.y, shift, Clock::now()});
+                    return true;
+                }
+                if (ev.input == I::B && ev.down) {
+                    if (!closing) {
+                        closing = true;
+                        pendingClick.reset();
+                        pendingMouseEvents.clear();
+                        sendClosePacket();
+                        modal::scheduleClose(*client, scene.get());
+                    }
+                    return true;
+                }
+                return true;
+            },
+            .isUiActive = []() -> bool {
+                std::lock_guard lock(mutex);
+                return hybridActive() || ownsTop();
+            },
+        }
+    );
 }
 
 void onPackReload() {
@@ -2409,6 +2466,7 @@ void onPackReload() {
 }
 
 void disable() {
+    gamepad::unregisterUiHandler("ammostorage");
     auto& bus = ll::event::EventBus::getInstance();
     for (auto& listener : listeners) {
         if (listener) bus.removeListener(listener);

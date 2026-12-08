@@ -6,6 +6,7 @@
 #include <limits>
 #include <string_view>
 
+#include "gun/GamepadKey.h"
 #include "gun/UnloadKey.h"
 #include "model/GunHud.h"
 
@@ -106,6 +107,19 @@ void ClientConfig::clamp() {
     crawlKey      = normalizeOptionalKeyString(crawlKey, "C");
     refitKey      = normalizeKeyString(refitKey, "Z");
 
+    gamepadShootKey      = gun::gamepad::normalizeBinding(gamepadShootKey, "RT");
+    gamepadAimKey        = gun::gamepad::normalizeBinding(gamepadAimKey, "LT");
+    gamepadOpenConfigKey = gun::gamepad::normalizeBinding(gamepadOpenConfigKey, "Back+DPadDown");
+    gamepadReloadKey     = gun::gamepad::normalizeBinding(gamepadReloadKey, "X");
+    gamepadInspectKey    = gun::gamepad::normalizeBinding(gamepadInspectKey, "DPadUp");
+    gamepadFireSelectKey = gun::gamepad::normalizeBinding(gamepadFireSelectKey, "DPadLeft");
+    gamepadMeleeKey      = gun::gamepad::normalizeBinding(gamepadMeleeKey, "RS");
+    gamepadZoomKey       = gun::gamepad::normalizeBinding(gamepadZoomKey, "RS");
+    gamepadUnloadKey     = gun::gamepad::normalizeBinding(gamepadUnloadKey, "Back+X");
+    gamepadInteractKey   = gun::gamepad::normalizeBinding(gamepadInteractKey, "Back+Y");
+    gamepadCrawlKey      = gun::gamepad::normalizeBinding(gamepadCrawlKey, "DPadDown");
+    gamepadRefitKey      = gun::gamepad::normalizeBinding(gamepadRefitKey, "DPadRight");
+
     gunLodRenderDistance            = std::max(0, gunLodRenderDistance);
     bulletHoleParticleLife          = std::max(0, bulletHoleParticleLife);
     bulletHoleParticleFadeThreshold = clampFinite(bulletHoleParticleFadeThreshold, 0.0, 1.0, 0.98);
@@ -182,6 +196,18 @@ nlohmann::json toJson(ClientConfig const& c) {
         {"interact_key", cfg.interactKey},
         {"crawl_key", cfg.crawlKey},
         {"refit_key", cfg.refitKey},
+        {"gamepad_shoot_key", cfg.gamepadShootKey},
+        {"gamepad_aim_key", cfg.gamepadAimKey},
+        {"gamepad_open_config_key", cfg.gamepadOpenConfigKey},
+        {"gamepad_reload_key", cfg.gamepadReloadKey},
+        {"gamepad_inspect_key", cfg.gamepadInspectKey},
+        {"gamepad_fire_select_key", cfg.gamepadFireSelectKey},
+        {"gamepad_melee_key", cfg.gamepadMeleeKey},
+        {"gamepad_zoom_key", cfg.gamepadZoomKey},
+        {"gamepad_unload_key", cfg.gamepadUnloadKey},
+        {"gamepad_interact_key", cfg.gamepadInteractKey},
+        {"gamepad_crawl_key", cfg.gamepadCrawlKey},
+        {"gamepad_refit_key", cfg.gamepadRefitKey},
         {"enable_laser_fadeout", cfg.enableLaserFadeOut},
         {"render_muzzle_smoke", cfg.renderMuzzleSmoke},
         {"disable_third_person_offhand_and_hotbar_gun_render", cfg.disableThirdPersonOffhandAndHotbarGunRender},
@@ -244,6 +270,18 @@ ClientConfig clientConfigFromJson(nlohmann::json const& j) {
     readString(j, "interact_key", cfg.interactKey);
     readString(j, "crawl_key", cfg.crawlKey);
     readString(j, "refit_key", cfg.refitKey);
+    readString(j, "gamepad_shoot_key", cfg.gamepadShootKey);
+    readString(j, "gamepad_aim_key", cfg.gamepadAimKey);
+    readString(j, "gamepad_open_config_key", cfg.gamepadOpenConfigKey);
+    readString(j, "gamepad_reload_key", cfg.gamepadReloadKey);
+    readString(j, "gamepad_inspect_key", cfg.gamepadInspectKey);
+    readString(j, "gamepad_fire_select_key", cfg.gamepadFireSelectKey);
+    readString(j, "gamepad_melee_key", cfg.gamepadMeleeKey);
+    readString(j, "gamepad_zoom_key", cfg.gamepadZoomKey);
+    readString(j, "gamepad_unload_key", cfg.gamepadUnloadKey);
+    readString(j, "gamepad_interact_key", cfg.gamepadInteractKey);
+    readString(j, "gamepad_crawl_key", cfg.gamepadCrawlKey);
+    readString(j, "gamepad_refit_key", cfg.gamepadRefitKey);
 
     readBool(j, "enable_laser_fadeout", cfg.enableLaserFadeOut);
     readBool(j, "render_muzzle_smoke", cfg.renderMuzzleSmoke);

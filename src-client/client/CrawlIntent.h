@@ -7,10 +7,12 @@ void enable();
 void disable();
 bool active();
 bool isOverrideActive();
+bool allowsWithoutGun();
 void clear();
 void onFocusLost();
 void refresh();
 void key(bool down,bool eligible,gun::crawltrial::diagnostics::Gates gates);
+void gamepadKey(bool down, bool eligible);
 void request(bool isCrawl); // public API, like LocalPlayerCrawl.crawl
 void tick(Level&,uint64_t completed);
 } // namespace tacz::client::crawlintent

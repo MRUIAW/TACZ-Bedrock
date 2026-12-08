@@ -7,10 +7,13 @@
 #include "ll/api/io/Logger.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/game/IClientInstance.h"
+#include "mc/client/gui/screens/GamepadCursorData.h"
 #include "mc/client/gui/screens/SceneFactory.h"
+#include "mc/client/gui/screens/ScreenView.h"
 #include "mc/client/gui/screens/UIScene.h"
 #include "mc/client/gui/screens/interfaces/ISceneStack.h"
 
+#include "client/gameplay/ClientGamepad.h"
 #include "mod/TaczMod.h"
 
 class FrameRenderObject;
@@ -97,6 +100,19 @@ LL_TYPE_INSTANCE_HOOK(
         owned = activeScene.get() == reinterpret_cast<AbstractScene*>(this);
     }
     origin(isRevisiting, owned ? false : doScreenTransitions);
+    if (owned && mScreenView.get()) {
+        auto& view = *mScreenView.get();
+        auto& gc   = view.mGamepadCursorData.get();
+        if (gamepad::isGamepadMode()) {
+            gc.mEnabled      = true;
+            gc.mTempDisabled = false;
+            if (!(gc.mSensitivity > 0.f)) gc.mSensitivity = 1.f;
+            view.mGamepadCursorFocusModeEnabled = false;
+            view.mGamepadCursorMagnetEnabled    = false;
+        } else {
+            gc.mEnabled = false;
+        }
+    }
 }
 
 } // namespace
@@ -129,7 +145,7 @@ void enable() {
     hookRender   = code == 0;
 
     hooksReady = hookBehind && hookExit && hookEntrance && hookRender;
-    logger().info(
+    logger().debug(
         "[modal] hooks renderGameBehind={} code={} onScreenExit={} code={} onScreenEntrance={} code={} render={} code={}",
         hookBehind,
         hookCodes[0],
