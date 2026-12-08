@@ -11,6 +11,38 @@ without a pre-release tag is the stable release. Upstream TaCZ hotfixes are
 folded into the matching version line. Earlier `0.4.x` entries below predate
 this scheme and are kept for history.
 
+## [1.2.0-beta.3] - 2026-12-08
+
+Third public test build on Bedrock 1.26.60 / LeviLamina 26.60.14. Adds native gamepad/controller support with full rebinding and UI cursor integration, upgrades to LeviLamina 26.60.14 with live creative inventory updates on `/tacz reload`, adds glTF 2.0 gun animation support, aligns `AttachmentCacheProperty` and all 17 built-in modifiers with Java 1.2.0, and fixes thermal scope flickering, third-party gun pack compatibility, and log spam.
+
+### Added
+
+- **Native Gamepad / Controller Support**:
+  - Integrated directly with Bedrock's native controller input pipeline (`InputHandler::tick`, `GamePadMapper::tick`, `IGameController::getNextEvent`) with automatic raw button calibration via `GamePadRemappingLayout::getKeySpriteLocation` and seamless mouse/keyboard ↔ gamepad mode switching.
+  - Added full gamepad keybinding customization across all actions (including Shoot/Aim and chord bindings) in the dual-column Settings UI with independent Keyboard and Gamepad conflict checking and Bedrock native gamepad button sprites.
+  - Enabled native Bedrock gamepad cursor navigation and interaction across all 4 custom modal UIs (Settings, Refit, Gun Smith Table, Ammo Storage).
+- **glTF 2.0 Gun Animation Loader**:
+  - Added `.gltf` animation loading fallback when `.animation.json` is absent, matching Java TaCZ 1.2.0 `Animations.createControllerFromGltf` initial-value inversion and `SLERP`/`STEP` interpolation (resolving Suffuse GunSmoke Pack `.gltf` guns).
+- **Live Creative Inventory Reload**:
+  - Upgraded to LeviLamina `26.60.14` (`>=26.60.14 <26.61.0`) and implemented live creative inventory insertion/pruning on `/tacz reload` for both server and client without requiring a world restart.
+
+### Changed
+
+- **Public API Parity (`AttachmentCacheProperty` & Modifiers)**:
+  - Aligned `AttachmentCacheProperty`, `GunData`, and all 17 built-in attachment modifiers with Java TaCZ 1.2.0 (`Issue #5`).
+- **Console Log Cleanup**:
+  - Demoted verbose per-second render/animation/camera/crawl telemetry, startup hook diagnostics, and missing optional asset notices to `DEBUG`, matching Java TaCZ's clean `INFO` console output.
+
+### Fixed
+
+- **Thermal Scope Entity Highlight Flickering**:
+  - Fixed a cross-thread race where `bgfx::Context::frame()` cleared captured thermal entity batches concurrently with world rendering; moved `clearThermalCapture()` onto `LevelRenderer::renderLevel` on the world-render thread.
+- **Held-Gun Drop (`Q`) Animation**:
+  - Fixed dropping a held gun from the active hotbar slot playing a lingering `put_away` animation and sound before disappearing (while preserving `put_away` when swapping hands).
+- **Third-Party Gun Pack Compatibility**:
+  - Coerced `nil` track-line indices to `0` in `AnimationStateMachine` to match LuaJ `CoerceLuaToJava` (fixing Pixel-Gun `2sg_state_machine`).
+  - Fixed first-person muzzle flash/smoke particle emission (`variable.muzzle_particle_count` injection for Renew-style particle packs).
+
 ## [1.2.0-beta.2] - 2026-12-07
 
 Second public test build on Bedrock 1.26.60 / LeviLamina 26.60.12. Introduces the public C++ API & SDK (`tacz::api`) aligned with Java TaCZ 1.2.0, integrates Playback replay compatibility, and fixes several multiplayer, rendering, sound, and UI issues.

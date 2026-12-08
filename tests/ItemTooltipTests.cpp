@@ -136,7 +136,7 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
         CHECK(readLangKeys(rpTextsDir / (code.get<std::string>() + ".lang")) == enRpKeys);
     }
 }
-TEST_CASE("Release manifests agree on 1.2.0-beta.2 and category identity stays language neutral") {
+TEST_CASE("Release manifests agree on 1.2.0-beta.3 and category identity stays language neutral") {
     auto root=std::filesystem::path(TACZ_PROJECT_DIR);
     // lip.toml is a flat line-oriented file here; a full TOML parser is not a test dependency.
     std::ifstream lipFile(root/"lip.toml");
@@ -150,7 +150,7 @@ TEST_CASE("Release manifests agree on 1.2.0-beta.2 and category identity stays l
         }
         return false;
     };
-    REQUIRE(hasLine("version = \"1.2.0-beta.2\""));
+    REQUIRE(hasLine("version = \"1.2.0-beta.3\""));
     REQUIRE(hasLine("\"github.com/LiteLDev/LeviLamina\" = \">=26.60.14 <26.61.0\""));
     REQUIRE(hasLine("\"github.com/MRUIAW/UtilityRenderDistanceExpansion\" = \">=1.1.0 <2.0.0\""));
     // mcmod archives install to mods/<manifest.json name>/; the mod name is "tacz".
@@ -168,7 +168,7 @@ TEST_CASE("Release manifests agree on 1.2.0-beta.2 and category identity stays l
     }
     // The single source of truth in xmake.lua must match lip.toml.
     std::ifstream xmakeFile(root/"xmake.lua"); std::string xmake((std::istreambuf_iterator<char>(xmakeFile)),std::istreambuf_iterator<char>());
-    CHECK(xmake.find("local tacz_version = \"1.2.0-beta.2\"")!=std::string::npos);
+    CHECK(xmake.find("local tacz_version = \"1.2.0-beta.3\"")!=std::string::npos);
     CHECK_FALSE(std::filesystem::exists(root/"tooth.json"));
     auto tag=pack::itemUserData(ak,&registry().gun(ak.id)->data);
     CHECK_FALSE(tag.contains("display")); CHECK_FALSE(tag.contains("TaczAutoName"));
