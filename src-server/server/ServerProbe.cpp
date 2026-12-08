@@ -498,7 +498,7 @@ void registerCommands(CommandRegistry const* target, bool force) {
                 std::chrono::steady_clock::now() - start
             ).count()) / 1000.0;
             auto packs = TaczMod::getInstance().gunPacksSnapshot();
-            logger().info(
+            logger().debug(
                 "[TACZ] Reloaded gun packs in {:.3f} ms ({} packs, {} guns, {} ammo, {} attachments)",
                 elapsedMs,
                 packs->packs().size(),

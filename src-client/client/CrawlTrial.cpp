@@ -37,7 +37,7 @@ auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 void log(char const* event,std::string const& fields,t::Scope const& scope,bool final=false) {
     auto ms=now();
     if (!(final ? observations.budget.finish() : observations.budget.take(ms))) return;
-    logger().info("[crawl-trial] event={} revision={} trySequence={} clientTick={} world={} runtime={} dim={} subId={} localMonotonicMs={} {}",
+    logger().debug("[crawl-trial] event={} revision={} trySequence={} clientTick={} world={} runtime={} dim={} subId={} localMonotonicMs={} {}",
         event,trial.revision,trial.requestSequence,value(observations.tick),scope.world,scope.runtime,scope.dim,scope.subId,ms,fields);
 }
 void summary(char const* reason) {

@@ -52,7 +52,7 @@ thread_local LocalPlayer const* programmaticPlayer = nullptr;
 ll::io::Logger& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 void finishBurst(char const* reason) {
     if (!burstShots) return;
-    logger().info("[recoil-burst] world={} shots={} lookSum=({:.6f},{:.6f}) nativeTurnSum=({:.6f},{:.6f}) observedActorSum=({:.6f},{:.6f}) reason={} (observed includes mouse/clamp/corrections; turn is submitted)",
+    logger().debug("[recoil-burst] world={} shots={} lookSum=({:.6f},{:.6f}) nativeTurnSum=({:.6f},{:.6f}) observedActorSum=({:.6f},{:.6f}) reason={} (observed includes mouse/clamp/corrections; turn is submitted)",
         ownerWorld, burstShots, burstLook.pitch, burstLook.yaw, burstTurn.pitch, burstTurn.yaw, burstObserved.pitch, burstObserved.yaw, reason);
     burstShots = 0; burstLook = {}; burstTurn = {}; burstObserved = {}; lastObserved.reset();
 }
@@ -112,7 +112,7 @@ void shot(pack::GunRecoil const& data, pack::ResourceId const& gun, int64_t trig
     if (nowMs()-lastShotMs > 750) finishBurst("gap");
     lastShotMs = nowMs();
     ++burstShots;
-    if (shots <= 8) logger().info(
+    if (shots <= 8) logger().debug(
         "[recoil-shot] world={} shot={} gun={} triggerTs={} burstRound={} aim={:.3f} ironZoom={:.3f} modifier={:.5f} pitchEndMs={:.1f} yawEndMs={:.1f} pitch30={:.5f} yaw30={:.5f} replacedActive={}",
         world, shots, gun.toString(), triggerTimestamp, burstRound, aiming.progress, aiming.ironZoom, modifier,
         pitch.spline ? pitch.spline->endMs() : 0, yaw.spline ? yaw.spline->endMs() : 0,
@@ -169,7 +169,7 @@ void update(IClientInstance& client, LocalPlayer& player) {
     auto const& after = player.getRotation();
     // Native camera look is copied to actor rotation NEXT frame (confirmed by 0.3.14
     // traces). An unchanged immediate actor is not evidence that the turn failed.
-    if (++steps <= 12) logger().info(
+    if (++steps <= 12) logger().debug(
         "[recoil-look] world={} shot={} frameStep={} requested=({:.6f},{:.6f}) before=({:.6f},{:.6f}) after=({:.6f},{:.6f}) previousObserved=({:.6f},{:.6f}) mdvBypassed=true native-turn=true (degrees; other input/corrections may also change rotation)",
         world, shots, steps, delta.pitch, delta.yaw, pitchBefore, yawBefore, after.x, after.z,
         lastObserved ? lastObserved->x : pitchBefore, lastObserved ? lastObserved->y : yawBefore);
@@ -182,13 +182,13 @@ void enable() {
     warned.clear();
     lostHooked = RecoilFocusLost::hook() == 0;
     gainedHooked = RecoilFocusGained::hook() == 0;
-    logger().info("[recoil] native look-turn adapter enabled; focus hooks={}/{}; natural cubic +30ms, replacement overlap, MDV bypass", lostHooked, gainedHooked);
+    logger().debug("[recoil] native look-turn adapter enabled; focus hooks={}/{}; natural cubic +30ms, replacement overlap, MDV bypass", lostHooked, gainedHooked);
 }
 void disable() {
     if (lostHooked) RecoilFocusLost::unhook();
     if (gainedHooked) RecoilFocusGained::unhook();
     lostHooked = gainedHooked = false;
     clear();
-    logger().info("[recoil] disabled: lastWorld={} shots={} appliedFrames={}", statsWorld, shots, steps);
+    logger().debug("[recoil] disabled: lastWorld={} shots={} appliedFrames={}", statsWorld, shots, steps);
 }
 } // namespace tacz::client::recoil

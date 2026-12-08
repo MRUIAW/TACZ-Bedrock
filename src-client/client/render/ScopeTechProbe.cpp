@@ -201,7 +201,7 @@ void logMaterialDescriptor(char const* label, mce::MaterialPtr const& mat) {
     auto const* info = mat.mRenderMaterialInfoPtr.get();
     auto*       rm   = info ? info->mPtr.get() : nullptr;
     if (!rm) {
-        logger().info("[probe-A] material={} resolved=0", label);
+        logger().debug("[probe-A] material={} resolved=0", label);
         return;
     }
     auto const& ds   = rm->depthStencilStateDescription.get();
@@ -209,7 +209,7 @@ void logMaterialDescriptor(char const* label, mce::MaterialPtr const& mat) {
     auto const& ff   = ds.frontFace.get();
     auto const& bf   = ds.backFace.get();
     auto const  mtyp = rm->getMaterialType();
-    logger().info(
+    logger().debug(
         "[probe-A] mat={} full=\"{}\" stateMask=0x{:04x} matType={} blend(en={},src={},dst={},mask=0x{:x}) "
         "depth(test={},func={},wMask={}) stencil(test={},rMask=0x{:x},wMask=0x{:x},ref={},orig={},ovw={}) "
         "front(fn={},dpFail={},pass={},fail={}) back(fn={},dpFail={},pass={},fail={})",
@@ -254,7 +254,7 @@ void dumpVanillaStencilMaterials() {
         if (auto mat = resolveGroupMaterial(name)) {
             logMaterialDescriptor(name, *mat);
         } else {
-            logger().info("[probe-A] mat={} groupLookup=missing", name);
+            logger().debug("[probe-A] mat={} groupLookup=missing", name);
         }
     }
     if (auto client = ll::service::getClientInstance()) {
@@ -404,7 +404,7 @@ bool ensureProbeStencilState(BaseActorRenderContext& context, int lighting) {
         uint8_t const writeRef  = sbDs.stencilRef;
         auto const    overlayFn = soDs.frontFace.get().stencilFunc;
         auto const    depthNone = sfDs.depthWriteMask;
-        logger().info(
+        logger().debug(
             "[probe-A] 3-zone vanilla shadow_back writeRef={} writeMask=0x{:x} overlayFn={} overlayRef={} overlayMask=0x{:x}",
             static_cast<unsigned>(writeRef),
             sbDs.stencilWriteMask,
@@ -557,10 +557,10 @@ bool ensureProbeStencilState(BaseActorRenderContext& context, int lighting) {
 void logD3D12Resource(char const* tag, void* res) {
     auto const info = queryD3D12ResourceDesc(res);
     if (!info.valid) {
-        logger().info("[probe-B2] {} = null", tag);
+        logger().debug("[probe-B2] {} = null", tag);
         return;
     }
-    logger().info(
+    logger().debug(
         "[probe-B2] {} = ptr={} {}x{} fmt={} samples={} flags=0x{:x}",
         tag,
         fmt::ptr(res),
@@ -585,7 +585,7 @@ void inspectBgfxFrame(
     int const   lighting    = currentLightingMode.load(std::memory_order_relaxed);
     bool const  arke        = currentArkeActive.load(std::memory_order_relaxed);
     bool const  ads         = currentAdsActive.load(std::memory_order_relaxed);
-    logger().info(
+    logger().debug(
         "[probe-B2] frame={} lighting={} arke={} ads={} manual={} res={}x{} threads={} bbIdx={} "
         "scBefore(valid={},idx={},fmt={},bufs={},{}x{}) renderItems={} blitItems={} viewStats={} dev={} sc={}",
         frame->m_frameNum,
@@ -610,7 +610,7 @@ void inspectBgfxFrame(
         renderer.m_swapChain != nullptr
     );
     auto const& bbArr = renderer.m_backBufferColor;
-    logger().info(
+    logger().debug(
         "[probe-B2] backBuffers=[{}, {}, {}]",
         fmt::ptr(bbArr[0]),
         fmt::ptr(bbArr[1]),
@@ -722,7 +722,7 @@ void inspectBgfxFrame(
                 }
             }
         }
-        logger().info(
+        logger().debug(
             "[probe-B2] ord={:03d} vid={:3d} draws={} rect=({},{},{}x{}) fbh={} win={} mode={} "
             "proj={}({:.3f},{:.3f},{:.5f},{:.5f},{:.1f}) rts=[{}]",
             order,
@@ -792,7 +792,7 @@ LL_TYPE_INSTANCE_HOOK(
     if (dumped && _render) {
         auto const scAfter         = querySwapChainInfo(this->m_swapChain);
         bool const presentInSubmit = scBefore.valid && scAfter.valid && (scBefore.curIndex != scAfter.curIndex);
-        logger().info(
+        logger().debug(
             "[probe-B2] post-submit frame={} bbIdxAfter={} scIdxBefore={} scIdxAfter={} presentInSubmit={}",
             _render->m_frameNum,
             this->m_backBufferColorIdx,
@@ -900,7 +900,7 @@ LL_TYPE_INSTANCE_HOOK(
                 auto const t      = readMeshStats(this->mSkinnedMeshTris.get());
                 pbr::ClientPbrTextureDataPod texPod{};
                 std::memcpy(&texPod, &textureData, sizeof(texPod));
-                logger().info(
+                logger().debug(
                     "[probe-C] actor={} subLayer={} useBones={} bones={} parts={} totalVerts={} vtxCount={} "
                     "quads(valid={},vtx={},pos={},boneIds={},raw={},stride={},mask=0x{:04x},split={}) "
                     "tris(valid={},vtx={},pos={},boneIds={},raw={},stride={},mask=0x{:04x},split={}) hasColorTex={}",
@@ -1067,11 +1067,23 @@ void registerClientCommands(CommandRegistry* registry) {
         scopelens::setThermalDebugBox(next);
         output.success(std::string("[TACZ] ScopeLens thermal calibration box -> ") + (next ? "ON" : "OFF"));
     });
+    command.overload().text("lens").text("thermaldepth").execute([](CommandOrigin const&, CommandOutput& output) {
+        bool const next = !scopelens::getThermalDepthTest();
+        scopelens::setThermalDepthTest(next);
+        logger().info("[thermal-diag] thermaldepth -> {}", next ? "ON" : "OFF");
+        output.success(std::string("[TACZ] ScopeLens thermal world-depth occlusion -> ") + (next ? "ON" : "OFF"));
+    });
+    command.overload().text("lens").text("thermaldiag").execute([](CommandOrigin const&, CommandOutput& output) {
+        scopelens::requestDepthProbe();
+        auto const summary = scopelens::thermalDiagSummary();
+        logger().info("[thermal-diag] {}", summary);
+        output.success("[TACZ] Thermal diag: " + summary + " (logged + probe-D/readback armed)");
+    });
     command.overload().text("depth").execute([](CommandOrigin const&, CommandOutput& output) {
         scopelens::requestDepthProbe();
         output.success("[TACZ] Probe D (D3D12 depth ClearDSV/Barrier telemetry) armed for next frame");
     });
-    logger().info("[taczprobe] Registered /taczprobe client command");
+    logger().debug("[taczprobe] Registered /taczprobe client command");
 }
 
 } // namespace
@@ -1090,7 +1102,7 @@ void enable() {
     if (!bgfxSubmitHooked) bgfxSubmitHooked = BgfxD3D12SubmitProbeHook::hook() == 0;
     if (!actorRenderHooked) actorRenderHooked = ActorRenderProbeHook::hook() == 0;
     if (!skinnedDrawHooked) skinnedDrawHooked = SkinnedMeshDrawProbeHook::hook() == 0;
-    logger().info(
+    logger().debug(
         "[probe] enabled bgfxSubmitHook={} actorRenderHook={} skinnedDrawHook={}",
         bgfxSubmitHooked,
         actorRenderHooked,
@@ -1275,7 +1287,7 @@ void drawFirstPersonStencilTest(BaseActorRenderContext& context, int lighting) {
     sc.dirty = prevD;
 
     if (stencilTestLoggedLighting.exchange(lighting, std::memory_order_acq_rel) != lighting) {
-        logger().info(
+        logger().debug(
             "[probe-A] live-test drew camera-locked z=-0.12 lighting={} parent={} "
             "(R=yellow control, L=small tinted shadow_overlay -> vanilla shadow_back writes DSV stencil, "
             "M=small cyan -> gun shader reads shadow_back stencil!)",

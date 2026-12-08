@@ -78,13 +78,13 @@ LL_TYPE_INSTANCE_HOOK(AmmoSyncSend,ll::memory::HookPriority::Normal,ServerPlayer
         if (packet.getId()==MinecraftPacketIds::InventorySlot) {
             auto const& p=static_cast<InventorySlotPacket const&>(packet);
             if (p.mInventoryId==ContainerID::Inventory && debug::ammoPacketSamples.take())
-                logger().info("[ammo-sync] server path=sendNetworkPacket/InventorySlotPacket reason={} slot={} sent={}",syncReason,p.mSlot,p.mItem->mStackSize);
+                logger().debug("[ammo-sync] server path=sendNetworkPacket/InventorySlotPacket reason={} slot={} sent={}",syncReason,p.mSlot,p.mItem->mStackSize);
         } else if (packet.getId()==MinecraftPacketIds::InventoryContent) {
             auto const& p=static_cast<InventoryContentPacket const&>(packet);
             if (p.mInventoryId==ContainerID::Inventory) for (size_t slot=0;slot<p.mSlots->size();++slot)
-                if (debug::ammoPacketSamples.take()) logger().info("[ammo-sync] server path=sendNetworkPacket/InventoryContentPacket reason={} slot={} sent={}",syncReason,slot,p.mSlots.get()[slot].mStackSize);
+                if (debug::ammoPacketSamples.take()) logger().debug("[ammo-sync] server path=sendNetworkPacket/InventoryContentPacket reason={} slot={} sent={}",syncReason,slot,p.mSlots.get()[slot].mStackSize);
         } else if (packet.getId()==MinecraftPacketIds::InventoryTransaction && debug::ammoPacketSamples.take()) {
-            logger().info("[ammo-sync] server path=sendNetworkPacket/InventoryTransactionPacket reason={}",syncReason);
+            logger().debug("[ammo-sync] server path=sendNetworkPacket/InventoryTransactionPacket reason={}",syncReason);
         }
     }
     origin(packet);
@@ -112,7 +112,7 @@ LL_TYPE_INSTANCE_HOOK(AmmoSyncAction,ll::memory::HookPriority::Normal,InventoryT
     origin(action,forceBalanced);
     if (trace) {
         auto groupsAfter=pendingGroups(*this);
-        logger().info("[ammo-sync] {} path=InventoryTransactionManager::addAction reason={} gun={} slot={} before={} after={} forceBalanced={} pendingBefore={} pendingAfter={} unbalancedBefore={} unbalancedAfter={} gunGroupsBefore={} gunGroupsAfter={} ammoGroupsAfter={}",
+        logger().debug("[ammo-sync] {} path=InventoryTransactionManager::addAction reason={} gun={} slot={} before={} after={} forceBalanced={} pendingBefore={} pendingAfter={} unbalancedBefore={} unbalancedAfter={} gunGroupsBefore={} gunGroupsAfter={} ammoGroupsAfter={}",
             server ? "server" : "client",syncReason,gun,slot,before,after,forceBalanced,pendingBefore,bool(mCurrentTransaction),
             groupsBefore.nonzero,groupsAfter.nonzero,groupsBefore.gun,groupsAfter.gun,groupsAfter.ammo);
     }
@@ -128,7 +128,7 @@ LL_TYPE_INSTANCE_HOOK(AmmoSyncSlotChanged,ll::memory::HookPriority::Normal,Serve
         && (relevant(oldItem) || relevant(newItem)) && debug::ammoServerSamples.take();
     int before=trace ? int(oldItem.mCount) : 0,after=trace ? int(newItem.mCount) : 0;
     origin(menu,container,slot,oldItem,newItem,result);
-    if (trace) logger().info("[ammo-sync] server path=slotChanged reason={} container={} slot={} before={} after={} ownMenuSuppressed={}",
+    if (trace) logger().debug("[ammo-sync] server path=slotChanged reason={} container={} slot={} before={} after={} ownMenuSuppressed={}",
         syncReason,int(menu.getContainerId()),slot,before,after,&menu==static_cast<IContainerManager*>(&mInventoryMenu.get()));
 }
 static_assert(std::is_same_v<decltype(&Player::take),bool (Player::*)(Actor&,int,int)>);
@@ -148,7 +148,7 @@ LL_TYPE_INSTANCE_HOOK(AmmoSyncPickup,ll::memory::HookPriority::Normal,Player,&Pl
         auto menu=inventoryMenu(*this);
         for (int slot=0;slot<int(counts.size());++slot)
             if (counts[slot]!=inventory.getItem(slot).mCount && readAmmoId(inventory.getItem(slot))==id && debug::ammoPickupSamples.take())
-                logger().info("[ammo-sync] server path=Player::take/native reason=pickup ammo={} slot={} before={} after={} totalBefore={} totalAfter={} baselineAfter={} nativeResult={}",
+                logger().debug("[ammo-sync] server path=Player::take/native reason=pickup ammo={} slot={} before={} after={} totalBefore={} totalAfter={} baselineAfter={} nativeResult={}",
                     id->toString(),slot,counts[slot],int(inventory.getItem(slot).mCount),before,after,menu ? baselineCount(*menu,slot) : -1,result);
     }
     return result;
@@ -166,7 +166,7 @@ LL_TYPE_INSTANCE_HOOK(AmmoSyncRanged,ll::memory::HookPriority::Normal,RangedWeap
     Reason reason("vanilla-ranged");
     origin(item,player,duration);
     for (int slot=0;slot<int(counts.size());++slot) if (counts[slot]!=inv.getItem(slot).mCount && debug::ammoServerSamples.take())
-        logger().info("[ammo-sync] server path=RangedWeaponItem::releaseUsing/native slot={} before={} after={} baselineAfter={}",
+        logger().debug("[ammo-sync] server path=RangedWeaponItem::releaseUsing/native slot={} before={} after={} baselineAfter={}",
             slot,counts[slot],int(inv.getItem(slot).mCount),menu ? baselineCount(*menu,slot) : -1);
 }
 #ifdef TACZ_CLIENT
@@ -189,7 +189,7 @@ LL_TYPE_INSTANCE_HOOK(AmmoSyncReceive,ll::memory::HookPriority::Normal,LegacyCli
         int after=-1;
         if (auto player=client.getLocalPlayer(); player && slot<uint(player->getInventory().getContainerSize()))
             after=player->getInventory().getItem(slot).mCount;
-        logger().info("[ammo-sync] client path=InventorySlotPacket/handle slot={} before={} received={} after={}",
+        logger().debug("[ammo-sync] client path=InventorySlotPacket/handle slot={} before={} received={} after={}",
             slot,before,packet.mItem->mStackSize,after);
     }
 }
@@ -209,7 +209,7 @@ LL_TYPE_INSTANCE_HOOK(AmmoSyncReceiveContent,ll::memory::HookPriority::Normal,Le
     origin(source,packet);
     auto player=client.getLocalPlayer();
     for (size_t slot=0;slot<packet.mSlots->size() && slot<before.size();++slot) if (debug::ammoClientSamples.take())
-        logger().info("[ammo-sync] client path=InventoryContentPacket/handle slot={} before={} received={} after={}",slot,before[slot],packet.mSlots.get()[slot].mStackSize,
+        logger().debug("[ammo-sync] client path=InventoryContentPacket/handle slot={} before={} received={} after={}",slot,before[slot],packet.mSlots.get()[slot].mStackSize,
             player && slot<size_t(player->getInventory().getContainerSize()) ? int(player->getInventory().getItem(int(slot)).mCount) : -1);
 }
 using ReceiveTransaction=void (LegacyClientNetworkHandler::*)(NetworkIdentifier const&,std::shared_ptr<InventoryTransactionPacket>);
@@ -226,11 +226,11 @@ LL_TYPE_INSTANCE_HOOK(AmmoSyncReceiveTransaction,ll::memory::HookPriority::Norma
         before.push_back(player->getInventory().getItem(slot).mCount);
     origin(source,std::move(packet));
     auto player=client.getLocalPlayer();
-    if (debug::ammoClientSamples.take()) logger().info("[ammo-sync] client path=InventoryTransactionPacket/handle received=true");
+    if (debug::ammoClientSamples.take()) logger().debug("[ammo-sync] client path=InventoryTransactionPacket/handle received=true");
     if (player) for (int slot=0;slot<int(before.size()) && slot<player->getInventory().getContainerSize();++slot) {
         int after=player->getInventory().getItem(slot).mCount;
         if (before[slot]!=after && debug::ammoClientSamples.take())
-            logger().info("[ammo-sync] client path=InventoryTransactionPacket/applied slot={} before={} after={}",slot,before[slot],after);
+            logger().debug("[ammo-sync] client path=InventoryTransactionPacket/applied slot={} before={} after={}",slot,before[slot],after);
     }
 }
 bool contentHook=false,transactionHook=false;
@@ -239,7 +239,7 @@ bool slotHook=false,pickupHook=false,rangedHook=false,actionHook=false;
 debug::recoilsync::SendOwners sendOwners;
 bool retainSend(bool ammo,bool value) {
     auto result=sendOwners.set(ammo,value,[] { return AmmoSyncSend::hook()==0; },[] { AmmoSyncSend::unhook(); });
-    if (!ammo) logger().info("[recoil-sync-hook] ammo={} recoil={} references={} installed={} operationOk={} revision={}",
+    if (!ammo) logger().debug("[recoil-sync-hook] ammo={} recoil={} references={} installed={} operationOk={} revision={}",
         sendOwners.ammo,sendOwners.recoil,sendOwners.references(),sendOwners.installed,result,debug::recoilsync::revision.load());
     return result;
 }
@@ -259,14 +259,14 @@ void recordSentInventorySlot(Player& player,int slot,int before,char const* reas
     int last=baselineCount(*menu,slot);
     if (slot<0 || size_t(slot)>=slots.size()) {
         if (debug::ammoSync && debug::ammoServerSamples.take())
-            logger().info("[ammo-sync] server path=explicit-InventorySlotPacket reason={} slot={} baseline=not-initialized",reason,slot);
+            logger().debug("[ammo-sync] server path=explicit-InventorySlotPacket reason={} slot={} baseline=not-initialized",reason,slot);
         return;
     }
     auto const& current=player.getInventory().getItem(slot);
     model::commitSentInventorySlot(slots,slot,current);
     auto& samples=std::string_view(reason)=="gun-nbt" ? debug::ammoGunSamples : debug::ammoServerSamples;
     if (debug::ammoSync && samples.take())
-        logger().info("[ammo-sync] server path=explicit-InventorySlotPacket+baseline reason={} slot={} before={} after={} baselineBefore={} baselineAfter={}",
+        logger().debug("[ammo-sync] server path=explicit-InventorySlotPacket+baseline reason={} slot={} before={} after={} baselineBefore={} baselineAfter={}",
             reason,slot,before,int(current.mCount),last,baselineCount(*menu,slot));
 }
 void enableInventorySyncDiagnostics() {
@@ -278,9 +278,9 @@ void enableInventorySyncDiagnostics() {
     receiveHook=AmmoSyncReceive::hook()==0;
     contentHook=AmmoSyncReceiveContent::hook()==0;
     transactionHook=AmmoSyncReceiveTransaction::hook()==0;
-    logger().info("[ammo-sync] client install slot={} content={} transaction={}",receiveHook,contentHook,transactionHook);
+    logger().debug("[ammo-sync] client install slot={} content={} transaction={}",receiveHook,contentHook,transactionHook);
 #endif
-    logger().info("[ammo-sync] install slotChanged={} pickup={} vanillaRanged={} packetSend={} action={} default=off cap=256/path",slotHook,pickupHook,rangedHook,sendOwners.installed,actionHook);
+    logger().debug("[ammo-sync] install slotChanged={} pickup={} vanillaRanged={} packetSend={} action={} default=off cap=256/path",slotHook,pickupHook,rangedHook,sendOwners.installed,actionHook);
 }
 bool setAmmoSyncDiagnostics(bool enabled) {
     if (!retainSend(true,enabled)) return false;

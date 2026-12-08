@@ -145,8 +145,8 @@ void enable() {
     crawlprobe::installed(receiving);
     dimensionHooked = AuthInputDimension::hook() == 0;
     teleportHooked = AuthInputTeleport::hook() == 0;
-    TaczMod::getInstance().getSelf().getLogger().info("[hit-input] receive/dimension hooks={}/{}", receiving, dimensionHooked);
-    TaczMod::getInstance().getSelf().getLogger().info("[hit-input] teleport hook={} ackTimeoutTicks={}", teleportHooked, gun::TeleportAckTimeoutTicks);
+    TaczMod::getInstance().getSelf().getLogger().debug("[hit-input] receive/dimension hooks={}/{}", receiving, dimensionHooked);
+    TaczMod::getInstance().getSelf().getLogger().debug("[hit-input] teleport hook={} ackTimeoutTicks={}", teleportHooked, gun::TeleportAckTimeoutTicks);
     auto& bus = ll::event::EventBus::getInstance();
     listeners[0] = bus.emplaceListener<ll::event::PlayerDisconnectEvent>([](auto& event) { crawlintent::erase(event.self(),true); erase(event.self()); });
     listeners[1] = bus.emplaceListener<ll::event::PlayerDieEvent>([](auto& event) { crawlintent::erase(event.self()); erase(event.self()); });

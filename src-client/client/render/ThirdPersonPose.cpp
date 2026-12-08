@@ -222,7 +222,7 @@ LL_TYPE_INSTANCE_HOOK(
     if (first) {
         auto const& right = appliedPose.rightArm;
         auto const& left = appliedPose.leftArm;
-        logger().info(
+        logger().debug(
             "[3p-pose] applied anim={} gun={} local={} right=({:.1f},{:.1f},{:.1f}) left=({:.1f},{:.1f},{:.1f}) "
             "body=({:.1f},{:.1f},{:.1f}) bones={}",
             animation, gun->gunId.toString(), local, right.x, right.y, right.z, left.x, left.y, left.z,
@@ -235,12 +235,12 @@ LL_TYPE_INSTANCE_HOOK(
 
 void enableThirdPersonPose() {
     if (!hooked) hooked = ThirdPersonPoseHook::hook() == 0;
-    logger().info("[3p-pose] ActorSkeletalAnimationPlayer::$applyToPose hook={}", hooked);
+    logger().debug("[3p-pose] ActorSkeletalAnimationPlayer::$applyToPose hook={}", hooked);
 }
 
 void disableThirdPersonPose() {
     if (hooked) hooked = !ThirdPersonPoseHook::unhook();
-    logger().info("[3p-pose] ActorSkeletalAnimationPlayer::$applyToPose hook={}", hooked);
+    logger().debug("[3p-pose] ActorSkeletalAnimationPlayer::$applyToPose hook={}", hooked);
 }
 
 } // namespace tacz::client::render

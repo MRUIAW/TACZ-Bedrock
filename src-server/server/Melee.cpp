@@ -82,7 +82,7 @@ void resolve(Level& level,Strike const& s,std::function<bool()> const& current) 
             return result.mType!=HitResultType::Tile;
         },targetTrace==gun::melee::TargetTrace::Target);
         if (targetTrace==gun::melee::TargetTrace::Target) {
-            TaczMod::getInstance().getSelf().getLogger().info(
+            TaczMod::getInstance().getSelf().getLogger().debug(
                 "[meleediag] target sequence={} tick={} player={} gun={} target={} type={} stage={} "
                 "L={:.3f} rangeAngle={:.3f} halfAngle={:.3f} r={:.3f} degrees={:.3f} "
                 "attackerEye=({:.3f},{:.3f},{:.3f}) targetEye=({:.3f},{:.3f},{:.3f}) pitch={:.3f} yaw={:.3f} "
@@ -97,7 +97,7 @@ void resolve(Level& level,Strike const& s,std::function<bool()> const& current) 
                 targetBox.min.x,targetBox.min.y,targetBox.min.z,targetBox.max.x,targetBox.max.y,targetBox.max.z,
                 evaluation.losCalled ? (evaluation.losResult ? "true" : "false") : "skipped");
         } else if (targetTrace==gun::melee::TargetTrace::Budget) {
-            TaczMod::getInstance().getSelf().getLogger().info(
+            TaczMod::getInstance().getSelf().getLogger().debug(
                 "[meleediag] target budget sequence={} tick={} player={} gun={} limit={}",
                 s.sequence,s.tick,s.attacker,s.scope.gunId,gun::melee::DiagnosticTargets);
         }
@@ -150,7 +150,7 @@ void resolve(Level& level,Strike const& s,std::function<bool()> const& current) 
         }
         (void)target;
     }
-    if (diagnostic && trace.summary()) TaczMod::getInstance().getSelf().getLogger().info(
+    if (diagnostic && trace.summary()) TaczMod::getInstance().getSelf().getLogger().debug(
         "[meleediag] resolve sequence={} tick={} player={} gun={} targets={} hit={} damaged={} overflow={} "
         "attackerPitchRaw_x={:.3f} attackerYawRaw_y={:.3f} attackerYawRaw_z={:.3f}",
         s.sequence,s.tick,s.attacker,s.scope.gunId,targets.size(),hits,damaged,overflow,rotation.x,rotation.y,rotation.z);

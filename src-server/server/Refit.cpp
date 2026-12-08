@@ -101,9 +101,9 @@ void handleRequest(Player& player, gun::refit::Request const& request) {
     // (ClientMessageLaserColor has none).
     if (verdict.status == Status::Success && request.kind != Kind::SetLaserColor) shooter::onRefitChanged(player);
     if (verdict.status == Status::Success)
-        logger().info("[refit] {} {} success gun={}", player.getRealName(), kindName(request.kind), request.gunId);
+        logger().debug("[refit] {} {} success gun={}", player.getRealName(), kindName(request.kind), request.gunId);
     else
-        logger().info("[refit] {} {} {} gun={} reason={}", player.getRealName(), kindName(request.kind),
+        logger().debug("[refit] {} {} {} gun={} reason={}", player.getRealName(), kindName(request.kind),
             statusName(verdict.status), request.gunId, verdict.reason);
     net::RefitResultPacket{gun::refit::Result{request.sequence, request.kind, verdict.status}}.sendTo(player);
 }
@@ -115,7 +115,7 @@ void handleRejected(Player& player, gun::refit::Rejected const& rejected) {
         std::lock_guard lock(mutex);
         if (!guards[player.getOrCreateUniqueID().rawID].accept(rejected.sequence)) return;
     }
-    logger().info("[refit] {} {} error reason=request not understood", player.getRealName(), kindName(rejected.kind));
+    logger().debug("[refit] {} {} error reason=request not understood", player.getRealName(), kindName(rejected.kind));
     net::RefitResultPacket{gun::refit::Result{rejected.sequence, rejected.kind, Status::Error}}.sendTo(player);
 }
 

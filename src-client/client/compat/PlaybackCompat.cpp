@@ -252,7 +252,7 @@ void enable() {
     }
     resetWorld();
     if (playback::sdk::available()) {
-        logger().info("[playback] Playback SDK connected (channels registered)");
+        logger().debug("[playback] Playback SDK connected (channels registered)");
     }
 }
 
@@ -371,7 +371,7 @@ void advanceFrameClock(float nativeFrameAlpha) {
     if (frame.inReplay && debug::debugMode.load(std::memory_order_acquire)
         && (!lastDiagnosticAt || now - *lastDiagnosticAt >= std::chrono::seconds(1))) {
         lastDiagnosticAt = now;
-        logger().info(
+        logger().debug(
             "[playback-diag] hasTickAlpha={} paused={} exporting={} tick={} stateTick={} blended={} alpha={:.9f} dtMs={:.3f} "
             "walkDist={:.4f} aimProgress={:.4f} moveInput={} thirdPersonAim={:.4f}",
             frame.hasTickAlpha, frame.paused, frame.exporting, frame.tick, frame.stateTick, frame.stateBlended,

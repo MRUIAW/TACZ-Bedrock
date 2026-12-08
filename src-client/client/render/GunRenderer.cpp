@@ -71,6 +71,7 @@
 #include "mc/client/renderer/actor/v2/RequestedDataDrivenRender.h"
 #include "mc/client/renderer/actor/ItemRenderer.h"
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
+#include "mc/client/renderer/game/LevelRenderer.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
 #include "mc/client/renderer/helpers/shaderpacking/BlockLightingFlags.h"
 #include "mc/deps/core/container/Blob.h"
@@ -585,6 +586,21 @@ struct ThermalCaptureState {
     std::atomic<uint64_t>                          cacheMisses{0};
     std::atomic<uint64_t>                          emptyPartMeshes{0};
     std::atomic<uint32_t>                          shadowCtxMask{0};
+    // Per-frame flicker diagnostics (reset in clearThermalCapture).
+    std::atomic<uint32_t>                          clearsSinceHand{0};
+    std::atomic<uint32_t>                          frameTryAddSeen{0};
+    std::atomic<uint32_t>                          frameTryAddRouted{0};
+    std::atomic<uint32_t>                          frameActHits{0};
+    std::atomic<uint32_t>                          frameSkinTotal{0};
+    std::atomic<uint32_t>                          frameSkinNoDraw{0};
+    std::atomic<uint32_t>                          frameSkinNonPersp{0};
+    std::atomic<uint32_t>                          frameSkinEmptyCache{0};
+    std::atomic<uint32_t>                          frameSkinCulled{0};
+    std::atomic<uint32_t>                          frameSkinCaptured{0};
+    std::atomic<size_t>                            tidActorHash{0};
+    std::atomic<size_t>                            tidSkinHash{0};
+    std::atomic<size_t>                            tidHandHash{0};
+    std::atomic<size_t>                            tidClearHash{0};
     bool                                           hasSampleDiag   = false;
     int                                            firstSourceKind = 0;
     size_t                                         firstPartCount  = 0;
@@ -604,10 +620,26 @@ struct ThermalCaptureState {
     glm::vec3                                      ndcMax{-1e9f};
 } thermalCapture;
 
-thread_local int         tlThermalActorDepth = 0;
+thread_local int         tlThermalActorDepth       = 0;
+thread_local int         tlThermalLevelRenderDepth = 0;
 thread_local std::string tlThermalActorType;
 
+inline size_t curThreadHash() {
+    return std::hash<std::thread::id>{}(std::this_thread::get_id());
+}
+
 void clearThermalCapture() {
+    thermalCapture.tidClearHash.store(curThreadHash(), std::memory_order_relaxed);
+    thermalCapture.clearsSinceHand.fetch_add(1, std::memory_order_relaxed);
+    thermalCapture.frameTryAddSeen.store(0, std::memory_order_relaxed);
+    thermalCapture.frameTryAddRouted.store(0, std::memory_order_relaxed);
+    thermalCapture.frameActHits.store(0, std::memory_order_relaxed);
+    thermalCapture.frameSkinTotal.store(0, std::memory_order_relaxed);
+    thermalCapture.frameSkinNoDraw.store(0, std::memory_order_relaxed);
+    thermalCapture.frameSkinNonPersp.store(0, std::memory_order_relaxed);
+    thermalCapture.frameSkinEmptyCache.store(0, std::memory_order_relaxed);
+    thermalCapture.frameSkinCulled.store(0, std::memory_order_relaxed);
+    thermalCapture.frameSkinCaptured.store(0, std::memory_order_relaxed);
     std::lock_guard lock(thermalCapture.mutex);
     thermalCapture.batches.clear();
     thermalCapture.totalVerts = 0;
@@ -720,16 +752,16 @@ void logRefitFrame(RefitFrame const& refit, pack::ResourceId const& gun) {
     auto& s = refitSmoothing;
     if (s.loggedOpen != refit.state.open) {
         s.loggedOpen = refit.state.open;
-        logger().info("[refit-view] {} gun={}", refit.state.open ? "opening" : "closing", gun.toString());
+        logger().debug("[refit-view] {} gun={}", refit.state.open ? "opening" : "closing", gun.toString());
     }
     if (refit.state.to != s.loggedTo) {
-        logger().info("[refit-view] view {} -> {} gun={}", s.loggedTo, refit.state.to, gun.toString());
+        logger().debug("[refit-view] view {} -> {} gun={}", s.loggedTo, refit.state.to, gun.toString());
         s.loggedTo = refit.state.to;
     }
     ++s.frames;
     auto now = std::chrono::steady_clock::now();
     if (now - s.summaryAt >= std::chrono::seconds(1)) {
-        logger().info("[refit-view] frames={} open={} rawOpening={:.3f} opening={:.3f} from={} to={} transition={:.3f} handsHidden=true gun={}",
+        logger().debug("[refit-view] frames={} open={} rawOpening={:.3f} opening={:.3f} from={} to={} transition={:.3f} handsHidden=true gun={}",
             s.frames, refit.state.open, refit.state.opening, refit.opening, refit.state.from, refit.state.to,
             refit.state.transition, gun.toString());
         s.summaryAt = now;
@@ -748,6 +780,7 @@ thread_local bool inNativeFirstPersonRender = false;
 thread_local std::optional<glm::mat4> nativeFirstPersonBase;
 thread_local std::optional<glm::mat4> nativeFirstPersonBaseInv;
 std::optional<uint64_t> firstPersonSmokeSerial;
+std::optional<uint64_t> firstPersonFlashSerial;
 std::optional<uint64_t> thirdPersonDrawSerial, thirdPersonPaperDollDrawSerial, thirdPersonFallbackSerial;
 std::optional<uint64_t> thirdPersonOffhandDrawSerial;
 std::optional<uint64_t> thirdPersonHotbarDrawSerial;
@@ -1051,7 +1084,7 @@ void releaseGunVisuals(char const* reason) {
     textShowResources = {};
     for (auto& [id, visual] : cache) {
         releaseVisual(visual);
-        logger().info("[gun-gpu] release {} world={} serial={} reason={}",id.display.toString(),
+        logger().debug("[gun-gpu] release {} world={} serial={} reason={}",id.display.toString(),
             resourceKey ? resourceKey->world : 0,resourceSerial,reason);
     }
     cache.clear();
@@ -1155,7 +1188,7 @@ void bindGunVisuals(model::RenderResourceKey const& key, int requestedSampler, u
     boundPackGeneration = packGeneration;
     ++resourceSerial;
     scopeprobe::onLightingMode(key.lighting);
-    logger().info("[gun-gpu] bind world={} serial={} rtx={} deferred={}", key.world, resourceSerial,
+    logger().debug("[gun-gpu] bind world={} serial={} rtx={} deferred={}", key.world, resourceSerial,
         key.lighting == 1, key.lighting == 2);
 }
 
@@ -1167,7 +1200,7 @@ BedrockTexture& uploadGunImage(mce::TextureGroup& group,ResourceLocation const& 
     container.mDescription->mMipCount=1;
     auto& texture=group.uploadTexture(location,std::move(container),"tacz single-mip gun");
     std::shared_ptr<BedrockTextureData> data=texture.mBedrockTextureData;
-    logger().info("[gun-sampling] upload={} mode=1 inputMips={} requestedMips=1 nativeMetadataMips={} (filter/address are material-owned; GPU sampler not inferred)",
+    logger().debug("[gun-sampling] upload={} mode=1 inputMips={} requestedMips=1 nativeMetadataMips={} (filter/address are material-owned; GPU sampler not inferred)",
         resourceSerial,previousMips,data ? data->mTextureDescription->mMipCount : 0);
     return texture;
 }
@@ -1281,16 +1314,16 @@ bool uploadTexture(
             if (masked) masked->mBedrockMERSTextureData = mers;
         }
         if ((normal || mers) && loggedPbrTextures.insert(*pbrSourceId).second) {
-            logger().info("[gun-pbr] attached id={} normal={} mers={}", pbrSourceId->toString(), bool(normal), bool(mers));
+            logger().debug("[gun-pbr] attached id={} normal={} mers={}", pbrSourceId->toString(), bool(normal), bool(mers));
         }
     }
     visual.texture = mce::TexturePtr(texture, *visual.textureLocation, cg::TextureSetLayerType::Color);
     if (masked) visual.cutoutTexture=mce::TexturePtr(*masked,*visual.cutoutLocation,cg::TextureSetLayerType::Color);
     else visual.cutoutTexture=visual.texture;
-    logger().info("[gun-alpha] {} displayTransparency={} fullyOpaqueGroups={} alphaGroups={} fractionalGroups={} JavaCutoutThreshold=.1 maskUploaded={} (backend filtering/RTX acceptance pending)",
+    logger().debug("[gun-alpha] {} displayTransparency={} fullyOpaqueGroups={} alphaGroups={} fractionalGroups={} JavaCutoutThreshold=.1 maskUploaded={} (backend filtering/RTX acceptance pending)",
         name,visual.enableTransparency,visual.opaqueGroups.size(),visual.alphaGroups.size(),
         std::count(visual.alphaClasses.begin(),visual.alphaClasses.end(),model::AlphaClass::Fractional),fractional);
-    logger().info("[gun-gpu] create {} ({}x{}) world={} serial={} group={}", name, w, h,
+    logger().debug("[gun-gpu] create {} ({}x{}) world={} serial={} group={}", name, w, h,
         resourceKey->world, resourceSerial, fmt::ptr(group.get()));
     return true;
 }
@@ -1305,7 +1338,7 @@ void inspectCachedMesh(mce::Mesh const& mesh,int bone,std::string const& name,gl
     for (size_t f=1;f<15;++f) if ((word(0)&(1u<<f)) && word(2+2*f)>position) end=std::min<size_t>(end,word(2+2*f));
     size_t slot=end>=position ? end-position : 0;
     auto const& raw=mesh.mRawData.get();
-    logger().info("[gun-packed-cache] bone={} name={} positionSlotBytes={} stride={} split={} rawBytes={} origin=({},{},{})",
+    logger().debug("[gun-packed-cache] bone={} name={} positionSlotBytes={} stride={} split={} rawBytes={} origin=({},{},{})",
         bone,name,slot,stride,layout[0x6c],raw.size(),origin.x,origin.y,origin.z);
     if (layout[0x6c] || (slot!=8 && slot!=12) || !stride || position+slot>stride) return;
     for (size_t i=0;i<4 && raw.size()>=stride*(i+1);++i) {
@@ -1314,7 +1347,7 @@ void inspectCachedMesh(mce::Mesh const& mesh,int bone,std::string const& name,gl
             if (slot==8) { uint16_t h; std::memcpy(&h,raw.data()+stride*i+position+axis*2,2); p[axis]=glm::unpackHalf1x16(h); }
             else std::memcpy(&p[axis],raw.data()+stride*i+position+axis*4,4);
         }
-        logger().info("[gun-packed-position] bone={} i={} packedLocal=({},{},{}) restoredLocal=({},{},{}) format={}",
+        logger().debug("[gun-packed-position] bone={} i={} packedLocal=({},{},{}) restoredLocal=({},{},{}) format={}",
             bone,i,p.x,p.y,p.z,p.x+origin.x,p.y+origin.y,p.z+origin.z,slot==8 ? "half4" : "float3");
     }
 }
@@ -1365,13 +1398,13 @@ mce::Mesh uploadMesh(ScreenContext& screen, std::span<model::Vertex const> verti
         size_t positionEnd=stride,positionOffset=word(2);
         for (size_t field=1;field<15;++field) if ((word(0)&(1u<<field)) && word(2+2*field)>positionOffset)
             positionEnd=std::min<size_t>(positionEnd,word(2+2*field));
-        logger().info("[gun-packed] rawBytes={} stride={} UV0offset={} positionSlotBytes={} splitStream={} sourceVertices={} uploadedVertices={} (read-only CPU packed bytes, not GPU capture)",
+        logger().debug("[gun-packed] rawBytes={} stride={} UV0offset={} positionSlotBytes={} splitStream={} sourceVertices={} uploadedVertices={} (read-only CPU packed bytes, not GPU capture)",
             raw.size(),stride,offset,positionEnd>=positionOffset ? positionEnd-positionOffset : 0,layout[0x6c],safeVertices.size(),uploadedCount);
         if (!layout[0x6c] && (word(0)&0x10) && offset+4<=stride && stride && raw.size()>=stride*std::min<size_t>(8,uploadedCount)) {
             for (size_t i=0;i<std::min<size_t>(4,safeVertices.size());++i) {
                 uint16_t u,v;
                 std::memcpy(&u,raw.data()+stride*i+offset,2); std::memcpy(&v,raw.data()+stride*i+offset+2,2);
-                logger().info("[gun-packed-UV] i={} CPU=({}, {}) words=({}, {}) expected=({}, {}) decode=({}, {})",
+                logger().debug("[gun-packed-UV] i={} CPU=({}, {}) words=({}, {}) expected=({}, {}) decode=({}, {})",
                     i,safeVertices[i].uv.x,safeVertices[i].uv.y,u,v,model::packUV16(safeVertices[i].uv.x),model::packUV16(safeVertices[i].uv.y),u/65535.,v/65535.);
             }
         }
@@ -1420,7 +1453,7 @@ void ensureRigidMeshes(ScreenContext& screen,GunVisual& visual,bool twoSided,boo
     meshes.clear(); meshes.reserve(visual.rigid.groups.size());
     size_t vertices=0;
     for (auto const& group:visual.rigid.groups) {
-        if (debug::meshDiagnostics) logger().info("[gun-packed-group] bone={} name={} sourceVertices={}",group.bone,
+        if (debug::meshDiagnostics) logger().debug("[gun-packed-group] bone={} name={} sourceVertices={}",group.bone,
             visual.model.bones[static_cast<size_t>(group.bone)%visual.model.bones.size()].name,group.vertices.size());
         auto gpu=std::make_unique<GunVisual::GroupMesh>(); // stable address, never moved/re-emplaced after drawing
         gpu->origin=model::localMeshOrigin(group.vertices);
@@ -1432,7 +1465,7 @@ void ensureRigidMeshes(ScreenContext& screen,GunVisual& visual,bool twoSided,boo
         meshes.push_back(std::move(gpu));
     }
     visual.rigidReady[variant]=true;
-    logger().info("[gun-rigid-build] world={} serial={} groups={} vertices={} twoSided={} CPU={:.3f} ms staticLocalHash={:016x} (one upload per group/variant/resource scope)",
+    logger().debug("[gun-rigid-build] world={} serial={} groups={} vertices={} twoSided={} CPU={:.3f} ms staticLocalHash={:016x} (one upload per group/variant/resource scope)",
         resourceKey->world,resourceSerial,meshes.size(),vertices,twoSided,
         std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count(),visual.localHash);
 }
@@ -1497,13 +1530,13 @@ GunVisual* visualFor(IClientInstance& client, pack::ResourceId const& gunId, boo
             (type < 0 ? visual.refitWhole : visual.refitViews[static_cast<size_t>(type)]) = view;
             if (node < 0) missingRefit += (missingRefit.empty() ? "" : ", ") + name;
         }
-        if (!missingRefit.empty()) logger().info("[refit-view] {} has no {}; those views use the identity placement (Java behaviour)", displayId.toString(), missingRefit);
+        if (!missingRefit.empty()) logger().debug("[refit-view] {} has no {}; those views use the identity placement (Java behaviour)", displayId.toString(), missingRefit);
         visual.rigid=model::compileRigidGunModel(geo);
         visual.localHash=14695981039346656037ull;
         for (auto const& group:visual.rigid.groups) {
             visual.localHash^=model::positionHash(group.vertices); visual.localHash*=1099511628211ull;
         }
-        logger().info("Gun model {}: {} bones, {} rigid groups; model={} texture={}",displayId.toString(),geo.bones.size(),
+        logger().debug("Gun model {}: {} bones, {} rigid groups; model={} texture={}",displayId.toString(),geo.bones.size(),
             visual.rigid.groups.size(),display->model->toString(),display->texture->toString());
         if (!uploadTexture(client, *png, display->texture->ns + "/" + display->texture->path, visual, *display->texture)) {
             throw std::runtime_error("texture upload failed");
@@ -1539,7 +1572,7 @@ GunVisual* shellAssetFor(ScreenContext& screen,IClientInstance& client,GunVisual
     } catch (std::exception const& e) {
         if (gun.shellAsset) gun.shellAsset->failed=true;
         if (gpuStarted) logger().error("[shell-backend-open] gun={} {}; backend acceptance blocked",gunId.toString(),e.what());
-        else logger().info("[shell-unavailable] gun={} {}; no substitute shell",gunId.toString(),e.what());
+        else logger().debug("[shell-unavailable] gun={} {}; no substitute shell",gunId.toString(),e.what());
         return nullptr;
     }
 }
@@ -1710,7 +1743,7 @@ void drawShells(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
         // visibility governs the functional renderer, not that artificial hide.
         if (bone<0) continue;
         bool spawned=gun.shells.enqueue(request,asset!=nullptr);
-        if (request.diagnostic && !spawned) logger().info("[shell-capture] gun={} locator={} requestMs={} status=no-assets origin=unresolved",
+        if (request.diagnostic && !spawned) logger().debug("[shell-capture] gun={} locator={} requestMs={} status=no-assets origin=unresolved",
             pose.gun->toString(),request.window,request.at);
     }
     gun.shells.expire(settings,now); // delayed first render never revives an expired request
@@ -1723,7 +1756,7 @@ void drawShells(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
             auto projectedView=correction*captured[3];
             auto view=glm::vec3(projectedView)/(projectedView.w!=0 ? projectedView.w : 1.f);
             auto world=glm::vec3(base*glm::vec4(view,1))+screen.camera.mPosition.get();
-            logger().info("[shell-capture] gun={} locator={} requestMs={} captureMs={} viewOrigin=({:.6f},{:.6f},{:.6f}) worldOrigin=({:.6f},{:.6f},{:.6f}) lifetimeMs={}",
+            logger().debug("[shell-capture] gun={} locator={} requestMs={} captureMs={} viewOrigin=({:.6f},{:.6f},{:.6f}) worldOrigin=({:.6f},{:.6f},{:.6f}) lifetimeMs={}",
                 pose.gun->toString(),window ? "shell_"+std::to_string(window) : "shell",shell.request.at,now,
                 view.x,view.y,view.z,world.x,world.y,world.z,model::shell::lifetime(settings));
         }
@@ -1768,7 +1801,7 @@ void drawThirdPersonShells(BaseActorRenderContext& context,GunVisual& gun,anim::
         int bone=locator ? gun.shellWindows[request.window] : -1;
         if (bone<0) continue;
         bool spawned=gun.thirdPersonShells.enqueue(request,asset!=nullptr);
-        if (request.diagnostic && !spawned) logger().info("[3p-shell-capture] gun={} locator={} requestMs={} status=no-assets origin=unresolved",
+        if (request.diagnostic && !spawned) logger().debug("[3p-shell-capture] gun={} locator={} requestMs={} status=no-assets origin=unresolved",
             pose.gun->toString(),request.window,request.at);
     }
     gun.thirdPersonShells.expire(settings,now);
@@ -1781,7 +1814,7 @@ void drawThirdPersonShells(BaseActorRenderContext& context,GunVisual& gun,anim::
         auto captured=model::shell::captureWorldPose(placement*tpFrame.world[bone],camPos);
         for (auto const& shell:queue) if (!shell.captured && shell.request.diagnostic) {
             auto origin=glm::vec3(captured[3]);
-            logger().info("[3p-shell-capture] gun={} locator={} requestMs={} captureMs={} worldOrigin=({:.6f},{:.6f},{:.6f}) lifetimeMs={}",
+            logger().debug("[3p-shell-capture] gun={} locator={} requestMs={} captureMs={} worldOrigin=({:.6f},{:.6f},{:.6f}) lifetimeMs={}",
                 pose.gun->toString(),window ? "shell_"+std::to_string(window) : "shell",shell.request.at,now,
                 origin.x,origin.y,origin.z,model::shell::lifetime(settings));
         }
@@ -1837,7 +1870,7 @@ GunVisual* muzzleAssetFor(ScreenContext& screen,IClientInstance& client,GunVisua
     } catch (std::exception const& e) {
         if (gun.muzzleAsset) gun.muzzleAsset->failed=true;
         if (gpuStarted) logger().error("[muzzle-backend-open] gun={} {}; backend acceptance blocked",gunId.toString(),e.what());
-        else logger().info("[muzzle-unavailable] gun={} {}; no substitute texture",gunId.toString(),e.what());
+        else logger().debug("[muzzle-unavailable] gun={} {}; no substitute texture",gunId.toString(),e.what());
         return nullptr;
     }
 }
@@ -1854,7 +1887,7 @@ mce::MaterialPtr const* muzzleMaterial(bool glow) {
         auto* info=material->mRenderMaterialInfoPtr.get();
         auto* native=info ? info->mPtr.get() : nullptr;
         auto uv=model::muzzle::uvAnimation(glow);
-        if (native) logger().info("[muzzle-material] layer={} material={} src={} dst={} blend={} depthWrite={} uvAnim=({},{},{},{}) (native descriptor only; normal/deferred/RTX GPU acceptance pending)",
+        if (native) logger().debug("[muzzle-material] layer={} material={} src={} dst={} blend={} depthWrite={} uvAnim=({},{},{},{}) (native descriptor only; normal/deferred/RTX GPU acceptance pending)",
             glow ? "energy" : "background",native->mFullMaterialName.get(),
             static_cast<int>(native->blendStateDescription->blendSource),static_cast<int>(native->blendStateDescription->blendDestination),
             native->blendStateDescription->enableBlend,static_cast<int>(native->depthStencilStateDescription->depthWriteMask),
@@ -2045,7 +2078,7 @@ GunVisual* attachmentVisualFor(IClientInstance& client,pack::ResourceId const& i
                     asset.lensSlots.push_back(std::move(slotVis));
                 }
                 if (!asset.lensSlots.empty()) {
-                    logger().info(
+                    logger().debug(
                         "[scope-lens] built id={} slots={} tint=#{:06X} tintStr={:.2f} vigStr={:.2f} vigW={:.2f} mode={}",
                         id.toString(),
                         asset.lensSlots.size(),
@@ -2242,8 +2275,9 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
     bool available=model::muzzle::available(gun.muzzleSettings,gun.muzzleBone);
     if (request) {
         state.trigger(*request,available && !model::muzzle::suppressedByAttachment(pose.muzzleFlashScale));
-        if (!available && !gun.muzzleMissingLogged) {
-            logger().info("[muzzle-unavailable] gun={} missing texture/locator or invalid scale; no substitute flash",pose.gun->toString());
+        bool const isRenew = gun.muzzleSettings && gun.muzzleSettings->type == pack::MuzzleFlash::Type::Renew;
+        if (!available && !isRenew && !gun.muzzleMissingLogged) {
+            logger().debug("[muzzle-unavailable] gun={} missing texture/locator or invalid scale; no substitute flash",pose.gun->toString());
             gun.muzzleMissingLogged=true;
         }
     }
@@ -2269,12 +2303,12 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
             auto* info=rtxCutout ? (material ? material->mRenderMaterialInfoPtr.get() : nullptr)
                 : muzzleMaterials[layer]->mRenderMaterialInfoPtr.get();
             auto resolution=model::muzzle::materialResolution(info!=nullptr,info && info->mPtr);
-            logger().info("[muzzle-resolution] world={} serial={} backend={} component={} group={} name={} status={}",
+            logger().debug("[muzzle-resolution] world={} serial={} backend={} component={} group={} name={} status={}",
                 pose.world,resourceSerial,lighting,
                 layer ? "energy" : "background",group,rtxCutout ? "RenderlayerAlphatest" : model::muzzle::materialName(layer==1),
                 model::muzzle::resolutionName(resolution));
         }
-        logger().info("[muzzle-resolution] world={} serial={} backend={} component=light source=IClientInstance::getLightTexture status={}",
+        logger().debug("[muzzle-resolution] world={} serial={} backend={} component=light source=IClientInstance::getLightTexture status={}",
             pose.world,resourceSerial,resourceKey ? resourceKey->lighting : -1,light ? "resolved" : "missing");
     }
     if (!asset || !native(background) || !native(energy) || !light) {
@@ -2295,7 +2329,7 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
     auto const& settings=*gun.muzzleSettings;
     if (captured && shot.diagnostic) {
         auto origin=glm::vec3((*state.captured)[3]);
-        logger().info("[muzzle-capture] gun={} serial={} triggerMs={} captureMs={} locator=muzzle_flash viewOrigin=({:.6f},{:.6f},{:.6f}) configuredScale={} renderScale={} texture={}",
+        logger().debug("[muzzle-capture] gun={} serial={} triggerMs={} captureMs={} locator=muzzle_flash viewOrigin=({:.6f},{:.6f},{:.6f}) configuredScale={} renderScale={} texture={}",
             pose.gun->toString(),shot.serial,shot.at,now,origin.x,origin.y,origin.z,settings.scale,
             model::muzzle::scale(settings.scale,now-shot.at),settings.texture->toString());
     }
@@ -2349,7 +2383,7 @@ void drawMuzzle(ItemInHandRenderer& renderer,BaseActorRenderContext& context,Gun
                     : asset->texture;
                 drawMesh->renderMesh(screen,*material,texture,0,drawCount,OffscreenCaptureDescription{},nullptr);
                 if (rtxCutout && muzzleRtxDrawDiagnostic.take(pose.world))
-                    logger().info("[muzzle-rtx-draw] world={} serial={} firstLayer={} materialIndex={} material={} texture=java-cutout-.1 uvAnim=({},{},{},{}) (shared by both layers; hard edges, no additive glow)",
+                    logger().debug("[muzzle-rtx-draw] world={} serial={} firstLayer={} materialIndex={} material={} texture=java-cutout-.1 uvAnim=({},{},{},{}) (shared by both layers; hard edges, no additive glow)",
                         pose.world,resourceSerial,layer ? "energy" : "background",
                         model::muzzle::RtxCutoutMaterialIndex,native(material)->mFullMaterialName.get(),
                         uv[0],uv[1],uv[2],uv[3]);
@@ -3144,7 +3178,7 @@ mce::MaterialPtr const* scopeLensMaterial(ScopeLensPipelineMode mode) {
         mce::MaterialPtr cloned(*overlayTplOpt);
         cloned.mRenderMaterialInfoPtr = scopeLensMatCache.info;
         scopeLensMatCache.mat         = std::move(cloned);
-        logger().info(
+        logger().debug(
             "[scope-lens-mat] lighting={} mode=NormalMult parent=\"overlay_quad\" "
             "blend(en={},src={},dst={},aSrc={},aDst={}) depth(test={},func={},wMask={}) s0={}",
             lighting,
@@ -3299,16 +3333,15 @@ void appendScopeLensD3D12Slots(
         glm::vec3                                  ndcMaxDiag{-1e9f};
         {
             std::lock_guard lock(thermalCapture.mutex);
-            batches.swap(thermalCapture.batches);
+            // Copy rather than destructive swap so multiple scope-lens passes in the same frame
+            // all receive the live thermal entities; clearThermalCapture() resets at bgfx::Context::frame.
+            batches           = thermalCapture.batches;
             totalThermalVerts = thermalCapture.totalVerts;
             capProjY          = thermalCapture.entityProjY;
             capFallbackP22    = thermalCapture.fallbackProjP22;
             capFallbackP32    = thermalCapture.fallbackProjP32;
-            thermalCapture.totalVerts = 0;
-            actors  = thermalCapture.actorCount;
-            samples = std::move(thermalCapture.sampleActors);
-            thermalCapture.actorCount = 0;
-            thermalCapture.sampleActors.clear();
+            actors            = thermalCapture.actorCount;
+            samples           = thermalCapture.sampleActors;
             if (totalThermalVerts > 0) {
                 if (!thermalCapture.loggedAlphaDiag) {
                     for (auto const& [k, b] : batches) {
@@ -3366,8 +3399,79 @@ void appendScopeLensD3D12Slots(
                 ds.fallbackProjP32 = capFallbackP32;
             }
         }
+        static uint32_t prevThermalActors = 0;
+        static size_t   prevThermalVerts  = 0;
+        static uint32_t cpuDropLogs       = 0;
+        static uint32_t thermalFramesSeen = 0;
+        static uint32_t zeroDropsTotal    = 0;
+        static uint32_t partialDropsTotal = 0;
+        size_t const    handTid           = curThreadHash();
+        thermalCapture.tidHandHash.store(handTid, std::memory_order_relaxed);
+        uint32_t const clearsSince = thermalCapture.clearsSinceHand.exchange(0, std::memory_order_relaxed);
+        uint32_t const fTrySeen    = thermalCapture.frameTryAddSeen.load(std::memory_order_relaxed);
+        uint32_t const fTryRouted  = thermalCapture.frameTryAddRouted.load(std::memory_order_relaxed);
+        uint32_t const fAct        = thermalCapture.frameActHits.load(std::memory_order_relaxed);
+        uint32_t const fSkinTot    = thermalCapture.frameSkinTotal.load(std::memory_order_relaxed);
+        uint32_t const fSkinNoDr   = thermalCapture.frameSkinNoDraw.load(std::memory_order_relaxed);
+        uint32_t const fSkinNonP   = thermalCapture.frameSkinNonPersp.load(std::memory_order_relaxed);
+        uint32_t const fSkinEmpty  = thermalCapture.frameSkinEmptyCache.load(std::memory_order_relaxed);
+        uint32_t const fSkinCull   = thermalCapture.frameSkinCulled.load(std::memory_order_relaxed);
+        uint32_t const fSkinCap    = thermalCapture.frameSkinCaptured.load(std::memory_order_relaxed);
+        bool const     tidActEq    = thermalCapture.tidActorHash.load(std::memory_order_relaxed) == handTid;
+        bool const     tidSkinEq   = thermalCapture.tidSkinHash.load(std::memory_order_relaxed) == handTid;
+        bool const     tidClrEq    = thermalCapture.tidClearHash.load(std::memory_order_relaxed) == handTid;
+        ++thermalFramesSeen;
+        bool const isZeroDrop    = (prevThermalActors > 0 && actors == 0 && frame.aimProgress > 0.1f);
+        bool const isPartialDrop = (!isZeroDrop && prevThermalActors >= 2 && actors > 0
+                                    && actors + 1 < prevThermalActors && frame.aimProgress >= 0.9f);
+        if (isZeroDrop) ++zeroDropsTotal;
+        if (isPartialDrop) ++partialDropsTotal;
+        if ((isZeroDrop || isPartialDrop) && cpuDropLogs < 25u) {
+            ++cpuDropLogs;
+            logger().debug(
+                "[thermal-flicker-cpu] kind={} prev={}/{} cur={}/{} aimP={:.3f} clr={} fTry={}/{} fAct={} "
+                "fSkin={}(noDr={},nonP={},emp={},cull={},cap={}) tidSame(act={},skin={},clr={})",
+                isZeroDrop ? "zero" : "partial",
+                prevThermalActors,
+                prevThermalVerts,
+                actors,
+                totalThermalVerts,
+                frame.aimProgress,
+                clearsSince,
+                fTryRouted,
+                fTrySeen,
+                fAct,
+                fSkinTot,
+                fSkinNoDr,
+                fSkinNonP,
+                fSkinEmpty,
+                fSkinCull,
+                fSkinCap,
+                tidActEq,
+                tidSkinEq,
+                tidClrEq
+            );
+        }
+        if ((thermalFramesSeen % 240u) == 0u) {
+            logger().debug(
+                "[thermal-diag-auto] frames={} zeroDrops={} partialDrops={} curAct={} curVerts={} clr={} "
+                "tidSame(act={},skin={},clr={}) gpu=({})",
+                thermalFramesSeen,
+                zeroDropsTotal,
+                partialDropsTotal,
+                actors,
+                totalThermalVerts,
+                clearsSince,
+                tidActEq,
+                tidSkinEq,
+                tidClrEq,
+                scopelens::thermalDiagSummary()
+            );
+        }
+        prevThermalActors = actors;
+        prevThermalVerts  = totalThermalVerts;
         if (logFirst) {
-            logger().info(
+            logger().debug(
                 "[thermal-capture] first-frame actors={} verts={} batches={} visionMode={} sample=[{}] shadowMask=0x{:x} "
                 "tryAdd={}/{} act={} dd={} skin={} src={} parts={} miss={} diag={} primMode={} pos={} bones={} maxB={} "
                 "b0c3=({:.2f},{:.2f},{:.2f}) b0r3=({:.2f},{:.2f},{:.2f}) w3=({:.2f},{:.2f},{:.2f}) "
@@ -3427,7 +3531,7 @@ void appendScopeLensD3D12Slots(
                 rejected
             );
         } else if (logEmpty) {
-            logger().info(
+            logger().debug(
                 "[thermal-capture] empty-after-60f shadowMask=0x{:x} tryAdd={}/{} act={} dd={} skin={} "
                 "miss={} emptyParts={} heldThermal={} visOverride={} rej=[{}]",
                 thermalCapture.shadowCtxMask.load(std::memory_order_relaxed),
@@ -3444,7 +3548,7 @@ void appendScopeLensD3D12Slots(
             );
         }
         if (logSteady) {
-            logger().info(
+            logger().debug(
                 "[thermal-capture] steady-60f nonEmpty={}/60 lastActors={} lastVerts={} tryAdd={}/{} act={} skin={}",
                 steadyNonEmpty,
                 actors,
@@ -3472,7 +3576,7 @@ void appendScopeLensD3D12Slots(
             orderedBatches.push_back(std::move(batch));
         }
         if (logAlpha) {
-            logger().info(
+            logger().debug(
                 "[thermal-alpha] buckets={} alphaBuckets={} opaqueVerts={} alphaVerts={}",
                 orderedBatches.size(),
                 alphaBucketCount,
@@ -3482,8 +3586,9 @@ void appendScopeLensD3D12Slots(
         }
         for (auto& batch : orderedBatches) {
             scopelens::DrawSlot ts;
-            ts.mode       = scopelens::DrawMode::ThermalEntityMask;
-            ts.textureKey = batch.texKey;
+            ts.mode             = scopelens::DrawMode::ThermalEntityMask;
+            ts.ignoreWorldDepth = !scopelens::getThermalDepthTest();
+            ts.textureKey       = batch.texKey;
             if (batch.texKey != 0 && batch.r8) {
                 ts.texFormat = scopelens::TexFormat::R8Unorm;
                 ts.texWidth  = batch.texWidth;
@@ -4098,7 +4203,7 @@ void updateRangefinder(LocalPlayer& player, pack::RangefinderConfig const& cfg, 
                     rangefinderState.showImpactPrediction = true;
                     if (textShowResources.loggedLockSerial != resourceSerial) {
                         textShowResources.loggedLockSerial = resourceSerial;
-                        logger().info("[rangefinder] entity lock dist={:.2f} speedPerTick={:.2f} drop={:.4f} projY={:.4f}",
+                        logger().debug("[rangefinder] entity lock dist={:.2f} speedPerTick={:.2f} drop={:.4f} projY={:.4f}",
                             closestEntityDist, speedPerTick, drop, *proj);
                     }
                 }
@@ -4630,7 +4735,7 @@ mce::MaterialPtr const* laserAdditiveMaterial(int lighting) {
     auto* native = info ? info->mPtr.get() : nullptr;
     if (firstLookup) {
         if (native) {
-            logger().info("[laser-material] material={} src={} dst={} blend={} depthWrite={} backend={}",
+            logger().debug("[laser-material] material={} src={} dst={} blend={} depthWrite={} backend={}",
                 native->mFullMaterialName.get(), static_cast<int>(native->blendStateDescription->blendSource),
                 static_cast<int>(native->blendStateDescription->blendDestination), native->blendStateDescription->enableBlend,
                 static_cast<int>(native->depthStencilStateDescription->depthWriteMask), lighting);
@@ -4962,7 +5067,7 @@ void drawLaserBeams(
     }
     if (draw.submitted && !laserResources.loggedSubmission) {
         laserResources.loggedSubmission = true;
-        logger().info("[laser-beam] submitted {} beam(s) gun={} world={} backend={} path={}",
+        logger().debug("[laser-beam] submitted {} beam(s) gun={} world={} backend={} path={}",
             draw.submitted, pose.gun->toString(), pose.world, resourceKey->lighting,
             draw.additive ? model::laser::AdditiveMaterial : "held-blend");
     }
@@ -5010,13 +5115,34 @@ std::optional<MuzzleSmoke> resolveMuzzleSmoke(pack::GunPackRegistry const& packs
     };
 }
 
+float resolveMuzzleForwardOffsetBb(pack::GunPackRegistry const& packs, pack::GunData const& gunData,
+    gun::InstalledAttachments const& installed) {
+    constexpr size_t muzzleSlot = 1;
+    auto const effective = pack::effectiveAttachments(gunData, installed);
+    std::string_view const muzzleId = effective[muzzleSlot];
+    auto const* muzzle = pack::attachmentEffectData(packs, gunData, effective, muzzleSlot);
+    auto attachmentId = muzzle ? pack::ResourceId::parse(muzzleId) : std::nullopt;
+    auto const* attachment = attachmentId ? packs.attachment(*attachmentId) : nullptr;
+    auto const* display = attachment && attachment->index.display ? packs.attachmentDisplay(*attachment->index.display) : nullptr;
+    auto displayOffset = display && std::isfinite(display->muzzleFlashOffset) ? display->muzzleFlashOffset : 0.f;
+    auto offsetBb = gun::effectNumber(muzzle ? gun::effectField(*muzzle, "muzzle_flash_offset") : nullptr, displayOffset);
+    return std::abs(offsetBb) <= std::numeric_limits<float>::max() ? static_cast<float>(offsetBb) : displayOffset;
+}
+
 void emitFirstPersonSmoke(BaseActorRenderContext& context, LocalPlayer& player, GunVisual const& visual,
     anim::Snapshot const& pose, float fov) {
-    if (!renderMuzzleSmokeAtomic.load(std::memory_order_relaxed)) return;
     auto& client = context.mClientInstance;
     auto const& settings = visual.muzzleSettings;
-    if (!settings || settings->type != pack::MuzzleFlash::Type::Renew || !settings->firstPersonSmoke
+    if (!settings || settings->type != pack::MuzzleFlash::Type::Renew
         || client.getOptions().getPlayerViewPerspective() != 0) return;
+
+    bool const wantSmoke = renderMuzzleSmokeAtomic.load(std::memory_order_relaxed) && settings->firstPersonSmoke.has_value();
+    float const flashScaleBase = settings->scale * pose.muzzleFlashScale;
+    bool const wantFlash = settings->firstPersonFlash.has_value()
+                        && std::isfinite(flashScaleBase)
+                        && flashScaleBase > 0.f;
+    if (!wantSmoke && !wantFlash) return;
+
     auto shots = anim::takeWorldMuzzleShots(pose.world, *pose.gun, true);
     if (shots.empty()) return;
 
@@ -5024,39 +5150,61 @@ void emitFirstPersonSmoke(BaseActorRenderContext& context, LocalPlayer& player, 
     auto const* entry = packs.gun(*pose.gun);
     auto item = nbt::readGun(player.getSelectedItem());
     if (!entry || !item || item->gunId != *pose.gun) return;
-    auto smoke = resolveMuzzleSmoke(packs, entry->data, item->attachments, *settings);
-    if (!smoke) return;
+
+    auto smoke = wantSmoke ? resolveMuzzleSmoke(packs, entry->data, item->attachments, *settings) : std::nullopt;
+    if (!smoke && !wantFlash) return;
+    float const forwardOffsetBb = smoke ? smoke->forwardOffsetBb
+                                        : resolveMuzzleForwardOffsetBb(packs, entry->data, item->attachments);
 
     auto rotation = player.getRotation(); // pitch in x, yaw in z
     auto camToWorld = glm::rotate(glm::mat4(1.f), glm::radians(-(rotation.z + 180.f)), glm::vec3(0, 1, 0));
     camToWorld = glm::rotate(camToWorld, glm::radians(-rotation.x), glm::vec3(1, 0, 0));
     auto back = glm::vec3(camToWorld[2]);
-    auto directions = pack::resolveWorldSmokeDirections(smoke->direction, glm::vec3(camToWorld[0]), glm::vec3(camToWorld[1]), back);
 
     auto head = player.getHeadPos();
     auto interpolated = player.getInterpolatedPosition(context.mFrameAlpha);
     auto current = player.getPosition();
     auto eye = glm::vec3(head.x, head.y, head.z)
         + glm::vec3(interpolated.x - current.x, interpolated.y - current.y, interpolated.z - current.z);
-    auto position = eye - 0.7f * back;
+    auto basePos = eye - 0.7f * back;
     if (auto muzzle = muzzleOffsetCache.get({pose.world, pose.shellEpoch, resourceSerial, pose.dimension}, pose.frame, *pose.gun)) {
-        position = eye + glm::vec3(camToWorld * glm::vec4(muzzle->tracerView, 0.f));
+        basePos = eye + glm::vec3(camToWorld * glm::vec4(muzzle->tracerView, 0.f));
     }
-    position -= back * (smoke->forwardOffsetBb / 16.f + 0.12f);
 
-    auto id = settings->firstPersonSmoke->toString();
     auto worldFov = aim::worldRenderFov().value_or(fov);
     auto fovScale = pack::firstPersonWorldParticleScale(fov, worldFov);
-    auto smokeSize = (smoke->size > 0.f ? smoke->size : 1.f) * fovScale;
-    auto smokeSpeed = smoke->speed * fovScale;
     auto now = shellWallMillis();
-    for (auto at : shots) {
-        if (now - at > model::muzzle::DurationMs) continue;
-        if (emitRuntimeParticle(client, id, Vec3{position.x, position.y, position.z},
-            settings->scale, smokeSize, smokeSpeed, smoke->count, directions) && firstPersonSmokeSerial != resourceSerial) {
-            firstPersonSmokeSerial = resourceSerial;
-            logger().info("[runtime-particle] emitted fp id={} pos=({:.3f},{:.3f},{:.3f}) dirs={} spread={}",
-                id, position.x, position.y, position.z, directions.count, directions.spread);
+
+    if (wantFlash) {
+        auto const flashPos = basePos - back * (forwardOffsetBb / 16.f + 0.04f);
+        auto const flashId  = settings->firstPersonFlash->toString();
+        float const flashScale = flashScaleBase * fovScale;
+        for (auto at : shots) {
+            if (now - at > model::muzzle::DurationMs) continue;
+            if (emitRuntimeParticle(client, flashId, Vec3{flashPos.x, flashPos.y, flashPos.z},
+                flashScale, settings->smokeScale * fovScale, settings->initialSpeedScale * fovScale,
+                settings->smokeParticleCount) && firstPersonFlashSerial != resourceSerial) {
+                firstPersonFlashSerial = resourceSerial;
+                logger().debug("[runtime-particle] emitted fp flash id={} pos=({:.3f},{:.3f},{:.3f}) scale={:.3f}",
+                    flashId, flashPos.x, flashPos.y, flashPos.z, flashScale);
+            }
+        }
+    }
+
+    if (smoke) {
+        auto directions = pack::resolveWorldSmokeDirections(smoke->direction, glm::vec3(camToWorld[0]), glm::vec3(camToWorld[1]), back);
+        auto const smokePos = basePos - back * (smoke->forwardOffsetBb / 16.f + 0.12f);
+        auto const id = settings->firstPersonSmoke->toString();
+        auto const smokeSize = (smoke->size > 0.f ? smoke->size : 1.f) * fovScale;
+        auto const smokeSpeed = smoke->speed * fovScale;
+        for (auto at : shots) {
+            if (now - at > model::muzzle::DurationMs) continue;
+            if (emitRuntimeParticle(client, id, Vec3{smokePos.x, smokePos.y, smokePos.z},
+                settings->scale, smokeSize, smokeSpeed, smoke->count, directions) && firstPersonSmokeSerial != resourceSerial) {
+                firstPersonSmokeSerial = resourceSerial;
+                logger().debug("[runtime-particle] emitted fp id={} pos=({:.3f},{:.3f},{:.3f}) dirs={} spread={}",
+                    id, smokePos.x, smokePos.y, smokePos.z, directions.count, directions.spread);
+            }
         }
     }
 }
@@ -5094,7 +5242,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     if (!key.ready()) {
         // Live world, but a graphics/pipeline transition can temporarily withdraw services.
         // Do not create a failed cache entry or submit through absent native services.
-        if (!waitingForResources) logger().info("[gun-render] world={} resource services not ready; GPU work deferred", session);
+        if (!waitingForResources) logger().debug("[gun-render] world={} resource services not ready; GPU work deferred", session);
         waitingForResources = true;
         return pose.puttingAway;
     }
@@ -5206,7 +5354,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         if (visual->measuredFrames < 120) {
             visual->measuredMs += ms;
             visual->maxMs = std::max(visual->maxMs, ms);
-            if (++visual->measuredFrames == 120) logger().info(
+            if (++visual->measuredFrames == 120) logger().debug(
                 "[anim] {} mesh rebuild CPU: mean {:.3f} ms, max {:.3f} ms (120 poses, {} vertices)",
                 gunId->toString(), visual->measuredMs / 120, visual->maxMs, visual->vertices.size()
             );
@@ -5249,7 +5397,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     }
     if (debugChanged) {
         loggedRevision = revision;
-        logger().info(
+        logger().debug(
             "Gun render: material {} ({}, {}), two-sided {}, first-person flag {}",
             materialIndex,
             materialName(materialIndex),
@@ -5257,7 +5405,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             twoSided,
             static_cast<bool>(screen.isDrawingFirstPersonObjects)
         );
-        logger().info(
+        logger().debug(
             "Camera pos {} fwd {} right {} up {} fov {:.2f}",
             str(camera.mPosition),
             str(camera.mForward),
@@ -5265,26 +5413,26 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             str(camera.mUp),
             static_cast<float>(camera.mFov)
         );
-        logger().info("View {}", str(camera.viewMatrixStack->stack->back()._m.get()));
-        logger().info("World {}", str(camera.worldMatrixStack->stack->back()._m.get()));
-        logger().info("Proj {}", str(camera.projectionMatrixStack->stack->back()._m.get()));
-        logger().info("Gun transform {}", str(visual->transform));
-        logger().info("[gun-alpha-state] path={} rtx={} compatibility={} displayTransparency={} material={} blended={} opaqueGroups={} alphaGroups={} nativePipelineVariant=true (not a GPU validation)",
+        logger().debug("View {}", str(camera.viewMatrixStack->stack->back()._m.get()));
+        logger().debug("World {}", str(camera.worldMatrixStack->stack->back()._m.get()));
+        logger().debug("Proj {}", str(camera.projectionMatrixStack->stack->back()._m.get()));
+        logger().debug("Gun transform {}", str(visual->transform));
+        logger().debug("[gun-alpha-state] path={} rtx={} compatibility={} displayTransparency={} material={} blended={} opaqueGroups={} alphaGroups={} nativePipelineVariant=true (not a GPU validation)",
             path,lighting==1,alphaCompatibility,visual->enableTransparency,materialIndex,blended,visual->opaqueGroups.size(),visual->alphaGroups.size());
         if (auto* pointer=std::get_if<mce::TexturePtr>(&visual->texture)) {
             std::shared_ptr<BedrockTextureData const> data=pointer->mClientTexture;
-            logger().info("[gun-sampling] mode={} rtx={} texture={}x{} metadataMips={} UV normalization={}x{} (sampler filter/wrap opaque in SDK; metadata is not a GPU capture)",
+            logger().debug("[gun-sampling] mode={} rtx={} texture={}x{} metadataMips={} UV normalization={}x{} (sampler filter/wrap opaque in SDK; metadata is not a GPU capture)",
                 boundSampler,lighting==1,data ? data->mTextureDescription->mWidth : 0,data ? data->mTextureDescription->mHeight : 0,
                 data ? data->mTextureDescription->mMipCount : 0,visual->model.textureWidth,visual->model.textureHeight);
         }
         auto const* info = mat ? mat->mRenderMaterialInfoPtr.get() : nullptr;
         auto const* material = info ? info->mPtr.get() : nullptr;
-        if (material) logger().info("[gun-depth] material={} test={} func={} writeMask={} bias={} slopeBias={} cameraNear={} cameraFar={} (legacy descriptor; GPU pipeline may override)",
+        if (material) logger().debug("[gun-depth] material={} test={} func={} writeMask={} bias={} slopeBias={} cameraNear={} cameraFar={} (legacy descriptor; GPU pipeline may override)",
             material->mFullMaterialName.get(),material->depthStencilStateDescription->depthTestEnabled,
             static_cast<int>(material->depthStencilStateDescription->depthFunc),
             static_cast<int>(material->depthStencilStateDescription->depthWriteMask),
             material->mDepthBias,material->mSlopeScaledDepthBias,camera.mZNear,camera.mZFar);
-        if (material) logger().info("[gun-blend-descriptor] enable={} src={} dst={} alphaSrc={} alphaDst={} depthWriteMask={} (read-only; RenderDragon pipeline may override)",
+        if (material) logger().debug("[gun-blend-descriptor] enable={} src={} dst={} alphaSrc={} alphaDst={} depthWriteMask={} (read-only; RenderDragon pipeline may override)",
             material->blendStateDescription->enableBlend,static_cast<int>(material->blendStateDescription->blendSource),
             static_cast<int>(material->blendStateDescription->blendDestination),static_cast<int>(material->blendStateDescription->alphaSource),
             static_cast<int>(material->blendStateDescription->alphaDestination),static_cast<int>(material->depthStencilStateDescription->depthWriteMask));
@@ -5411,7 +5559,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             auto repeat=model::bake(visual->model,visit,effectivePose,true);
             float magnitude=0;
             for (auto const& v:visual->vertices) for (int axis=0;axis<3;++axis) magnitude=std::max(magnitude,std::abs(v.pos[axis]));
-            logger().info("[mesh-jitter] path=0 world={} freeze={} frames={} changes={} topologyChanges={} hash={:016x} previousHash={:016x} maxAbsPos={:.9g} consecutiveMaxDelta={:.9g} repeatMaxDelta={:.9g} tessellatorMaxDelta={:.9g} clipMatrixMaxDelta={:.9g} rawBytes={} rawHash={:016x} viewTranslation={} worldTranslation={} nativePacking=unknown frame=model-blocks cpuPosition=float32",
+            logger().debug("[mesh-jitter] path=0 world={} freeze={} frames={} changes={} topologyChanges={} hash={:016x} previousHash={:016x} maxAbsPos={:.9g} consecutiveMaxDelta={:.9g} repeatMaxDelta={:.9g} tessellatorMaxDelta={:.9g} clipMatrixMaxDelta={:.9g} rawBytes={} rawHash={:016x} viewTranslation={} worldTranslation={} nativePacking=unknown frame=model-blocks cpuPosition=float32",
                 session,debug::freezePose.load(),d.frames,d.changes,d.topologyChanges,d.hash,d.previousHash,magnitude,d.maxDelta,
                 model::positionDelta(visual->vertices,repeat),d.uploadDelta,d.maxClipDelta,d.rawBytes,d.rawHash,
                 str(glm::vec3(camera.viewMatrixStack->top()._m.get()[3])),str(glm::vec3(selectedBase[3])));
@@ -5426,7 +5574,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             d.maxDelta=std::max(d.maxDelta,model::matrixDelta(d.previousBones[i],visual->frame.world[i]));
         d.previousBones=visual->frame.world;
         if (now-d.at>=std::chrono::seconds(1)) {
-            logger().info("[mesh-jitter] path=1 world={} freeze={} immutableLocalHash={:016x} boneMatrixMaxDelta={:.9g} poseRev={} groups={} noAnimatedVertexUpload=true nativePacking=unknown",
+            logger().debug("[mesh-jitter] path=1 world={} freeze={} immutableLocalHash={:016x} boneMatrixMaxDelta={:.9g} poseRev={} groups={} noAnimatedVertexUpload=true nativePacking=unknown",
                 session,debug::freezePose.load(),visual->localHash,d.maxDelta,pose.revision,visual->rigid.groups.size());
             d.at=now; d.maxDelta=0;
         }
@@ -5441,7 +5589,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
             sight *= model::partTransform(visual->model.bones[i],it == effectivePose.end() ? nullptr : &it->second);
         }
         auto clip = nativeProjection*mv*sight*glm::vec4(0,0,0,1);
-        logger().info("[ads-projection] world={} nativeFov={:.3f} targetFov={:.3f} modelFov={:.3f} viewProgress={:.4f} ironOriginClip=({:.6f},{:.6f},{:.6f},{:.6f}) sightAxisNDC=({:.6f},{:.6f}) depthMode={} capturedDepthMode={} freeze={} nativeP22={:.9g} nativeP32={:.9g} projectionViaModel=true",
+        logger().debug("[ads-projection] world={} nativeFov={:.3f} targetFov={:.3f} modelFov={:.3f} viewProgress={:.4f} ironOriginClip=({:.6f},{:.6f},{:.6f},{:.6f}) sightAxisNDC=({:.6f},{:.6f}) depthMode={} capturedDepthMode={} freeze={} nativeP22={:.9g} nativeP32={:.9g} projectionViaModel=true",
             session,nativeFov,desired,fov,viewProgress,clip.x,clip.y,clip.z,clip.w,ndc.x,ndc.y,debug::gunDepthMode.load(),visual->capturedDepthMode,debug::freezePose.load(),nativeProjection[2][2],nativeProjection[3][2]);
         visual->loggedAimProjection = true;
     }
@@ -5596,7 +5744,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
     if (steady && !debug::meshDiagnostics && counters.warmFrames<120) {
         counters.warmMs+=totalMs; counters.warmMax=std::max(counters.warmMax,totalMs);
         counters.warmPrepare+=prepareMs; counters.warmDraw+=drawMs;
-        if (++counters.warmFrames==120) logger().info(
+        if (++counters.warmFrames==120) logger().debug(
             "[gun-perf] path={} rtx={} N=120 steady CPU mean={:.3f} max={:.3f} prepareMean={:.3f} gunAndArmDrawMean={:.3f} ms lastGunCalls={} lastArmCalls={} GPU-not-timed",
             path,lighting==1,counters.warmMs/120,counters.warmMax,counters.warmPrepare/120,counters.warmDraw/120,gunCalls,armCalls);
     }
@@ -5605,7 +5753,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
         if (scope) {
             size_t ocularCount = 0;
             for (auto const& w : scope->ocularPolys) ocularCount += w.size();
-            logger().info("[scope-window] world={} client={} gun={} attachment={} packGeneration={} frame={} backend={} path={} perf={} p={} O={} W={} groups={} triangles={} affectedTriangles={} outputTriangles={} uploads={} reusedBuffers={} timedFrames={} uploadsMean={:.2f} uploadsMax={} boundsMean={:.4f} boundsMax={:.4f} clipMean={:.4f} clipMax={:.4f} uploadMean={:.4f} uploadMax={:.4f} submitMean={:.4f} submitMax={:.4f} bufferedEndMean={:.4f} bufferedEndMax={:.4f} batchMean={:.4f} batchMax={:.4f} ms geometry=current-frame timings=interval-per-frame GPU-not-timed",
+            logger().debug("[scope-window] world={} client={} gun={} attachment={} packGeneration={} frame={} backend={} path={} perf={} p={} O={} W={} groups={} triangles={} affectedTriangles={} outputTriangles={} uploads={} reusedBuffers={} timedFrames={} uploadsMean={:.2f} uploadsMax={} boundsMean={:.4f} boundsMax={:.4f} clipMean={:.4f} clipMax={:.4f} uploadMean={:.4f} uploadMax={:.4f} submitMean={:.4f} submitMax={:.4f} bufferedEndMean={:.4f} bufferedEndMax={:.4f} batchMean={:.4f} batchMax={:.4f} ms geometry=current-frame timings=interval-per-frame GPU-not-timed",
                 pose.world,pose.client,gunId->toString(),pose.attachments[0] ? pose.attachments[0]->toString() : "none",
                 packGeneration,pose.frame,lighting,path,scope->merged ? 1 : 0,progress,ocularCount,scope->gunSubtractMask.size(),
                 scope->groups,scope->stats.triangles,scope->stats.intersecting,scope->stats.output,scope->uploads,scope->reused,
@@ -5614,7 +5762,7 @@ bool drawGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context, Hand
                 counters.scopeMs[2]/counters.scopeFrames,counters.scopeMaxMs[2],counters.scopeMs[3]/counters.scopeFrames,counters.scopeMaxMs[3],
                 counters.scopeMs[4]/counters.scopeFrames,counters.scopeMaxMs[4],counters.scopeMs[5]/counters.scopeFrames,counters.scopeMaxMs[5]);
         }
-        logger().info("[gun-render] path={} rtx={} deferred={} seconds={:.2f} frames={} hooks={} builds={} gunDrawCalls={} armDrawCalls={} gunCallsPerFrame={:.2f} lastGunCalls={} cacheHits={} cacheMisses={} CPUmean={:.3f} CPUmax={:.3f} prepareMean={:.3f} gunAndArmDrawMean={:.3f} ms poseChanges={} animFrame={} poseRev={} matrixRev={} invalidMeshes={} groups={} firstPerson={} meshDiagnostics={} skinEvalMean={:.6f} skinEvalCalls={} skinLookupMean={:.6f} skinMetadataMean={:.6f} skinProtectedReadMean={:.6f} skinDiagnosticMean={:.6f} skinFormatMean={:.6f} skinLockMean={:.6f} skinFullEvals={} skinCacheHits={} skinNativeChecks={} skinFormats={} skinReadCalls={} skinVQCalls={} skinLockAttempts={} skinLockBusy={} skinPixelCopies={} skinPixelBytes={} skinTiming=nested-ms-per-frame trace=call-site-only GPU-not-timed",
+        logger().debug("[gun-render] path={} rtx={} deferred={} seconds={:.2f} frames={} hooks={} builds={} gunDrawCalls={} armDrawCalls={} gunCallsPerFrame={:.2f} lastGunCalls={} cacheHits={} cacheMisses={} CPUmean={:.3f} CPUmax={:.3f} prepareMean={:.3f} gunAndArmDrawMean={:.3f} ms poseChanges={} animFrame={} poseRev={} matrixRev={} invalidMeshes={} groups={} firstPerson={} meshDiagnostics={} skinEvalMean={:.6f} skinEvalCalls={} skinLookupMean={:.6f} skinMetadataMean={:.6f} skinProtectedReadMean={:.6f} skinDiagnosticMean={:.6f} skinFormatMean={:.6f} skinLockMean={:.6f} skinFullEvals={} skinCacheHits={} skinNativeChecks={} skinFormats={} skinReadCalls={} skinVQCalls={} skinLockAttempts={} skinLockBusy={} skinPixelCopies={} skinPixelBytes={} skinTiming=nested-ms-per-frame trace=call-site-only GPU-not-timed",
             path,lighting==1,lighting==2,elapsed,counters.frames,counters.hooks,counters.builds,counters.draws,counters.armDraws,
             double(counters.draws)/counters.frames,gunCalls,counters.cacheHits,counters.cacheMisses,counters.totalMs/counters.frames,counters.maxMs,
             counters.prepareMs/counters.frames,counters.drawMs/counters.frames,counters.poseChanges,counters.animationFrame,counters.lastPose,
@@ -5741,7 +5889,7 @@ void drawThirdPersonLaserBeams(ItemInHandRenderer& renderer, BaseActorRenderCont
     }
     if (draw.submitted && thirdPersonLaserSerial != resourceSerial) {
         thirdPersonLaserSerial = resourceSerial;
-        logger().info("[3p-laser] submitted {} beam(s) gun={} local={} path={}",
+        logger().debug("[3p-laser] submitted {} beam(s) gun={} local={} path={}",
             draw.submitted, gunId, &entity == context.mClientInstance.getLocalPlayer(),
             draw.additive ? "additive" : "blend-fallback");
     }
@@ -5792,7 +5940,7 @@ struct ItemFramePlacement {
 void logItemFrameDraw(char const* kind, std::string const& id, ItemFramePlacement const& frame) {
     if (itemFrameDrawSerial != resourceSerial) {
         itemFrameDrawSerial = resourceSerial;
-        logger().info("[frame-render] first draw kind={} id={} facing={} rot={:.1f} renderPos=({:.2f},{:.2f},{:.2f})",
+        logger().debug("[frame-render] first draw kind={} id={} facing={} rot={:.1f} renderPos=({:.2f},{:.2f},{:.2f})",
             kind, id, frame.facing, frame.rotation, frame.renderPos.x, frame.renderPos.y, frame.renderPos.z);
     }
 }
@@ -5800,7 +5948,7 @@ void logItemFrameDraw(char const* kind, std::string const& id, ItemFramePlacemen
 void logDroppedDraw(char const* kind, std::string const& id, float bob) {
     if (droppedItemDrawSerial != resourceSerial) {
         droppedItemDrawSerial = resourceSerial;
-        logger().info("[drop-render] first draw kind={} id={} bob={:.2f}", kind, id, bob);
+        logger().debug("[drop-render] first draw kind={} id={} bob={:.2f}", kind, id, bob);
     }
 }
 
@@ -6086,21 +6234,21 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
         if (paperDollSlungDrawSerial != resourceSerial) {
             paperDollSlungDrawSerial = resourceSerial;
             auto basisScale = model::matrixBasisScale(paperDollSlung->modelRoot);
-            logger().info("[3p-paperdoll-slung] first draw kind={} slot={} gun={} sneaking={} basisScale=({:.3f},{:.3f},{:.3f}) prevDiff={:.4f}",
+            logger().debug("[3p-paperdoll-slung] first draw kind={} slot={} gun={} sneaking={} basisScale=({:.3f},{:.3f},{:.3f}) prevDiff={:.4f}",
                 hotbarSlot ? "hotbar" : "offhand", hotbarSlot.value_or(-1), gunId, entity->isSneaking(),
                 basisScale.x, basisScale.y, basisScale.z, paperDollSlung->prevDiff);
         }
     } else if (hotbarSlot) {
         if (thirdPersonHotbarDrawSerial != resourceSerial) {
             thirdPersonHotbarDrawSerial = resourceSerial;
-            logger().info("[3p-hotbar] first draw slot={} gun={} local={}",
+            logger().debug("[3p-hotbar] first draw slot={} gun={} local={}",
                 *hotbarSlot, gunId, entity == client.getLocalPlayer());
         }
     } else if (slung) {
         if (thirdPersonOffhandDrawSerial != resourceSerial) {
             thirdPersonOffhandDrawSerial = resourceSerial;
             auto const& [pos, rotate, scale] = visual->offhandShow;
-            logger().info("[3p-offhand] first draw gun={} local={} pos=({},{},{}) rot=({},{},{}) scale=({},{},{})",
+            logger().debug("[3p-offhand] first draw gun={} local={} pos=({},{},{}) rot=({},{},{}) scale=({},{},{})",
                 gunId, entity == client.getLocalPlayer(), pos[0], pos[1], pos[2], rotate[0], rotate[1], rotate[2],
                 scale[0], scale[1], scale[2]);
         }
@@ -6108,12 +6256,12 @@ bool drawWorldGun(ItemInHandRenderer& renderer, BaseActorRenderContext& context,
         if (thirdPersonPaperDollDrawSerial != resourceSerial) {
             thirdPersonPaperDollDrawSerial = resourceSerial;
             auto scale = model::matrixBasisScale(rawTop);
-            logger().info("[3p-paperdoll] first draw gun={} mainHand={} flags=0x{:x} basisScale=({:.3f},{:.3f},{:.3f})",
+            logger().debug("[3p-paperdoll] first draw gun={} mainHand={} flags=0x{:x} basisScale=({:.3f},{:.3f},{:.3f})",
                 gunId, renderingMainHand, static_cast<uint8_t>(itemFlags), scale.x, scale.y, scale.z);
         }
     } else if (thirdPersonDrawSerial != resourceSerial) {
         thirdPersonDrawSerial = resourceSerial;
-        logger().info("[3p-gun] first draw gun={} local={} mainHand={} flags=0x{:x} json={} matrixAsIs={} attachments={} adapters={} {}",
+        logger().debug("[3p-gun] first draw gun={} local={} mainHand={} flags=0x{:x} json={} matrixAsIs={} attachments={} adapters={} {}",
             gunId, entity == client.getLocalPlayer(), renderingMainHand, static_cast<uint8_t>(itemFlags), posAndRotSetByJSON,
             useMatrixAsIs, attachmentDraws, adapterDraws,
             describeThirdPersonHand(rawTop, model::normalizeMatrixBasisScale(rawTop), context, *entity));
@@ -6230,7 +6378,7 @@ bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContex
     if (offhand && firstPersonOffhandSerial != resourceSerial) {
         firstPersonOffhandSerial = resourceSerial;
         auto kind = identity.kind == pack::ItemKind::Gun ? "gun" : attachment ? "attachment" : "ammo";
-        logger().info("[fp-offhand] handled kind={} id={} native={}",
+        logger().debug("[fp-offhand] handled kind={} id={} native={}",
             kind, identity.id.toString(), hand == FirstPersonHand::NativeOffhand);
     }
     if (identity.kind == pack::ItemKind::Gun) return false;
@@ -6255,7 +6403,7 @@ bool drawFirstPersonPackItem(ItemInHandRenderer& renderer, BaseActorRenderContex
     auto& drawSerial = attachment ? firstPersonAttachmentDrawSerial : firstPersonAmmoDrawSerial;
     if (!offhand && drawSerial != resourceSerial) {
         drawSerial = resourceSerial;
-        logger().info("[fp-item] first draw kind={} id={}", attachment ? "attachment" : "ammo", identity.id.toString());
+        logger().debug("[fp-item] first draw kind={} id={}", attachment ? "attachment" : "ammo", identity.id.toString());
     }
     return true;
 }
@@ -6316,7 +6464,7 @@ bool drawThirdPersonItem(ItemInHandRenderer& renderer, BaseActorRenderContext& c
     }, uiPass)) return false;
     if (!uiPass && drawSerial != resourceSerial) {
         drawSerial = resourceSerial;
-        logger().info("[3p-item] first draw kind={} id={} local={} mainHand={} flags=0x{:x} {}",
+        logger().debug("[3p-item] first draw kind={} id={} local={} mainHand={} flags=0x{:x} {}",
             kind, id.toString(), &entity == context.mClientInstance.getLocalPlayer(), mainHand, static_cast<uint8_t>(flags),
             describeThirdPersonHand(rawTop, model::normalizeMatrixBasisScale(rawTop), context, entity));
     }
@@ -6428,7 +6576,7 @@ void probeNativeFirstPersonItem(BaseActorRenderContext& context, ItemStack const
     std::lock_guard lock(cacheMutex);
     if (!ensureRenderResourceScope(key, TaczMod::getInstance().gunPacks()) || firstPersonOffhandProbeSerial == resourceSerial) return;
     firstPersonOffhandProbeSerial = resourceSerial;
-    logger().info("[fp-offhand-probe] renderItem mainHand={} flags=0x{:x} item={}",
+    logger().debug("[fp-offhand-probe] renderItem mainHand={} flags=0x{:x} item={}",
         renderingMainHand, flags, item.isNull() ? "minecraft:air" : item.getTypeName());
 }
 
@@ -6442,7 +6590,7 @@ void probeNativeFirstPersonObject(BaseActorRenderContext& context, pack::ItemIde
     if (!ensureRenderResourceScope(key, TaczMod::getInstance().gunPacks()) || firstPersonObjectProbeSerial == resourceSerial) return;
     firstPersonObjectProbeSerial = resourceSerial;
     auto kind = identity.kind == pack::ItemKind::Gun ? "gun" : identity.kind == pack::ItemKind::Attachment ? "attachment" : "ammo";
-    logger().info("[fp-offhand-obj] mainNull={} localX={:.2f} isOffhand={} flags=0x{:x} kind={} id={}",
+    logger().debug("[fp-offhand-obj] mainNull={} localX={:.2f} isOffhand={} flags=0x{:x} kind={} id={}",
         mainNull, localX, isOffhand, static_cast<uint8_t>(flags), kind, identity.id.toString());
 }
 
@@ -6458,7 +6606,7 @@ void probeThirdPersonNonHand(BaseActorRenderContext& context, ItemStack const& i
     if (!ensureRenderResourceScope(key, TaczMod::getInstance().gunPacks()) || thirdPersonNonHandSerial == resourceSerial) return;
     thirdPersonNonHandSerial = resourceSerial;
     auto kind = identity->kind == pack::ItemKind::Gun ? "gun" : identity->kind == pack::ItemKind::Ammo ? "ammo" : "attachment";
-    logger().info("[3p-nonhand] flags=0x{:x} kind={} id={} json={} matrixAsIs={}",
+    logger().debug("[3p-nonhand] flags=0x{:x} kind={} id={} json={} matrixAsIs={}",
         flags, kind, identity->id.toString(), posAndRotSetByJSON, useMatrixAsIs);
 }
 
@@ -7334,8 +7482,32 @@ bool thermalV2TryAddHooked     = false;
 bool thermalActorRenderHooked  = false;
 bool thermalActorRender6Hooked = false;
 bool thermalSkinnedDrawHooked  = false;
+bool thermalLevelRenderHooked  = false;
 bool droppedItemHooked = false;
 bool itemFrameHooked = false;
+
+LL_TYPE_INSTANCE_HOOK(
+    ThermalLevelRenderHook,
+    ll::memory::HookPriority::Normal,
+    LevelRenderer,
+    &LevelRenderer::renderLevel,
+    void,
+    ScreenContext&           screenContext,
+    FrameRenderObject const& renderObj
+) {
+    // Clear thermal capture synchronously on the world-render thread (same thread as ActorRenderDispatcher
+    // and ItemInHandRenderer) at the start of each top-level world render pass, avoiding cross-thread wipes
+    // from bgfx::Context::frame().
+    if (!screenContext.isDrawingUI && tlThermalLevelRenderDepth == 0) {
+        clearThermalCapture();
+    }
+    struct Guard {
+        int& depth;
+        explicit Guard(int& d) : depth(d) { ++depth; }
+        ~Guard() { --depth; }
+    } const guard{tlThermalLevelRenderDepth};
+    origin(screenContext, renderObj);
+}
 
 LL_TYPE_INSTANCE_HOOK(
     ThermalV2TryAddActorHook,
@@ -7349,6 +7521,7 @@ LL_TYPE_INSTANCE_HOOK(
 ) {
     if (isThermalCaptureWanted()) {
         thermalCapture.tryAddSeen.fetch_add(1, std::memory_order_relaxed);
+        thermalCapture.frameTryAddSeen.fetch_add(1, std::memory_order_relaxed);
         thermalCapture.shadowCtxMask.fetch_or(
             1u << (static_cast<uint32_t>(shadowContext) & 31u),
             std::memory_order_relaxed
@@ -7357,6 +7530,7 @@ LL_TYPE_INSTANCE_HOOK(
             if (isActorThermalCandidate(actor)) {
                 // Force active thermal candidates to render via ActorRenderDispatcher -> SkinnedMesh::draw for live pose capture.
                 thermalCapture.tryAddRouted.fetch_add(1, std::memory_order_relaxed);
+                thermalCapture.frameTryAddRouted.fetch_add(1, std::memory_order_relaxed);
                 return false;
             }
             if (!thermalCapture.loggedFirstAtomic.load(std::memory_order_relaxed)) {
@@ -7398,6 +7572,8 @@ LL_TYPE_INSTANCE_HOOK(
                            && isActorThermalCandidate(entity);
     if (thermalTrack) {
         thermalCapture.actorRenderHits.fetch_add(1, std::memory_order_relaxed);
+        thermalCapture.frameActHits.fetch_add(1, std::memory_order_relaxed);
+        thermalCapture.tidActorHash.store(curThreadHash(), std::memory_order_relaxed);
     }
     struct Guard {
         bool        active = false;
@@ -7439,6 +7615,8 @@ LL_TYPE_INSTANCE_HOOK(
                            && isActorThermalCandidate(entity);
     if (thermalTrack) {
         thermalCapture.actorRenderHits.fetch_add(1, std::memory_order_relaxed);
+        thermalCapture.frameActHits.fetch_add(1, std::memory_order_relaxed);
+        thermalCapture.tidActorHash.store(curThreadHash(), std::memory_order_relaxed);
     }
     struct Guard {
         bool        active = false;
@@ -7854,6 +8032,10 @@ LL_TYPE_INSTANCE_HOOK(
     bool                                  isDitheringEnabled
 ) {
     if (!this->mShouldDrawThisFrame) {
+        if (tlThermalActorDepth > 0 && !screenContext.isDrawingUI && isThermalCaptureWanted()) {
+            thermalCapture.frameSkinTotal.fetch_add(1, std::memory_order_relaxed);
+            thermalCapture.frameSkinNoDraw.fetch_add(1, std::memory_order_relaxed);
+        }
         origin(
             screenContext,
             renderMetadata,
@@ -7870,6 +8052,8 @@ LL_TYPE_INSTANCE_HOOK(
         return;
     }
     if (tlThermalActorDepth > 0 && !screenContext.isDrawingUI && isThermalCaptureWanted()) {
+        thermalCapture.frameSkinTotal.fetch_add(1, std::memory_order_relaxed);
+        thermalCapture.tidSkinHash.store(curThreadHash(), std::memory_order_relaxed);
         thermalCapture.shadowCtxMask.fetch_or(
             1u << (static_cast<uint32_t>(shadowContext) & 31u),
             std::memory_order_relaxed
@@ -7882,7 +8066,9 @@ LL_TYPE_INSTANCE_HOOK(
                                                  && std::isfinite(projMat[3][2]) && std::abs(projMat[3][3]) < 1e-4f
                                                  && std::abs(std::abs(projMat[2][3]) - 1.0f) < 0.01f
                                                  && std::abs(projMat[3][2]) > 1e-5f;
-                if (isPerspectiveProj) {
+                if (!isPerspectiveProj) {
+                    thermalCapture.frameSkinNonPersp.fetch_add(1, std::memory_order_relaxed);
+                } else {
                 thermalCapture.skinnedHits.fetch_add(1, std::memory_order_relaxed);
                 glm::mat4 const worldMat      = cam.worldMatrixStack->top()._m.get();
                 glm::mat4 const clipFromActor = projMat * cam.viewMatrixStack->top()._m.get() * worldMat;
@@ -7918,6 +8104,7 @@ LL_TYPE_INSTANCE_HOOK(
 
                 if (cached->triPositions.empty()) {
                     thermalCapture.emptyPartMeshes.fetch_add(1, std::memory_order_relaxed);
+                    thermalCapture.frameSkinEmptyCache.fetch_add(1, std::memory_order_relaxed);
                 } else {
                     std::vector<model::scope::ScopeLensClipVertex> localVerts;
                     model::scope::packThermalSkinnedTriangles(
@@ -7960,7 +8147,10 @@ LL_TYPE_INSTANCE_HOOK(
                         }
                         localVerts.resize(writeIdx);
                     }
-                    if (!localVerts.empty()) {
+                    if (localVerts.empty()) {
+                        thermalCapture.frameSkinCulled.fetch_add(1, std::memory_order_relaxed);
+                    } else {
+                        thermalCapture.frameSkinCaptured.fetch_add(1, std::memory_order_relaxed);
                         ThermalMatFlags const       matFlags  = resolveThermalMatFlags(materialVariants);
                         ThermalAlphaMaskEntry const alphaMask = resolveThermalAlphaMask(textureData, matFlags);
                         uint64_t const              batchKey  = (!alphaMask.allOpaque && alphaMask.texKey != 0 && alphaMask.r8)
@@ -8154,30 +8344,33 @@ void enable() {
     enableCameraBones();
     enableSkinTextureSource(); // idempotent, including mod re-enable
     if (!thirdPersonHooked) thirdPersonHooked = ThirdPersonGunHook::hook() == 0;
-    logger().info("[3p-gun] ItemInHandRenderer::renderItem hook={}", thirdPersonHooked);
+    logger().debug("[3p-gun] ItemInHandRenderer::renderItem hook={}", thirdPersonHooked);
     if (!paperDollSlungHooked) paperDollSlungHooked = PaperDollSlungGunHook::hook() == 0;
-    logger().info("[3p-paperdoll-slung] DataDrivenRenderer::$render hook={}", paperDollSlungHooked);
+    logger().debug("[3p-paperdoll-slung] DataDrivenRenderer::$render hook={}", paperDollSlungHooked);
     if (!targetMinecartV2Hooked) targetMinecartV2Hooked = TargetMinecartRenderV2Hook::hook() == 0;
-    logger().info("[target-minecart-v2] DataDrivenRendererV2::generateFrame hook={}", targetMinecartV2Hooked);
+    logger().debug("[target-minecart-v2] DataDrivenRendererV2::generateFrame hook={}", targetMinecartV2Hooked);
     if (!thermalV2TryAddHooked) thermalV2TryAddHooked = ThermalV2TryAddActorHook::hook() == 0;
     if (!thermalActorRenderHooked) thermalActorRenderHooked = ThermalActorRenderHook::hook() == 0;
     if (!thermalActorRender6Hooked) thermalActorRender6Hooked = ThermalActorRender6Hook::hook() == 0;
     if (!thermalSkinnedDrawHooked) thermalSkinnedDrawHooked = ThermalSkinnedMeshDrawHook::hook() == 0;
-    scopelens::registerFrameEndCallback(&clearThermalCapture);
-    logger().info(
-        "[thermal] hooks tryAdd={} actorRender={} actorRender6={} skinnedDraw={}",
+    if (!thermalLevelRenderHooked) thermalLevelRenderHooked = ThermalLevelRenderHook::hook() == 0;
+    // Do NOT clear from bgfx::Context::frame() (runs on a separate thread and races with world actor capture).
+    scopelens::registerFrameEndCallback(thermalLevelRenderHooked ? nullptr : &clearThermalCapture);
+    logger().debug(
+        "[thermal] hooks tryAdd={} actorRender={} actorRender6={} skinnedDraw={} levelRender={}",
         thermalV2TryAddHooked,
         thermalActorRenderHooked,
         thermalActorRender6Hooked,
-        thermalSkinnedDrawHooked
+        thermalSkinnedDrawHooked,
+        thermalLevelRenderHooked
     );
     enableThirdPersonPose();
     if (!droppedItemHooked) droppedItemHooked = DroppedItemHook::hook() == 0;
-    logger().info("[drop-render] ItemRenderer::$render hook={}", droppedItemHooked);
+    logger().debug("[drop-render] ItemRenderer::$render hook={}", droppedItemHooked);
     if (!itemFrameHooked) itemFrameHooked = ItemFrameGunHook::hook() == 0;
-    logger().info("[frame-render] BlockActorRenderDispatcher::render hook={}", itemFrameHooked);
+    logger().debug("[frame-render] BlockActorRenderDispatcher::render hook={}", itemFrameHooked);
     if (!firstPersonObjectHookOk) firstPersonObjectHookOk = FirstPersonObjectHook::hook() == 0;
-    logger().info("[fp-offhand] ItemInHandRenderer::renderObject hook={}", firstPersonObjectHookOk);
+    logger().debug("[fp-offhand] ItemInHandRenderer::renderObject hook={}", firstPersonObjectHookOk);
     hooked = FirstPersonGunHook::hook() == 0;
     if (!hooked) logger().warn("Cannot hook first-person rendering; guns will look like their vanilla item");
     bobHooked = HandViewBobHook::hook() == 0;
@@ -8196,6 +8389,8 @@ void disable() {
     disableCameraBones();
     disableThirdPersonPose();
     scopelens::registerFrameEndCallback(nullptr);
+    if (thermalLevelRenderHooked) ThermalLevelRenderHook::unhook();
+    thermalLevelRenderHooked = false;
     if (thermalSkinnedDrawHooked) ThermalSkinnedMeshDrawHook::unhook();
     thermalSkinnedDrawHooked = false;
     if (thermalActorRender6Hooked) ThermalActorRender6Hook::unhook();
@@ -8223,7 +8418,7 @@ void disable() {
     bobHooked = false;
     std::lock_guard lock(cacheMutex);
     releaseRuntimeParticles();
-    if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (mod disable)");
+    if (muzzleLayerDiagnostic.reset()) logger().debug("[muzzle-layer] both (mod disable)");
     scopePerformance.set(0);
     releaseResources("mod disable");
 }
@@ -8236,7 +8431,7 @@ void releaseWorld(IClientInstance const* client) {
     std::lock_guard lock(cacheMutex);
     releaseRuntimeParticles(client);
     // endWorld validates the owning client before calling, even if no gun was drawn.
-    if (muzzleLayerDiagnostic.reset()) logger().info("[muzzle-layer] both (world exit)");
+    if (muzzleLayerDiagnostic.reset()) logger().debug("[muzzle-layer] both (world exit)");
     clearSkinTextureSource();
     scopePerformance.set(0);
     if (resourceKey && resourceKey->client == reinterpret_cast<uintptr_t>(client)) releaseResources("world exit");
@@ -8289,7 +8484,7 @@ void diagnoseFrame() {
     }
     auto pose = anim::snapshot();
     if (model::canUseGunRenderResources(session, pose.world, pose.gun.has_value())) {
-        logger().info("[anim-frame] world={} frames={} seconds={:.2f} animFrame={} poseRev={} pipelinePresent={} rtx={} deferred={}",
+        logger().debug("[anim-frame] world={} frames={} seconds={:.2f} animFrame={} poseRev={} pipelinePresent={} rtx={} deferred={}",
             pose.world, frames, seconds, pose.frame, pose.revision,
             builder != nullptr, builder && builder->isRayTracingEnabled(), builder && builder->isDeferredEnabled());
     }

@@ -306,7 +306,7 @@ void sendDebugHit(Level& level, int dimension, glm::dvec3 pos, bool entityHit, b
 }
 void experimentSummary(Bullet& b, char const* reason) {
     if (!b.experimentDiagnostic) return;
-    logger().info("[bullet-exp-server-summary] serial={} ticks={} placements={} endpoint=({:.6f},{:.6f},{:.6f}) reason={}",
+    logger().debug("[bullet-exp-server-summary] serial={} ticks={} placements={} endpoint=({:.6f},{:.6f},{:.6f}) reason={}",
         b.serial,b.observedTicks,b.placements,b.motion.pos.x,b.motion.pos.y,b.motion.pos.z,reason);
     b.experimentDiagnostic = false;
 }
@@ -314,7 +314,7 @@ void experimentLog(Bullet& b, Actor const* actor, bool alive) {
     if (!b.experimentDiagnostic) return;
     if (b.observedTicks <= 400) {
         auto p = actor ? toGlm(actor->getPosition()) : b.motion.pos;
-        logger().info("[bullet-exp-server] serial={} age={} tick={} sim=({:.6f},{:.6f},{:.6f}) actor=({:.6f},{:.6f},{:.6f}) placed={} sync=every5 moveMode={} water={} alive={}",
+        logger().debug("[bullet-exp-server] serial={} age={} tick={} sim=({:.6f},{:.6f},{:.6f}) actor=({:.6f},{:.6f},{:.6f}) placed={} sync=every5 moveMode={} water={} alive={}",
             b.serial,b.motion.age,experimentTick,b.motion.pos.x,b.motion.pos.y,b.motion.pos.z,p.x,p.y,p.z,b.placed,
             debug::bulletMoveMode.load(),b.water,alive);
     }
@@ -340,7 +340,7 @@ Cause piercingCause() {
             chosen = Cause::Projectile;
             logger().warn("No damage cause bypasses armour; armour_ignore has no effect");
         }
-        logger().info("Armour-piercing bullet damage uses cause {}", static_cast<int>(*chosen));
+        logger().debug("Armour-piercing bullet damage uses cause {}", static_cast<int>(*chosen));
     }
     return *chosen;
 }
@@ -655,7 +655,7 @@ std::vector<EntityHit> findEntityHits(
 }
 
 void reportHit(Actor const*, std::string const& info) {
-    logger().info("{}", info);
+    logger().debug("{}", info);
 }
 
 void setSynchedActorInt(Actor& actor, ActorDataIDs id, int value) {
@@ -807,7 +807,7 @@ void hitEntity(Bullet& b, Actor& bulletActor, Actor* shooter, EntityHit const& h
         }
         if (gun::bulletknockback::takeDiagnostic()) {
             auto after=toGlm(victim->getPosDelta());
-            logger().info("[bullet-knockback] serial={} tick={} gun={} target={} part={} modern={} amount={} applied={} strength={} resistance={} ground={} ratio=({},{}) before=({},{},{}) after=({},{},{})",
+            logger().debug("[bullet-knockback] serial={} tick={} gun={} target={} part={} modern={} amount={} applied={} strength={} resistance={} ground={} ratio=({},{}) before=({},{},{}) after=({},{},{})",
                 b.serial,experimentTick,b.gunId.toString(),targetId.rawID,part,modern,amount,applied,b.knockback,resistance,grounded,
                 ratio.x,ratio.y,before.x,before.y,before.z,after.x,after.y,after.z);
         }
@@ -1040,7 +1040,7 @@ void tickAll(Level& level) {
             ++it;
             continue;
         }
-        logger().info(
+        logger().debug(
             "[bullet #{}] {} after {} ticks, {:.1f} blocks from the muzzle",
             it->serial,
             reason,
@@ -1227,12 +1227,12 @@ void fire(Player& shooter,pack::ResourceId const& gunId, pack::GunData const& gu
             return true;
         });
         if (b.experimentDiagnostic)
-            logger().info("[bullet-exp-server] serial={} age=0 phase=spawn runtime={} placed=true viewers={} sim=({:.6f},{:.6f},{:.6f})",
+            logger().debug("[bullet-exp-server] serial={} age=0 phase=spawn runtime={} placed=true viewers={} sim=({:.6f},{:.6f},{:.6f})",
                 b.serial,b.runtime,b.viewers.size(),motion.pos.x,motion.pos.y,motion.pos.z);
         auto& fired = ticking ? firedDuringTick : bullets;
         fired.push_back(std::move(b));
         sendVisual(shooter.getLevel(),fired.back());
-        logger().info(
+        logger().debug(
             "[bullet #{}] fired at {:.2f} blocks/tick (x{:.2f}), inaccuracy {:.2f}, life {} ticks, damage {:.1f} at the muzzle",
             fired.back().serial,
             glm::length(motion.vel),
@@ -1252,7 +1252,7 @@ void reloadHeadshotConfig() {
         entries     = loadHeadshotConfigLocked();
         parsedCount = headshotCustomBoxes.size();
     }
-    logger().info("[headshot-config] loaded {} HeadShotAABB entry/entries ({} valid)", entries.size(), parsedCount);
+    logger().debug("[headshot-config] loaded {} HeadShotAABB entry/entries ({} valid)", entries.size(), parsedCount);
     if (auto level = ll::service::getLevel()) {
         level->forEachPlayer([&entries](Player& player) {
             if (!player.isClientSide()) {

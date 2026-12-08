@@ -1463,7 +1463,7 @@ LL_TYPE_INSTANCE_HOOK(
                     std::tie(injected, assignedBlockId) =
                         injectJson(spec.id, spec.resourcePath, workbenchBlockDefinitionJson(spec, false));
                 }
-                logger().info(
+                logger().debug(
                     "[wb-block] BlockDefinitionGroup::loadResources injected={} id={} blockId={} defs={}",
                     injected,
                     spec.id,
@@ -1494,7 +1494,7 @@ LL_TYPE_INSTANCE_HOOK(
                     model::blocks::TargetBlockName, "blocks/target.json", targetBlockDefinitionJson(false, false)
                 );
             }
-            logger().info(
+            logger().debug(
                 "[wb-block] BlockDefinitionGroup::loadResources injected={} id={} blockId={} redstone={} multiCollision={} defs={}",
                 injected,
                 model::blocks::TargetBlockName,
@@ -1512,7 +1512,7 @@ LL_TYPE_INSTANCE_HOOK(
                 std::tie(injected, assignedBlockId) =
                     injectJson(model::blocks::StatueBlockName, "blocks/statue.json", statueBlockDefinitionJson(false));
             }
-            logger().info(
+            logger().debug(
                 "[wb-block] BlockDefinitionGroup::loadResources injected={} id={} blockId={} defs={}",
                 injected,
                 model::blocks::StatueBlockName,
@@ -1540,7 +1540,7 @@ LL_TYPE_INSTANCE_HOOK(
                     std::tie(injected, assignedBlockId) =
                         injectJson(pegId, resPath, pegboardBlockDefinitionJson(pegId, lightLvl, false, false));
                 }
-                logger().info(
+                logger().debug(
                     "[wb-block] BlockDefinitionGroup::loadResources injected={} id={} blockId={} multiCollision={} defs={}",
                     injected,
                     pegId,
@@ -1574,7 +1574,7 @@ LL_TYPE_INSTANCE_HOOK(
                     displayCaseBlockDefinitionJson(false, false)
                 );
             }
-            logger().info(
+            logger().debug(
                 "[wb-block] BlockDefinitionGroup::loadResources injected={} id={} blockId={} multiCollision={} defs={}",
                 injected,
                 model::blocks::GunDisplayCaseBlockName,
@@ -1597,7 +1597,7 @@ LL_TYPE_INSTANCE_HOOK(
                     std::tie(injected, assignedBlockId) =
                         injectJson(ammoId, resPath, ammoStorageBlockDefinitionJson(ammoId, mapColor, false));
                 }
-                logger().info(
+                logger().debug(
                     "[wb-block] BlockDefinitionGroup::loadResources injected={} id={} blockId={} defs={}",
                     injected,
                     ammoId,
@@ -1639,7 +1639,7 @@ LL_TYPE_INSTANCE_HOOK(
                 ++registeredCount;
             }
         }
-        logger().info(
+        logger().debug(
             "[wb-block] digestServerBlockProperties blocks={} workbenchProps={}/{} registered={}/{}",
             blocks.size(),
             presentCount,
@@ -1674,14 +1674,14 @@ LL_TYPE_INSTANCE_HOOK(
                 }
             }
 #ifdef TACZ_CLIENT
-            logger().info(
+            logger().debug(
                 "[wb-render] cacheBlockComponentData configured registered={}/{} graphics={}",
                 registeredCount,
                 WorkbenchBlocks.size(),
                 workbenchBlockGraphics[0] != nullptr
             );
 #else
-            logger().info("[wb-block] cacheBlockComponentData configured registered={}/{}", registeredCount, WorkbenchBlocks.size());
+            logger().debug("[wb-block] cacheBlockComponentData configured registered={}/{}", registeredCount, WorkbenchBlocks.size());
 #endif
         }
     } catch (std::exception const& e) {
@@ -1732,7 +1732,7 @@ void reapplyCustomBlockGraphicsTextures() {
     static bool loggedDonor = false;
     if (!loggedDonor) {
         loggedDonor = true;
-        TaczMod::getInstance().getSelf().getLogger().info(
+        TaczMod::getInstance().getSelf().getLogger().debug(
             "[block-gfx] donors oakPlanks={} stone={} ironBlock={} ironItems={}",
             oakPlanksGfx != nullptr,
             stoneGfx != nullptr,
@@ -1790,7 +1790,7 @@ LL_TYPE_STATIC_HOOK(
         ammoStorageBlockGraphics[2] = registerDecoGfx(model::blocks::AmmoStorageDiamondBlockName, "metal");
         reapplyCustomBlockGraphicsTextures();
         configureWorkbenchBlockType();
-        logger().info(
+        logger().debug(
             "[wb-render] BlockGraphics::initBlocks registered {} workbenches + target + statue + 2 pegboards + display_case + 3 ammo_storage",
             WorkbenchBlocks.size()
         );
@@ -1836,7 +1836,7 @@ LL_TYPE_STATIC_HOOK(
             static std::atomic<int> traceCount{0};
             if (traceCount.fetch_add(1) < 4) {
                 auto const pack = readPackIdFromWorkbenchActor(*actor);
-                logger().info(
+                logger().debug(
                     "[wb-actor] createBlockActor {} type={} at ({},{},{}) pack={}",
                     block.getTypeName(),
                     static_cast<int>(block.getBlockEntityType()),
@@ -1884,7 +1884,7 @@ LL_TYPE_STATIC_HOOK(
             }
             static std::atomic<bool> loggedOnce{false};
             if (!loggedOnce.exchange(true)) {
-                logger().info(
+                logger().debug(
                     "[wb-actor] loadStatic {} type={} at ({},{},{})",
                     block.getTypeName(),
                     static_cast<int>(block.getBlockEntityType()),
@@ -2545,7 +2545,7 @@ LL_TYPE_INSTANCE_HOOK(
         player.stopUsingItem();
         static std::atomic<int> traceCount{0};
         if (traceCount.fetch_add(1) < 6) {
-            logger().info(
+            logger().debug(
                 "[wb-interact] suppressed baseUseItem client={} item={}",
                 isClientSideActor(player),
                 item.isNull() ? "<null>" : item.getTypeName()
@@ -2731,7 +2731,7 @@ LL_TYPE_INSTANCE_HOOK(
                 activeClientPlace.active    = true;
                 static std::atomic<int> traceCount{0};
                 if (traceCount.fetch_add(1) < 4) {
-                    logger().info(
+                    logger().debug(
                         "[wb-render] client useItemOn item={} pack={} at=({},{},{}) face={} replaces={} foot=({},{},{})",
                         item.getTypeName(),
                         packId->toString(),
@@ -2793,7 +2793,7 @@ void installHooks() {
 void load() {
     installHooks();
     crafting::load();
-    logger().info(
+    logger().debug(
         "[wb-block] load hooks loadResources={} digestServer={} cacheData={} blockUse={} baseUseItem={} clip={} getPlacementBlock={} startDestroy={} survivalStartDestroy={} circuitEval={}",
         loadResourcesHooked,
         digestServerBlocksHooked,
@@ -2807,7 +2807,7 @@ void load() {
         circuitEvaluateHooked
     );
 #ifdef TACZ_CLIENT
-    logger().info(
+    logger().debug(
         "[wb-render] load hooks initBlockGraphics={} reloadBlockTextures={} blockUse={} useItem={} survivalUseItem={} useItemOn={}",
         initBlockGraphicsHooked,
         reloadBlockTexturesHooked,
@@ -2817,7 +2817,7 @@ void load() {
         useItemOnHooked
     );
 #endif
-    logger().info(
+    logger().debug(
         "[wb-actor] load hooks createBlockActor={} loadStatic={} asItemInstance={}",
         createBlockActorHooked,
         loadStaticBlockActorHooked,

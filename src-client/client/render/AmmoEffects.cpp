@@ -297,7 +297,7 @@ void firstSummary() {
     if (state.firstCaptured || state.firstReplayed || !state.firstDropped.empty()) {
         std::string reasons;
         for (auto const& [reason,count]:state.firstDropped) reasons+=reason+":"+std::to_string(count)+",";
-        log().info("[ammo-first-segment] captured={} replayed={} namedRequests={} pending={} dropped={} historicalPosition=true lifeDebitTicks=1",
+        log().debug("[ammo-first-segment] captured={} replayed={} namedRequests={} pending={} dropped={} historicalPosition=true lifeDebitTicks=1",
             state.firstCaptured,state.firstReplayed,state.firstCandidates,state.firstSegments.pendingCount(),reasons);
     }
     state.firstCaptured=state.firstReplayed=state.firstCandidates=0; state.firstDropped.clear();
@@ -319,7 +319,7 @@ void release() {
     for (auto& [serial,v]:state.visuals) v.firstTracer={};
 }
 void diagnosticSummary(uint64_t serial,a::DiagnosticShot const& d,char const* reason) {
-    log().info("[ammo-client-summary] serial={} runtime={} unique={} driverAge={} driverTick={} metadataAge={} metadataTick={} metadataApplied={} actorAge={} actorTick={} eligibleAge={} eligibleTick={} callbacks={} missingMetadata={} missingActor={} duplicateAge={} lines={} reason={}",
+    log().debug("[ammo-client-summary] serial={} runtime={} unique={} driverAge={} driverTick={} metadataAge={} metadataTick={} metadataApplied={} actorAge={} actorTick={} eligibleAge={} eligibleTick={} callbacks={} missingMetadata={} missingActor={} duplicateAge={} lines={} reason={}",
         serial,d.runtime,d.unique,d.driverAge,d.driverTick,d.metadataAge,d.metadataTick,d.metadataApplied,
         d.actorAge,d.actorTick,d.eligibleAge,d.eligibleTick,d.callbacks,d.missingMetadata,d.missingActor,d.duplicateAge,d.lines,reason);
 }
@@ -341,7 +341,7 @@ void metadataArrived(a::Message const& m) {
     if (state.visuals.contains(m.serial) && !state.diagnostic.find(m.serial,m.runtime,m.unique)) return;
     auto* d=state.diagnostic.observe(m.serial,m.runtime,m.unique,state.tick); if (!d || d->metadataAge>=0) return;
     d->metadataAge=m.age; d->metadataTick=state.tick;
-    log().info("[ammo-client-arrival] serial={} runtime={} unique={} phase=metadata-inbox tick={} age={} owner={} dimension={} speedPerTick={}",
+    log().debug("[ammo-client-arrival] serial={} runtime={} unique={} phase=metadata-inbox tick={} age={} owner={} dimension={} speedPerTick={}",
         m.serial,m.runtime,m.unique,state.tick,m.age,m.owner,m.dimension,glm::length(m.velocity));
 }
 void clearLocked() {
@@ -378,7 +378,7 @@ public:
     }
 };
 void diagnosticOnce(std::string const& key,std::string const& message) {
-    if (state.diagnostics.insert(key).second) log().info("[ammo-client] {}",message);
+    if (state.diagnostics.insert(key).second) log().debug("[ammo-client] {}",message);
 }
 Actor* resolve(ClientLevel& level,Visual const& v) {
     auto* actor=level.getRuntimeEntity(ActorRuntimeID{v.message.runtime},false);
@@ -585,7 +585,7 @@ void particles(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,in
         if (diagnostic && emission.entered && !emission.appended && emission.liveBefore>=emission.maximum) ++counts.initializerFull;
         if (diagnostic && emission.entered && (!sampled || !emission.appended)) { sample=emission; sampled=true; }
     }
-    if (diagnostic) log().info("[ammo-client] serial={} tick={} age={} metadataAge={} candidates={} ownerExcluded={} ownerFound={} particles={} rejected={} reservation={} distance={} upstream={} initializer={} initializerFull={} cameraProbe={} radius={} distanceSqr=({}, {}) sample={} live=({},{}) maximum={} lifetimeNs={} positionError={} speedPerTick={} position=({},{},{}) segmentEnd=({},{},{}) reservationsLive={} namedRequests={}",
+    if (diagnostic) log().debug("[ammo-client] serial={} tick={} age={} metadataAge={} candidates={} ownerExcluded={} ownerFound={} particles={} rejected={} reservation={} distance={} upstream={} initializer={} initializerFull={} cameraProbe={} radius={} distanceSqr=({}, {}) sample={} live=({},{}) maximum={} lifetimeNs={} positionError={} speedPerTick={} position=({},{},{}) segmentEnd=({},{},{}) reservationsLive={} namedRequests={}",
         v.message.serial,state.tick,age,v.message.age,counts.candidates,counts.owner,owner.has_value(),counts.appended,counts.rejected(),counts.reservation,counts.distance,counts.upstream,counts.initializer,counts.initializerFull,
         particleSystem!=nullptr,radius,distanceMin==std::numeric_limits<float>::max() ? -1.f : distanceMin,distanceMax,
         sampled,sample.liveBefore,sample.liveAfter,sample.maximum,sample.lifetimeNs,sample.positionError,glm::length(velocity),
@@ -594,11 +594,11 @@ void particles(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,in
 void observeStep(Visual& v,Actor* actor,glm::dvec3 position,glm::dvec3 velocity,int age,char const* source) {
     if (auto* d=state.diagnostic.find(v.message.serial,v.message.runtime,v.message.unique);d && diagnosticWindow()) {
         if (!actor) {
-            if (++d->missingActor==1) log().info("[ammo-client-gate] serial={} tick={} age={} source={} reason=actor-missing",v.message.serial,state.tick,age,source);
+            if (++d->missingActor==1) log().debug("[ammo-client-gate] serial={} tick={} age={} source={} reason=actor-missing",v.message.serial,state.tick,age,source);
         } else {
-            if (d->actor(age,state.tick)) log().info("[ammo-client-gate] serial={} tick={} age={} source={} reason=actor-observed",v.message.serial,state.tick,age,source);
+            if (d->actor(age,state.tick)) log().debug("[ammo-client-gate] serial={} tick={} age={} source={} reason=actor-observed",v.message.serial,state.tick,age,source);
             if (v.particleAge>=age) ++d->duplicateAge;
-            else if (d->eligible(age,state.tick)) log().info("[ammo-client-gate] serial={} tick={} age={} metadataAge={} source={} reason=first-eligible particlePresent={} particleSupported={} speedPerTick={} position=({},{},{})",
+            else if (d->eligible(age,state.tick)) log().debug("[ammo-client-gate] serial={} tick={} age={} metadataAge={} source={} reason=first-eligible particlePresent={} particleSupported={} speedPerTick={} position=({},{},{})",
                 v.message.serial,state.tick,age,v.message.age,source,v.assets.particle.has_value(),v.assets.particle && !a::bedrockParticle(v.assets.particle->name).empty(),glm::length(velocity),position.x,position.y,position.z);
         }
     }
@@ -756,7 +756,7 @@ void beginTick(ClientLevel& level) {
         v.message=m; v.seen=state.tick;
         if (auto* d=state.diagnostic.find(m.serial,m.runtime,m.unique);d && !d->metadataApplied) {
             d->metadataApplied=true;
-            log().info("[ammo-client-arrival] serial={} runtime={} unique={} phase=metadata-applied tick={} age={}",m.serial,m.runtime,m.unique,state.tick,m.age);
+            log().debug("[ammo-client-arrival] serial={} runtime={} unique={} phase=metadata-applied tick={} age={}",m.serial,m.runtime,m.unique,state.tick,m.age);
         }
         if (created) {
             v.velocity=m.velocity;
@@ -776,7 +776,7 @@ void beginTick(ClientLevel& level) {
             v.diagnostic=state.diagnostic.find(m.serial,m.runtime,m.unique) && diagnosticWindow();
             if (v.diagnostic) {
                 auto const& p=v.assets.particle;
-                log().info("[ammo-client] serial={} ammo={} gun={} display={} model={} gunResolved={} particleDeclared={} particle={} count={} lifetime={} delta=({},{},{}) particleSpeed={}",
+                log().debug("[ammo-client] serial={} ammo={} gun={} display={} model={} gunResolved={} particleDeclared={} particle={} count={} lifetime={} delta=({},{},{}) particleSpeed={}",
                     m.serial,m.ammo,m.gun,m.display,v.assets.model ? v.assets.model->toString() : "none",v.assets.gunResolved,v.assets.particleDeclared,
                     p ? p->name : "none",p ? p->count : -1,p ? p->lifetime : -1,p ? p->delta.x : 0.,p ? p->delta.y : 0.,p ? p->delta.z : 0.,p ? p->speed : 0.);
             }
@@ -825,7 +825,7 @@ void driverArrived(uint64_t serial,uint64_t runtime,int64_t unique,int age) {
     std::lock_guard lock(mutex); if (!state.enabled || !diagnosticWindow()) return;
     auto* d=state.diagnostic.observe(serial,runtime,unique,state.tick); if (!d || d->driverAge>=0) return;
     d->driverAge=age; d->driverTick=state.tick;
-    log().info("[ammo-client-arrival] serial={} runtime={} unique={} phase=driver-inbox tick={} age={}",serial,runtime,unique,state.tick,age);
+    log().debug("[ammo-client-arrival] serial={} runtime={} unique={} phase=driver-inbox tick={} age={}",serial,runtime,unique,state.tick,age);
 }
 void cancelFirst(uint64_t serial,uint64_t runtime,int64_t unique,FirstCancel reason) {
     std::lock_guard lock(mutex);
@@ -841,11 +841,11 @@ void beforeDrive(uint64_t serial,uint64_t runtime,int64_t unique,Actor* actor,gl
     std::lock_guard lock(mutex); if (!state.enabled) return;
     if (auto* d=state.diagnostic.find(serial,runtime,unique);d && diagnosticWindow()) {
         ++d->callbacks;
-        if (actor && d->actor(age,state.tick)) log().info("[ammo-client-gate] serial={} tick={} age={} source=driver reason=actor-observed",serial,state.tick,age);
+        if (actor && d->actor(age,state.tick)) log().debug("[ammo-client-gate] serial={} tick={} age={} source=driver reason=actor-observed",serial,state.tick,age);
         if (!state.visuals.contains(serial)) {
             if (!actor && ++d->missingActor==1)
-                log().info("[ammo-client-gate] serial={} tick={} age={} source=driver reason=actor-missing",serial,state.tick,age);
-            if (++d->missingMetadata==1) log().info("[ammo-client-gate] serial={} tick={} age={} source=driver reason=metadata-missing actorPresent={} speedPerTick={} position=({},{},{})",
+                log().debug("[ammo-client-gate] serial={} tick={} age={} source=driver reason=actor-missing",serial,state.tick,age);
+            if (++d->missingMetadata==1) log().debug("[ammo-client-gate] serial={} tick={} age={} source=driver reason=metadata-missing actorPresent={} speedPerTick={} position=({},{},{})",
                 serial,state.tick,age,actor!=nullptr,glm::length(velocity),position.x,position.y,position.z);
         }
     }
@@ -988,7 +988,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                     }
                     submitted=true;
                     if (state.diagnostics.insert("tracer-backend:"+std::to_string(lighting)).second) {
-                        log().info("[tracer-model] backend={} path={} texture=basic_bullet.png",
+                        log().debug("[tracer-model] backend={} path={} texture=basic_bullet.png",
                             lighting, energy ? "charged_creeper" : "blend-fallback");
                     }
                 }
@@ -997,7 +997,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
                     // Interpolated position spans previous/current simulation ticks.
                     // The constant -1 cancels in deltas; never divide by frame count or wall-clock FPS.
                     auto sample=v.tracerDiagnostic.observe(submitted,double(state.tick)-1+double(context.mFrameAlpha),position);
-                    if (sample.emit) log().info("[tracer-diag] serial={} age={} tick={} alpha={} line={} speedPerTick={} eyeDistance={} headDistance={} length={} width={} visible={} first={} locked={} fallback={} submitted={} deltaValid={} deltaTicks={} delta=({},{},{}) deltaDistance={} displacementPerTick={} backend={} renderWidth={} terminal={}",
+                    if (sample.emit) log().debug("[tracer-diag] serial={} age={} tick={} alpha={} line={} speedPerTick={} eyeDistance={} headDistance={} length={} width={} visible={} first={} locked={} fallback={} submitted={} deltaValid={} deltaTicks={} delta=({},{},{}) deltaDistance={} displacementPerTick={} backend={} renderWidth={} terminal={}",
                         serial,age,state.tick,context.mFrameAlpha,v.tracerDiagnostic.lines,
                         speed,eyeDistance,headDistance,beam.length,beam.width,beam.visible,
                         first,v.firstTracer.locked,v.velocityFallback,submitted,sample.deltaValid,sample.deltaTicks,sample.delta.x,sample.delta.y,sample.delta.z,
@@ -1021,7 +1021,7 @@ void drawImpl(LevelRendererPlayer& renderer,BaseActorRenderContext& context) {
         mesh.renderMesh(screen,material,texture,0,uint(mesh.mMeshData->mPositions->size()),OffscreenCaptureDescription{},nullptr);
         if (v.diagnostic && diagnosticWindow() && !v.drawLogged) {
             v.drawLogged=true;
-            log().info("[ammo-client] serial={} pose yaw={} pitch={} backend={} block=15 sky={} collected=true model={}",
+            log().debug("[ammo-client] serial={} pose yaw={} pitch={} backend={} block=15 sky={} collected=true model={}",
                 serial,v.rotation.yaw,v.rotation.pitch,lighting,sky,v.assets.model->toString());
         }
     }
@@ -1059,7 +1059,7 @@ size_t spawnTerrainHitParticles(Level& level, BlockPos const& blockPos, Block co
         static uint64_t loggedLegacyWorld = 0;
         if (loggedLegacyWorld != shooter::worldToken()) {
             loggedLegacyWorld = shooter::worldToken();
-            log().info("[hit-particle] terrain path=legacy-terrain blockSpawned={}/{}", spawned, specs.size());
+            log().debug("[hit-particle] terrain path=legacy-terrain blockSpawned={}/{}", spawned, specs.size());
         }
         return spawned;
     }
@@ -1075,7 +1075,7 @@ size_t spawnTerrainHitParticles(Level& level, BlockPos const& blockPos, Block co
     static uint64_t loggedEffectWorld = 0;
     if (loggedEffectWorld != shooter::worldToken()) {
         loggedEffectWorld = shooter::worldToken();
-        log().info("[hit-particle] terrain path=terrain-effect reqConsumed={} blockSpawned={}/{}", req.consumed, spawned, specs.size());
+        log().debug("[hit-particle] terrain path=terrain-effect reqConsumed={} blockSpawned={}/{}", req.consumed, spawned, specs.size());
     }
     return spawned;
 }

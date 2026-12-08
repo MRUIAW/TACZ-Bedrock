@@ -113,7 +113,7 @@ bool sameDataHook=false;
 void enableAmmoInventory() {
     enableInventorySyncDiagnostics();
     sameDataHook=AmmoSameData::hook()==0;
-    TaczMod::getInstance().getSelf().getLogger().info("[ammo-stack] nativeInventory=true nativePickup=true legacyAutoNameHook={}",sameDataHook);
+    TaczMod::getInstance().getSelf().getLogger().debug("[ammo-stack] nativeInventory=true nativePickup=true legacyAutoNameHook={}",sameDataHook);
 }
 void disableAmmoInventory() {
     disableInventorySyncDiagnostics();
@@ -217,7 +217,7 @@ int giveAmmo(Player& player, pack::ResourceId const& ammoId, int count, std::fun
             dropped+=remaining;
         }
     }
-    TaczMod::getInstance().getSelf().getLogger().info("[ammo-stack] give id={} requested={} inserted={} dropped={} limit={}",ammoId.toString(),count,given,dropped,limit);
+    TaczMod::getInstance().getSelf().getLogger().debug("[ammo-stack] give id={} requested={} inserted={} dropped={} limit={}",ammoId.toString(),count,given,dropped,limit);
     return given+dropped;
 }
 

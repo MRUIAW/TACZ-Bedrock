@@ -183,7 +183,7 @@ std::optional<ResolvedName> resolvedName(ItemStackBase const& stack) {
     if (auto identity = readItemIdentity(stack)) {
         auto name = custom.empty() ? pack::itemName(packs, *identity, locale) : custom;
         static std::atomic<int> samples = 0;
-        if (samples.fetch_add(1) < 12) TaczMod::getInstance().getSelf().getLogger().info(
+        if (samples.fetch_add(1) < 12) TaczMod::getInstance().getSelf().getLogger().debug(
             "[pack-items] name id={} language={} text={}", identity->id.toString(), locale, name);
         return ResolvedName{std::move(name), false};
     }
@@ -465,7 +465,7 @@ LL_TYPE_INSTANCE_HOOK(PackTooltip,ll::memory::HookPriority::Normal,ItemStackBase
         }
         client::hud::rememberTooltipStyleItem(text,identity->kind);
         static std::atomic<int> samples=0;
-        if (samples.fetch_add(1)<12) TaczMod::getInstance().getSelf().getLogger().info(
+        if (samples.fetch_add(1)<12) TaczMod::getInstance().getSelf().getLogger().debug(
             "[pack-items] hover id={} language={} lines={} ammo={} chamber={} ammoTagPresent={} chamberTagPresent={} hideFlags={}",
             identity->id.toString(),locale,lineCount,state.ammo,state.chamber,
             mUserData && mUserData->contains("GunCurrentAmmoCount"),mUserData && mUserData->contains("HasBulletInBarrel"),state.hideFlags);
@@ -489,7 +489,7 @@ void enablePackItems() {
     tooltipHook=PackTooltip::hook()==0;
 #endif
     auto& mod=TaczMod::getInstance();
-    mod.getSelf().getLogger().info("[pack-items] stackLimit=descriptor-bridge hoverName={} name={} redactedHover={} redactedName={} tooltip={}",nameHook,plainNameHook,redactedHoverHook,redactedNameHook,tooltipHook);
+    mod.getSelf().getLogger().debug("[pack-items] stackLimit=descriptor-bridge hoverName={} name={} redactedHover={} redactedName={} tooltip={}",nameHook,plainNameHook,redactedHoverHook,redactedNameHook,tooltipHook);
     for (auto const& [id,ammo]:mod.gunPacks().ammos()) if (ammo.index.stackSize>64)
         mod.getSelf().getLogger().warn("[pack-items] {} stack_size={} exceeds Bedrock1..64; using64",id.toString(),ammo.index.stackSize);
 }

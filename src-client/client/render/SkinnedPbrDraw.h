@@ -275,7 +275,7 @@ inline bool draw(
         );
         if (!s.loggedFirstDraw) {
             s.loggedFirstDraw = true;
-            TaczMod::getInstance().getSelf().getLogger().info(
+            TaczMod::getInstance().getSelf().getLogger().debug(
                 "[pbr-skinned] first Deferred ActorPrepass PBR draw mers={} normal={} blended={}",
                 mers != nullptr,
                 normal != nullptr,

@@ -118,7 +118,13 @@ void TaczMod::loadGunPacks(std::vector<std::filesystem::path> const& extraFolder
     next->loadFolders(
         gunPackDir(),
         extraFolders,
-        [&](std::string const& msg) { logger.info("{}", msg); },
+        [&](std::string const& msg) {
+            if (msg.starts_with("[gun-assets] ") || msg.starts_with("[attachment-assets] ")) {
+                logger.debug("{}", msg);
+            } else {
+                logger.info("{}", msg);
+            }
+        },
         [&](std::string const& msg) { logger.warn("{}", msg); }
     );
     {
@@ -135,7 +141,7 @@ void TaczMod::loadGunPacks(std::vector<std::filesystem::path> const& extraFolder
 bool TaczMod::enable() {
     getSelf().getLogger().debug("Enabling...");
     refreshStartupGunPacks(true);
-    getSelf().getLogger().info("[api] {} event ids registered on the event bus", api::event::registerEventIds());
+    getSelf().getLogger().debug("[api] {} event ids registered on the event bus", api::event::registerEventIds());
     nbt::enablePackItems();
     nbt::enableStackLimitProbe();
     server::probe::enable();

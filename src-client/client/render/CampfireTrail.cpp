@@ -211,7 +211,7 @@ void initializeDiagnostics() {
     auto ready=d::initialize(TaczMod::getInstance().getSelf().getDataDir());
     std::lock_guard lock(mutex); diagnosticsReady=ready;
     if (!ready) { fail("synchronous breadcrumb file unavailable; named route stays disabled"); report(); }
-    else log().info("[campfire-trail] diagnostic build=0.4.23 collision=off firstSegment=next-tick detailedBreadcrumbs={} lifecycleAndFirstFailureOnly=true",model::trailbreadcrumb::Detailed);
+    else log().debug("[campfire-trail] diagnostic build=0.4.23 collision=off firstSegment=next-tick detailedBreadcrumbs={} lifecycleAndFirstFailureOnly=true",model::trailbreadcrumb::Detailed);
 }
 uint32_t reserveReplay(int life) {
     std::lock_guard lock(mutex);
@@ -337,7 +337,7 @@ void tick(IClientInstance& client,uint64_t tick) {
     state.lastLogTick=tick; state.lastLogMs=ms;
     auto const& s=state.stats;
     if (s.requests || s.dropped || s.invalid || s.appends || s.nativeAppends || s.submit.calls)
-        log().info("[campfire-trail] tick={} namedRequests={} peakNamedRequestsPerTick={} capDropped={} invalidLifeOrVector={} observedNamedAppends={} nativeFallbackAppends={} localEstimatedLiveRequests={} softCap={} peakLive={} apiTotalUs={} apiMaxUs={} submitCalls={} submitTotalUs={} submitMaxUs={} peakTickSubmitUs={} fallback={} nativeCounts=unread visibility=unobserved",
+        log().debug("[campfire-trail] tick={} namedRequests={} peakNamedRequestsPerTick={} capDropped={} invalidLifeOrVector={} observedNamedAppends={} nativeFallbackAppends={} localEstimatedLiveRequests={} softCap={} peakLive={} apiTotalUs={} apiMaxUs={} submitCalls={} submitTotalUs={} submitMaxUs={} peakTickSubmitUs={} fallback={} nativeCounts=unread visibility=unobserved",
             tick,s.requests,s.peakPerTick,s.dropped,s.invalid,s.appends,s.nativeAppends,state.budget.size(),c::Maximum,state.budget.peakLive(),double(s.apiNs)/1000.,double(s.apiMaxNs)/1000.,
             s.submit.calls,double(s.submit.totalNs)/1000.,double(s.submit.maxNs)/1000.,double(s.submit.peakTickNs)/1000.,state.failed);
     state.stats={}; state.budget.resetPeak();

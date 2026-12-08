@@ -33,7 +33,7 @@ LL_TYPE_INSTANCE_HOOK(
     origin(dir, motifName);
     if (model::painting::isBloodStrikeMotif(motifName) && !loggedClientInit.exchange(true)) {
         Motif const* m = this->mMotif;
-        logger().info(
+        logger().debug(
             "[collab-painting] clientInitialize motifName='{}' resolved='{}' size={}x{}",
             motifName,
             m ? m->mName.get() : "<null>",
@@ -50,7 +50,7 @@ bool clientInitHooked = false;
 void enable() {
     server::collabpainting::ensureBloodStrikeMotifRegistered();
     clientInitHooked = PaintingClientInitHook::hook() == 0;
-    logger().info("[collab-painting] client hook clientInitialize={}", clientInitHooked);
+    logger().debug("[collab-painting] client hook clientInitialize={}", clientInitHooked);
 }
 
 void disable() {

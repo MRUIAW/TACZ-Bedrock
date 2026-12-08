@@ -1855,7 +1855,7 @@ void openAmmoStorageScreen(Player& player, BlockSource const& region, BlockPos c
             }
         }
     }
-    logger().info(
+    logger().debug(
         "[ammo-storage] open cid={} native={} nativeCid={} pos=({},{},{})",
         cid,
         useNative,
@@ -2538,7 +2538,7 @@ void handleAmmoStorageClick(Player& player, net::AmmoStorageClickPacket const& p
 void handleAmmoStorageClose(Player& player, net::AmmoStorageClosePacket const& packet) {
     if (!isServerSidePlayer(player)) return;
     if (packet.containerId == -2) {
-        logger().info("[ammo-storage] fallback (-2) received from player {}", player.getRealName());
+        logger().debug("[ammo-storage] fallback (-2) received from player {}", player.getRealName());
         bool wasNative = false;
         {
             std::lock_guard lock(mutex);
@@ -2955,7 +2955,7 @@ void handleServerStatueUse(Player& player, BlockPos const& pos, Block const& blo
             vanilla.refresh(region);
 
             consumeHandCount(player, handSlot, 1, "statue/mount");
-            logger().info(
+            logger().debug(
                 "[statue] {} mounted {} at ({},{},{})",
                 player.getRealName(),
                 gunState->gunId.toString(),
@@ -3659,7 +3659,7 @@ void enable() {
     blockSourceRemoveBlockHooked = TaczPreRemovalRemoveBlockHook::hook() == 0;
     getResourceDropsHooked       = TaczGetResourceDropsHook::hook() == 0;
     projectileOnHitHooked        = TaczProjectileOnHitHook::hook() == 0;
-    logger().info(
+    logger().debug(
         "[ammo-storage] hooks push={} pullAbove={} minecartPick={} setB5={} setB6={} remB={} drops={} projHit={}",
         hopperPushHooked,
         hopperPullAboveHooked,
@@ -3817,7 +3817,7 @@ void enable() {
                     auto const upperState           = readDecoState(*upperPerm);
                     auto const [lowerSel, lowerCol] = boxSummary(placed);
                     auto const [upperSel, upperCol] = boxSummary(*upperPerm);
-                    logger().info(
+                    logger().debug(
                         "[deco-block] placed {} dir={} foot=({},{},{})[sel={},col={}] upper=({},{},{})[part={},stand={},sel={},col={}]",
                         blockName,
                         state.cardinal,

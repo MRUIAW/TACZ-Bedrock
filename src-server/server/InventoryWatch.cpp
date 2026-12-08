@@ -60,9 +60,9 @@ void flush() {
     rate.suppressed+=dropped;
     if (summarySecond!=now) {
         summarySecond=now;
-        if (auto count=rate.takeSuppressed()) logger().info("[invwatch] event=suppressed count={} evidenceIncomplete=1",count);
+        if (auto count=rate.takeSuppressed()) logger().debug("[invwatch] event=suppressed count={} evidenceIncomplete=1",count);
     }
-    for (auto const& line:pending) if (rate.allow(now)) logger().info("{}",line);
+    for (auto const& line:pending) if (rate.allow(now)) logger().debug("{}",line);
 }
 std::string itemFields(ItemStack const& item) {
     auto gun=nbt::readGun(item);

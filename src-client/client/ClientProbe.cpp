@@ -34,7 +34,7 @@ void enable() {
     commandAuditListener = bus.emplaceListener<ll::event::ClientCommandRegisterEvent>(
         [](ll::event::ClientCommandRegisterEvent& event) {
             auto const& registry = event.commandRegistry();
-            TaczMod::getInstance().getSelf().getLogger().info(
+            TaczMod::getInstance().getSelf().getLogger().debug(
                 "[cmd-audit] sigs={} rules={} tables={} cliversion={} time={} tacz={} taczprobe={} taczapi={}",
                 registry.mSignatures.size(),
                 registry.mRules.size(),

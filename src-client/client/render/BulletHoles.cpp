@@ -155,7 +155,7 @@ std::mt19937 random{std::random_device{}()};
 bool effectsHook=false,packsHook=false;
 size_t holesConfigListenerId=0;
 void removed(Hole const& hole,char const* reason) {
-    if (hole.diagnostic) log().info("[hole-client] remove block=({},{},{}) age={} life={} reason={}",
+    if (hole.diagnostic) log().debug("[hole-client] remove block=({},{},{}) age={} life={} reason={}",
         hole.message.block.x,hole.message.block.y,hole.message.block.z,hole.age,hole.life,reason);
 }
 void clearLocked(char const* reason) {
@@ -287,7 +287,7 @@ bool spawnCustomCloudParticle(
     );
     if (!state.hitCloudLogged) {
         state.hitCloudLogged=true;
-        log().info("[hit-particle] first custom cloud rgb=({:.3f},{:.3f},{:.3f}) size={:.3f} life={:.2f}s",
+        log().debug("[hit-particle] first custom cloud rgb=({:.3f},{:.3f},{:.3f}) size={:.3f} life={:.2f}s",
             rgb.r,rgb.g,rgb.b,size,life);
     }
     return true;
@@ -314,7 +314,7 @@ void playHitBlockSound(LocalPlayer& player,Block const& block,h::Message const& 
     );
     if (!state.hitSoundLogged) {
         state.hitSoundLogged=true;
-        log().info("[hit-sound] first play block={} soundType={} netId={}",
+        log().debug("[hit-sound] first play block={} soundType={} netId={}",
             block.getTypeName(),soundKey,static_cast<int>(block.mNetworkId));
     }
 }
@@ -467,7 +467,7 @@ void spawnHitParticles(LocalPlayer& player,pack::GunPackRegistry const& packs,Bl
     }
     if (!state.hitParticleLogged) {
         state.hitParticleLogged=true;
-        log().info("[hit-particle] first spawn block=({},{},{}) incendiary={} blockSpawned={} extraSpawned={}",
+        log().debug("[hit-particle] first spawn block=({},{},{}) incendiary={} blockSpawned={} extraSpawned={}",
             m.block.x,m.block.y,m.block.z,m.incendiary,blockSpawned,extraSpawned);
     }
 }
@@ -484,7 +484,7 @@ void receive(LocalPlayer& player) {
         if (native::holeTarget(block) || why!=h::Removal::Keep) {
             if (state.diagnostic && Clock::now()<state.deadline) {
                 --state.diagnostic;
-                log().info("[hole-client] skip block=({},{},{}) reason={}",p.message.block.x,p.message.block.y,
+                log().debug("[hole-client] skip block=({},{},{}) reason={}",p.message.block.x,p.message.block.y,
                     p.message.block.z,native::holeTarget(block) ? "target" : h::reason(why));
             }
             continue;
@@ -505,7 +505,7 @@ void receive(LocalPlayer& player) {
             hole->life=h::lifetime(state.configLife,life(random));
         }
         hole->tracer=pack::holeTracer(packs,hole->message);
-        if (hole->diagnostic) log().info("[hole-client] received block=({},{},{}) face={} life={} offsets={}/{} tint=({:.4f},{:.4f},{:.4f})",
+        if (hole->diagnostic) log().debug("[hole-client] received block=({},{},{}) face={} life={} offsets={}/{} tint=({:.4f},{:.4f},{:.4f})",
             hole->message.block.x,hole->message.block.y,hole->message.block.z,hole->message.face,hole->life,
             hole->u,hole->v,hole->tracer.x,hole->tracer.y,hole->tracer.z);
         if (!hole->life) { removed(*hole,"lifetime"); continue; }
@@ -638,7 +638,7 @@ void draw(BaseActorRenderContext& context) {
                 // Log native metadata while the sprite is alive; never retain
                 // texture-set pointers/handles across reloads or use its block
                 // PBR handle as a substitute for per-hole emission.
-                log().info("[hole-client] source block=({},{},{}) sourceFile={} textureSetTranslation={} layer=Color(0) spritePBR={} submittedPBR={} atlasUV=({:.9f},{:.9f})..({:.9f},{:.9f}) texSize={}x{} sourceSize={}x{} offsets={}/{}",
+                log().debug("[hole-client] source block=({},{},{}) sourceFile={} textureSetTranslation={} layer=Color(0) spritePBR={} submittedPBR={} atlasUV=({:.9f},{:.9f})..({:.9f},{:.9f}) texSize={}x{} sourceSize={}x{} offsets={}/{}",
                     m.block.x,m.block.y,m.block.z,sprite.sourceFileLocation->mPath->value,
                     sprite.textureSetTranslationIndex,sprite.mPBRTextureDataHandle,h::NoPbr,
                     sprite._u0,sprite._v0,sprite._u1,sprite._v1,
@@ -651,7 +651,7 @@ void draw(BaseActorRenderContext& context) {
                     // resource evidence, not a GPU capture.
                     std::optional<mce::TexturePtr> color;
                     if (location) color.emplace(textures->getTexture(*location,false,std::nullopt,cg::TextureSetLayerType::Color));
-                    log().info("[hole-client] atlas block=({},{},{}) resource={} requestedLayer=Color(0) colorResourceMatch={} loaded={} boundSize={}x{}",
+                    log().debug("[hole-client] atlas block=({},{},{}) resource={} requestedLayer=Color(0) colorResourceMatch={} loaded={} boundSize={}x{}",
                         m.block.x,m.block.y,m.block.z,location ? location->mPath->value : "<unavailable>",
                         data && color && data==color->mClientTexture.get(),bool(data),
                         data ? data->mTextureDescription->mWidth : 0,data ? data->mTextureDescription->mHeight : 0);
@@ -690,7 +690,7 @@ void draw(BaseActorRenderContext& context) {
         }
         if (hole.diagnostic && !hole.drawLogged) {
             hole.drawLogged=true;
-            log().info("[hole-client] draw backend={} encoding=native-UVBias block=({},{},{}) particleUV=({:.9f},{:.9f})..({:.9f},{:.9f}) life={} light={} alpha={:.4f} SingleBlock=true tangents=4 PBR=65535",
+            log().debug("[hole-client] draw backend={} encoding=native-UVBias block=({},{},{}) particleUV=({:.9f},{:.9f})..({:.9f},{:.9f}) life={} light={} alpha={:.4f} SingleBlock=true tangents=4 PBR=65535",
                 lighting==1 ? "RTX" : lighting==2 ? "deferred" : "normal",hole.message.block.x,hole.message.block.y,hole.message.block.z,
                 hole.uv.x,hole.uv.y,hole.uv.z,hole.uv.w,hole.life,h::light(hole.age),hole.meshAlpha);
         }

@@ -172,7 +172,7 @@ void enable() {
     if (!furnacePlaceOneHooked) {
         furnacePlaceOneHooked = AmmoBoxFurnacePlaceOneHook::hook() == 0;
     }
-    logger().info(
+    logger().debug(
         "[ammo-box] container right-click hooks: container={} crafting={} furnace={}",
         placeOneHooked,
         craftingPlaceOneHooked,

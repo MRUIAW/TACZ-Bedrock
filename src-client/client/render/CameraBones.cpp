@@ -96,7 +96,7 @@ void report(uint64_t world, bool bob, bool shake, glm::vec3 angles) {
     auto now=Clock::now();
     if (world==lastWorld && lastRevision==debug::renderRevision && now-at<std::chrono::seconds(1)) return;
     lastWorld=world; lastRevision=debug::renderRevision; at=now;
-    TaczMod::getInstance().getSelf().getLogger().info(
+    TaczMod::getInstance().getSelf().getLogger().debug(
         "[camera-bone] world={} entry={} rejected={} noScope={} noCamera={} injected={} restored={} changedBeforeRestore={} bobView={} cameraShake={} anglesDeg=({:.4f},{:.4f},{:.4f}) peakRollDeg={:.4f} nativeViewOrientationError={:.9g} source=render-camera-component playerLookWrite=false",
         world,counts.entry,counts.rejected,counts.noScope,counts.noCamera,counts.injected,counts.restored,counts.changed,
         bob,shake,angles.x,angles.y,angles.z,counts.peakRoll,counts.viewOrientationError);
@@ -207,7 +207,7 @@ bool cameraBonesEnabled(IClientInstance& client) {
         }
     }
     static std::atomic<int> last{-2};
-    if (last.exchange(state)!=state) TaczMod::getInstance().getSelf().getLogger().info(
+    if (last.exchange(state)!=state) TaczMod::getInstance().getSelf().getLogger().debug(
         "[camera-option] id={} saveTag=camera_shake value={} (-1=unavailable: disabled) live=true",
         static_cast<int>(OptionID::CameraShake), state);
     return state==1;
@@ -218,7 +218,7 @@ void enableCameraBones() {
     renderHooked = CameraBoneRender::hook() == 0;
     setupHooked = CameraBoneSetup::hook() == 0;
     cursorHooked = GunCrosshair::hook() == 0;
-    TaczMod::getInstance().getSelf().getLogger().info("[camera-bone] setup/prep/render/crosshair hooks={}/{}/{}/{}",setupHooked,prepHooked,renderHooked,cursorHooked);
+    TaczMod::getInstance().getSelf().getLogger().debug("[camera-bone] setup/prep/render/crosshair hooks={}/{}/{}/{}",setupHooked,prepHooked,renderHooked,cursorHooked);
 }
 void disableCameraBones() {
     if (setupHooked) CameraBoneSetup::unhook();

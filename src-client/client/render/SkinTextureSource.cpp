@@ -210,12 +210,12 @@ void armSkinDiagnostics(int count) {
     diagnosticUntil = Clock::now() + std::chrono::seconds(30);
     diagnosticKey.clear(); diagnosticOwner.reset();
     ++diagnosticRequest;
-    logger().info("[arm-skin] diag hooks update={} dtor={} ready={} selfcheck={} lifecycle={} candidateGeneration={} dtorCalls={} revocations={} observations={} vqIntercepts={} sehIntercepts={} snapshotRejects={} selected={}",
+    logger().debug("[arm-skin] diag hooks update={} dtor={} ready={} selfcheck={} lifecycle={} candidateGeneration={} dtorCalls={} revocations={} observations={} vqIntercepts={} sehIntercepts={} snapshotRejects={} selected={}",
         hooked, lifetimeHooked, observersReady.load(), layoutHealthy, lifetimeGeneration,
         candidateGeneration, destructorCalls, candidateRevocations, observations.size(), queryIntercepts.load(), sehIntercepts.load(), snapshotRejects.load(), candidateInfo != nullptr);
-    logger().info("[arm-skin] diag strict={} metadataSnapshot=last-render {}", metadataStrict,
+    logger().debug("[arm-skin] diag strict={} metadataSnapshot=last-render {}", metadataStrict,
         lastMetadataDiagnostic.empty() ? "unavailable (await owning render draw)" : lastMetadataDiagnostic);
-    logger().info("[arm-skin] pixels counters uploadCount={} releaseCount={} unloadCount={} live={} engineHandle=unused",
+    logger().debug("[arm-skin] pixels counters uploadCount={} releaseCount={} unloadCount={} live={} engineHandle=unused",
         pixelUploads.load(), pixelReleases.load(), pixelUnloads.load(), pixelUploads.load() - pixelReleases.load());
 }
 
@@ -226,7 +226,7 @@ void setSkinMetadataStrict(bool strict) {
     revokeCandidate();
     diagnosticKey.clear(); automaticKey.clear(); lastMetadataDiagnostic.clear();
     nextAutomaticLog = {};
-    logger().info("[arm-skin] strict={} policy={}", strict, strict ? "json-empty-required" : "classic-json-relaxed");
+    logger().debug("[arm-skin] strict={} policy={}", strict, strict ? "json-empty-required" : "classic-json-relaxed");
 }
 
 bool diagnoseSkinThreads() {
@@ -281,7 +281,7 @@ bool diagnoseSkinThreads() {
         samePointer = first.get() == second.get();
     }
     if (shooter::worldToken() != world) return false;
-    TaczMod::getInstance().getSelf().getLogger().info(
+    TaczMod::getInstance().getSelf().getLogger().debug(
         "[skin-thread] world={} commandThreadHash={} renderThreadHash={} renderObserved={} commandSameRender={} lastGlobalUpdateThreadHash={} updateObserved={} commandSameGlobalUpdate={} path1=[skinRefPresent={} {}] path2=[tableSize={} found={} {} sameControlBlock={} samePointer={} relation={}] metadataRead=0",
         world, hash(commandThread), hash(recordedRender), recordedRender != std::thread::id{},
         recordedRender != std::thread::id{} && commandThread == recordedRender,
@@ -307,10 +307,10 @@ void enableSkinTextureSource() {
     lifetimeHooked = ObserveClientSkinDestruction::hook() == 0;
     hooked = ObserveClientSkinTexture::hook() == 0;
     observersReady.store(hooked && lifetimeHooked);
-    logger().info("[arm-skin] hooks update={} dtor={} ready={} sizeofClientSkin={} sizeofInfo={} reason={}",
+    logger().debug("[arm-skin] hooks update={} dtor={} ready={} sizeofClientSkin={} sizeofInfo={} reason={}",
         hooked, lifetimeHooked, observersReady.load(), sizeof(ClientSkin), sizeof(ClientSkinInfoData),
         observersReady.load() ? "layout-probe-pending" : "skin-lifetime-observer-unavailable");
-    logger().info("[arm-skin] layout offsets infoSkin={} subclient={} texture={} dirty={} valid={} fullId={} geometry={} arm={} persona={} sharedPtrBytes={} threadFieldsRead=0",
+    logger().debug("[arm-skin] layout offsets infoSkin={} subclient={} texture={} dirty={} valid={} fullId={} geometry={} arm={} persona={} sharedPtrBytes={} threadFieldsRead=0",
         offsetof(ClientSkinInfoData, mSkin), offsetof(ClientSkinInfoData, mSubClientId),
         offsetof(ClientSkinInfoData, mSkinTexture), offsetof(ClientSkinInfoData, mIsDirty),
         offsetof(ClientSkinInfoData, mValid), offsetof(SerializedSkinImpl, mFullId),
@@ -623,7 +623,7 @@ void diagnoseArmSkin(RenderSkinTexture const& skin, uint64_t world) {
     cache.loggedState = cache.state;
     cache.nextDiagnosticCheck = {};
     ++cache.metrics.formats;
-    logger().info("[arm-skin] path=update-observer-single-info world={} source={} reason={} class={} size={}x{} slim={} armRaw={} ready={} hooksUpdate={} hooksDtor={} selfcheck={} lifecycle={} candidateGeneration={} candidate={} revocations={} observations={} dtorCalls={} revision={} vqIntercepts={} sehIntercepts={} snapshotRejects={} geometry={} {}",
+    logger().debug("[arm-skin] path=update-observer-single-info world={} source={} reason={} class={} size={}x{} slim={} armRaw={} ready={} hooksUpdate={} hooksDtor={} selfcheck={} lifecycle={} candidateGeneration={} candidate={} revocations={} observations={} dtorCalls={} revision={} vqIntercepts={} sehIntercepts={} snapshotRejects={} geometry={} {}",
         world, skin.pixelCopyOk ? "pixels" : "default", skin.reason, model::skinFallbackClass(skin.reason),
         skin.width, skin.height, skin.slim, skin.armRaw, skin.pixelCopyOk, hooked, lifetimeHooked, layoutHealthy,
         lifetimeGeneration, candidateGeneration, candidateInfo != nullptr, candidateRevocations, observations.size(), destructorCalls,

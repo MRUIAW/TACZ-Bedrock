@@ -275,7 +275,7 @@ void releaseVisual(WorkbenchVisual& v) {
 void releaseAllLocked(char const* reason) {
     for (auto& [id, v] : cache) {
         releaseVisual(v);
-        logger().info("[wb-render] release {} world={} reason={}", id.toString(), resourceKey ? resourceKey->world : 0, reason);
+        logger().debug("[wb-render] release {} world={} reason={}", id.toString(), resourceKey ? resourceKey->world : 0, reason);
     }
     cache.clear();
     cachedWorldMaterial.reset();
@@ -545,7 +545,7 @@ WorkbenchVisual* ensureVisualLocked(
                                      ? mce::TexturePtr(*masked, *visual.cutoutLocation, cg::TextureSetLayerType::Color)
                                      : visual.texture;
 
-            logger().info(
+            logger().debug(
                 "[wb-render] loaded {} model={} texture={} vertices={} icon={}x{} normal={} mers={}",
                 blockId.toString(),
                 display->model.toString(),
@@ -971,7 +971,7 @@ bool renderWorldBlockActor(
     if (!isCrackPass) {
         static std::atomic<bool> loggedOnce{false};
         if (!loggedOnce.exchange(true)) {
-            logger().info(
+            logger().debug(
                 "[wb-render] first world block actor draw pos=({},{},{}) dir={}",
                 rootPos.x,
                 rootPos.y,

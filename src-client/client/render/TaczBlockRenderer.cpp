@@ -488,7 +488,7 @@ void resetResources(char const* reason) {
     releaseWhiteTextureLocked();
     if (!blockAssets.empty() || !itemAssets.empty() || !javaTextures.empty() || !tintedTextures.empty()
         || !javaMeshes.empty() || !javaGuiIcons.empty()) {
-        logger().info("[deco-render] released assets reason={}", reason);
+        logger().debug("[deco-render] released assets reason={}", reason);
     }
     blockAssets.clear();
     itemAssets.clear();
@@ -767,7 +767,7 @@ BlockModelAssets* ensureBlockAssetsLocked(
             }
             assets.texture = mce::TexturePtr(colorTex, *assets.textureLocation, cg::TextureSetLayerType::Color);
 
-            logger().info(
+            logger().debug(
                 "[deco-render] loaded {} baseVerts={} upperVerts={} upperLitVerts={} normal={} mers={}",
                 keyStr,
                 assets.baseMesh.cpuVertices.size(),
@@ -2567,7 +2567,7 @@ void enable() {
     if (!hitSelectHooked) {
         hitSelectHooked = RenderHitSelectHook::hook() == 0;
     }
-    logger().info("[tacz-blocks] LevelRendererPlayer::renderHitSelect hook={}", hitSelectHooked);
+    logger().debug("[tacz-blocks] LevelRendererPlayer::renderHitSelect hook={}", hitSelectHooked);
 }
 
 void disable() {

@@ -86,12 +86,15 @@ void            setVisionOverride(VisionOverride mode);
 bool            isThermalVisionOverride();
 void            setThermalDebugBox(bool enabled);
 bool            getThermalDebugBox();
+void            setThermalDepthTest(bool enabled);
+bool            getThermalDepthTest();
 
 bool        submitFrame(std::vector<DrawSlot>&& slots);
 bool        hasStagedFrame();
 bool        appendPostHudSlots(std::vector<DrawSlot>&& slots);
 void        registerFrameEndCallback(void (*fn)());
 void        requestDepthProbe();
+std::string thermalDiagSummary();
 std::string statusSummary();
 
 } // namespace tacz::client::scopelens

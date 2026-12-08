@@ -252,7 +252,7 @@ void releasePlayerArms(char const* reason) {
     if (!cache) return;
     for (auto& mesh : cache->meshes) mesh.reset();
     dropTexture(*cache);
-    logger().info("[arm-gpu] release reason={} uploads={} releases={} live={}", reason,
+    logger().debug("[arm-gpu] release reason={} uploads={} releases={} live={}", reason,
         cache->upload.uploads, cache->upload.releases, cache->upload.ready ? 1 : 0);
     cache.reset();
 }
@@ -326,7 +326,7 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
         a.materials[layer].emplace(*selected);
     }
     if (!a.materialLogged) {
-        logger().info("[arm-gpu] materials baseValid={} sleeveValid={} (alphatest base / blended sleeve)",
+        logger().debug("[arm-gpu] materials baseValid={} sleeveValid={} (alphatest base / blended sleeve)",
             static_cast<bool>(a.materials[0]->mRenderMaterialInfoPtr),
             static_cast<bool>(a.materials[1]->mRenderMaterialInfoPtr));
         a.materialLogged = true;
@@ -359,7 +359,7 @@ size_t drawPlayerArms(ScreenContext& screen, IClientInstance& client, LocalPlaye
         double elapsed = msSince(start);
         a.totalMs += elapsed;
         a.maxMs = std::max(a.maxMs, elapsed);
-        if (++a.frames == 120) logger().info(
+        if (++a.frames == 120) logger().debug(
             "[arm-perf] rtx={} 120 frames: CPU totalMean={:.3f} max={:.3f} probeMean={:.3f} buildUploadTotal={:.3f} matrixDrawMean={:.3f} ms builds={} draws={} gpu-not-timed",
             lighting==1, a.totalMs / 120, a.maxMs, a.probeMs / 120, a.buildMs, a.drawMs / 120, a.builds, a.draws);
     }

@@ -249,7 +249,7 @@ lua::GunLogic& gunLogic() {
         logicPacks = TaczMod::getInstance().gunPacksSnapshot();
         logic = std::make_unique<lua::GunLogic>(*logicPacks, [](std::string const& msg) {
             logger().warn("{}", msg);
-        }, gun::CycleTasks::Clock{}, [](std::string const& msg) { logger().info("{}", msg); });
+        }, gun::CycleTasks::Clock{}, [](std::string const& msg) { logger().debug("{}", msg); });
     }
     return *logic;
 }
@@ -628,7 +628,7 @@ gun::melee::Scope meleeScope(Player& player,ShooterState const& s) {
 void meleeTrace(Player& player,gun::melee::State& state,char const* event,char const* reason="none") {
     if (!gun::melee::diagnostic.load() || state.lines>=gun::melee::DiagnosticPrefixLines) return;
     ++state.lines;
-    logger().info("[meleediag] {} reason={} sequence={} action={} tick={} player={} gun={} prep={}",
+    logger().debug("[meleediag] {} reason={} sequence={} action={} tick={} player={} gun={} prep={}",
         event,reason,state.requestSequence,state.actionSequence,recoilPushTick,keyOf(player),state.scope.gunId,state.prep.remaining);
 }
 // fromApi: IGunOperator.melee (LivingEntityMelee.melee) has no client request, so it bypasses the
@@ -700,7 +700,7 @@ void handleMelee(Player& player,gun::melee::Request const& request,bool fromApi=
         } else reason=Reason::Budget;
     }
     if (reason!=Reason::None && diagnostic.load() && finalState.meleeLedger.requests<=32) {
-        logger().info("[meleediag] request/refuse reason={} sequence={} tick={} player={} gun={}",
+        logger().debug("[meleediag] request/refuse reason={} sequence={} tick={} player={} gun={}",
             reasonName(reason),request.sequence,recoilPushTick,keyOf(player),request.gunId);
     }
     Result result{scope.world,scope.life,scope.dimension,request.sequence,sequence,player.getRuntimeID().rawID,
@@ -1166,7 +1166,7 @@ char const* handleShoot(Player& player, int64_t timestamp, std::optional<int64_t
     // Bounded trigger observation, not a client rotation override.
     if (s.recoilLookSamples++ < 8) {
         auto const& rotation = player.getRotation();
-        logger().info("[recoil-server-look] {} triggerTs={} rotation=({:.6f},{:.6f}) aim={:.3f} rotationSource=server-player (observe; compare client traces, no forced server recoil)",
+        logger().debug("[recoil-server-look] {} triggerTs={} rotation=({:.6f},{:.6f}) aim={:.3f} rotationSource=server-player (observe; compare client traces, no forced server recoil)",
             player.getRealName(), timestamp, rotation.x, rotation.z, s.aimingProgress);
     }
     return nullptr;
@@ -1236,7 +1236,7 @@ char const* handleReload(Player& player) {
     if (data.forceAimExitOnReload) s.isAiming = false;
     // Error is not success, but Java's exception skips the reset above: keep
     // the initialized state/timestamp so tick_reload can run on following ticks.
-    logger().info(
+    logger().debug(
         "[reload] {} {} reload of {} ({}{} rounds)",
         player.getRealName(),
         empty ? "empty" : "tactical",
@@ -1253,7 +1253,7 @@ void stopReload(Player& player, ShooterState& s, char const* why) {
     s.reloadState     = gun::ReloadStateType::NotReloading;
     s.reloadStartedMs = -1;
     s.reloadValue     = {};
-    logger().info("[reload] {} reload stopped: {}", player.getRealName(), why);
+    logger().debug("[reload] {} reload stopped: {}", player.getRealName(), why);
 }
 
 // LivingEntityReload.cancelReload -> ModernKineticGunItem.interruptReload. Scripts decide what
@@ -1294,7 +1294,7 @@ void tickReload(Player& player, ShooterState& s, bool simulateScriptError = fals
         item->ammo   = api.ammo.magazine;
         item->barrel = api.ammo.barrel;
         api.commitView(); // writes ammo and heat; the virtual reserve was already written by the API
-        logger().info("[reload] {} loaded: {}{} rounds", player.getRealName(), item->ammo, gun::hasChamberedRound(entry->data.bolt, item->barrel) ? "+1" : "");
+        logger().debug("[reload] {} loaded: {}{} rounds", player.getRealName(), item->ammo, gun::hasChamberedRound(entry->data.bolt, item->barrel) ? "+1" : "");
     }
     if (!next) {
         stopReload(player, s, "tick_reload script failed");
@@ -1305,7 +1305,7 @@ void tickReload(Player& player, ShooterState& s, bool simulateScriptError = fals
     s.reloadState = next->type;
     if (!gun::isReloading(next->type)) {
         s.reloadStartedMs = -1;
-        logger().info("[reload] {} reload finished", player.getRealName());
+        logger().debug("[reload] {} reload finished", player.getRealName());
         ItemStack const& finishedStack = player.getSelectedItem();
         api::event::common::GunFinishReloadEvent finishEvent{player, finishedStack, api::LogicalSide::SERVER};
         ll::event::EventBus::getInstance().publish(finishEvent);
@@ -1321,7 +1321,7 @@ void commitBoltAmmo(Player& player, nbt::GunItemState& item, lua::ScriptApi cons
     item.ammo = api.ammo.magazine;
     item.barrel = api.ammo.barrel;
     api.commitView(); // same balanced path as tickReload; keeps heat and virtual reserve
-    if (chambered) logger().info("[bolt] {} chambered", player.getRealName());
+    if (chambered) logger().debug("[bolt] {} chambered", player.getRealName());
 }
 
 // LivingEntityBolt.java:27-78. Empty request; all state comes from server item/data.
@@ -1351,11 +1351,11 @@ char const* handleBolt(Player& player) {
     s.boltTimestamp = api.boltTimestamp;
     commitBoltAmmo(player, *item, api); // start mutations persist regardless of its result
     if (!s.isBolting) {
-        logger().info("[bolt] {} start_bolt returned false", player.getRealName());
+        logger().debug("[bolt] {} start_bolt returned false", player.getRealName());
         return nullptr;
     }
     if (entry->data.forceAimExitOnBolt) s.isAiming = false;
-    logger().info("[bolt] {} started {}", player.getRealName(), item->gunId.toString());
+    logger().debug("[bolt] {} started {}", player.getRealName(), item->gunId.toString());
     return nullptr;
 }
 
@@ -1370,7 +1370,7 @@ void tickBolt(Player& player, ShooterState& s) {
         s.boltTimestamp = api.boltTimestamp;
         commitBoltAmmo(player, *item, api);
     }
-    if (!s.isBolting) logger().info("[bolt] {} finished", player.getRealName());
+    if (!s.isBolting) logger().debug("[bolt] {} finished", player.getRealName());
 }
 
 void tickHeat(Player& player, ShooterState& s) {
@@ -1650,7 +1650,7 @@ void tick(Level& level) {
     unsigned resolutionBudget=16;
     for (auto const& strike:strikes) {
         if (!resolutionBudget) {
-            if (gun::melee::diagnostic.load()) logger().info("[meleediag] cancel reason=tick_budget sequence={} tick={} player={} gun={}",
+            if (gun::melee::diagnostic.load()) logger().debug("[meleediag] cancel reason=tick_budget sequence={} tick={} player={} gun={}",
                 strike.sequence,strike.tick,strike.attacker,strike.scope.gunId);
             continue;
         }
@@ -1683,7 +1683,7 @@ public:
                 || (entry->data.forceAimExitOnBolt && s.isBolting));
         s.isAiming = packet.aiming && !blockedByAction && player->isAlive() && !player->isSpectator() && item && entry;
         applySprintPolicy(*player, s); // an ADS release must not remove held-fire suppression
-        logger().info("[ads-server] {} aiming={} progress={:.3f}", player->getRealName(), s.isAiming, s.aimingProgress);
+        logger().debug("[ads-server] {} aiming={} progress={:.3f}", player->getRealName(), s.isAiming, s.aimingProgress);
     }
 };
 
@@ -1736,7 +1736,7 @@ public:
             // eligible tick (network clock resync / sprint recovery included).
             { std::lock_guard lock(mutex); stateOf(*player).charge.ready = false; }
             // Cooldown refusals are routine at high fire rates; everything else is worth a line.
-            if (std::string_view(refused) != "COOL_DOWN") logger().info("[shoot] {} refused: {}", player->getRealName(), refused);
+            if (std::string_view(refused) != "COOL_DOWN") logger().debug("[shoot] {} refused: {}", player->getRealName(), refused);
         }
     }
 };
@@ -1775,7 +1775,7 @@ public:
         s.charge.clear();
         nbt::writeSelectedGun(*player, *item);
         postChangeEvent(*player); // LivingEntityFireSelect.java:38
-        logger().info("[shoot] {} fire mode -> {}", player->getRealName(), nbt::fireModeName(item->fireMode));
+        logger().debug("[shoot] {} fire mode -> {}", player->getRealName(), nbt::fireModeName(item->fireMode));
     }
 };
 
@@ -1785,7 +1785,7 @@ public:
         auto* player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
         if (char const* refused = handleReload(*player)) {
-            logger().info("[reload] {} refused: {}", player->getRealName(), refused);
+            logger().debug("[reload] {} refused: {}", player->getRealName(), refused);
             // ClientMessagePlayerReloadGun.java:21-30 sends no refusal reply.
         }
     }
@@ -1810,7 +1810,7 @@ public:
     void handlePacket(NetworkIdentifier const& netId, NetEventCallback&, ll::network::PacketSide, net::BoltPacket const& packet) const {
         auto player = senderOf(netId, packet.mSenderSubId);
         if (!player) return;
-        if (auto refused = handleBolt(*player)) logger().info("[bolt] {} refused: {}", player->getRealName(), refused);
+        if (auto refused = handleBolt(*player)) logger().debug("[bolt] {} refused: {}", player->getRealName(), refused);
     }
 };
 
@@ -1828,7 +1828,7 @@ public:
         if (!player || !player->isAlive() || player->isDead() || player->isSpectator()) return;
         int zoomNumber = 0;
         if (nbt::cycleSelectedScopeZoom(*player, zoomNumber)) {
-            logger().info("[zoom] {} cycled scope ZoomNumber={}", player->getRealName(), zoomNumber);
+            logger().debug("[zoom] {} cycled scope ZoomNumber={}", player->getRealName(), zoomNumber);
         }
     }
 };
@@ -1929,7 +1929,7 @@ void enable() {
     if (!shooterServerConfigListenerId) shooterServerConfigListenerId = config::addServerListener(applyServerChecksConfig);
     invwatch::enable();
     sprintHooked=ServerAimSprint::hook()==0;
-    logger().info("[ads-sprint-server] native sprint-state hook={}",sprintHooked);
+    logger().debug("[ads-sprint-server] native sprint-state hook={}",sprintHooked);
     auto& bus    = ll::event::EventBus::getInstance();
     listeners[0] = bus.emplaceListener<ll::event::ServerLevelTickEvent>([](ll::event::ServerLevelTickEvent& event) {
         tick(event.level());

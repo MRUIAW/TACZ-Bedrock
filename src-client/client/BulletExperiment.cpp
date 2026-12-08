@@ -53,7 +53,7 @@ void unavailable(char const* reason) {
 }
 void summary(gun::bullet::State& b, char const* reason) {
     if (!b.diagnostic) return;
-    logger().info("[bullet-exp-client-summary] serial={} ticks={} overwrites={} unexplained={} received={} filtered=0 absolute={} delta={} maxSnap={:.6f} unaged={} reason={}",
+    logger().debug("[bullet-exp-client-summary] serial={} ticks={} overwrites={} unexplained={} received={} filtered=0 absolute={} delta={} maxSnap={:.6f} unaged={} reason={}",
         b.spawn.serial,b.ticks,b.overwrites,b.unexplained,b.received,b.absolute,b.delta,b.maxSnap,b.unaged,reason);
     b.diagnostic = false;
 }
@@ -160,7 +160,7 @@ void tick(ClientLevel& level) {
             if (states.spawn(m)) {
                 auto& b = states.entries.at(m.serial); b.diagnostic = budget.take(ticks);
                 b.firstSegmentCancelled=firstCorrections.blocked(world,m.runtime,firstNowMs());
-                if (b.diagnostic) logger().info("[bullet-exp-client] serial={} runtime={} age=0 phase=spawn mode=drive",m.serial,m.runtime);
+                if (b.diagnostic) logger().debug("[bullet-exp-client] serial={} runtime={} age=0 phase=spawn mode=drive",m.serial,m.runtime);
             }
         } else if (auto it = states.entries.find(m.serial); it != states.entries.end()
             && it->second.spawn.runtime == m.runtime && it->second.spawn.unique == m.unique) {
@@ -189,7 +189,7 @@ void tick(ClientLevel& level) {
         if (interpolator) stepsBefore = {interpolator->mPositionSteps,interpolator->mRotationSteps,interpolator->mHeadYawSteps};
         if (actor && !interpolator && !interpolatorAbsentLogged) {
             interpolatorAbsentLogged = true;
-            logger().info("[bullet-exp-client] MovementInterpolatorComponent absent; driving via _setPos/mPosPrev");
+            logger().debug("[bullet-exp-client] MovementInterpolatorComponent absent; driving via _setPos/mPosPrev");
         }
         bool water = false;
         bool alive = b.tick([&](glm::dvec3 position) {
@@ -223,13 +223,13 @@ void tick(ClientLevel& level) {
         if (b.diagnostic) {
             for (auto const& c : b.applied) if (b.correctionLines < 64) {
                 ++b.correctionLines;
-                logger().info("[bullet-exp-client-correction] serial={} age={} positionAge={} packet={} phase={} snap={:.6f} target=({:.6f},{:.6f},{:.6f})",
+                logger().debug("[bullet-exp-client-correction] serial={} age={} positionAge={} packet={} phase={} snap={:.6f} target=({:.6f},{:.6f},{:.6f})",
                     b.spawn.serial,b.motion.age,c.correction.age,c.correction.kind == 0 ? "absolute" : "delta",
                     c.afterStep ? "after-step" : "before-step",c.snap,c.correction.pos.x,c.correction.pos.y,c.correction.pos.z);
             }
             auto used = interpolator ? fromNative(*interpolator->mPos) : glm::dvec3{};
             auto phase = b.applied.empty() ? "none" : b.applied.back().afterStep ? "after-step" : "before-step";
-            logger().info("[bullet-exp-client] serial={} age={} tick={} mode=drive sim=({:.6f},{:.6f},{:.6f}) before=({:.6f},{:.6f},{:.6f}) lastWrite=({:.6f},{:.6f},{:.6f}) previous=({:.6f},{:.6f},{:.6f}) interpHalf=({:.6f},{:.6f},{:.6f}) actorMissing={} wrote={} overwritten={} received={} filtered=0 snap={:.6f} water={} interpolatorPresent={} interpTargetBefore=({:.6f},{:.6f},{:.6f}) interpStepsBefore=({},{},{}) interpTargetUsed=({:.6f},{:.6f},{:.6f}) interpStepsUsed=({},{},{}) positionAge={} snapPhase={} unaged={}",
+            logger().debug("[bullet-exp-client] serial={} age={} tick={} mode=drive sim=({:.6f},{:.6f},{:.6f}) before=({:.6f},{:.6f},{:.6f}) lastWrite=({:.6f},{:.6f},{:.6f}) previous=({:.6f},{:.6f},{:.6f}) interpHalf=({:.6f},{:.6f},{:.6f}) actorMissing={} wrote={} overwritten={} received={} filtered=0 snap={:.6f} water={} interpolatorPresent={} interpTargetBefore=({:.6f},{:.6f},{:.6f}) interpStepsBefore=({},{},{}) interpTargetUsed=({:.6f},{:.6f},{:.6f}) interpStepsUsed=({},{},{}) positionAge={} snapPhase={} unaged={}",
                 b.spawn.serial,b.motion.age,ticks,b.motion.pos.x,b.motion.pos.y,b.motion.pos.z,
                 before.x,before.y,before.z,expected.x,expected.y,expected.z,b.previous.x,b.previous.y,b.previous.z,half.x,half.y,half.z,
                 !actor,b.wrote,overwritten,b.arrivedTick,b.tickSnap,water,static_cast<bool>(interpolator),
@@ -257,7 +257,7 @@ void enable() {
     std::lock_guard lock(mutex);
     driver.available = sound::endTickAvailable() && installed[0] && installed[1];
     if (!driver.available) unavailable("startup END-tick or position-observer hook unavailable");
-    else logger().info("[bullet-drive-startup] alwaysOn=true tick=true absolute={} delta={} marker={}",installed[0],installed[1],driver.marker);
+    else logger().debug("[bullet-drive-startup] alwaysOn=true tick=true absolute={} delta={} marker={}",installed[0],installed[1],driver.marker);
 }
 void disable() {
     ammo::disable();

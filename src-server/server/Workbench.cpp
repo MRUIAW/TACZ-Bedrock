@@ -539,7 +539,7 @@ void handleCraftRequest(Player& player, wb::wire::CraftRequestMsg const& req) {
         return;
     }
 
-    logger().info("[workbench] {} crafted {} x{}", player.getRealName(), recipe->id.toString(), recipe->result.count);
+    logger().debug("[workbench] {} crafted {} x{}", player.getRealName(), recipe->id.toString(), recipe->result.count);
     reply(true, {});
 }
 
@@ -695,7 +695,7 @@ bool shouldSuppressServerUseItem(Player const& player) {
 void reloadConfig() {
     bool const enabled = config::serverConfig().enableDefaultGunSmithTableFilter;
     tableFilterConfig.store(enabled, std::memory_order_relaxed);
-    logger().info("[workbench] enableDefaultGunSmithTableFilter={}", enabled);
+    logger().debug("[workbench] enableDefaultGunSmithTableFilter={}", enabled);
 }
 
 void setTableFilterEnabled(bool enabled, bool persist) {
@@ -837,7 +837,7 @@ void enable() {
                 if (!isWithinHeightAndLoaded(dimRegion, footPos)) return;
                 if (dimRegion.getBlock(footPos).getTypeName() != blockName) return;
                 bool const stamped = writeBlockActorPackId(dimRegion, footPos, packBlockId);
-                logger().info(
+                logger().debug(
                     "[workbench] placed {} block={} pos=({},{},{}) actorStamped={}",
                     packBlockId.toString(),
                     blockName,
@@ -901,7 +901,7 @@ void enable() {
         static std::atomic<int> traceCount{0};
         if (traceCount.fetch_add(1) < 6) {
             auto const& item = event.item();
-            logger().info(
+            logger().debug(
                 "[workbench] suppressed server PlayerUseItemEvent item={}",
                 item.isNull() ? "<null>" : item.getTypeName()
             );

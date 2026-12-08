@@ -401,7 +401,7 @@ LL_TYPE_INSTANCE_HOOK(
     try {
         suppressedLooseCount.store(0, std::memory_order_relaxed);
         origin(craftingItemCatalogMergeResult);
-        logger.info(
+        logger.debug(
             "[creative] injected groups={} guns={} attachments={} ammo={} workbenches={} blocks={} suppressedLoose={}",
             injectedGroups,
             injectedGuns,
@@ -593,7 +593,7 @@ void pruneCreativeRegistry(CreativeItemRegistry* reg, char const* side) {
 
     eraseCreativeNetIds(*reg, removedNetRawIds, side);
 
-    TaczMod::getInstance().getSelf().getLogger().info(
+    TaczMod::getInstance().getSelf().getLogger().debug(
         "[creative] reloaded/pruned side={} removedItems={} remainingGroups={}",
         side,
         removedItems,
@@ -894,7 +894,7 @@ void load() {
     if (!hooked) hooked = CreativeCatalogHook::hook() == 0;
     if (!looseHooked) looseHooked = SuppressLooseTaczItemsHook::hook() == 0;
     if (!packetPayloadHook) packetPayloadHook = FilterPrunedCreativePacketHook::hook() == 0;
-    TaczMod::getInstance().getSelf().getLogger().info(
+    TaczMod::getInstance().getSelf().getLogger().debug(
         "[creative] hooks catalog={} loose={} packetPayload={}",
         hooked,
         looseHooked,

@@ -250,7 +250,7 @@ std::shared_ptr<std::string const> load(pack::ResourceId const& id) {
     }
     if (auto it = cache.find(id); it != cache.end()) return it->second;
     auto bytes = packs.readFile(pack::assetPath(id, "tacz_sounds", ".ogg"), pack::ResourceLookup::Listed);
-    if (!bytes) logger().info("Sound {} is not in any gun pack; skipped", id.toString());
+    if (!bytes) logger().debug("Sound {} is not in any gun pack; skipped", id.toString());
     auto data = bytes ? std::make_shared<std::string const>(std::move(*bytes)) : nullptr;
     cache.emplace(id, data);
     return data;

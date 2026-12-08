@@ -73,7 +73,7 @@ void close() {
         generation=0; for (auto& item:ammoItems) item=0; lastRegistration=0;
         bridge.clear();
     }
-    logger().info("[stack-probe] world-exit world={} errors={} enforce={} stats=off",token,err,EnforceLimit);
+    logger().debug("[stack-probe] world-exit world={} errors={} enforce={} stats=off",token,err,EnforceLimit);
 }
 void registerAmmoItem(uint64_t token);
 void heartbeat() {
@@ -243,7 +243,7 @@ void enableStackLimitProbe() {
     if (!folded) componentHook=ProbeComponentLimit::hook()==0;
     ctorHook=ProbeItemDescriptorCtor::hook()==0; nameCtorHook=ProbeNameDescriptorCtor::hook()==0;
     cloneHook=ProbeInternalClone::hook()==0; assignHook=ProbeDescriptorAssign::hook()==0;
-    logger().info("[stack-probe] install getDescriptor={} Item={} ComponentItem={} folded={} itemCtor={} nameCtor={} clone={} assignment={} mode={} candidateOnly=true ttlMs=250 capacity=4096 stats=off",getHook,itemHook,componentHook,folded,ctorHook,nameCtorHook,cloneHook,assignHook,EnforceLimit ? "enforce" : "observe");
+    logger().debug("[stack-probe] install getDescriptor={} Item={} ComponentItem={} folded={} itemCtor={} nameCtor={} clone={} assignment={} mode={} candidateOnly=true ttlMs=250 capacity=4096 stats=off",getHook,itemHook,componentHook,folded,ctorHook,nameCtorHook,cloneHook,assignHook,EnforceLimit ? "enforce" : "observe");
     auto& bus=ll::event::EventBus::getInstance();
     listeners.push_back(bus.emplaceListener<ll::event::ServerLevelTickEvent>([](auto&){try { heartbeat(); } catch (...) { ++errors; }}));
 #ifdef TACZ_CLIENT

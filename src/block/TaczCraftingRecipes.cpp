@@ -689,7 +689,7 @@ void registerDyeTags() {
         ++taggedCount;
     }
     if (taggedCount > 0) {
-        logger().info("[crafting-nbt] registerDyeTags tagged {}/{} dyes with tacz:dye", taggedCount, kStandardDyes.size());
+        logger().debug("[crafting-nbt] registerDyeTags tagged {}/{} dyes with tacz:dye", taggedCount, kStandardDyes.size());
     }
 }
 
@@ -700,7 +700,7 @@ void load() {
     if (!recipesClearHooked) recipesClearHooked = RecipesClearHook::hook() == 0;
 #ifdef TACZ_CLIENT
     if (!clientAddRecipeHooked) clientAddRecipeHooked = ClientAddItemRecipeHook::hook() == 0;
-    logger().info(
+    logger().debug(
         "[crafting-nbt] load tagCtor={} lookupByTag={} recipesInit={} recipesClear={} addRecipe={}",
         tagCtorHooked,
         lookupByTagHooked,
@@ -709,7 +709,7 @@ void load() {
         clientAddRecipeHooked
     );
 #else
-    logger().info(
+    logger().debug(
         "[crafting-nbt] load tagCtor={} lookupByTag={} recipesInit={} recipesClear={}",
         tagCtorHooked,
         lookupByTagHooked,
@@ -754,7 +754,7 @@ void enable() {
 #ifdef TACZ_CLIENT
     if (!containerVisualHooked) containerVisualHooked = ContainerVisualItemStackHook::hook() == 0;
     if (!craftingVisualHooked) craftingVisualHooked = CraftingVisualItemStackHook::hook() == 0;
-    logger().info(
+    logger().debug(
         "[crafting-nbt] enable recipesInit={} craftAction={} consumedItem={} transfer={} remove={} containerVisual={} craftingVisual={}",
         recipesInitHooked,
         handleCraftActionHooked,
@@ -765,7 +765,7 @@ void enable() {
         craftingVisualHooked
     );
 #else
-    logger().info(
+    logger().debug(
         "[crafting-nbt] enable recipesInit={} craftAction={} consumedItem={} transfer={} remove={}",
         recipesInitHooked,
         handleCraftActionHooked,

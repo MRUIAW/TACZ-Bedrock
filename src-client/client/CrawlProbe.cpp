@@ -41,7 +41,7 @@ auto& logger() { return TaczMod::getInstance().getSelf().getLogger(); }
 void summary(char const* reason) {
     if (!window.active) return;
     auto const& c=window.counts;
-    if (budget.rate.take(d::now(),true)) logger().info("[crawl-probe-summary] {} reason={} attempted={} emitted={} suppressed={} dropped={} {} inputInstalled={} rawInstalled={} sendInstalled={} windowAge={} summaryDropped={}",
+    if (budget.rate.take(d::now(),true)) logger().debug("[crawl-probe-summary] {} reason={} attempted={} emitted={} suppressed={} dropped={} {} inputInstalled={} rawInstalled={} sendInstalled={} windowAge={} summaryDropped={}",
         d::common("client","summary",window,budget,{},completed?std::optional<uint64_t>(completed->completed):std::nullopt,{},{},{},true,inputInstalled&&rawInstalled&&sendInstalled),reason,c.attempted,c.emitted,c.suppressed,c.dropped,availability,inputInstalled,rawInstalled,sendInstalled,budget.age,budget.summaryDropped);
     else ++budget.summaryDropped;
     window.active=false;
@@ -96,7 +96,7 @@ void frame(IClientInstance& client,LocalPlayer& p,uint64_t world,uint64_t count,
     if (!changed && frames%4) return;
     if (window.lastState==completed->completed) return; // same completed sample, not lost evidence
     if (!window.take(false,changed,completed->completed,d::now(),budget.rate)) return;
-    logger().info("[crawl-probe-state] {} {} snapshotCompletedTick={} snapshotThreadRole=client-level-tick ecsRead=false actionPhase=client-level-tick frame={} lastSentTick={} packetTickSource=lastSentAtSnapshot-not-simulation-ack",
+    logger().debug("[crawl-probe-state] {} {} snapshotCompletedTick={} snapshotThreadRole=client-level-tick ecsRead=false actionPhase=client-level-tick frame={} lastSentTick={} packetTickSource=lastSentAtSnapshot-not-simulation-ack",
         d::common("client","frame-tick-snapshot",window,budget,{},completed->completed,completed->inputTick,{},state.replay),state.data,completed->completed,frames,d::value(lastInputTick));
 }
 void input(char const* phase,MoveInputComponent const& move,ActorDataFlagComponent const& flags,RawMoveInputComponent const* raw) {
@@ -113,7 +113,7 @@ void input(char const* phase,MoveInputComponent const& move,ActorDataFlagCompone
     if (!sample.sample(f+rawMove+currentMove+moveFlags+extracted,completed->completed,20)) return;
     bool priority=sample.changed;
     if (!window.take(true,priority,completed->completed,d::now(),budget.rate)) return;
-    logger().info("[crawl-probe-input] {} rawMove={} currentMove={} moveFlags={} extractedRaw={} flagsRaw={} start=unavailable stop=unavailable actionsRaw=unavailable requestComponent=unavailable ecsRead=false fieldReason=callback-has-no-auth-or-ecs actionPhase={} threadMatchesTick={} rawSneakDown={} rawSprintDown={} rawJumpDown={} moveSneaking={} moveSprinting={} moveJumping={} rawSwim=unavailable",
+    logger().debug("[crawl-probe-input] {} rawMove={} currentMove={} moveFlags={} extractedRaw={} flagsRaw={} start=unavailable stop=unavailable actionsRaw=unavailable requestComponent=unavailable ecsRead=false fieldReason=callback-has-no-auth-or-ecs actionPhase={} threadMatchesTick={} rawSneakDown={} rawSprintDown={} rawJumpDown={} moveSneaking={} moveSprinting={} moveJumping={} rawSwim=unavailable",
         d::common("client",phase,window,budget,{},completed->completed,{},{},{}),rawMove,currentMove,moveFlags,extracted,f,phase,tickThread==std::this_thread::get_id(),
         move.mRawInputState->mFlagValues->test(0),move.mRawInputState->mFlagValues->test(8),move.mRawInputState->mFlagValues->test(7),move.mFlagValues->test(0),move.mFlagValues->test(1),move.mFlagValues->test(4));
 }
@@ -128,7 +128,7 @@ void packet(char const* phase,PacketSender const& sender,Packet const& packet) {
     auto& sample=inputSamples[std::strcmp(phase,"send-pre")==0 ? 3:4];
     if (!sample.sample(d::bitString<66>(auth.mInputData->mContainer),completed->completed,20) && !d::transition(auth)) return;
     if (!window.take(true,d::transition(auth),completed->completed,d::now(),budget.rate)) return;
-    logger().info("[crawl-probe-input] {} {} ecsRead=false threadMatchesTick={} {}",
+    logger().debug("[crawl-probe-input] {} {} ecsRead=false threadMatchesTick={} {}",
         d::common("client",phase,window,budget,{},completed->completed,auth.mClientTick->mValue,{},{}),d::packetData(auth),tickThread==std::this_thread::get_id(),crawltrial::fields(sender,packet));
 }
 void clear() {

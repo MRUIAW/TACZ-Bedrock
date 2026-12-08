@@ -112,7 +112,7 @@ void ensureRegisteredLocked() {
         splitMesh.push_back(permanentMotif);
     }
     if (!loggedRegister.exchange(true)) {
-        logger().info(
+        logger().debug(
             "[collab-painting] registered motif='{}' size={}x{} uvs=({},{},{},{}) motifs={} splitMesh={} (sample='{}' {}x{} split={} public={})",
             model::painting::BloodStrikeMotifName,
             w,
@@ -281,7 +281,7 @@ void enable() {
     useOnHooked = PaintingUseOnHook::hook() == 0;
     placeHooked = PaintingPlaceHook::hook() == 0;
     dropHooked  = PaintingDropHook::hook() == 0;
-    logger().info(
+    logger().debug(
         "[collab-painting] server hooks motifInit={} useOn={} place={} drop={}",
         initHooked,
         useOnHooked,

@@ -111,7 +111,15 @@ std::atomic<uint64_t> gPresentHookCalls{0};
 std::atomic<uint32_t> gLastConsumedBbIdx{0};
 std::atomic<bool>     gLastFrameHadLens{false};
 std::atomic<bool>     gThermalDebugBox{false};
+std::atomic<bool>     gThermalDepthTest{true};
 std::atomic<void (*)()> gFrameEndCallback{nullptr};
+std::atomic<uint64_t> gThermalTotalFrames{0};
+std::atomic<uint64_t> gThermalZeroVertFrames{0};
+std::atomic<uint64_t> gThermalNoDepthFrames{0};
+std::atomic<uint64_t> gThermalNoClearCopyFrames{0};
+std::atomic<uint64_t> gThermalOddClearFrames{0};
+std::atomic<uint64_t> gThermalSkippedClears{0};
+std::atomic<uint64_t> gThermalAnomalyLogs{0};
 
 // --- Thermal World Depth Capture State ---
 struct TrackedDsvInfo {
@@ -171,6 +179,7 @@ std::unordered_map<uint64_t, uint32_t>        gTdExecutedDrawsByDsv;
 std::unordered_map<uint64_t, uint32_t>        gTdExecutedClearFlagsByDsv;
 uint32_t                                      gTdBbDrawsSinceLastClear = 0;
 uint32_t                                      gTdBbCapturedDraws       = 0;
+uint32_t                                      gTdBbClearCount          = 0;
 void*                                         gTdVvCapturedRes         = nullptr;
 std::unordered_map<void*, TrackedResStates>   gTdResStates;
 
@@ -562,7 +571,7 @@ void __stdcall detourExecuteCommandLists(void* queue, uint32_t numLists, void* c
         && queue != gDirectQueue.load(std::memory_order_relaxed) && core::isDirectCommandQueue(queue)) {
         void* const prev = gDirectQueue.exchange(queue, std::memory_order_acq_rel);
         if (prev != queue && !gQueueLogged.exchange(true, std::memory_order_acq_rel)) {
-            logger().info("[scope-lens-d3d12] captured direct command queue ptr={}", fmt::ptr(queue));
+            logger().debug("[scope-lens-d3d12] captured direct command queue ptr={}", fmt::ptr(queue));
         }
     }
     if (gThermalDepthCaptureActive.load(std::memory_order_acquire) && !tlInOurOwnSubmit && lists && numLists > 0) {
@@ -582,6 +591,7 @@ void __stdcall detourExecuteCommandLists(void* queue, uint32_t numLists, void* c
                     gTdBbDrawsSinceLastClear += ev.drawsBefore;
                     gTdBbCapturedDraws        = gTdBbDrawsSinceLastClear;
                     gTdBbDrawsSinceLastClear  = 0;
+                    ++gTdBbClearCount;
                 }
                 gTdBbDrawsSinceLastClear += it->second.bbTrailingDraws;
                 if (it->second.vvCopiedRes != nullptr) {
@@ -632,7 +642,7 @@ void __stdcall detourExecuteCommandLists(void* queue, uint32_t numLists, void* c
                             auto const resIt = gDepthProbeDsvLabels.find(ev.dsvPtr);
                             std::string const resInfo =
                                 (resIt != gDepthProbeDsvLabels.end()) ? fmt::format(" res={}", resIt->second) : std::string{};
-                            logger().info(
+                            logger().debug(
                                 "[probe-D] frame={} l={} arke={} list={}/{} draw={} ClearDSV dsv=0x{:x} slot={} flags=0x{:x} depth={:.3f} stencil={}{}",
                                 gDepthProbeFrameNum,
                                 gDepthProbeLighting,
@@ -648,7 +658,7 @@ void __stdcall detourExecuteCommandLists(void* queue, uint32_t numLists, void* c
                                 resInfo
                             );
                         } else if (ev.kind == DepthProbeEvKind::CopyRes) {
-                            logger().info(
+                            logger().debug(
                                 "[probe-D] frame={} l={} arke={} list={}/{} draw={} CopyRes {}",
                                 gDepthProbeFrameNum,
                                 gDepthProbeLighting,
@@ -659,7 +669,7 @@ void __stdcall detourExecuteCommandLists(void* queue, uint32_t numLists, void* c
                                 ev.label
                             );
                         } else {
-                            logger().info(
+                            logger().debug(
                                 "[probe-D] frame={} l={} arke={} list={}/{} draw={} Barrier res={}({}) state=0x{:x}->0x{:x}",
                                 gDepthProbeFrameNum,
                                 gDepthProbeLighting,
@@ -679,7 +689,7 @@ void __stdcall detourExecuteCommandLists(void* queue, uint32_t numLists, void* c
                 gDepthProbeDraws[cl] = 0;
                 totalDraws += draws;
             }
-            logger().info(
+            logger().debug(
                 "[probe-D] summary frame={} l={} arke={} queue={} lists={} totalDraws={} bbDs={} trackedDepth={}",
                 gDepthProbeFrameNum,
                 gDepthProbeLighting,
@@ -694,7 +704,7 @@ void __stdcall detourExecuteCommandLists(void* queue, uint32_t numLists, void* c
             for (auto const& kv : gTrackedDepthRes) {
                 if (trackedLogged >= 32) break;
                 ++trackedLogged;
-                logger().info("[probe-D] tracked res={} label={}", fmt::ptr(kv.first), kv.second);
+                logger().debug("[probe-D] tracked res={} label={}", fmt::ptr(kv.first), kv.second);
             }
         }
     }
@@ -720,7 +730,7 @@ void runPendingPass(void* scPtr, char const* via) {
         }
     }
     if (!gPresentHookLogged.exchange(true, std::memory_order_acq_rel)) {
-        logger().info(
+        logger().debug(
             "[scope-lens-d3d12] first-present-hook via={} sc={} bbIdx={} inFlip={} hasPending={}",
             via,
             fmt::ptr(scPtr),
@@ -751,20 +761,20 @@ void runPendingPass(void* scPtr, char const* via) {
     if (!res.drawn) return;
 
     if (!res.thermalDiag.empty()) {
-        logger().info("[scope-lens-d3d12] first-thermal-readback {}", res.thermalDiag);
+        logger().debug("[scope-lens-d3d12] first-thermal-readback {}", res.thermalDiag);
     }
     if (!res.thermalDiagDetail.empty()) {
-        logger().info("[scope-lens-d3d12] thermal-diag-detail {}", res.thermalDiagDetail);
+        logger().debug("[scope-lens-d3d12] thermal-diag-detail {}", res.thermalDiagDetail);
     }
     if (!res.thermalDiagBmpPath.empty()) {
-        logger().info("[scope-lens-d3d12] thermal-diag-bmp saved={}", res.thermalDiagBmpPath);
+        logger().debug("[scope-lens-d3d12] thermal-diag-bmp saved={}", res.thermalDiagBmpPath);
     }
 
     gPassCount.fetch_add(1, std::memory_order_relaxed);
     int const     bucket = (job->lighting == 0 && job->arke) ? 3 : job->lighting;
     uint8_t const bit    = (bucket >= 0 && bucket <= 3) ? static_cast<uint8_t>(1u << bucket) : 0u;
     if (bit != 0 && (gFirstPassBucketMask.fetch_or(bit, std::memory_order_acq_rel) & bit) == 0) {
-        logger().info(
+        logger().debug(
             "[scope-lens-d3d12] first-pass lighting={} arke={} via={} frame={} bbIdx={} {}x{} fmt={} slots={} verts={} texKey={}",
             job->lighting,
             job->arke,
@@ -936,7 +946,7 @@ void installComHooksOnce(void* devicePtr, void* swapChainPtr) {
     if (!ok) {
         gPermanentFailure.store(true, std::memory_order_release);
     }
-    logger().info(
+    logger().debug(
         "[scope-lens-d3d12] COM hooks exec={} present={} present1={} createDsv={} cmdProbe(draw={},idx={},bar={},omrt={},dsv={},copy={}) ok={}",
         gExecTarget != nullptr,
         gPresentTarget != nullptr,
@@ -1029,7 +1039,12 @@ LL_TYPE_INSTANCE_HOOK(
         }
     }
     if (auto* cb = gFrameEndCallback.load(std::memory_order_relaxed)) {
-        cb();
+        bool const hadStaged = !staged.slots.empty();
+        if (hadStaged || !gLastFrameHadLens.load(std::memory_order_relaxed)) {
+            cb();
+        } else {
+            gThermalSkippedClears.fetch_add(1, std::memory_order_relaxed);
+        }
     }
 
     uint32_t predRet   = 0;
@@ -1341,6 +1356,7 @@ LL_TYPE_INSTANCE_HOOK(
             gTdExecutedClearFlagsByDsv.clear();
             gTdBbDrawsSinceLastClear = 0;
             gTdBbCapturedDraws       = 0;
+            gTdBbClearCount          = 0;
             gTdVvCapturedRes         = nullptr;
         }
         gTdExpectedBbDsv.store(expectClearCopy ? bbDsvStart : 0ull, std::memory_order_release);
@@ -1358,6 +1374,7 @@ LL_TYPE_INSTANCE_HOOK(
     origin(_render, _clearQuad, _textVideoMemBlitter);
 
     core::WorldDepthFrameInfo capturedWorldDepth{};
+    uint32_t                  bbClearCount = 0;
     if (captureThermal) {
         gThermalDepthCaptureActive.store(false, std::memory_order_release);
         gTdVvCopyDst.store(nullptr, std::memory_order_release);
@@ -1372,6 +1389,7 @@ LL_TYPE_INSTANCE_HOOK(
             clearFlagsByDsv.swap(gTdExecutedClearFlagsByDsv);
             resStates       = gTdResStates;
             bbCapturedDraws = gTdBbCapturedDraws;
+            bbClearCount    = gTdBbClearCount;
             vvCapturedRes   = gTdVvCapturedRes;
             gTdVvCapturedRes = nullptr;
             gTdCmds.clear();
@@ -1584,7 +1602,7 @@ LL_TYPE_INSTANCE_HOOK(
 
         uint8_t const depthBit = (depthBucket >= 0 && depthBucket <= 3) ? static_cast<uint8_t>(1u << depthBucket) : 0u;
         if (depthBit != 0 && (gFirstDepthBucketMask.fetch_or(depthBit, std::memory_order_acq_rel) & depthBit) == 0) {
-            logger().info(
+            logger().debug(
                 "[scope-lens-d3d12] first-thermal-depth l={} arke={} valid={} copiedInClear={} res={} "
                 "{}x{} fmt={} s={} dsv=0x{:x} draws={} state=0x{:x}/0x{:x} P22={:.6f} P32={:.6f} view={} fbh={} cands=[{}]",
                 lighting,
@@ -1647,7 +1665,7 @@ LL_TYPE_INSTANCE_HOOK(
                             gDeltaCalibrated   = true;
                             gConsecutiveMisses = 0;
                             gFrameNumRing.clear();
-                            logger().info(
+                            logger().debug(
                                 "[scope-lens-d3d12] frame-sync calibrated rNum={} refRet={} delta={} singleThreaded={}",
                                 rNum,
                                 refRet,
@@ -1723,7 +1741,7 @@ LL_TYPE_INSTANCE_HOOK(
             if (playback_compat::isReplaying()) {
                 static std::atomic<bool> loggedReplayVp{false};
                 if (!loggedReplayVp.exchange(true, std::memory_order_relaxed)) {
-                    logger().info(
+                    logger().debug(
                         "[scope-lens-d3d12] replay-viewport vp=({},{},{}x{}) res={}x{} isBb={}",
                         capturedWorldDepth.vpX,
                         capturedWorldDepth.vpY,
@@ -1740,6 +1758,44 @@ LL_TYPE_INSTANCE_HOOK(
         if (gThermalReadbackManual.exchange(false, std::memory_order_acq_rel)) {
             capturedWorldDepth.forceReadback = true;
         }
+        bool hasThermalOptical = false;
+        size_t thermalEntityVerts = 0;
+        for (auto const& s : pending->slots) {
+            if (s.mode == DrawMode::OpticalLens && s.visionMode >= 3) hasThermalOptical = true;
+            if (s.mode == DrawMode::ThermalEntityMask) thermalEntityVerts += s.verts.size();
+        }
+        if (hasThermalOptical) {
+            gThermalTotalFrames.fetch_add(1, std::memory_order_relaxed);
+            if (thermalEntityVerts == 0) gThermalZeroVertFrames.fetch_add(1, std::memory_order_relaxed);
+            if (!capturedWorldDepth.depthValid) gThermalNoDepthFrames.fetch_add(1, std::memory_order_relaxed);
+            if (lighting == 0 && !arke && !capturedWorldDepth.alreadyCopiedInClear) {
+                gThermalNoClearCopyFrames.fetch_add(1, std::memory_order_relaxed);
+            }
+            bool const oddClears = (lighting == 0 && !arke && captureThermal && bbClearCount != 2u);
+            if (oddClears) gThermalOddClearFrames.fetch_add(1, std::memory_order_relaxed);
+            bool const anomaly = !capturedWorldDepth.depthValid
+                              || (lighting == 0 && !arke && !capturedWorldDepth.alreadyCopiedInClear)
+                              || oddClears
+                              || !exactHit;
+            if (anomaly) {
+                uint64_t const n = gThermalAnomalyLogs.fetch_add(1, std::memory_order_relaxed);
+                if (n < 12u) {
+                    logger().debug(
+                        "[thermal-flicker-gpu] frame={} l={} arke={} exact={} bbClears={} valid={} copiedClr={} res={} s={} verts={}",
+                        _render ? _render->m_frameNum : 0u,
+                        lighting,
+                        arke,
+                        exactHit,
+                        bbClearCount,
+                        capturedWorldDepth.depthValid,
+                        capturedWorldDepth.alreadyCopiedInClear,
+                        fmt::ptr(capturedWorldDepth.srcResPtr),
+                        capturedWorldDepth.srcSamples,
+                        thermalEntityVerts
+                    );
+                }
+            }
+        }
         pending->worldDepth    = capturedWorldDepth;
         pending->devicePtr     = this->m_device;
         pending->swapChainPtr  = this->m_swapChain;
@@ -1750,7 +1806,7 @@ LL_TYPE_INSTANCE_HOOK(
         } else {
             gFallbackHits.fetch_add(1, std::memory_order_relaxed);
             if (!gFallbackMatchLogged.exchange(true, std::memory_order_acq_rel)) {
-                logger().info(
+                logger().debug(
                     "[scope-lens-d3d12] frame-key-fallback renderPtr={} bbIdx={} frame={}",
                     fmt::ptr(_render),
                     bbIdx,
@@ -1759,7 +1815,7 @@ LL_TYPE_INSTANCE_HOOK(
             }
         }
         if (!gConsumeLogged.exchange(true, std::memory_order_acq_rel)) {
-            logger().info(
+            logger().debug(
                 "[scope-lens-d3d12] first-consume renderPtr={} exact={} bbIdx={} frame={}",
                 fmt::ptr(_render),
                 exactHit,
@@ -1892,7 +1948,7 @@ void enable() {
     bool const cf = LensBgfxContextFrameHook::hook() == 0;
     gContextFrameHooked.store(cf, std::memory_order_release);
     gBgfxHooksInstalled.store(s && f && pr && po && sh, std::memory_order_release);
-    logger().info(
+    logger().debug(
         "[scope-lens-d3d12] bgfx hooks submit={} flip={} preReset={} postReset={} shutdown={} frame={}",
         s,
         f,
@@ -1928,6 +1984,13 @@ void releaseWorld() {
     gThermalDepthGraceFrames.store(0, std::memory_order_relaxed);
     gFirstDepthBucketMask.store(0, std::memory_order_relaxed);
     gDepthProbeBucketMask.store(0, std::memory_order_relaxed);
+    gThermalTotalFrames.store(0, std::memory_order_relaxed);
+    gThermalZeroVertFrames.store(0, std::memory_order_relaxed);
+    gThermalNoDepthFrames.store(0, std::memory_order_relaxed);
+    gThermalNoClearCopyFrames.store(0, std::memory_order_relaxed);
+    gThermalOddClearFrames.store(0, std::memory_order_relaxed);
+    gThermalSkippedClears.store(0, std::memory_order_relaxed);
+    gThermalAnomalyLogs.store(0, std::memory_order_relaxed);
     core::onWorldRelease();
 }
 
@@ -1987,6 +2050,30 @@ bool getThermalDebugBox() {
     return gThermalDebugBox.load(std::memory_order_acquire);
 }
 
+void setThermalDepthTest(bool enabled) {
+    gThermalDepthTest.store(enabled, std::memory_order_release);
+}
+
+bool getThermalDepthTest() {
+    return gThermalDepthTest.load(std::memory_order_acquire);
+}
+
+std::string thermalDiagSummary() {
+    return fmt::format(
+        "depthTest={} frames={} zeroVerts={} noDepth={} noClearCopy={} oddClears={} skipClr={} exact={} fallback={} passes={}",
+        getThermalDepthTest() ? "ON" : "OFF",
+        gThermalTotalFrames.load(std::memory_order_relaxed),
+        gThermalZeroVertFrames.load(std::memory_order_relaxed),
+        gThermalNoDepthFrames.load(std::memory_order_relaxed),
+        gThermalNoClearCopyFrames.load(std::memory_order_relaxed),
+        gThermalOddClearFrames.load(std::memory_order_relaxed),
+        gThermalSkippedClears.load(std::memory_order_relaxed),
+        gExactHits.load(std::memory_order_relaxed),
+        gFallbackHits.load(std::memory_order_relaxed),
+        gPassCount.load(std::memory_order_relaxed)
+    );
+}
+
 bool submitFrame(std::vector<DrawSlot>&& slots) {
     if (slots.empty() || !isD3D12Ready()) return false;
 
@@ -1994,7 +2081,7 @@ bool submitFrame(std::vector<DrawSlot>&& slots) {
     for (auto const& s : slots) totalVerts += s.verts.size();
     bool const useFrameHook = gContextFrameHooked.load(std::memory_order_acquire);
     if (!gSubmitFrameLogged.exchange(true, std::memory_order_acq_rel)) {
-        logger().info(
+        logger().debug(
             "[scope-lens-d3d12] first-submitFrame slots={} verts={} frameHook={}",
             slots.size(),
             totalVerts,

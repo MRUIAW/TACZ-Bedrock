@@ -36,8 +36,10 @@
 #include "api/AttachmentCacheInternal.h"
 #include "client/ApiTestBob.h"
 #include "client/animation/GunAnimation.h"
+#include "client/gameplay/ClientGamepad.h"
 #include "client/gameplay/ClientItemStack.h"
 #include "client/gameplay/ClientShooter.h"
+#include "config/RuntimeConfig.h"
 #include "server/CreativeCatalog.h"
 #include "debug/RenderDebug.h"
 #include "mod/TaczMod.h"
@@ -457,6 +459,28 @@ void registerCommands(CommandRegistry const* registry, bool force) {
         logger().info("{}", line);
         output.success(line);
     });
+    command.overload().text("gamepad").execute([](CommandOrigin const&, CommandOutput& output) {
+        if (!gate(output)) return;
+        auto const& cfg  = config::clientConfig();
+        auto const  line = fmt::format(
+            "{} | binds: shoot={} aim={} reload={} unload={} fire={} inspect={} melee={} zoom={} interact={} crawl={} refit={} cfg={}",
+            gamepad::diagnosticSummary(),
+            cfg.gamepadShootKey,
+            cfg.gamepadAimKey,
+            cfg.gamepadReloadKey,
+            cfg.gamepadUnloadKey,
+            cfg.gamepadFireSelectKey,
+            cfg.gamepadInspectKey,
+            cfg.gamepadMeleeKey,
+            cfg.gamepadZoomKey,
+            cfg.gamepadInteractKey,
+            cfg.gamepadCrawlKey,
+            cfg.gamepadRefitKey,
+            cfg.gamepadOpenConfigKey
+        );
+        logger().info("{}", line);
+        output.success(line);
+    });
     for (bool on : {true, false}) {
         command.overload().text("diagram").text(on ? "on" : "off").execute([on](CommandOrigin const&, CommandOutput& output) {
             if (!gate(output)) return;
@@ -563,7 +587,7 @@ void registerCommands(CommandRegistry const* registry, bool force) {
             output.success(fmt::format("[apitest] CLIENT cancel = {}", kind));
         });
     }
-    logger().info("[apitest] /taczapi registered");
+    logger().debug("[apitest] /taczapi registered");
 }
 
 } // namespace

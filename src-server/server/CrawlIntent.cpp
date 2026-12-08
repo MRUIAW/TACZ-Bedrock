@@ -148,7 +148,7 @@ LL_STATIC_HOOK(
         uint32_t const regId = static_cast<uint32_t>(context.mRegistryId);
         uint32_t const entId = static_cast<uint32_t>(context.mEntity->mRawId);
         if (!firstHitLogged.exchange(true, std::memory_order_relaxed)) {
-            logger().info(
+            logger().debug(
                 "[crawl-bbox] first hit registry={} entity={} stand={} sneak={} crawl={}",
                 regId,
                 entId,
@@ -166,7 +166,7 @@ LL_STATIC_HOOK(
         if (!match.matched()) return;
         c::tightenBoundingBoxRequest(request.mUnblockedToStand, request.mUnblockedToSneak);
         if (match.kind == c::OverrideMatch::ClientRewind && !rewindLogged.exchange(true, std::memory_order_relaxed)) {
-            logger().info(
+            logger().debug(
                 "[crawl-bbox] rewind-entity registry={} entity={} clientReg={} serverReg={}",
                 regId,
                 entId,
@@ -182,7 +182,7 @@ LL_STATIC_HOOK(
 void log(Entry& e,char const* event,uint64_t tick,std::string const& fields,bool final=false) {
     if (!(final ? e.budget.finish() : e.budget.take(now()))) return;
     if (!processRate.take(now(),final)) { ++e.budget.suppressed; return; }
-    logger().info("[crawl-intent] side=server event={} sequence={} world={} runtime={} dim={} subId={} serverTick={} localMonotonicMs={} desired={} ownedIntent={} heldTicks={} suppressed={} {}",
+    logger().debug("[crawl-intent] side=server event={} sequence={} world={} runtime={} dim={} subId={} serverTick={} localMonotonicMs={} desired={} ownedIntent={} heldTicks={} suppressed={} {}",
         event,e.state.sequence,e.scope.world,e.scope.runtime,e.scope.dim,e.scope.subId,tick,now(),e.state.desired,e.state.ownedIntent,e.heldTicks,e.budget.suppressed,fields);
 }
 
@@ -241,7 +241,7 @@ void execute(Player& p,Entry& e,uint64_t tick,c::Checks rules) {
     if (now()-e.lastState>=2000 && e.budget.take(now(),true) && processRate.take(now(),true)) {
         e.lastState=now();
         // Heartbeats have their own rolling budget so a long trial remains observable.
-        logger().info("[crawl-intent] side=server event=state sequence={} world={} runtime={} dim={} subId={} serverTick={} desired={} ownedIntent={} nativeCrawl={} heldTicks={} suppressed={}",
+        logger().debug("[crawl-intent] side=server event=state sequence={} world={} runtime={} dim={} subId={} serverTick={} desired={} ownedIntent={} nativeCrawl={} heldTicks={} suppressed={}",
             e.state.sequence,e.scope.world,e.scope.runtime,e.scope.dim,e.scope.subId,tick,e.state.desired,e.state.ownedIntent,p.isCrawling(),e.heldTicks,e.budget.suppressed);
     }
 }
@@ -258,7 +258,7 @@ public:
             if (pending.size()>=128 || count>=16) { log(e,"reject",0,"reason=queue-limit"); return; }
             pending.push_back({id,e.scope,packet.desired,packet.sequence}); return;
         }
-        if (rejectedBudget.take(now()) && processRate.take(now(),true)) logger().info("[crawl-intent] side=server event=reject reason=unbound-sender packetSequence={} subId={} ecsRead=false",packet.sequence,int(packet.mSenderSubId));
+        if (rejectedBudget.take(now()) && processRate.take(now(),true)) logger().debug("[crawl-intent] side=server event=reject reason=unbound-sender packetSequence={} subId={} ecsRead=false",packet.sequence,int(packet.mSenderSubId));
     }
 };
 } // namespace
@@ -294,7 +294,7 @@ void enable() {
         }
     }
     if (migratedV1Defaults) {
-        logger().info("[crawl-intent] migrated 0.4.155 default config -> configVersion=2 holdToCrawl=true enableCrawlWithoutGun=false");
+        logger().debug("[crawl-intent] migrated 0.4.155 default config -> configVersion=2 holdToCrawl=true enableCrawlWithoutGun=false");
     }
     clearAllOverrides();
     hookCalls.store(0, std::memory_order_relaxed);
@@ -313,9 +313,9 @@ void enable() {
             }
         );
     }
-    logger().info("[crawl-bbox] PlayerBoundingBoxStateUpdateSystem::tickPlayerBoundingBoxStateUpdateSystem hook={}", bboxHooked);
+    logger().debug("[crawl-bbox] PlayerBoundingBoxStateUpdateSystem::tickPlayerBoundingBoxStateUpdateSystem hook={}", bboxHooked);
     auto cfg = config();
-    logger().info("[crawl-intent] config version={} enableCrawl={} enableCrawlWithoutGun={} holdToCrawl={} crawlKey={}",
+    logger().debug("[crawl-intent] config version={} enableCrawl={} enableCrawlWithoutGun={} holdToCrawl={} crawlKey={}",
         cfg.configVersion, cfg.enableCrawl, cfg.enableCrawlWithoutGun, cfg.holdToCrawl, cfg.keyText());
 }
 
