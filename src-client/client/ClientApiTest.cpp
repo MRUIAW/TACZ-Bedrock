@@ -38,6 +38,7 @@
 #include "client/animation/GunAnimation.h"
 #include "client/gameplay/ClientItemStack.h"
 #include "client/gameplay/ClientShooter.h"
+#include "server/CreativeCatalog.h"
 #include "debug/RenderDebug.h"
 #include "mod/TaczMod.h"
 #include "model/GunDiagram.h"
@@ -447,6 +448,14 @@ void registerCommands(CommandRegistry const* registry, bool force) {
         Report r;
         animationChecks(r);
         deliver(output, r, "anim");
+    });
+    command.overload().text("creative").execute([](CommandOrigin const&, CommandOutput& output) {
+        if (!gate(output)) return;
+        auto client = ll::service::getClientInstance();
+        if (!client) return output.error("[apitest] no client instance");
+        auto line = server::creative::describeClientCreativeRegistry(*client);
+        logger().info("{}", line);
+        output.success(line);
     });
     for (bool on : {true, false}) {
         command.overload().text("diagram").text(on ? "on" : "off").execute([on](CommandOrigin const&, CommandOutput& output) {

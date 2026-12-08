@@ -15,7 +15,7 @@ side = "server"
 platform = "win-x64"
 
 [variants."".deps]
-"github.com/LiteLDev/LeviLamina" = ">=26.60.12 <26.61.0"
+"github.com/LiteLDev/LeviLamina" = ">=26.60.14 <26.61.0"
 "github.com/MRUIAW/UtilityRenderDistanceExpansion" = ">=1.1.0 <2.0.0"
 
 [[variants."".assets]]
@@ -27,7 +27,7 @@ side = "client"
 platform = "win-x64"
 
 [variants."".deps]
-"github.com/LiteLDev/LeviLamina" = ">=26.60.12 <26.61.0"
+"github.com/LiteLDev/LeviLamina" = ">=26.60.14 <26.61.0"
 "github.com/MRUIAW/UtilityRenderDistanceExpansion" = ">=1.1.0 <2.0.0"
 
 [[variants."".assets]]

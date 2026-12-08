@@ -33,6 +33,7 @@
 #include "mod/TaczMod.h"
 #include "server/ApiTestPacks.h"
 #include "server/ApiTestShooter.h"
+#include "server/CreativeCatalog.h"
 #include "nbt/AmmoBoxItem.h"
 #include "nbt/GunItem.h"
 #include "pack/GunPackLoader.h"
@@ -637,6 +638,14 @@ void registerServerCommand(ll::command::CommandHandle& command) {
         Report r;
         packChecks(r, originPlayer(origin));
         deliver(origin, output, r, "packs");
+    });
+    command.overload().text("apitest").text("creative").execute([](CommandOrigin const&, CommandOutput& output) {
+        if (!gate(output)) return;
+        auto level = ll::service::getLevel();
+        if (!level) return output.error("[apitest] no level");
+        auto line = creative::describeServerCreativeRegistry(*level);
+        logger().info("{}", line);
+        output.success(line);
     });
     command.overload<PackPathParams>().text("apitest").text("packs").text("register").required("path")
         .execute([](CommandOrigin const& origin, CommandOutput& output, PackPathParams const& params) {

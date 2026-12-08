@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Minecraft%20Bedrock-1.26.60-5B8731?logo=minecraft" alt="Minecraft Bedrock 1.26.60">
-  <img src="https://img.shields.io/badge/LeviLamina-26.60.12%20%E2%80%93%2026.60.x-00B4A0" alt="LeviLamina 26.60.12 – 26.60.x">
+  <img src="https://img.shields.io/badge/LeviLamina-26.60.14%20%E2%80%93%2026.60.x-00B4A0" alt="LeviLamina 26.60.14 – 26.60.x">
   <img src="https://img.shields.io/badge/Ported%20from-TaCZ%201.2.0%20(Java%201.20.1)-E04E14" alt="Ported from TaCZ 1.2.0">
   <img src="https://img.shields.io/badge/status-beta-0EA5E9" alt="Status: beta">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License GPL-3.0">
@@ -39,7 +39,7 @@
 | | |
 | --- | --- |
 | Minecraft Bedrock | **1.26.60** (client `1.26.60.05`, server `1.26.60.2` or later) |
-| LeviLamina | **26.60.12** up to (not including) **26.61.0** |
+| LeviLamina | **26.60.14** up to (not including) **26.61.0** |
 | Platform | Windows x64 |
 | Dependency | [UtilityRenderDistanceExpansion](https://github.com/MRUIAW/UtilityRenderDistanceExpansion) `>= 1.1.0` (installed automatically by `lip`) |
 
@@ -67,7 +67,7 @@ The default TaCZ gun pack (`tacz_default_gun`) ships with the mod in `mods/tacz/
 
 ## Building
 
-Requires Windows x64, [`xmake`](https://xmake.io), `clang-cl` (LLVM) and the LeviLamina 26.60.12 xmake packages.
+Requires Windows x64, [`xmake`](https://xmake.io), `clang-cl` (LLVM) and the LeviLamina 26.60.14 xmake packages.
 
 ```powershell
 # Unit tests (no Minecraft / LeviLamina installation required)

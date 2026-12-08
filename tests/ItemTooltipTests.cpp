@@ -151,7 +151,7 @@ TEST_CASE("Release manifests agree on 1.2.0-beta.2 and category identity stays l
         return false;
     };
     REQUIRE(hasLine("version = \"1.2.0-beta.2\""));
-    REQUIRE(hasLine("\"github.com/LiteLDev/LeviLamina\" = \">=26.60.12 <26.61.0\""));
+    REQUIRE(hasLine("\"github.com/LiteLDev/LeviLamina\" = \">=26.60.14 <26.61.0\""));
     REQUIRE(hasLine("\"github.com/MRUIAW/UtilityRenderDistanceExpansion\" = \">=1.1.0 <2.0.0\""));
     // mcmod archives install to mods/<manifest.json name>/; the mod name is "tacz".
     std::ifstream modManifestFile(root/"manifest.json"); auto modManifest=nlohmann::json::parse(modManifestFile);

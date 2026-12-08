@@ -538,3 +538,83 @@ TEST_CASE("Creative group prune plan filters items, refreshes stale icon, and ma
         CHECK_FALSE(plan.shouldRemoveGroup);
     }
 }
+
+TEST_CASE("Creative group sync plan reuses unchanged entries, adds new/modified items, removes stale ones, and detects reordering") {
+    std::map<uint32_t, std::string> existing{
+        {100, "gun|0|{GunId:\"tacz:ak47\",Ammo:30}"},
+        {101, "gun|0|{GunId:\"tacz:m4a1\",Ammo:30}"},
+        {102, "gun|0|{GunId:\"tacz:scar_h\",Ammo:20}"},
+    };
+    auto keyOf = [&](uint32_t idx) -> std::optional<std::string> {
+        auto it = existing.find(idx);
+        return it == existing.end() ? std::nullopt : std::optional{it->second};
+    };
+
+    SUBCASE("Identical order and keys is a no-op") {
+        auto const plan = tacz::server::creative::planCreativeGroupSync(
+            {100, 101, 102},
+            keyOf,
+            {existing[100], existing[101], existing[102]}
+        );
+        CHECK_FALSE(plan.changed);
+        CHECK(plan.removedEntryIndexes.empty());
+        REQUIRE(plan.slots.size() == 3);
+        CHECK(plan.slots[0].reusedEntryIndex == std::optional<uint32_t>{100});
+        CHECK(plan.slots[1].reusedEntryIndex == std::optional<uint32_t>{101});
+        CHECK(plan.slots[2].reusedEntryIndex == std::optional<uint32_t>{102});
+    }
+
+    SUBCASE("Adding a new item and removing an old item preserves surviving entry") {
+        auto const plan = tacz::server::creative::planCreativeGroupSync(
+            {100, 101, 102},
+            keyOf,
+            {existing[100], "gun|0|{GunId:\"custom:railgun\",Ammo:5}", existing[102]}
+        );
+        CHECK(plan.changed);
+        CHECK(plan.removedEntryIndexes == std::vector<uint32_t>{101});
+        REQUIRE(plan.slots.size() == 3);
+        CHECK(plan.slots[0].reusedEntryIndex == std::optional<uint32_t>{100});
+        CHECK_FALSE(plan.slots[1].reusedEntryIndex.has_value());
+        CHECK(plan.slots[1].desiredItemIndex == 1);
+        CHECK(plan.slots[2].reusedEntryIndex == std::optional<uint32_t>{102});
+    }
+
+    SUBCASE("Modified NBT replaces old entry instead of reusing stale stack") {
+        auto const plan = tacz::server::creative::planCreativeGroupSync(
+            {100, 101},
+            keyOf,
+            {"gun|0|{GunId:\"tacz:ak47\",Ammo:45}", existing[101]}
+        );
+        CHECK(plan.changed);
+        CHECK(plan.removedEntryIndexes == std::vector<uint32_t>{100});
+        REQUIRE(plan.slots.size() == 2);
+        CHECK_FALSE(plan.slots[0].reusedEntryIndex.has_value());
+        CHECK(plan.slots[1].reusedEntryIndex == std::optional<uint32_t>{101});
+    }
+
+    SUBCASE("Reordering marks plan changed while reusing every entry") {
+        auto const plan = tacz::server::creative::planCreativeGroupSync(
+            {100, 101, 102},
+            keyOf,
+            {existing[102], existing[100], existing[101]}
+        );
+        CHECK(plan.changed);
+        CHECK(plan.removedEntryIndexes.empty());
+        REQUIRE(plan.slots.size() == 3);
+        CHECK(plan.slots[0].reusedEntryIndex == std::optional<uint32_t>{102});
+        CHECK(plan.slots[1].reusedEntryIndex == std::optional<uint32_t>{100});
+        CHECK(plan.slots[2].reusedEntryIndex == std::optional<uint32_t>{101});
+    }
+
+    SUBCASE("Invalidated/pruned entry index is never reused") {
+        auto const plan = tacz::server::creative::planCreativeGroupSync(
+            {100, 999},
+            keyOf,
+            {existing[100]}
+        );
+        CHECK(plan.changed);
+        CHECK(plan.removedEntryIndexes == std::vector<uint32_t>{999});
+        REQUIRE(plan.slots.size() == 1);
+        CHECK(plan.slots[0].reusedEntryIndex == std::optional<uint32_t>{100});
+    }
+}

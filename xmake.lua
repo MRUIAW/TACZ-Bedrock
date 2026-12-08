@@ -18,7 +18,7 @@ option_end()
 -- add_requires("levilamina x.x.x") for a specific version
 -- add_requires("levilamina develop") to use develop version
 -- please note that you should add bdslibrary yourself if using dev version
-add_requires("levilamina 26.60.12", {configs = {target_type = get_config("target_type")}})
+add_requires("levilamina 26.60.14", {configs = {target_type = get_config("target_type")}})
 
 add_requires("levibuildscript")
 
@@ -115,7 +115,7 @@ target("tacz")
     -- declaration without modifying the installed SDK or resolving new symbols.
     on_load(function (target)
         local pkg = target:pkg("levilamina")
-        assert(tostring(pkg:version()) == "26.60.12", "Review ItemDescriptor overlay before upgrading SDK")
+        assert(tostring(pkg:version()) == "26.60.14", "Review ItemDescriptor overlay before upgrading SDK")
         local relative = "mc/world/item/ItemDescriptor.h"
         local header = io.readfile(path.join(pkg:installdir(), "include", relative))
         local anchor = "    ItemDescriptor() { mImpl = nullptr; }"
