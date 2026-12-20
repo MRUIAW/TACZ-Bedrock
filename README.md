@@ -92,12 +92,8 @@ Versions follow the ported TaCZ release. `1.2.0-beta.N` is the Nth test build of
 
 ## Documentation
 
-- [移植路线图 / Roadmap](docs/ROADMAP.md)
-- [Changelog](CHANGELOG.md)
 - [开发规范与约束 / Dev Rules](docs/HANDOFF-DEV-RULES.md)
-- [交接状态与计划 / Status & Plan](docs/HANDOFF-STATUS-AND-PLAN.md)
-- [实机部署与启停测试手册 / Deploy & Test](docs/HANDOFF-DEPLOY-AND-TEST.md)
-- [移植适配说明 / Port 26.60](docs/PORT-26.60.md)
+- [Changelog](CHANGELOG.md)
 
 ## Credits
 

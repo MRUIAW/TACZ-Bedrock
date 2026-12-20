@@ -153,7 +153,7 @@ target("tacz")
             os.mkdir(libdir)
             os.cp(implib, libdir)
             os.cp(path.join(os.projectdir(), "include"), sdkdir, {recursive = true})
-            os.cp(path.join(os.projectdir(), "docs", "API-SDK.md"), path.join(sdkdir, "README.md"))
+            os.cp(path.join(os.projectdir(), "tools", "sdk", "README.md"), path.join(sdkdir, "README.md"))
         end
     end)
     add_defines(format('TACZ_VERSION="%s"', tacz_version), "TACZ_EXPORT")

@@ -784,7 +784,7 @@ feature-complete and playable end to end on Bedrock 1.26.60 / LeviLamina
 ## [0.4.113] - 2026-11-20
 
 ### Added
-- `/tacztooltip diag <seconds>` now samples the current native inventory tooltip layout, nine-slice layer metadata, and font metrics. It also records the box and text geometry of self-drawn inventory and refit attachment tooltips. Sampling defaults to off and is capped at 12 style lines per diagnostic window. See [the in-game checklist](docs/TIP-STYLE-DIAGNOSTICS.md). Runtime sampling is pending.
+- `/tacztooltip diag <seconds>` now samples the current native inventory tooltip layout, nine-slice layer metadata, and font metrics. It also records the box and text geometry of self-drawn inventory and refit attachment tooltips. Sampling defaults to off and is capped at 12 style lines per diagnostic window. See [the in-game checklist](https://github.com/MRUIAW/TACZ-Bedrock/blob/v1.2.0-beta.3/docs/TIP-STYLE-DIAGNOSTICS.md). Runtime sampling is pending.
 
 ## [0.4.112] - 2026-11-20
 
