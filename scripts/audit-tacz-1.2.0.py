@@ -24,7 +24,7 @@ LOG_COVERAGE = [
     (71, 73, '测距/火控/数字弹量', '更新日志+源码diff；未实机', '报告§8；RangefinderManager.java'),
     (74, 75, '虚拟原厂配件/adapter', '更新日志+serializer/helper/network源码', '报告§5、§7、§8'),
     (76, 76, '卸弹', '更新日志+源码diff', '报告§4；GunAmmoUnloadHelper.java'),
-    (77, 77, 'ADS路径/FOV', '更新日志+官方docs+源码diff', '报告§5；docs/ads-presets.md'),
+    (77, 77, 'ADS路径/FOV', '更新日志+官方docs+源码diff', '报告§5'),
     (78, 78, 'recoil push', '更新日志+源码diff', '报告§4；ModernKineticGunScriptAPI.java'),
     (79, 79, 'M1866拉栓', '更新日志+默认包Lua/data', '报告§4；P/data/tacz/scripts/'),
     (80, 80, '命中/近战粒子', '更新日志+字段/命中入口；效果未核实', '报告§5、§8；HitSurfaceParticle.java'),
@@ -179,7 +179,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--old', required=True, type=Path)
     ap.add_argument('--new', required=True, type=Path)
-    ap.add_argument('--output', type=Path, default=ROOT / 'docs/audit-tacz-1.2.0')
+    ap.add_argument('--output', type=Path, default=ROOT / 'build/audit-tacz-1.2.0')
     ap.add_argument('--normalized-dir', type=Path, help='production parser outputs from audit-tacz-parser.py')
     args = ap.parse_args()
     out = args.output.resolve()

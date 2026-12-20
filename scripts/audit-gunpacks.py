@@ -1,6 +1,6 @@
 """Read-only pack audit using the PRODUCTION C++ loader, no third-party assets copied.
 
-python scripts/audit-gunpacks.py <gunpacks> [--output docs/GUNS-0.3.19.md]
+python scripts/audit-gunpacks.py <gunpacks> [--output build/GUNS-0.3.22.md]
 The intermediate metadata lives in OpenCode's approved temp directory.
 Static flags indicate source features/risk, not successful native/in-game acceptance.
 """
@@ -22,7 +22,7 @@ def strip_lua_comments(text):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gunpacks", type=Path)
-    parser.add_argument("--output", type=Path, default=ROOT / "docs/GUNS-0.3.22.md")
+    parser.add_argument("--output", type=Path, default=ROOT / "build/GUNS-0.3.22.md")
     parser.add_argument("--metadata", type=Path, default=TEMP / "guns-0.3.22.json")
     parser.add_argument("--uv-only", action="store_true", help="UV counts, worst source faces and production split/pack verification only")
     parser.add_argument("--reuse-metadata", action="store_true", help="Only for formatting a previously completed audit")

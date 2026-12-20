@@ -2,7 +2,6 @@
 
 Coordinates: GeoModel model units (16 per block), y down, root y=24-rawY.
 Geometry uses binary64 for robust intersection, NOT a GPU/GLM/JOML emulator.
-Source formula references and limitations are in docs/ZFIGHT-AK12-PKM.md.
 """
 import argparse
 import collections
@@ -305,7 +304,7 @@ def self_test():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--reference-root', type=Path, required=True)
-    parser.add_argument('--output', type=Path, default=Path('docs/zfight-ak12-pkm'))
+    parser.add_argument('--output', type=Path, default=Path('build/zfight-ak12-pkm'))
     args = parser.parse_args(); self_test(); args.output.mkdir(parents=True, exist_ok=True)
     summaries = {}
     for version, gun in [('1.2.0', 'ak12'), ('1.2.0', 'pkm'), ('1.1.8', 'ak47'),

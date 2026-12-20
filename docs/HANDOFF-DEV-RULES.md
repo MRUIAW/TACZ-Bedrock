@@ -13,7 +13,7 @@
 1. **语言与表达**：默认使用简洁的简体中文回复，结论前置；引用配件/枪械/弹药 ID 时使用完整 `namespace:id` 格式。
 2. **明确区分证据等级**：源码确定、单元测试通过、编译链接通过、实机验收通过必须严格区分，**绝不把编译通过或离线单测说成实机已通过**。
 3. **只推本地，绝不擅自 push**：所有提交仅保留在本地 `dev` 分支，**严禁执行 `git push`**，由用户亲自推送到 GitHub。
-4. **多任务并行开发**：多个互不冲突的功能可派发独立子代理在独立 `git worktree`（位于 `C:\Users\MRUIAW\AppData\Local\Temp\opencode\<branch>`）中并行开发；主代理负责审查、无冲突 cherry-pick/合并、统一升版本号、更新 `CHANGELOG.md` / `docs/ROADMAP.md`、双端全量构建校验、部署与实机联调；验收后及时清理临时 worktree 并 `git worktree prune`。
+4. **多任务并行开发**：多个互不冲突的功能可派发独立子代理在独立 `git worktree`（位于 `C:\Users\MRUIAW\AppData\Local\Temp\opencode\<branch>`）中并行开发；主代理负责审查、无冲突 cherry-pick/合并、统一升版本号、更新 `CHANGELOG.md`、双端全量构建校验、部署与实机联调；验收后及时清理临时 worktree 并 `git worktree prune`。
 
 ---
 
@@ -27,10 +27,9 @@
    - 实现时必须同时包含：
      1. 安装结果运行时自检日志（如 `[fp-offhand] ItemInHandRenderer::renderObject hook=true`）；
      2. 失败/异常安全回退到原生 `origin(...)`；
-     3. 在 `docs/` 下补充专题 Hook 清单文档（见 `docs/GUI-ICON-HOOKS-0.4.135.md`、`docs/FP-OFFHAND-HOOK-0.4.146.md`）。
 3. **纯 C++ 优先，不覆写原版资源包**：
    - 第三人称玩家姿势、运行时 Snowstorm 粒子等均采用纯 C++ 实现，**禁止修改或覆写原版资源包/玩家动画包**，避免与用户皮肤/动作包冲突。
-4. **向 LeviLamina 申请符号（`mcapi-requests`）规范**（详见 `docs/VALIDATION.md:30-36`）：
+4. **向 LeviLamina 申请符号（`mcapi-requests`）规范**：
    - 每个 `Symbols` 条目必须来自针对当前 SDK（`26.60.9`）的**真实最小探针 `LNK2019` 原始输出**（括号内 `__imp_?...`），严禁手写或套用旧版 SDK 名字；
    - 提交前用脚本逐条比对原始 `link-errors.txt`，确保“不在链接输出里 = 0”、重复数 = 0；
    - 严格区分 `Client` / `Server` 平台；已为 `MCAPI` 的不重复申请；非模板空壳类放 `Classes` 栏；模板类（带 `<>`）不放 `mcapi-requests`，另提 LL 主仓库 feature request；
@@ -60,7 +59,7 @@
    - 源码与文档统一 **UTF-8 without BOM**、工作区 **CRLF**；每次提交前必须执行 `git diff --check` 确保无尾随空格或冲突标记。
 2. **版本号规范（`1.2.0-beta.1` 起）**：
    - 版本号跟随所移植的 TaCZ 版本：测试期为 `<TaCZ 版本>-beta.<n>`（如 `1.2.0-beta.1` → `1.2.0-beta.2`），稳定后为 `<TaCZ 版本>`（如 `1.2.0`）。上游 TaCZ 的 hotfix 并入同一版本线，不单独编码进版本号。
-   - 单一来源是 `xmake.lua` 的 `tacz_version`。发新版时同步修改：`lip.toml` 的 `version`、`tests/ItemTooltipTests.cpp` 的版本断言、`CHANGELOG.md` 新增一节、`docs/ROADMAP.md` 版本记录。
+   - 单一来源是 `xmake.lua` 的 `tacz_version`。发新版时同步修改：`lip.toml` 的 `version`、`tests/ItemTooltipTests.cpp` 的版本断言，并在 `CHANGELOG.md` 新增一节。
    - `packs/*/manifest.json` 的 `version` 数组只接受 `[major, minor, patch]`（Bedrock 不识别预发布段），只在 `major.minor.patch` 变化时更新（当前 `[1, 2, 0]`），每个 beta 版保持相同。
    - Git tag 必须是 `v<lip.toml 的 version>`（如 `v1.2.0-beta.1`），否则 `lip`、LeviMC 模组列表和 LeviLauncher 都会跳过该 tag。打 tag 的提交上 `lip.toml` 的 `version` 必须与 tag 完全一致。
    - 保留 `xmake.lua` 中针对 LL `26.60.12` 的本地 `ItemDescriptor` overlay（`assert` 钉死 SDK 版本；SDK 仍缺少移动构造函数）。升级 LL 时需先复核该 overlay。
@@ -86,4 +85,3 @@
    - **严禁触碰**：`hi3` 实例、其他会话的 IDA、用户的枪包/资源包/存档/游戏设置；
    - 部署前必须先备份目标 `mods\tacz\` 下将被覆盖的文件，安装后校验 SHA256，失败自动回滚；
    - 实机测试完成后必须先检查并汇报关键日志，再**正常关闭 hi2 和 BDS**（确认残留目标进程数 = 0）。
-   - 具体启停命令、脚本路径、就绪检查与回滚流程见 [实机部署与启停测试手册](HANDOFF-DEPLOY-AND-TEST.md)。

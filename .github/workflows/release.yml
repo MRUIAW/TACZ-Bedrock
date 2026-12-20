@@ -145,7 +145,7 @@ jobs:
 
       - run: |
           cp -r include sdk/include
-          cp docs/API-SDK.md sdk/README.md
+          cp tools/sdk/README.md sdk/README.md
           (cd sdk && zip -r ../${{ github.event.repository.name }}-sdk-windows-x64.zip .)
 
       - uses: softprops/action-gh-release@v3
